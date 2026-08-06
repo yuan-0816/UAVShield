@@ -1,0 +1,52 @@
+# 領域文件
+
+本文件說明工程技能探索程式碼庫時，應如何使用本專案的領域文件。
+
+## 探索前應讀取
+
+- 專案根目錄的 `CONTEXT.md`
+- 若根目錄存在 `CONTEXT-MAP.md`，則依其指引讀取與目前主題相關的各個 `CONTEXT.md`
+- `docs/adr/` 中與目前工作範圍相關的架構決策紀錄
+- 在 multi-context 專案中，亦應檢查 `src/<context>/docs/adr/` 的領域專屬決策
+
+若上述檔案不存在，直接繼續，不需特別指出缺少檔案，也不要預先建議建立。`/domain-modeling` 技能會在術語或決策確定後，於需要時建立相關文件。
+
+## 檔案結構
+
+本專案採用 single-context 配置：
+
+```text
+/
+├── CONTEXT.md
+├── docs/adr/
+│   ├── 0001-event-sourced-orders.md
+│   └── 0002-postgres-for-write-model.md
+└── src/
+```
+
+若未來改為 multi-context 配置，根目錄會以 `CONTEXT-MAP.md` 指向各領域的 `CONTEXT.md`：
+
+```text
+/
+├── CONTEXT-MAP.md
+├── docs/adr/
+└── src/
+    ├── ordering/
+    │   ├── CONTEXT.md
+    │   └── docs/adr/
+    └── billing/
+        ├── CONTEXT.md
+        └── docs/adr/
+```
+
+## 使用詞彙表中的用語
+
+輸出內容提及領域概念時，例如議題標題、重構提案、假設或測試名稱，應使用 `CONTEXT.md` 定義的詞彙，不應改用詞彙表明確排除的同義詞。
+
+若需要的概念尚未出現在詞彙表中，應重新確認是否使用了專案沒有採用的語言；若確實存在領域缺口，則記錄並交由 `/domain-modeling` 處理。
+
+## 指出與 ADR 的衝突
+
+若輸出內容與既有 ADR 衝突，應明確指出，不得直接覆蓋既有決策。例如：
+
+> 與 ADR-0007（事件溯源訂單）衝突，但值得重新檢視，因為……
