@@ -1,0 +1,24 @@
+{
+  "name": "uavshield",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.33.2",
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"pnpm dev:api\" \"pnpm dev:web\"",
+    "dev:api": "uv run --project backend python -m uavshield serve --reload",
+    "dev:web": "pnpm --filter uavshield-frontend dev",
+    "build": "pnpm --filter uavshield-frontend build",
+    "start": "uv run --project backend python -m uavshield serve --static-dir frontend/dist",
+    "api:types": "pnpm --filter uavshield-frontend api:types",
+    "lint": "pnpm lint:backend && pnpm lint:frontend",
+    "lint:backend": "uv run --project backend ruff check backend && uv run --project backend ruff format --check backend",
+    "lint:frontend": "pnpm --filter uavshield-frontend lint && pnpm --filter uavshield-frontend format:check",
+    "typecheck": "uv run --project backend pyright --project backend && pnpm --filter uavshield-frontend typecheck",
+    "test": "uv run --project backend pytest backend && pnpm --filter uavshield-frontend test",
+    "test:e2e": "pnpm build && pnpm --filter uavshield-frontend test:e2e",
+    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.6"
+  }
+}

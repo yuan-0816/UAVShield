@@ -1,0 +1,53 @@
+# UAVShield
+
+無人機資安檢測專案管理工具。Windows 單機瀏覽器應用程式，後端只監聽回環位址。
+
+## 環境需求
+
+- Node.js 24 LTS 與 pnpm
+- uv（會依 `backend/pyproject.toml` 使用 Python 3.14）
+
+## 安裝
+
+```powershell
+uv sync --project backend
+pnpm install
+```
+
+## 開發模式
+
+```powershell
+pnpm dev
+```
+
+- 前端：<http://127.0.0.1:5173>
+- 後端：<http://127.0.0.1:8000>
+- Vite 將 `/api` 代理至後端，前後端分開啟動。
+
+## 生產模式
+
+```powershell
+pnpm build
+pnpm start
+```
+
+- <http://127.0.0.1:8000> 由 FastAPI 同源提供建置後的前端與 API。
+- 重新整理任一前端路由皆由後端回傳 `index.html`。
+
+## 專案命令
+
+| 命令 | 用途 |
+| --- | --- |
+| `pnpm lint` | Ruff、ESLint、Prettier 檢查 |
+| `pnpm typecheck` | Pyright、TypeScript strict 檢查 |
+| `pnpm test` | pytest 與 Vitest |
+| `pnpm test:e2e` | 建置前端後執行 Playwright 冒煙測試 |
+| `pnpm verify` | 依序執行以上全部 |
+| `pnpm api:types` | 從 FastAPI OpenAPI 重新產生前端型別 |
+
+## 目錄
+
+- `backend/`：FastAPI 後端，套件位於 `backend/src/uavshield`
+- `frontend/`：React、TypeScript、Vite 前端
+- `docs/`：領域文件、ADR、技術基線與驗證紀錄
+- `.scratch/`：本機議題與票券

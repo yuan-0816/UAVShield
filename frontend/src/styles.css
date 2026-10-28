@@ -1,0 +1,93 @@
+:root {
+  color: #1f2328;
+  background: #f7f8fa;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Segoe UI", "Microsoft JhengHei", system-ui, sans-serif;
+}
+
+.app-shell {
+  min-height: 100vh;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  height: 56px;
+  padding: 0 24px;
+  background: #ffffff;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.app-brand {
+  font-size: 18px;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: none;
+}
+
+.app-content {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+}
+
+.home h1,
+.workspace h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+}
+
+.home-entries {
+  display: grid;
+  gap: 4px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-entry {
+  display: inline-block;
+  padding: 8px 0;
+  font-size: 18px;
+  color: #1f6feb;
+  text-decoration: none;
+}
+
+.home-entry:hover {
+  text-decoration: underline;
+}
+
+.service-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 48px;
+  font-size: 14px;
+  color: #57606a;
+}
+
+.workspace-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.workspace-back {
+  color: #1f6feb;
+  text-decoration: none;
+}
+
+.workspace-back:hover {
+  text-decoration: underline;
+}
