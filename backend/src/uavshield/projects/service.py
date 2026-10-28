@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import io
 import json
 import os
 import shutil
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +24,42 @@ from uavshield.project_information.repository import (
     ProjectInfoCorruptError,
     ProjectInfoRepository,
 )
+from uavshield.projects.declarations import (
+    MAX_DECLARATION_BYTES,
+    discard_staged_declarations,
+    has_nested_controls,
+    preview_customer_declaration,
+    validate_source_path,
+    write_staged_declaration,
+)
+from uavshield.projects.declarations import (
+    DeclarationNestedError as DeclarationNestedServiceError,
+)
+from uavshield.projects.declarations import (
+    DeclarationSourceInvalidError as DeclarationSourceInvalidServiceError,
+)
+from uavshield.projects.declarations import (
+    DeclarationSourceMissingError as DeclarationSourceMissingServiceError,
+)
+from uavshield.projects.declarations import (
+    DeclarationTooLargeError as DeclarationTooLargeServiceError,
+)
+from uavshield.projects.declarations import (
+    DeclarationUnreadableError as DeclarationUnreadableServiceError,
+)
+from uavshield.projects.declarations import (
+    DeclarationWriteError as DeclarationWriteServiceError,
+)
 from uavshield.projects.models import (
+    DeclarationDiscardResponse,
+    DeclarationPreviewResponse,
+    DeclarationStageResponse,
     PhotoChange,
     PhotoDiscardResponse,
     PhotoStageResponse,
     ProjectCreateRequest,
     ProjectCreateResponse,
+    ProjectDeclaration,
     ProjectDocument,
     ProjectOpenResponse,
     ProjectSaveRequest,
@@ -133,6 +165,34 @@ class PhotoNotFoundError(Exception):
 
 
 class PhotoWriteError(Exception):
+    pass
+
+
+class DeclarationSourceInvalidError(Exception):
+    pass
+
+
+class DeclarationSourceMissingError(Exception):
+    pass
+
+
+class DeclarationUnreadableError(Exception):
+    pass
+
+
+class DeclarationNestedError(Exception):
+    pass
+
+
+class DeclarationTooLargeError(Exception):
+    pass
+
+
+class DeclarationTypeInvalidError(Exception):
+    pass
+
+
+class DeclarationWriteError(Exception):
     pass
 
 
@@ -476,6 +536,10 @@ class ProjectService:
             chapter_ids=list(document.chapter_ids),
             values=dict(document.values),
             photos=_photos_or_empty(document),
+            declaration=ProjectDeclaration(
+                current_path=document.declaration.current_path,
+                confirmed_at=document.declaration.confirmed_at,
+            ),
         )
 
     def save_project(self, request: ProjectSaveRequest) -> ProjectOpenResponse:
@@ -580,7 +644,130 @@ class ProjectService:
             chapter_ids=list(updated.chapter_ids),
             values=dict(updated.values),
             photos=photos,
+            declaration=ProjectDeclaration(
+                current_path=updated.declaration.current_path,
+                confirmed_at=updated.declaration.confirmed_at,
+            ),
         )
+
+    def preview_declaration(
+        self, raw_path: str, source_raw: str, current_values: dict[str, Any]
+    ) -> DeclarationPreviewResponse:
+        from uavshield.declaration_template.scanner import CatalogFieldView
+
+        resolved, path_issues = _resolve_project_path(raw_path)
+        if path_issues or resolved is None:
+            raise ProjectPathInvalidError(path_issues)
+        self._load_open_document(resolved)
+        try:
+            source = validate_source_path(source_raw)
+        except DeclarationSourceInvalidServiceError as error:
+            raise DeclarationSourceInvalidError from error
+        except DeclarationSourceMissingServiceError as error:
+            raise DeclarationSourceMissingError from error
+        try:
+            catalog = self._catalogs.get()
+        except ProjectInfoCorruptError as error:
+            raise ProjectCatalogCorruptError from error
+        fields = [
+            CatalogFieldView(
+                field_id=field.id,
+                display_name=field.display_name,
+                field_type=field.field_type,
+                is_active=field.is_active,
+                current_tag=field.declaration_tag,
+                history_tags=list(field.declaration_tag_history),
+            )
+            for group in catalog.groups
+            for field in group.fields
+        ]
+        try:
+            result = preview_customer_declaration(source, fields, current_values or {})
+        except DeclarationUnreadableServiceError as error:
+            raise DeclarationUnreadableError from error
+        except DeclarationTooLargeServiceError as error:
+            raise DeclarationTooLargeError from error
+        if result.nested_detected:
+            raise DeclarationNestedError
+        from uavshield.projects.models import DeclarationPreviewChange, DeclarationPreviewIssue
+
+        return DeclarationPreviewResponse(
+            source_path=str(source),
+            changes=[
+                DeclarationPreviewChange(
+                    field_id=change.field_id,
+                    display_name=change.display_name,
+                    tag=change.tag,
+                    tag_origin=change.tag_origin,
+                    field_type=change.field_type,
+                    control_count=change.control_count,
+                    current_value=change.current_value,
+                    document_value=change.document_value,
+                    document_values=list(change.document_values),
+                    has_conflict=change.has_conflict,
+                    conflict_values=list(change.conflict_values),
+                    is_deactivated=change.is_deactivated,
+                )
+                for change in result.changes
+            ],
+            issues=[
+                DeclarationPreviewIssue(kind=issue.kind, tag=issue.tag, detail=dict(issue.detail))
+                for issue in result.issues
+            ],
+        )
+
+    def stage_declaration(self, raw_path: str, source_raw: str) -> DeclarationStageResponse:
+        resolved, path_issues = _resolve_project_path(raw_path)
+        if path_issues or resolved is None:
+            raise ProjectPathInvalidError(path_issues)
+        document = self._load_open_document(resolved)
+        self._require_bound_standard(document)
+        try:
+            source = validate_source_path(source_raw)
+        except DeclarationSourceInvalidServiceError as error:
+            raise DeclarationSourceInvalidError from error
+        except DeclarationSourceMissingServiceError as error:
+            raise DeclarationSourceMissingError from error
+        try:
+            content = source.read_bytes()
+        except OSError as error:
+            raise DeclarationUnreadableError from error
+        if len(content) > MAX_DECLARATION_BYTES:
+            raise DeclarationTooLargeError
+        if len(content) < 4 or content[:2] != b"PK":
+            raise DeclarationTypeInvalidError
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                archive.read("word/document.xml")
+        except (zipfile.BadZipFile, KeyError) as error:
+            raise DeclarationUnreadableError from error
+        try:
+            if has_nested_controls(content):
+                raise DeclarationNestedError
+        except DeclarationUnreadableServiceError as error:
+            raise DeclarationUnreadableError from error
+        except DeclarationNestedServiceError as error:
+            raise DeclarationNestedError from error
+        try:
+            staged_id = write_staged_declaration(resolved, content)
+        except DeclarationWriteServiceError as error:
+            raise DeclarationWriteError from error
+        return DeclarationStageResponse(
+            staged_id=staged_id,
+            file_name=source.name,
+            size=len(content),
+            source_path=str(source),
+        )
+
+    def discard_staged_declarations(
+        self, raw_path: str, staged_ids: list[str]
+    ) -> DeclarationDiscardResponse:
+        resolved, path_issues = _resolve_project_path(raw_path)
+        if path_issues or resolved is None:
+            raise ProjectPathInvalidError(path_issues)
+        self._load_open_document(resolved)
+        deleted = discard_staged_declarations(resolved, staged_ids or [])
+        return DeclarationDiscardResponse(deleted=deleted)
 
     def stage_photo(
         self, raw_path: str, slot_id: str, filename: str, content_base64: str

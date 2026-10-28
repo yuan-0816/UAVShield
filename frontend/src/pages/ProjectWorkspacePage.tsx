@@ -7,18 +7,17 @@ import { useLocation, useSearchParams } from "react-router-dom";
 import { ApiRequestError, type ApiIssue } from "../api/client";
 import { translateApiError } from "../api/messages";
 import { fetchProjectInfoCatalog } from "../api/projectInformation";
-import {
-  discardStagedPhotos,
-  openProject,
-  saveProject,
-  stagePhoto,
-  type PhotoChange,
-  type ProjectCreateResponse,
-  type ProjectOpenResponse,
-} from "../api/projects";
+import { discardStagedPhotos, openProject, saveProject, stagePhoto } from "../api/projects";
+import type { PhotoChange, ProjectCreateResponse, ProjectOpenResponse } from "../api/projects";
+import { discardStagedDeclaration } from "../api/declarations";
 import { fetchStandard } from "../api/standards";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { formatTaipeiDateTime } from "../format";
+import {
+  ProjectWorkspaceDeclaration,
+  type CurrentDeclaration,
+  type DeclarationPending,
+} from "./ProjectWorkspaceDeclaration";
 import {
   ProjectWorkspacePhotos,
   type PhotoGroupView,
@@ -171,6 +170,7 @@ function WorkspaceLoader({
           chapter_ids: fallback.chapter_ids,
           values: (fallback.values ?? {}) as Record<string, unknown>,
           photos: {},
+          declaration: { current_path: null, confirmed_at: null },
         }
       : undefined,
   });
@@ -298,6 +298,12 @@ function ProjectForm({
   const [savedPhotos, setSavedPhotos] = useState<Record<string, Record<string, string>>>(() => ({
     ...((project.photos ?? {}) as Record<string, Record<string, string>>),
   }));
+  const [savedDeclaration, setSavedDeclaration] = useState<CurrentDeclaration>(() => ({
+    current_path: (project.declaration?.current_path ?? null) as string | null,
+    confirmed_at: (project.declaration?.confirmed_at ?? null) as string | null,
+  }));
+  const [pendingDeclaration, setPendingDeclaration] = useState<DeclarationPending | null>(null);
+  const [removalPending, setRemovalPending] = useState(false);
   const [pendingPhotos, setPendingPhotos] = useState<Record<string, PhotoPending>>({});
   const [stagingSlot, setStagingSlot] = useState<string | null>(null);
   const [photoNonce, setPhotoNonce] = useState(0);
@@ -398,9 +404,10 @@ function ProjectForm({
     savedChapterSet.size !== currentChapterSet.size ||
     [...currentChapterSet].some((id) => !savedChapterSet.has(id));
   const photosDirty = Object.keys(pendingPhotos).length > 0 || stagingSlot !== null;
+  const declarationDirty = pendingDeclaration !== null || removalPending;
   const valuesDirty =
     savedName !== name || JSON.stringify(savedValues) !== JSON.stringify(values) || scopeDirty;
-  const dirty = valuesDirty || photosDirty;
+  const dirty = valuesDirty || photosDirty || declarationDirty;
   const displayState = saving ? "saving" : saveFailed ? "failed" : dirty ? "unsaved" : "saved";
 
   useEffect(() => {
@@ -640,11 +647,18 @@ function ProjectForm({
       setSavedRaw({ ...(stored as Record<string, unknown>) });
       setSavedChapters([...saved.chapter_ids]);
       setSavedPhotos({ ...((saved.photos ?? {}) as Record<string, Record<string, string>>) });
+      setSavedDeclaration({
+        current_path: (saved.declaration?.current_path ?? null) as string | null,
+        confirmed_at: (saved.declaration?.confirmed_at ?? null) as string | null,
+      });
       setPendingPhotos({});
       setPhotoNonce((nonce) => nonce + 1);
       setName(saved.name);
       setValues(nextValues);
       setChapterIds([...saved.chapter_ids]);
+      // Ticket 16 reserves the staged declaration for ticket 17's unified
+      // transaction: values are durable now, but the pending DOCX and removal
+      // intent stay pending until promotion/archive lands.
       setSaveFailed(false);
       setSuccessMessage(t("projectWorkspace.saveSuccess"));
     } catch (error) {
@@ -663,10 +677,13 @@ function ProjectForm({
     const stagedIds = Object.values(pendingPhotos)
       .filter((pending) => pending.kind === "replace")
       .map((pending) => (pending as { stagedId: string }).stagedId);
+    const declarationStaged = pendingDeclaration !== null ? [pendingDeclaration.stagedId] : [];
     setName(savedName);
     setValues(savedValues);
     setChapterIds([...savedChapters]);
     setPendingPhotos({});
+    setPendingDeclaration(null);
+    setRemovalPending(false);
     setIssues([]);
     setFailureMessage(null);
     setSuccessMessage(null);
@@ -676,6 +693,13 @@ function ProjectForm({
         await discardStagedPhotos({ path: project.path, staged_ids: stagedIds });
       } catch {
         // Temp files from this session are harmless without a save.
+      }
+    }
+    if (declarationStaged.length > 0) {
+      try {
+        await discardStagedDeclaration({ path: project.path, staged_ids: declarationStaged });
+      } catch {
+        // Temp declaration files are harmless without a save.
       }
     }
   }
@@ -849,6 +873,16 @@ function ProjectForm({
                     </section>
                   ))}
                 </section>
+                <ProjectWorkspaceDeclaration
+                  projectPath={project.path}
+                  current={savedDeclaration}
+                  values={values}
+                  onApplyValues={(updates) => setValues((prev) => ({ ...prev, ...updates }))}
+                  pending={pendingDeclaration}
+                  onPendingChange={setPendingDeclaration}
+                  removalPending={removalPending}
+                  onRemovalChange={setRemovalPending}
+                />
               </div>
             ),
           },
