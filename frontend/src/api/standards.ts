@@ -7,6 +7,11 @@ export type StandardVersionSummary = components["schemas"]["StandardVersionSumma
 export type StandardDraftUpdate = components["schemas"]["StandardDraftUpdate"];
 export type StandardChapter = components["schemas"]["Chapter"];
 export type StandardTestItem = components["schemas"]["TestItem"];
+export type StandardErrata = components["schemas"]["StandardErrata"];
+export type ErrataChapterChange = components["schemas"]["ErrataChapterChange"];
+export type ErrataTestItemChange = components["schemas"]["ErrataTestItemChange"];
+export type ErrataCriterionChange = components["schemas"]["ErrataCriterionChange"];
+export type ErrataTextChange = components["schemas"]["ErrataTextChange"];
 
 export function fetchStandards(): Promise<StandardCatalog> {
   return apiRequest<StandardCatalog>("/api/standards");
@@ -57,6 +62,17 @@ export function copyStandardVersion(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ version }),
+  });
+}
+
+export function saveStandardErrata(
+  standardVersionId: string,
+  errata: StandardErrata,
+): Promise<StandardDocument> {
+  return apiRequest<StandardDocument>(`/api/standards/${standardVersionId}/errata`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(errata),
   });
 }
 

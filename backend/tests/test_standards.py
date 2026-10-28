@@ -852,6 +852,316 @@ def test_locked_version_cannot_be_deleted(client: TestClient, data_dir: Path) ->
     assert path.is_file()
 
 
+def locked_document() -> dict[str, Any]:
+    document = document_for_version("1.0")
+    document.update(
+        {
+            "status": "active",
+            "structure_locked": True,
+            "locked_at": "2026-03-01T00:00:00Z",
+            "copied_from_standard_version_id": None,
+            "chapters": [chapter_payload("6", "無人機系統", [item_payload("6.1.1")])],
+        }
+    )
+    return document
+
+
+def errata_payload() -> dict[str, Any]:
+    return {
+        "name": {"old": "規範 1.0", "new": "規範 1.0 勘誤"},
+        "chapters": [
+            {
+                "chapter_id": "6",
+                "name": {"old": "無人機系統", "new": "無人機系統 修正"},
+                "test_items": [
+                    {
+                        "test_item_id": "6.1.1",
+                        "purpose": {"old": "目的", "new": "修正後目的"},
+                        "criteria": [{"index": 0, "old": "條件", "new": "修正後條件"}],
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def archive_files(data_dir: Path) -> list[Path]:
+    return sorted((data_dir / "inspection-standards" / "archive").glob("*.json"))
+
+
+def test_locked_version_accepts_text_errata_and_archives_the_previous_json(
+    client: TestClient, data_dir: Path
+) -> None:
+    original = locked_document()
+    write_document(data_dir, original)
+    standard_version_id = "00000000-0000-0000-0000-000000000001"
+
+    response = client.patch(f"/api/standards/{standard_version_id}/errata", json=errata_payload())
+
+    assert response.status_code == 200
+    corrected = response.json()
+    assert corrected["name"] == "規範 1.0 勘誤"
+    assert corrected["chapters"][0]["name"] == "無人機系統 修正"
+    assert corrected["chapters"][0]["test_items"][0]["purpose"] == "修正後目的"
+    assert corrected["chapters"][0]["test_items"][0]["criteria"] == ["修正後條件"]
+    assert corrected["chapters"][0]["test_items"][0]["targets"] == ["UAV"]
+    assert corrected["chapters"][0]["test_items"][0]["criteria_logic"] == "AND"
+    assert corrected["status"] == "active"
+    assert corrected["structure_locked"] is True
+    assert corrected["locked_at"] == "2026-03-01T00:00:00Z"
+    assert corrected["last_corrected_at"] is not None
+    assert corrected["last_corrected_at"].endswith("+08:00")
+
+    stored = json.loads(published_files(data_dir)[0].read_text(encoding="utf-8"))
+    assert stored == corrected
+    archived = archive_files(data_dir)
+    assert len(archived) == 1
+    assert json.loads(archived[0].read_text(encoding="utf-8")) == original
+    assert client.get(f"/api/standards/{standard_version_id}").json() == corrected
+
+
+def test_errata_is_rejected_for_an_unlocked_version(client: TestClient, data_dir: Path) -> None:
+    original = document_for_version("1.0")
+    write_document(data_dir, original)
+    path = draft_files(data_dir)[0]
+    before = path.read_text(encoding="utf-8")
+    standard_version_id = "00000000-0000-0000-0000-000000000001"
+
+    response = client.patch(f"/api/standards/{standard_version_id}/errata", json=errata_payload())
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "standard_not_locked"
+    assert path.read_text(encoding="utf-8") == before
+    assert archive_files(data_dir) == []
+
+
+def test_inactive_locked_version_can_be_corrected_without_changing_status(
+    client: TestClient, data_dir: Path
+) -> None:
+    original = locked_document()
+    original["status"] = "inactive"
+    write_document(data_dir, original)
+
+    response = client.patch(
+        "/api/standards/00000000-0000-0000-0000-000000000001/errata",
+        json=errata_payload(),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "inactive"
+    assert response.json()["name"] == "規範 1.0 勘誤"
+
+
+def test_errata_without_effective_text_changes_is_rejected(
+    client: TestClient, data_dir: Path
+) -> None:
+    original = locked_document()
+    write_document(data_dir, original)
+    path = published_files(data_dir)[0]
+    before = path.read_text(encoding="utf-8")
+
+    response = client.patch(
+        "/api/standards/00000000-0000-0000-0000-000000000001/errata",
+        json={
+            "chapters": [
+                {
+                    "chapter_id": "6",
+                    "name": {"old": "無人機系統", "new": "  無人機系統  "},
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "standard_errata_empty"
+    assert path.read_text(encoding="utf-8") == before
+    assert archive_files(data_dir) == []
+
+
+def test_errata_rejects_blank_text_with_the_affected_field_path(
+    client: TestClient, data_dir: Path
+) -> None:
+    original = locked_document()
+    write_document(data_dir, original)
+
+    response = client.patch(
+        "/api/standards/00000000-0000-0000-0000-000000000001/errata",
+        json={
+            "chapters": [
+                {
+                    "chapter_id": "6",
+                    "test_items": [
+                        {
+                            "test_item_id": "6.1.1",
+                            "purpose": {"old": "目的", "new": "   "},
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "standard_errata_invalid"
+    assert response.json()["field_path"] == "chapters.0.test_items.0.purpose"
+    assert response.json()["issues"] == [
+        {
+            "field_path": "chapters.0.test_items.0.purpose",
+            "message_key": "errors.standards.errataValueRequired",
+            "params": {},
+        }
+    ]
+    assert archive_files(data_dir) == []
+
+
+def test_errata_rejects_stale_old_values_and_unknown_references(
+    client: TestClient, data_dir: Path
+) -> None:
+    original = locked_document()
+    write_document(data_dir, original)
+
+    response = client.patch(
+        "/api/standards/00000000-0000-0000-0000-000000000001/errata",
+        json={
+            "name": {"old": "舊名稱", "new": "新名稱"},
+            "chapters": [
+                {"chapter_id": "9", "name": {"old": "不存在", "new": "新名稱"}},
+                {
+                    "chapter_id": "6",
+                    "test_items": [
+                        {
+                            "test_item_id": "9.9.9",
+                            "name": {"old": "不存在", "new": "新名稱"},
+                        },
+                        {
+                            "test_item_id": "6.1.1",
+                            "criteria": [{"index": 5, "old": "條件", "new": "新條件"}],
+                        },
+                    ],
+                },
+            ],
+        },
+    )
+
+    assert response.status_code == 422
+    assert [(issue["field_path"], issue["message_key"]) for issue in response.json()["issues"]] == [
+        ("name", "errors.standards.errataOutdated"),
+        ("chapters", "errors.standards.errataChapterUnknown"),
+        ("chapters.0.test_items", "errors.standards.errataTestItemUnknown"),
+        ("chapters.0.test_items.0.criteria", "errors.standards.errataCriterionUnknown"),
+    ]
+    assert archive_files(data_dir) == []
+
+
+def test_errata_normalizes_text_fields_before_saving(client: TestClient, data_dir: Path) -> None:
+    original = locked_document()
+    write_document(data_dir, original)
+
+    response = client.patch(
+        "/api/standards/00000000-0000-0000-0000-000000000001/errata",
+        json={
+            "chapters": [
+                {
+                    "chapter_id": "6",
+                    "name": {"old": "無人機系統", "new": "  無人機   系統  "},
+                    "test_items": [
+                        {
+                            "test_item_id": "6.1.1",
+                            "method": {"old": "方法", "new": "\n 第一行\n第二行 \n"},
+                            "criteria": [{"index": 0, "old": "條件", "new": "  新   條件 "}],
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["chapters"][0]["name"] == "無人機 系統"
+    assert response.json()["chapters"][0]["test_items"][0]["method"] == "第一行\n第二行"
+    assert response.json()["chapters"][0]["test_items"][0]["criteria"] == ["新 條件"]
+
+
+def test_errata_archive_write_failure_keeps_the_current_version(
+    client: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = locked_document()
+    write_document(data_dir, original)
+    path = published_files(data_dir)[0]
+    before = path.read_text(encoding="utf-8")
+
+    def fail_replace(source: object, destination: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("uavshield.storage.os.replace", fail_replace)
+
+    response = client.patch(
+        "/api/standards/00000000-0000-0000-0000-000000000001/errata",
+        json=errata_payload(),
+    )
+
+    assert response.status_code == 500
+    assert response.json()["code"] == "standard_write_failed"
+    assert path.read_text(encoding="utf-8") == before
+    assert archive_files(data_dir) == []
+
+
+def test_errata_update_failure_removes_the_new_archive(
+    client: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = locked_document()
+    write_document(data_dir, original)
+    path = published_files(data_dir)[0]
+    before = path.read_text(encoding="utf-8")
+    calls = 0
+    real_replace = __import__("os").replace
+
+    def replace_then_fail(source: object, destination: object) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("disk full")
+        real_replace(source, destination)
+
+    monkeypatch.setattr("uavshield.storage.os.replace", replace_then_fail)
+
+    response = client.patch(
+        "/api/standards/00000000-0000-0000-0000-000000000001/errata",
+        json=errata_payload(),
+    )
+
+    assert response.status_code == 500
+    assert response.json()["code"] == "standard_write_failed"
+    assert path.read_text(encoding="utf-8") == before
+    assert archive_files(data_dir) == []
+
+
+def test_each_errata_archives_one_previous_version_and_updates_the_correction_time(
+    client: TestClient, data_dir: Path
+) -> None:
+    write_document(data_dir, locked_document())
+    standard_version_id = "00000000-0000-0000-0000-000000000001"
+
+    first = client.patch(f"/api/standards/{standard_version_id}/errata", json=errata_payload())
+    second_payload = {
+        "chapters": [
+            {
+                "chapter_id": "6",
+                "name": {"old": "無人機系統 修正", "new": "無人機系統 再修正"},
+            }
+        ]
+    }
+    second = client.patch(f"/api/standards/{standard_version_id}/errata", json=second_payload)
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert second.json()["last_corrected_at"] is not None
+    assert first.json()["last_corrected_at"] != second.json()["last_corrected_at"]
+    archived = [json.loads(path.read_text(encoding="utf-8")) for path in archive_files(data_dir)]
+    assert len(archived) == 2
+    assert sorted(document["name"] for document in archived) == ["規範 1.0", "規範 1.0 勘誤"]
+
+
 def test_activation_write_failure_keeps_the_draft(
     client: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

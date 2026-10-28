@@ -1095,6 +1095,231 @@ describe("規範測項編輯", () => {
   });
 });
 
+function lockedDocument() {
+  return {
+    ...draft,
+    name: "規範",
+    standard_id: "uav-security",
+    version: "1.0",
+    status: "active",
+    structure_locked: true,
+    locked_at: "2026-03-01T00:00:00Z",
+    chapters: [chapter("6", "無人機系統", [testItem("6.1.1")])],
+  };
+}
+
+describe("規範文字勘誤", () => {
+  it("鎖定版本只允許修改文字，確認畫面列出舊值與新值後送出稀疏修補", async () => {
+    const document = lockedDocument();
+    const corrected = {
+      ...document,
+      last_corrected_at: "2026-03-05T02:05:00+08:00",
+      chapters: [chapter("6", "無人機系統 修正", [testItem("6.1.1", { purpose: "修正後目的" })])],
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(jsonResponse(corrected));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "文字勘誤" }));
+
+    expect(screen.getByLabelText("規範名稱")).toBeEnabled();
+    expect(screen.getByLabelText("規範識別碼")).toBeDisabled();
+    expect(screen.getByLabelText("版本")).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: /6.*無人機系統/ }));
+    expect(screen.getByLabelText("章節 ID")).toBeDisabled();
+    const chapterName = screen.getByLabelText("章節名稱");
+    await user.clear(chapterName);
+    await user.type(chapterName, "無人機系統 修正");
+    expect(
+      within(screen.getByRole("button", { name: /6.*無人機系統 修正/ })).getByText("已修改"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /6\.1\.1.*測項/ }));
+    expect(screen.getByLabelText("測項 ID")).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "UAV" })).toBeDisabled();
+    const purpose = screen.getByLabelText("檢測目的");
+    await user.clear(purpose);
+    await user.type(purpose, "修正後目的");
+    expect(screen.getByRole("button", { name: /6\.1\.1.*測項/ })).toHaveTextContent("已修改");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "儲存勘誤" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("確認勘誤")).toBeInTheDocument();
+    expect(within(dialog).getByText("無人機系統")).toBeInTheDocument();
+    expect(within(dialog).getByText("無人機系統 修正")).toBeInTheDocument();
+    expect(within(dialog).getByText("目的")).toBeInTheDocument();
+    expect(within(dialog).getByText("修正後目的")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "儲存勘誤" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`/api/standards/${standardVersionId}/errata`);
+    expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "PATCH" }));
+    expect(updateBody(fetchMock, 1)).toEqual({
+      chapters: [
+        {
+          chapter_id: "6",
+          name: { old: "無人機系統", new: "無人機系統 修正" },
+          test_items: [
+            {
+              test_item_id: "6.1.1",
+              purpose: { old: "目的", new: "修正後目的" },
+              criteria: [],
+            },
+          ],
+        },
+      ],
+    });
+    expect(await screen.findByRole("button", { name: "文字勘誤" })).toBeInTheDocument();
+  });
+
+  it("勘誤文字經整理後為空白時阻擋儲存並標示欄位", async () => {
+    const document = lockedDocument();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse(document));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "文字勘誤" }));
+    await user.click(screen.getByRole("button", { name: /6\.1\.1.*測項/ }));
+    const purpose = screen.getByLabelText("檢測目的");
+    await user.clear(purpose);
+    await user.type(purpose, "   ");
+
+    await user.click(screen.getByRole("button", { name: "儲存勘誤" }));
+
+    expect(await screen.findByText("勘誤內容不可空白，請修正標示的欄位")).toBeInTheDocument();
+    expect(screen.getByLabelText("檢測目的")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("切換章節與測項不會寫入後端，並保留全部待儲存勘誤", async () => {
+    const document = lockedDocument();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse(document));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "文字勘誤" }));
+    await user.click(screen.getByRole("button", { name: /6.*無人機系統/ }));
+    const chapterName = screen.getByLabelText("章節名稱");
+    await user.clear(chapterName);
+    await user.type(chapterName, "新章節名稱");
+
+    await user.click(screen.getByRole("button", { name: /6\.1\.1.*測項/ }));
+    const method = screen.getByLabelText("檢測方法");
+    await user.clear(method);
+    await user.type(method, "新方法");
+
+    await user.click(screen.getByRole("button", { name: "規範資訊" }));
+    await user.click(screen.getByRole("button", { name: /6.*新章節名稱/ }));
+
+    expect(screen.getByLabelText("章節名稱")).toHaveValue("新章節名稱");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("確認畫面可返回編輯，且不送出任何勘誤", async () => {
+    const document = lockedDocument();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse(document));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "文字勘誤" }));
+    await user.click(screen.getByRole("button", { name: /6\.1\.1.*測項/ }));
+    const purpose = screen.getByLabelText("檢測目的");
+    await user.clear(purpose);
+    await user.type(purpose, "修正後目的");
+
+    await user.click(screen.getByRole("button", { name: "儲存勘誤" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "返回編輯" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("檢測目的")).toHaveValue("修正後目的");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("有未儲存勘誤時取消勘誤需要確認，放棄後回到唯讀", async () => {
+    const document = lockedDocument();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse(document));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "文字勘誤" }));
+    await user.click(screen.getByRole("button", { name: /6.*無人機系統/ }));
+    const chapterName = screen.getByLabelText("章節名稱");
+    await user.clear(chapterName);
+    await user.type(chapterName, "未儲存的章節名稱");
+
+    await user.click(screen.getByRole("button", { name: "取消勘誤" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("尚未儲存的勘誤內容將不會保留。")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "返回編輯" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("章節名稱")).toHaveValue("未儲存的章節名稱");
+
+    await user.click(screen.getByRole("button", { name: "取消勘誤" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "放棄勘誤" }),
+    );
+
+    expect(await screen.findByRole("button", { name: "文字勘誤" })).toBeInTheDocument();
+    expect(screen.queryByText("勘誤模式")).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("後端驗證失敗時保留確認畫面與輸入內容", async () => {
+    const document = lockedDocument();
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(
+        errorResponse({
+          code: "standard_errata_invalid",
+          message_key: "errors.standards.errataInvalid",
+          field_path: "chapters.0.test_items.0.purpose",
+          params: {},
+          issues: [
+            {
+              field_path: "chapters.0.test_items.0.purpose",
+              message_key: "errors.standards.errataOutdated",
+              params: {},
+            },
+          ],
+        }),
+      );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "文字勘誤" }));
+    await user.click(screen.getByRole("button", { name: /6\.1\.1.*測項/ }));
+    const purpose = screen.getByLabelText("檢測目的");
+    await user.clear(purpose);
+    await user.type(purpose, "修正後目的");
+
+    await user.click(screen.getByRole("button", { name: "儲存勘誤" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "儲存勘誤" }));
+
+    expect(
+      await within(dialog).findByText("規範文字已被修改，請重新載入後再勘誤"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "返回編輯" }));
+
+    expect(screen.getByLabelText("檢測目的")).toHaveValue("修正後目的");
+    expect(screen.getByLabelText("檢測目的")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getAllByText("規範文字已被修改，請重新載入後再勘誤").length).toBeGreaterThan(0);
+  });
+});
+
 describe("規範版本生命週期", () => {
   it("啟用前先等待最新草稿儲存完成，成功後切換為唯讀", async () => {
     const document = {

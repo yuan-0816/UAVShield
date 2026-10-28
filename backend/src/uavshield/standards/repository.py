@@ -2,20 +2,26 @@
 
 import json
 import uuid
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
 from uavshield.standards.activation import StandardIssue, validate_for_activation
+from uavshield.standards.errata import apply_errata
 from uavshield.standards.models import (
     StandardCatalog,
     StandardDocument,
     StandardDraftUpdate,
+    StandardErrata,
     StandardGroup,
     StandardVersionSummary,
 )
 from uavshield.standards.validation import DraftFieldError, normalize_version, version_sort_key
 from uavshield.storage import read_json, write_json
+
+TAIPEI_TIMEZONE = ZoneInfo("Asia/Taipei")
 
 
 class StandardNotFoundError(Exception):
@@ -66,10 +72,15 @@ class StandardWriteError(Exception):
     """Raised when a standard document cannot be written to disk."""
 
 
+class StandardNotLockedError(Exception):
+    """Raised when errata is attempted on a version without a locked structure."""
+
+
 class StandardsRepository:
     def __init__(self, data_dir: Path) -> None:
         self._root_dir = data_dir / "inspection-standards"
         self._drafts_dir = self._root_dir / "drafts"
+        self._archive_dir = self._root_dir / "archive"
 
     def catalog(self) -> StandardCatalog:
         grouped: dict[str, list[StandardDocument]] = {}
@@ -249,6 +260,38 @@ class StandardsRepository:
             path.unlink()
         except OSError as error:
             raise StandardWriteError from error
+
+    def correct(self, standard_version_id: str, errata: StandardErrata) -> StandardDocument:
+        path, document = self._locate(standard_version_id)
+        if not document.structure_locked:
+            raise StandardNotLockedError
+
+        corrected = apply_errata(document, errata, datetime.now(TAIPEI_TIMEZONE))
+        archive_path = self._archive_path(document)
+        try:
+            write_json(archive_path, document.model_dump(mode="json"))
+        except OSError as error:
+            raise StandardWriteError from error
+
+        try:
+            self._write(corrected, previous_path=path)
+        except StandardWriteError:
+            archive_path.unlink(missing_ok=True)
+            raise
+        return corrected
+
+    def _archive_path(self, document: StandardDocument) -> Path:
+        timestamp = datetime.now(TAIPEI_TIMEZONE)
+        base = (
+            f"{document.standard_id}-{document.version}-"
+            f"{timestamp:%Y%m%dT%H%M%S}{timestamp.microsecond // 1000:03d}"
+        )
+        candidate = self._archive_dir / f"{base}.json"
+        suffix = 1
+        while candidate.exists():
+            candidate = self._archive_dir / f"{base}-{suffix}.json"
+            suffix += 1
+        return candidate
 
     def _identity_is_taken(self, standard_id: str, version: str, *, except_id: str) -> bool:
         return any(

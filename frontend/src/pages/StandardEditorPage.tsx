@@ -31,18 +31,21 @@ import {
 } from "../standards";
 import { DeleteChapterModal, DeleteTestItemModal } from "./StandardDeleteModals";
 import { ChapterPanel, EditorField, TestItemPanel } from "./StandardEditorPanels";
+import { StandardErrataEditor } from "./StandardErrataEditor";
 import {
   CopyStandardModal,
   DeleteStandardModal,
   LifecycleActions,
 } from "./StandardLifecyclePanels";
+import {
+  chapterIndexOf,
+  sameSelection,
+  selectionForPath,
+  type Selection,
+} from "./standardEditorNavigation";
 
 type Draft = StandardDraftUpdate;
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
-type Selection =
-  | { kind: "info" }
-  | { kind: "chapter"; index: number }
-  | { kind: "testItem"; chapterIndex: number; itemIndex: number };
 type DeleteTarget =
   | { kind: "chapter"; index: number }
   | { kind: "testItem"; chapterIndex: number; itemIndex: number };
@@ -77,48 +80,8 @@ function sameDraft(left: Draft, right: Draft): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-function sameSelection(left: Selection, right: Selection): boolean {
-  if (left.kind === "info" || right.kind === "info") {
-    return left.kind === right.kind;
-  }
-  if (left.kind === "chapter" && right.kind === "chapter") {
-    return left.index === right.index;
-  }
-  if (left.kind === "testItem" && right.kind === "testItem") {
-    return left.chapterIndex === right.chapterIndex && left.itemIndex === right.itemIndex;
-  }
-  return false;
-}
-
-function chapterIndexOf(selection: Selection): number | null {
-  if (selection.kind === "chapter") {
-    return selection.index;
-  }
-  if (selection.kind === "testItem") {
-    return selection.chapterIndex;
-  }
-  return null;
-}
-
 function isIncomplete(chapter: StandardChapter): boolean {
   return chapter.chapter_id.trim() === "" || chapter.name.trim() === "";
-}
-
-function selectionForPath(path: string): Selection {
-  const chapterMatch = /^chapters\.(\d+)/.exec(path);
-  if (chapterMatch === null) {
-    return { kind: "info" };
-  }
-  const chapterIndex = Number(chapterMatch[1]);
-  const itemMatch = /^chapters\.\d+\.test_items\.(\d+)/.exec(path);
-  if (itemMatch === null) {
-    return { kind: "chapter", index: chapterIndex };
-  }
-  return {
-    kind: "testItem",
-    chapterIndex,
-    itemIndex: Number(itemMatch[1]),
-  };
 }
 
 function issueMessage(t: TFunction, issue: ApiIssue): FieldIssue {
@@ -192,6 +155,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
 
   const [selection, setSelection] = useState<Selection>({ kind: "info" });
   const selectionRef = useRef<Selection>({ kind: "info" });
+  const [errataActive, setErrataActive] = useState(false);
 
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [fieldIssues, setFieldIssues] = useState<FieldIssue[]>([]);
@@ -652,6 +616,22 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
 
   const hiddenFieldIssue = fieldIssues.find((issue) => !issueIsVisible(issue)) ?? null;
 
+  if (errataActive) {
+    return (
+      <StandardWorkspace title={document.name || t("standards.editor.title")}>
+        <StandardErrataEditor
+          standardVersionId={standardVersionId}
+          document={document}
+          onSaved={(next) => {
+            applyDocument(next);
+            setErrataActive(false);
+          }}
+          onCancel={() => setErrataActive(false)}
+        />
+      </StandardWorkspace>
+    );
+  }
+
   return (
     <StandardWorkspace title={draft.name || t("standards.editor.title")}>
       <div className="standard-editor">
@@ -746,6 +726,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
               void runLifecycle(() => returnStandardToDraft(standardVersionId))
             }
             onDeactivate={() => void runLifecycle(() => deactivateStandard(standardVersionId))}
+            onErrata={() => setErrataActive(true)}
             onCopy={() => {
               setCopyError(null);
               setCopyOpen(true);
@@ -846,7 +827,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
               index={selection.index}
               chapterCount={draft.chapters.length}
               saving={saving}
-              editable={editable}
+              mode={editable ? "draft" : "view"}
               testItemsNotice={fieldError(`chapters.${selection.index}.test_items`)}
               fieldError={(field) => fieldError(`chapters.${selection.index}.${field}`)}
               fieldInvalid={(field) => fieldInvalid(`chapters.${selection.index}.${field}`)}
@@ -864,7 +845,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
               index={selection.itemIndex}
               itemCount={selectedChapter.test_items.length}
               saving={saving}
-              editable={editable}
+              mode={editable ? "draft" : "view"}
               fieldError={(field) =>
                 fieldError(
                   `chapters.${selection.chapterIndex}.test_items.${selection.itemIndex}.${field}`,

@@ -7,11 +7,13 @@ from fastapi.responses import JSONResponse
 
 from uavshield.errors import ApiError, ApiIssue, error_response
 from uavshield.standards.draft import normalize_draft
+from uavshield.standards.errata import StandardErrataEmptyError, StandardErrataValidationError
 from uavshield.standards.models import (
     StandardCatalog,
     StandardCopyRequest,
     StandardDocument,
     StandardDraftUpdate,
+    StandardErrata,
 )
 from uavshield.standards.repository import (
     StandardActivationError,
@@ -22,6 +24,7 @@ from uavshield.standards.repository import (
     StandardNotDeactivatableError,
     StandardNotEditableError,
     StandardNotFoundError,
+    StandardNotLockedError,
     StandardsRepository,
     StandardStatusConflictError,
     StandardStructureLockedError,
@@ -96,6 +99,39 @@ def build_standards_router(repository: StandardsRepository) -> APIRouter:
                 "standard_identity_conflict",
                 "errors.standards.identityConflict",
                 field_path="version",
+            )
+        except StandardCorruptError:
+            return error_response(500, "standard_corrupt", "errors.standards.corrupt")
+        except StandardWriteError:
+            return error_response(500, "standard_write_failed", "errors.standards.writeFailed")
+
+    @router.patch("/standards/{standard_version_id}/errata", response_model=StandardDocument)
+    def correct_standard(
+        standard_version_id: str, errata: StandardErrata
+    ) -> StandardDocument | JSONResponse:
+        try:
+            return repository.correct(standard_version_id, errata)
+        except StandardNotFoundError:
+            return error_response(404, "standard_not_found", "errors.standards.notFound")
+        except StandardNotLockedError:
+            return error_response(409, "standard_not_locked", "errors.standards.errataNotLocked")
+        except StandardErrataEmptyError:
+            return error_response(422, "standard_errata_empty", "errors.standards.errataEmpty")
+        except StandardErrataValidationError as error:
+            issues = [
+                ApiIssue(
+                    field_path=issue.field_path,
+                    message_key=issue.message_key,
+                    params=issue.params,
+                )
+                for issue in error.issues
+            ]
+            return error_response(
+                422,
+                "standard_errata_invalid",
+                "errors.standards.errataInvalid",
+                field_path=error.issues[0].field_path,
+                issues=issues,
             )
         except StandardCorruptError:
             return error_response(500, "standard_corrupt", "errors.standards.corrupt")

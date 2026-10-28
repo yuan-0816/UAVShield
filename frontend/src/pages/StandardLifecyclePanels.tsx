@@ -11,6 +11,7 @@ type LifecycleActionsProps = {
   onActivate: () => void;
   onReturnToDraft: () => void;
   onDeactivate: () => void;
+  onErrata: () => void;
   onCopy: () => void;
   onDelete: () => void;
 };
@@ -21,6 +22,7 @@ export function LifecycleActions({
   onActivate,
   onReturnToDraft,
   onDeactivate,
+  onErrata,
   onCopy,
   onDelete,
 }: LifecycleActionsProps) {
@@ -46,6 +48,11 @@ export function LifecycleActions({
       {document.status === "inactive" && (
         <Button autoInsertSpace={false} type="primary" disabled={busy} onClick={onActivate}>
           {t("standards.lifecycle.reactivate")}
+        </Button>
+      )}
+      {document.structure_locked && (
+        <Button autoInsertSpace={false} disabled={busy} onClick={onErrata}>
+          {t("standards.errata.start")}
         </Button>
       )}
       <Button autoInsertSpace={false} disabled={busy} onClick={onCopy}>

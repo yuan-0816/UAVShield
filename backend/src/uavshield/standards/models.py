@@ -66,6 +66,36 @@ class StandardCopyRequest(BaseModel):
     version: str
 
 
+class ErrataTextChange(BaseModel):
+    old: str
+    new: str
+
+
+class ErrataCriterionChange(BaseModel):
+    index: int
+    old: str
+    new: str
+
+
+class ErrataTestItemChange(BaseModel):
+    test_item_id: str
+    name: ErrataTextChange | None = None
+    purpose: ErrataTextChange | None = None
+    method: ErrataTextChange | None = None
+    criteria: list[ErrataCriterionChange] = []
+
+
+class ErrataChapterChange(BaseModel):
+    chapter_id: str
+    name: ErrataTextChange | None = None
+    test_items: list[ErrataTestItemChange] = []
+
+
+class StandardErrata(BaseModel):
+    name: ErrataTextChange | None = None
+    chapters: list[ErrataChapterChange] = []
+
+
 class StandardVersionSummary(BaseModel):
     standard_version_id: str
     name: str

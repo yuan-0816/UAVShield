@@ -58,6 +58,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/standards/{standard_version_id}/errata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Correct Standard */
+        patch: operations["correct_standard_api_standards__standard_version_id__errata_patch"];
+        trace?: never;
+    };
     "/api/standards/{standard_version_id}/activate": {
         parameters: {
             query?: never;
@@ -165,6 +182,46 @@ export interface components {
             /** Test Items */
             test_items: components["schemas"]["TestItem"][];
         };
+        /** ErrataChapterChange */
+        ErrataChapterChange: {
+            /** Chapter Id */
+            chapter_id: string;
+            name?: components["schemas"]["ErrataTextChange"] | null;
+            /**
+             * Test Items
+             * @default []
+             */
+            test_items: components["schemas"]["ErrataTestItemChange"][];
+        };
+        /** ErrataCriterionChange */
+        ErrataCriterionChange: {
+            /** Index */
+            index: number;
+            /** Old */
+            old: string;
+            /** New */
+            new: string;
+        };
+        /** ErrataTestItemChange */
+        ErrataTestItemChange: {
+            /** Test Item Id */
+            test_item_id: string;
+            name?: components["schemas"]["ErrataTextChange"] | null;
+            purpose?: components["schemas"]["ErrataTextChange"] | null;
+            method?: components["schemas"]["ErrataTextChange"] | null;
+            /**
+             * Criteria
+             * @default []
+             */
+            criteria: components["schemas"]["ErrataCriterionChange"][];
+        };
+        /** ErrataTextChange */
+        ErrataTextChange: {
+            /** Old */
+            old: string;
+            /** New */
+            new: string;
+        };
         /** HealthResponse */
         HealthResponse: {
             /**
@@ -221,6 +278,15 @@ export interface components {
             version: string;
             /** Chapters */
             chapters: components["schemas"]["Chapter"][];
+        };
+        /** StandardErrata */
+        StandardErrata: {
+            name?: components["schemas"]["ErrataTextChange"] | null;
+            /**
+             * Chapters
+             * @default []
+             */
+            chapters: components["schemas"]["ErrataChapterChange"][];
         };
         /** StandardGroup */
         StandardGroup: {
@@ -556,6 +622,68 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    correct_standard_api_standards__standard_version_id__errata_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                standard_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StandardErrata"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandardDocument"];
+                };
             };
             /** @description Not Found */
             404: {

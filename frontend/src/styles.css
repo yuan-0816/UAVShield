@@ -327,3 +327,58 @@ body {
   color: #cf1322;
   font-size: 13px;
 }
+
+.errata-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.errata-changes h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.errata-change-item {
+  margin-top: 12px;
+}
+
+.errata-change-item h4 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.errata-change-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.errata-change {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.errata-change dt {
+  color: #57606a;
+}
+
+.errata-change dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.errata-change-old {
+  color: #b42318;
+  text-decoration: line-through;
+}
+
+.errata-change-new {
+  color: #067647;
+}

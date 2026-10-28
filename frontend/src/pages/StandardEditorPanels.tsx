@@ -18,8 +18,10 @@ type EditorFieldProps = {
   disabled?: boolean;
   multiline?: boolean;
   onChange: (value: string) => void;
-  onBlur: () => void;
+  onBlur?: () => void;
 };
+
+export type EditorMode = "draft" | "view" | "errata";
 
 export function EditorField({
   id,
@@ -68,12 +70,14 @@ type ChapterPanelProps = {
   index: number;
   chapterCount: number;
   saving: boolean;
-  editable: boolean;
+  mode: EditorMode;
+  modified?: boolean;
+  containsChanges?: number;
   testItemsNotice: string | null;
   fieldError: (field: ChapterField) => string | null;
   fieldInvalid: (field: ChapterField) => boolean;
   onChange: (field: ChapterField, value: string) => void;
-  onSave: () => void;
+  onSave?: () => void;
   onMove: (offset: -1 | 1) => void;
   onAddTestItem: () => void;
   onDelete: () => void;
@@ -84,7 +88,9 @@ export function ChapterPanel({
   index,
   chapterCount,
   saving,
-  editable,
+  mode,
+  modified = false,
+  containsChanges = 0,
   testItemsNotice,
   fieldError,
   fieldInvalid,
@@ -95,20 +101,28 @@ export function ChapterPanel({
   onDelete,
 }: ChapterPanelProps) {
   const { t } = useTranslation();
+  const textEditable = mode !== "view";
+  const structureEditable = mode === "draft";
   return (
     <>
       <h2 className="standard-editor-heading">
         {t("standards.editor.chapter")}
-        {chapter.chapter_id.trim() === "" || chapter.name.trim() === "" ? (
+        {mode === "draft" && (chapter.chapter_id.trim() === "" || chapter.name.trim() === "") && (
           <Tag color="gold">{t("standards.editor.incomplete")}</Tag>
-        ) : null}
+        )}
+        {modified && <Tag color="blue">{t("standards.errata.modified")}</Tag>}
+        {containsChanges > 0 && (
+          <Tag color="blue">
+            {t("standards.errata.containsChanges", { count: containsChanges })}
+          </Tag>
+        )}
       </h2>
 
       <EditorField
         id="chapter-id"
         label={t("standards.editor.chapterId")}
         value={chapter.chapter_id}
-        disabled={!editable}
+        disabled={!structureEditable}
         error={fieldError("chapter_id")}
         invalid={fieldInvalid("chapter_id")}
         onChange={(value) => onChange("chapter_id", value)}
@@ -118,7 +132,7 @@ export function ChapterPanel({
         id="chapter-name"
         label={t("standards.editor.chapterName")}
         value={chapter.name}
-        disabled={!editable}
+        disabled={!textEditable}
         error={fieldError("name")}
         invalid={fieldInvalid("name")}
         onChange={(value) => onChange("name", value)}
@@ -131,7 +145,7 @@ export function ChapterPanel({
         </p>
       )}
 
-      {editable && (
+      {structureEditable && (
         <div className="standard-editor-actions">
           <Button
             autoInsertSpace={false}
@@ -164,7 +178,8 @@ type TestItemPanelProps = {
   index: number;
   itemCount: number;
   saving: boolean;
-  editable: boolean;
+  mode: EditorMode;
+  modified?: boolean;
   fieldError: (path: string) => string | null;
   fieldInvalid: (path: string) => boolean;
   onChange: (changes: Partial<StandardTestItem>) => void;
@@ -174,7 +189,7 @@ type TestItemPanelProps = {
   onAddCriterion: () => void;
   onRemoveCriterion: (index: number) => void;
   onMoveCriterion: (index: number, offset: -1 | 1) => void;
-  onSave: () => void;
+  onSave?: () => void;
   onMove: (offset: -1 | 1) => void;
   onDelete: () => void;
 };
@@ -184,7 +199,8 @@ export function TestItemPanel({
   index,
   itemCount,
   saving,
-  editable,
+  mode,
+  modified = false,
   fieldError,
   fieldInvalid,
   onChange,
@@ -199,6 +215,8 @@ export function TestItemPanel({
   onDelete,
 }: TestItemPanelProps) {
   const { t } = useTranslation();
+  const textEditable = mode !== "view";
+  const structureEditable = mode === "draft";
 
   function targetLabel(target: (typeof inspectionTargets)[number]): string {
     return t(`standards.editor.target.${target}`);
@@ -211,14 +229,17 @@ export function TestItemPanel({
     <>
       <h2 className="standard-editor-heading">
         {t("standards.editor.testItem")}
-        {isIncompleteTestItem(item) && <Tag color="gold">{t("standards.editor.incomplete")}</Tag>}
+        {mode === "draft" && isIncompleteTestItem(item) && (
+          <Tag color="gold">{t("standards.editor.incomplete")}</Tag>
+        )}
+        {modified && <Tag color="blue">{t("standards.errata.modified")}</Tag>}
       </h2>
 
       <EditorField
         id="test-item-id"
         label={t("standards.editor.testItemId")}
         value={item.test_item_id}
-        disabled={!editable}
+        disabled={!structureEditable}
         error={fieldError("test_item_id")}
         invalid={fieldInvalid("test_item_id")}
         onChange={(value) => onChange({ test_item_id: value })}
@@ -228,7 +249,7 @@ export function TestItemPanel({
         id="test-item-name"
         label={t("standards.editor.testItemName")}
         value={item.name}
-        disabled={!editable}
+        disabled={!textEditable}
         error={fieldError("name")}
         invalid={fieldInvalid("name")}
         onChange={(value) => onChange({ name: value })}
@@ -239,7 +260,7 @@ export function TestItemPanel({
         <span className="editor-field-label">{t("standards.editor.targets")}</span>
         <Checkbox.Group
           aria-label={t("standards.editor.targets")}
-          disabled={!editable}
+          disabled={!structureEditable}
           options={inspectionTargets.map((target) => ({
             label: targetLabel(target),
             value: target,
@@ -258,7 +279,7 @@ export function TestItemPanel({
         id="test-item-purpose"
         label={t("standards.editor.purpose")}
         value={item.purpose}
-        disabled={!editable}
+        disabled={!textEditable}
         error={fieldError("purpose")}
         invalid={fieldInvalid("purpose")}
         multiline
@@ -269,7 +290,7 @@ export function TestItemPanel({
         id="test-item-method"
         label={t("standards.editor.method")}
         value={item.method}
-        disabled={!editable}
+        disabled={!textEditable}
         error={fieldError("method")}
         invalid={fieldInvalid("method")}
         multiline
@@ -289,7 +310,7 @@ export function TestItemPanel({
               <Input
                 aria-label={t("standards.editor.criterion", { number: criterionIndex + 1 })}
                 value={criterion}
-                disabled={!editable}
+                disabled={!textEditable}
                 status={error ? "error" : undefined}
                 aria-invalid={
                   error || fieldInvalid(`criteria.${criterionIndex}`) ? true : undefined
@@ -297,7 +318,7 @@ export function TestItemPanel({
                 onChange={(event) => onCriterionChange(criterionIndex, event.target.value)}
                 onBlur={onSave}
               />
-              {editable && (
+              {structureEditable && (
                 <>
                   <Button
                     autoInsertSpace={false}
@@ -343,7 +364,7 @@ export function TestItemPanel({
             {criteriaError}
           </p>
         )}
-        {editable && (
+        {structureEditable && (
           <Button className="editor-criteria-add" disabled={saving} onClick={onAddCriterion}>
             {t("standards.editor.addCriterion")}
           </Button>
@@ -354,7 +375,7 @@ export function TestItemPanel({
         <span className="editor-field-label">{t("standards.editor.criteriaLogic")}</span>
         <Radio.Group
           aria-label={t("standards.editor.criteriaLogic")}
-          disabled={!editable}
+          disabled={!structureEditable}
           options={criteriaLogics.map((logic) => ({
             label: t(`standards.editor.logic.${logic}`),
             value: logic,
@@ -369,7 +390,7 @@ export function TestItemPanel({
         />
       </div>
 
-      {editable && (
+      {structureEditable && (
         <div className="standard-editor-actions">
           <Button
             autoInsertSpace={false}
