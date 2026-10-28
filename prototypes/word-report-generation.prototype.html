@@ -1,0 +1,935 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title></title>
+  <style>
+    :root {
+      --ink: #172033;
+      --muted: #667085;
+      --paper: #fbfaf6;
+      --panel: #ffffff;
+      --line: #d7dce4;
+      --navy: #12365d;
+      --blue: #1d5d8f;
+      --cyan: #2f8fa3;
+      --amber: #c57a24;
+      --red: #a83d44;
+      --green: #36745a;
+      --shadow: 0 18px 50px rgba(26, 40, 61, 0.11);
+      --radius: 18px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        linear-gradient(rgba(18, 54, 93, 0.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(18, 54, 93, 0.035) 1px, transparent 1px),
+        var(--paper);
+      background-size: 28px 28px;
+      font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+      line-height: 1.6;
+    }
+
+    button { font: inherit; }
+
+    .shell {
+      width: min(1460px, calc(100% - 40px));
+      margin: 0 auto;
+      padding: 42px 0 64px;
+    }
+
+    .eyebrow {
+      margin: 0 0 9px;
+      color: var(--blue);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+
+    h1, h2, h3, p { margin-top: 0; }
+
+    h1 {
+      max-width: 900px;
+      margin-bottom: 14px;
+      font-family: "Noto Serif TC", "PMingLiU", serif;
+      font-size: clamp(34px, 5vw, 66px);
+      line-height: 1.08;
+      letter-spacing: -0.04em;
+      overflow-wrap: anywhere;
+    }
+
+    .intro {
+      max-width: 900px;
+      margin-bottom: 28px;
+      color: var(--muted);
+      font-size: 17px;
+    }
+
+    .prototype-note {
+      display: inline-flex;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 34px;
+      padding: 8px 13px;
+      border: 1px solid #cabf9d;
+      background: #fff9e8;
+      color: #675829;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .status-strip {
+      display: grid;
+      grid-template-columns: 1.1fr 1fr 1fr;
+      gap: 1px;
+      overflow: hidden;
+      margin-bottom: 22px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--line);
+      box-shadow: var(--shadow);
+    }
+
+    .status-cell {
+      min-height: 106px;
+      padding: 20px 22px;
+      background: rgba(255,255,255,0.96);
+    }
+
+    .status-label {
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+    }
+
+    .status-value {
+      margin-top: 8px;
+      font-size: 21px;
+      font-weight: 900;
+      overflow-wrap: anywhere;
+    }
+
+    .status-detail {
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .type-final { color: var(--green); }
+    .type-draft { color: var(--amber); }
+    .type-blocked { color: var(--red); }
+
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 9px;
+      margin-bottom: 22px;
+    }
+
+    .stage {
+      position: relative;
+      min-width: 0;
+      min-height: 96px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: rgba(255,255,255,0.82);
+    }
+
+    .stage-number {
+      display: block;
+      margin-bottom: 8px;
+      color: var(--blue);
+      font-family: Georgia, serif;
+      font-size: 19px;
+      font-weight: 700;
+    }
+
+    .stage strong { display: block; font-size: 14px; }
+    .stage span:last-child { color: var(--muted); font-size: 12px; }
+    .stage.active { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
+    .stage.done { background: #f1f8f4; border-color: #a9c8b8; }
+    .stage.error { background: #fff2f1; border-color: #d9a5a7; }
+
+    .workbench {
+      display: grid;
+      grid-template-columns: minmax(300px, 0.8fr) minmax(500px, 1.45fr);
+      gap: 22px;
+      align-items: start;
+    }
+
+    .panel {
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: rgba(255,255,255,0.96);
+      box-shadow: var(--shadow);
+    }
+
+    .panel-head {
+      padding: 20px 22px 15px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .panel-head h2 { margin-bottom: 3px; font-size: 20px; }
+    .panel-head p { margin-bottom: 0; color: var(--muted); font-size: 13px; }
+    .panel-body { padding: 20px 22px 23px; }
+
+    .control-list { display: grid; gap: 10px; }
+
+    .control {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 12px;
+      align-items: center;
+      padding: 12px 13px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #fcfcfb;
+    }
+
+    .control strong { display: block; font-size: 14px; }
+    .control small { display: block; margin-top: 2px; color: var(--muted); }
+
+    .toggle {
+      min-width: 86px;
+      padding: 7px 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: white;
+      color: var(--ink);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .toggle[aria-pressed="true"] { border-color: var(--green); background: #ebf5ef; color: var(--green); }
+    .toggle.danger[aria-pressed="true"] { border-color: var(--red); background: #fff0f0; color: var(--red); }
+
+    .action-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .action {
+      padding: 11px 14px;
+      border: 1px solid var(--navy);
+      border-radius: 10px;
+      background: var(--navy);
+      color: white;
+      cursor: pointer;
+      font-weight: 800;
+    }
+
+    .action.secondary { background: white; color: var(--navy); }
+    .action:disabled { cursor: not-allowed; opacity: 0.45; }
+
+    .last-change {
+      margin-top: 15px;
+      padding: 11px 13px;
+      border-left: 3px solid var(--cyan);
+      background: #eef7f8;
+      color: #31545d;
+      font-size: 13px;
+    }
+
+    .contract {
+      display: grid;
+      grid-template-columns: minmax(230px, .9fr) 54px minmax(270px, 1.1fr);
+      gap: 14px;
+      align-items: stretch;
+    }
+
+    .document {
+      min-height: 560px;
+      padding: 26px 25px;
+      border: 1px solid #bbc1ca;
+      background: white;
+      box-shadow: 0 14px 34px rgba(20, 31, 48, 0.09);
+    }
+
+    .document h3 {
+      padding-bottom: 10px;
+      border-bottom: 2px solid var(--navy);
+      font-family: "Noto Serif TC", "PMingLiU", serif;
+      font-size: 18px;
+    }
+
+    .tag {
+      display: block;
+      margin: 8px 0;
+      padding: 8px 9px;
+      border: 1px dashed #7793ae;
+      background: #f3f8fb;
+      color: #184b72;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      overflow-wrap: anywhere;
+    }
+
+    .prototype-box {
+      margin-top: 15px;
+      padding: 12px;
+      border: 1px solid #c9a76f;
+      background: #fffaf0;
+    }
+
+    .prototype-box strong { color: #76531f; font-size: 12px; }
+    .prototype-box p { margin: 7px 0 0; color: #806c4d; font-size: 11px; }
+
+    .arrow {
+      display: grid;
+      place-items: center;
+      color: var(--blue);
+      font-family: Georgia, serif;
+      font-size: 34px;
+      font-weight: 700;
+    }
+
+    .report-title {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+      color: var(--navy);
+      font-weight: 900;
+    }
+
+    .report-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+    }
+
+    .report-table th,
+    .report-table td {
+      padding: 6px 7px;
+      border: 1px solid #53606f;
+      vertical-align: top;
+    }
+
+    .report-table th { background: #e5e7e9; }
+    .section-row { text-align: center; font-weight: 900; background: #e5e7e9; }
+
+    .mock-image {
+      display: grid;
+      place-items: center;
+      width: 82%;
+      aspect-ratio: 16 / 8;
+      margin: 10px auto 4px;
+      border: 1px solid #83909e;
+      background:
+        linear-gradient(135deg, transparent 49.5%, #8ba2b2 50%, transparent 50.5%),
+        linear-gradient(45deg, #dce7ea, #b8cad0);
+      color: #294c5a;
+      font-weight: 900;
+    }
+
+    .caption { text-align: center; font-size: 10px; }
+    .result-pass { color: var(--green); font-weight: 900; }
+    .result-progress { color: var(--amber); font-weight: 900; }
+    .error-card { padding: 15px; border: 1px solid #dfaeb0; background: #fff3f2; color: #832f35; }
+
+    .explain-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-top: 18px;
+    }
+
+    .explain-card {
+      padding: 13px;
+      border-top: 3px solid var(--cyan);
+      background: #f6f8fa;
+      font-size: 12px;
+    }
+
+    .explain-card strong { display: block; margin-bottom: 5px; }
+    .explain-card p { margin-bottom: 0; color: var(--muted); }
+
+    .walkthrough {
+      margin-top: 22px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: rgba(255,255,255,0.96);
+      box-shadow: var(--shadow);
+    }
+
+    .tabs {
+      display: flex;
+      gap: 5px;
+      overflow-x: auto;
+      padding: 10px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .tab {
+      flex: 0 0 auto;
+      padding: 8px 13px;
+      border: 1px solid transparent;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 800;
+    }
+
+    .tab.active { border-color: var(--navy); background: var(--navy); color: white; }
+    .walk-body { padding: 20px 22px 23px; }
+    .walk-body h2 { margin-bottom: 4px; font-size: 20px; }
+    .walk-body > p { color: var(--muted); }
+    .steps { display: grid; gap: 9px; }
+
+    .step {
+      display: grid;
+      grid-template-columns: 34px 1fr auto;
+      gap: 12px;
+      align-items: center;
+      padding: 11px 12px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+
+    .step-index {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #edf1f5;
+      color: var(--navy);
+      font-family: Georgia, serif;
+      font-weight: 700;
+    }
+
+    .step.done { background: #f1f8f4; border-color: #add0bd; }
+    .step.current { border-color: var(--blue); }
+
+    .step button {
+      padding: 7px 11px;
+      border: 1px solid var(--blue);
+      border-radius: 8px;
+      background: white;
+      color: var(--blue);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .step button:disabled { cursor: default; opacity: 0.35; }
+
+    .state-summary {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-top: 16px;
+    }
+
+    .state-pill {
+      padding: 9px;
+      border: 1px solid var(--line);
+      background: #fafafa;
+      font-size: 11px;
+      text-align: center;
+    }
+
+    @media (max-width: 1080px) {
+      .pipeline { grid-template-columns: repeat(3, 1fr); }
+      .workbench { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 720px) {
+      .shell { width: min(100% - 22px, 1460px); padding-top: 24px; }
+      .status-strip { grid-template-columns: 1fr; }
+      .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .contract { grid-template-columns: 1fr; }
+      .arrow { transform: rotate(90deg); min-height: 42px; }
+      .explain-grid, .state-summary { grid-template-columns: 1fr 1fr; }
+      .document { min-width: 0; padding: 20px 16px; }
+      .report-title { flex-direction: column; }
+      .step { grid-template-columns: 32px 1fr; }
+      .step button { grid-column: 2; justify-self: start; }
+    }
+  </style>
+</head>
+<body>
+  <main id="app"></main>
+
+  <script id="ui-copy" type="application/json">
+  {
+    "pageTitle": "Word 報告產生流程互動原型",
+    "eyebrow": "",
+    "title": "UAV Shield 報告產生概念",
+    "intro": "系統如何從專案資料與 Word 範本，判斷草稿或正式報告，複製正確的版型原型，最後產生可開啟的 DOCX。你可以任意改變條件，再按下產生報告觀察結果。",
+    "prototypeNote": "這是用來確認理解的拋棄式原型，不是正式產品畫面。",
+    "statusLabels": ["下一次輸出類型", "Word 範本", "最近一次動作"],
+    "statusDetails": {
+      "final": "條件完整，可產生正式報告",
+      "draft": "資料未完成，仍可產生草稿",
+      "blocked": "範本契約錯誤，無法產生",
+      "valid": "必要標籤與原型完整",
+      "invalid": "缺少或重複必要結構",
+      "idle": "尚未執行任何操作"
+    },
+    "typeNames": { "final": "FINAL 正式報告", "draft": "DRAFT 草稿報告", "blocked": "停止產生" },
+    "stages": [
+      ["讀取資料", "專案、規範、設定"],
+      ["檢查範本", "標籤與原型數量"],
+      ["判斷類型", "draft 或 final"],
+      ["複製原型", "章節、測項、情境"],
+      ["填入內容", "文字、判定、圖片"],
+      ["保存檔案", "DOCX 與 index.json"]
+    ],
+    "controlTitle": "用條件推動流程",
+    "controlIntro": "這些按鈕只改變記憶體中的示範狀態，不會寫入任何專案。",
+    "controls": {
+      "projectInfo": ["正式報告必填資訊", "例如報告編號、日期等", "完整", "有缺漏"],
+      "items": ["納入範圍的測項", "三個示範測項是否都已完成", "全部完成", "仍有進行中"],
+      "references": ["圖片引用", "是否引用尚未提供圖片的空圖組", "沒有問題", "存在未解決引用"],
+      "template": ["Word 範本契約", "anchor.test_sections 與原型數量", "有效", "製造重複標籤"]
+    },
+    "actions": { "generate": "產生報告", "reset": "重設示範", "press": "執行這一步", "done": "已完成" },
+    "lastEvents": {
+      "reset": "已回到預設示範狀態。",
+      "projectInfo": "已切換專案資訊完整狀態。",
+      "items": "已切換測項完成狀態。",
+      "references": "已切換圖片引用狀態。",
+      "template": "已切換 Word 範本契約狀態。",
+      "generatedFinal": "已產生一份正式 Word 報告並加入歷次報告索引。",
+      "generatedDraft": "已產生一份草稿 Word 報告並加入歷次報告索引。",
+      "generationBlocked": "產生已停止：Word 範本結構不符合契約。"
+    },
+    "templateTitle": "Word 範本",
+    "templateSubtitle": "範本只定義位置與外觀，不預先寫死測項數量。",
+    "templateFixed": "固定資料內容控制項",
+    "templateAnchor": "動態正文唯一插入位置",
+    "templatePrototypes": "範本內的可重複原型",
+    "templatePrototypeBody": "受測系統原型、章節標題原型、完整測項原型、操作步驟情境原型、判定結果情境原型，各一份。",
+    "arrow": "→",
+    "outputTitle": "本次產出預覽",
+    "outputSubtitle": "右側不是 Word 完整預覽，而是資料如何落入版型的示意。",
+    "report": {
+      "header": "無人機資安檢測報告",
+      "number": "編號：TACL-214-06",
+      "item": "6.4.1 無線通訊安全",
+      "purpose": "檢測目的",
+      "purposeText": "確認無線通訊傳輸具備適當的加密保護。",
+      "method": "檢測方法",
+      "methodText": "檢查自我宣告資料，並依實際介面執行查驗。",
+      "process": "檢測過程說明",
+      "scenario": "Wi-Fi 無線通訊檢測",
+      "step": "1. 確認 UAV 與 GCS 連線後，查驗目前使用的加密方式。",
+      "image": "套用裁切、旋轉與標註後的圖片",
+      "caption": "圖 6.4.1-1：無線通訊加密方式查驗結果",
+      "result": "檢測結果",
+      "resultPass": "查驗結果符合規範要求。",
+      "final": "最終判定",
+      "finalPass": "故本項判定為「通過」。",
+      "progress": "此項目檢測進行中",
+      "blockedTitle": "無法開始複製 Word 原型",
+      "blockedBody": "範本中找到 2 個 anchor.test_sections。系統不會任意選擇第一個，也不會產生不完整報告。"
+    },
+    "explain": [
+      ["內容控制項", "像有名字的填空格。固定資料依標籤填入，標籤不會出現在最後報告正文。"],
+      ["插入位置", "anchor.test_sections 告訴後端：動態的受測系統、章節與測項要從這裡開始。"],
+      ["可重複原型", "Word 先排好一份格式，後端依專案資料複製多份，再把不同測項內容填進去。"]
+    ],
+    "walkTitle": "依情境一步一步看",
+    "walks": {
+      "formal": {
+        "tab": "正式報告",
+        "title": "所有條件完整時",
+        "description": "觀察系統如何通過驗證、複製原型，最後保存到 reports/final。",
+        "steps": [
+          ["重設為有效範本與完整專案", "formalSetup"],
+          ["產生報告", "generate"]
+        ]
+      },
+      "draft": {
+        "tab": "草稿報告",
+        "title": "仍有測項進行中時",
+        "description": "進行中測項不輸出尚未確認的步驟與圖片，改用全域進行中文字。",
+        "steps": [
+          ["建立一個測項尚未完成的專案", "draftSetup"],
+          ["產生報告", "generate"]
+        ]
+      },
+      "templateError": {
+        "tab": "範本錯誤",
+        "title": "插入位置重複時",
+        "description": "觀察系統為何必須停止，而不能猜測應該使用哪一個位置。",
+        "steps": [
+          ["製造兩個 anchor.test_sections", "templateErrorSetup"],
+          ["嘗試產生報告", "generate"]
+        ]
+      }
+    },
+    "stateLabels": ["專案資訊", "測項狀態", "圖片引用", "範本契約"],
+    "stateValues": {
+      "complete": "完整",
+      "incomplete": "有缺漏",
+      "itemsComplete": "全部完成",
+      "itemsProgress": "仍有進行中",
+      "refsClear": "已解決",
+      "refsMissing": "未解決",
+      "templateValid": "有效",
+      "templateInvalid": "無效"
+    },
+    "generatedPath": { "draft": "reports/drafts/", "final": "reports/final/" },
+    "filePrefix": "DJI-M300檢測"
+  }
+  </script>
+
+  <script>
+    const COPY = Object.freeze(JSON.parse(document.getElementById('ui-copy').textContent));
+
+    const ReportFlow = (() => {
+      const initialState = () => ({
+        projectInfoComplete: true,
+        allItemsComplete: false,
+        unresolvedFigureReference: false,
+        templateAnchorCount: 1,
+        reportSequence: 0,
+        output: null,
+        lastEvent: 'idle'
+      });
+
+      const derive = (state) => {
+        const templateValid = state.templateAnchorCount === 1;
+        const finalReady = state.projectInfoComplete && state.allItemsComplete && !state.unresolvedFigureReference;
+        const reportType = templateValid ? (finalReady ? 'final' : 'draft') : 'blocked';
+        return {
+          templateValid,
+          finalReady,
+          reportType,
+          canGenerate: templateValid
+        };
+      };
+
+      const reducer = (state, action) => {
+        switch (action.type) {
+          case 'RESET':
+            return { ...initialState(), lastEvent: 'reset' };
+          case 'TOGGLE_PROJECT_INFO':
+            return { ...state, projectInfoComplete: !state.projectInfoComplete, output: null, lastEvent: 'projectInfo' };
+          case 'TOGGLE_ITEMS':
+            return { ...state, allItemsComplete: !state.allItemsComplete, output: null, lastEvent: 'items' };
+          case 'TOGGLE_REFERENCES':
+            return { ...state, unresolvedFigureReference: !state.unresolvedFigureReference, output: null, lastEvent: 'references' };
+          case 'TOGGLE_TEMPLATE':
+            return { ...state, templateAnchorCount: state.templateAnchorCount === 1 ? 2 : 1, output: null, lastEvent: 'template' };
+          case 'FORMAL_SETUP':
+            return {
+              ...initialState(),
+              projectInfoComplete: true,
+              allItemsComplete: true,
+              unresolvedFigureReference: false,
+              lastEvent: 'reset'
+            };
+          case 'DRAFT_SETUP':
+            return {
+              ...initialState(),
+              projectInfoComplete: true,
+              allItemsComplete: false,
+              unresolvedFigureReference: false,
+              lastEvent: 'items'
+            };
+          case 'TEMPLATE_ERROR_SETUP':
+            return {
+              ...initialState(),
+              projectInfoComplete: true,
+              allItemsComplete: true,
+              templateAnchorCount: 2,
+              lastEvent: 'template'
+            };
+          case 'GENERATE': {
+            const decision = derive(state);
+            if (!decision.canGenerate) {
+              return { ...state, output: { type: 'blocked' }, lastEvent: 'generationBlocked' };
+            }
+            const nextSequence = state.reportSequence + 1;
+            const stamp = '20261015-143025' + (nextSequence > 1 ? '_' + nextSequence : '');
+            const fileName = `${COPY.filePrefix}_${decision.reportType}_${stamp}.docx`;
+            return {
+              ...state,
+              reportSequence: nextSequence,
+              output: {
+                type: decision.reportType,
+                fileName,
+                path: COPY.generatedPath[decision.reportType] + fileName
+              },
+              lastEvent: decision.reportType === 'final' ? 'generatedFinal' : 'generatedDraft'
+            };
+          }
+          default:
+            return state;
+        }
+      };
+
+      return { initialState, derive, reducer };
+    })();
+
+    let state = ReportFlow.initialState();
+    let activeWalk = 'formal';
+    let walkStep = 0;
+
+    const escapeHtml = (value) => String(value)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#039;');
+
+    function dispatch(action) {
+      state = ReportFlow.reducer(state, action);
+      render();
+    }
+
+    function statusClass(type) {
+      return type === 'final' ? 'type-final' : type === 'draft' ? 'type-draft' : 'type-blocked';
+    }
+
+    function stageClass(index, decision) {
+      if (decision.reportType === 'blocked' && index === 1) return 'stage error';
+      if (!state.output) return index === 0 ? 'stage active' : 'stage';
+      if (state.output.type === 'blocked') return index < 1 ? 'stage done' : index === 1 ? 'stage error' : 'stage';
+      return 'stage done';
+    }
+
+    function renderControl(key, pressed, dangerous = false) {
+      const item = COPY.controls[key];
+      const onText = key === 'template'
+        ? (pressed ? item[3] : item[2])
+        : key === 'references'
+          ? (pressed ? item[3] : item[2])
+          : (pressed ? item[2] : item[3]);
+      const actionMap = {
+        projectInfo: 'TOGGLE_PROJECT_INFO',
+        items: 'TOGGLE_ITEMS',
+        references: 'TOGGLE_REFERENCES',
+        template: 'TOGGLE_TEMPLATE'
+      };
+      return `
+        <div class="control">
+          <div><strong>${item[0]}</strong><small>${item[1]}</small></div>
+          <button class="toggle ${dangerous ? 'danger' : ''}" data-action="${actionMap[key]}" aria-pressed="${pressed}">${onText}</button>
+        </div>`;
+    }
+
+    function renderTemplate() {
+      return `
+        <article class="document">
+          <h3>${COPY.templateTitle}</h3>
+          <strong>${COPY.templateFixed}</strong>
+          <span class="tag">project.name</span>
+          <span class="tag">report.number</span>
+          <span class="tag">client.name</span>
+          <strong>${COPY.templateAnchor}</strong>
+          <span class="tag">anchor.test_sections</span>
+          <div class="prototype-box">
+            <strong>${COPY.templatePrototypes}</strong>
+            <p>${COPY.templatePrototypeBody}</p>
+            <span class="tag">anchor.item.operation_scenarios</span>
+            <span class="tag">anchor.item.result_scenarios</span>
+          </div>
+        </article>`;
+    }
+
+    function renderReport(decision) {
+      if (state.output?.type === 'blocked') {
+        return `
+          <article class="document">
+            <h3>${COPY.outputTitle}</h3>
+            <div class="error-card"><strong>${COPY.report.blockedTitle}</strong><p>${COPY.report.blockedBody}</p></div>
+          </article>`;
+      }
+
+      const isDraft = decision.reportType === 'draft';
+      const outputLine = state.output
+        ? `<div class="tag">${escapeHtml(state.output.path)}</div>`
+        : '';
+      const processContent = isDraft
+        ? `<p class="result-progress">${COPY.report.progress}</p>`
+        : `
+          <strong>${COPY.report.scenario}</strong>
+          <p>${COPY.report.step}</p>
+          <div class="mock-image">${COPY.report.image}</div>
+          <div class="caption">${COPY.report.caption}</div>`;
+      const resultContent = isDraft
+        ? `<span class="result-progress">${COPY.report.progress}</span>`
+        : `<span class="result-pass">${COPY.report.resultPass}</span>`;
+      const finalContent = isDraft
+        ? `<span class="result-progress">${COPY.report.progress}</span>`
+        : `<span class="result-pass">${COPY.report.finalPass}</span>`;
+
+      return `
+        <article class="document">
+          <div class="report-title"><span>${COPY.report.header}</span><span>${COPY.report.number}</span></div>
+          <h3>${COPY.report.item}</h3>
+          <table class="report-table">
+            <tr><th>${COPY.report.purpose}</th><td>${COPY.report.purposeText}</td></tr>
+            <tr><th>${COPY.report.method}</th><td>${COPY.report.methodText}</td></tr>
+            <tr><td colspan="2" class="section-row">${COPY.report.process}</td></tr>
+            <tr><td colspan="2">${processContent}</td></tr>
+            <tr><th>${COPY.report.result}</th><td>${resultContent}</td></tr>
+            <tr><th>${COPY.report.final}</th><td>${finalContent}</td></tr>
+          </table>
+          ${outputLine}
+        </article>`;
+    }
+
+    function renderWalkthrough() {
+      const walk = COPY.walks[activeWalk];
+      const tabs = Object.entries(COPY.walks).map(([key, item]) =>
+        `<button class="tab ${key === activeWalk ? 'active' : ''}" data-walk="${key}">${item.tab}</button>`
+      ).join('');
+      const steps = walk.steps.map((step, index) => {
+        const isDone = index < walkStep;
+        const isCurrent = index === walkStep;
+        return `
+          <div class="step ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''}">
+            <span class="step-index">${index + 1}</span>
+            <strong>${step[0]}</strong>
+            <button data-walk-action="${step[1]}" data-step="${index}" ${isCurrent ? '' : 'disabled'}>${isDone ? COPY.actions.done : COPY.actions.press}</button>
+          </div>`;
+      }).join('');
+      return `
+        <section class="walkthrough">
+          <div class="tabs">${tabs}</div>
+          <div class="walk-body">
+            <p class="eyebrow">${COPY.walkTitle}</p>
+            <h2>${walk.title}</h2>
+            <p>${walk.description}</p>
+            <div class="steps">${steps}</div>
+          </div>
+        </section>`;
+    }
+
+    function render() {
+      const decision = ReportFlow.derive(state);
+      const lastEventText = COPY.lastEvents[state.lastEvent] || COPY.statusDetails.idle;
+      const stages = COPY.stages.map((stage, index) => `
+        <div class="${stageClass(index, decision)}">
+          <span class="stage-number">0${index + 1}</span>
+          <strong>${stage[0]}</strong>
+          <span>${stage[1]}</span>
+        </div>`).join('');
+      const explanations = COPY.explain.map(item => `
+        <div class="explain-card"><strong>${item[0]}</strong><p>${item[1]}</p></div>`).join('');
+      const stateValues = [
+        state.projectInfoComplete ? COPY.stateValues.complete : COPY.stateValues.incomplete,
+        state.allItemsComplete ? COPY.stateValues.itemsComplete : COPY.stateValues.itemsProgress,
+        state.unresolvedFigureReference ? COPY.stateValues.refsMissing : COPY.stateValues.refsClear,
+        decision.templateValid ? COPY.stateValues.templateValid : COPY.stateValues.templateInvalid
+      ];
+      const stateSummary = COPY.stateLabels.map((label, index) =>
+        `<div class="state-pill"><strong>${label}</strong><br>${stateValues[index]}</div>`
+      ).join('');
+
+      document.title = COPY.pageTitle;
+      document.getElementById('app').innerHTML = `
+        <div class="shell">
+          <p class="eyebrow">${COPY.eyebrow}</p>
+          <h1>${COPY.title}</h1>
+          <p class="intro">${COPY.intro}</p>
+
+          <section class="status-strip">
+            <div class="status-cell">
+              <div class="status-label">${COPY.statusLabels[0]}</div>
+              <div class="status-value ${statusClass(decision.reportType)}">${COPY.typeNames[decision.reportType]}</div>
+              <div class="status-detail">${COPY.statusDetails[decision.reportType]}</div>
+            </div>
+            <div class="status-cell">
+              <div class="status-label">${COPY.statusLabels[1]}</div>
+              <div class="status-value ${decision.templateValid ? 'type-final' : 'type-blocked'}">${decision.templateValid ? COPY.statusDetails.valid : COPY.statusDetails.invalid}</div>
+              <div class="status-detail">anchor.test_sections × ${state.templateAnchorCount}</div>
+            </div>
+            <div class="status-cell">
+              <div class="status-label">${COPY.statusLabels[2]}</div>
+              <div class="status-value">${state.output?.fileName ? escapeHtml(state.output.fileName) : COPY.statusDetails.idle}</div>
+              <div class="status-detail">${lastEventText}</div>
+            </div>
+          </section>
+
+          <section class="pipeline">${stages}</section>
+
+          <section class="workbench">
+            <aside class="panel">
+              <div class="panel-head"><h2>${COPY.controlTitle}</h2><p>${COPY.controlIntro}</p></div>
+              <div class="panel-body">
+                <div class="control-list">
+                  ${renderControl('projectInfo', state.projectInfoComplete)}
+                  ${renderControl('items', state.allItemsComplete)}
+                  ${renderControl('references', state.unresolvedFigureReference, true)}
+                  ${renderControl('template', state.templateAnchorCount !== 1, true)}
+                </div>
+                <div class="action-row">
+                  <button class="action" data-action="GENERATE">${COPY.actions.generate}</button>
+                  <button class="action secondary" data-action="RESET">${COPY.actions.reset}</button>
+                </div>
+                <div class="last-change">${lastEventText}</div>
+                <div class="state-summary">${stateSummary}</div>
+              </div>
+            </aside>
+
+            <section class="panel">
+              <div class="panel-head"><h2>${COPY.outputTitle}</h2><p>${COPY.outputSubtitle}</p></div>
+              <div class="panel-body">
+                <div class="contract">
+                  ${renderTemplate()}
+                  <div class="arrow">${COPY.arrow}</div>
+                  ${renderReport(decision)}
+                </div>
+                <div class="explain-grid">${explanations}</div>
+              </div>
+            </section>
+          </section>
+
+          ${renderWalkthrough()}
+        </div>`;
+
+      bindEvents();
+    }
+
+    function bindEvents() {
+      document.querySelectorAll('[data-action]').forEach(button => {
+        button.addEventListener('click', () => dispatch({ type: button.dataset.action }));
+      });
+      document.querySelectorAll('[data-walk]').forEach(button => {
+        button.addEventListener('click', () => {
+          activeWalk = button.dataset.walk;
+          walkStep = 0;
+          state = ReportFlow.initialState();
+          render();
+        });
+      });
+      document.querySelectorAll('[data-walk-action]').forEach(button => {
+        button.addEventListener('click', () => {
+          const actionMap = {
+            formalSetup: 'FORMAL_SETUP',
+            draftSetup: 'DRAFT_SETUP',
+            templateErrorSetup: 'TEMPLATE_ERROR_SETUP',
+            generate: 'GENERATE'
+          };
+          state = ReportFlow.reducer(state, { type: actionMap[button.dataset.walkAction] });
+          walkStep += 1;
+          render();
+        });
+      });
+    }
+
+    render();
+  </script>
+</body>
+</html>
