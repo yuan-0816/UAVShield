@@ -8,14 +8,22 @@ import { ApiRequestError, type ApiIssue } from "../api/client";
 import { translateApiError } from "../api/messages";
 import { fetchProjectInfoCatalog } from "../api/projectInformation";
 import {
+  discardStagedPhotos,
   openProject,
   saveProject,
+  stagePhoto,
+  type PhotoChange,
   type ProjectCreateResponse,
   type ProjectOpenResponse,
 } from "../api/projects";
 import { fetchStandard } from "../api/standards";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { formatTaipeiDateTime } from "../format";
+import {
+  ProjectWorkspacePhotos,
+  type PhotoGroupView,
+  type PhotoPending,
+} from "./ProjectWorkspacePhotos";
 
 type FieldError = { path: string; message: string };
 
@@ -162,6 +170,7 @@ function WorkspaceLoader({
           standard_version_id: fallback.standard_version_id,
           chapter_ids: fallback.chapter_ids,
           values: (fallback.values ?? {}) as Record<string, unknown>,
+          photos: {},
         }
       : undefined,
   });
@@ -286,6 +295,12 @@ function ProjectForm({
   const [savedValues, setSavedValues] = useState<Record<string, string>>(initialValues);
   const [savedChapters, setSavedChapters] = useState<string[]>([...project.chapter_ids]);
   const [savedRaw, setSavedRaw] = useState<Record<string, unknown>>(() => ({ ...storedValues }));
+  const [savedPhotos, setSavedPhotos] = useState<Record<string, Record<string, string>>>(() => ({
+    ...((project.photos ?? {}) as Record<string, Record<string, string>>),
+  }));
+  const [pendingPhotos, setPendingPhotos] = useState<Record<string, PhotoPending>>({});
+  const [stagingSlot, setStagingSlot] = useState<string | null>(null);
+  const [photoNonce, setPhotoNonce] = useState(0);
 
   const [name, setName] = useState(project.name);
   const [values, setValues] = useState<Record<string, string>>(initialValues);
@@ -307,6 +322,7 @@ function ProjectForm({
         requirement: string;
         is_active: boolean;
       }>;
+      photoGroups: PhotoGroupView[];
     }> = [];
     for (const group of catalog.groups ?? []) {
       const fields: Array<{
@@ -316,8 +332,32 @@ function ProjectForm({
         requirement: string;
         is_active: boolean;
       }> = [];
+      const photoGroups: PhotoGroupView[] = [];
       for (const field of group.fields ?? []) {
-        if (field.field_type === "photo_group") continue;
+        if (field.field_type === "photo_group") {
+          const slots: PhotoGroupView["slots"] = [];
+          for (const slot of field.photo_slots ?? []) {
+            const savedFile = savedPhotos[field.id]?.[slot.id] ?? null;
+            if (!slot.is_active && savedFile === null) continue;
+            slots.push({
+              slotId: slot.id,
+              displayName: slot.display_name,
+              requirement: slot.requirement ?? "optional",
+              isActive: slot.is_active,
+              savedFile,
+              pending: pendingPhotos[slot.id],
+              staging: stagingSlot === slot.id,
+            });
+          }
+          if (slots.length > 0) {
+            photoGroups.push({
+              fieldId: field.id,
+              displayName: field.display_name,
+              slots,
+            });
+          }
+          continue;
+        }
         const requirement = (field as { requirement?: string }).requirement ?? "optional";
         if (field.is_active) {
           fields.push({
@@ -340,25 +380,27 @@ function ProjectForm({
           }
         }
       }
-      if (fields.length > 0) {
+      if (fields.length > 0 || photoGroups.length > 0) {
         groups.push({
           id: group.id,
           display_name: group.display_name,
           fields,
+          photoGroups,
         });
       }
     }
     return groups;
-  }, [catalog, savedRaw]);
+  }, [catalog, savedRaw, savedPhotos, pendingPhotos, stagingSlot]);
 
   const savedChapterSet = useMemo(() => new Set(savedChapters), [savedChapters]);
   const currentChapterSet = useMemo(() => new Set(chapterIds), [chapterIds]);
   const scopeDirty =
     savedChapterSet.size !== currentChapterSet.size ||
     [...currentChapterSet].some((id) => !savedChapterSet.has(id));
+  const photosDirty = Object.keys(pendingPhotos).length > 0 || stagingSlot !== null;
   const valuesDirty =
     savedName !== name || JSON.stringify(savedValues) !== JSON.stringify(values) || scopeDirty;
-  const dirty = valuesDirty;
+  const dirty = valuesDirty || photosDirty;
   const displayState = saving ? "saving" : saveFailed ? "failed" : dirty ? "unsaved" : "saved";
 
   useEffect(() => {
@@ -409,8 +451,19 @@ function ProjectForm({
   }, [fieldById, values]);
 
   const incompleteCount = useMemo(() => {
-    return missingByField.size;
-  }, [missingByField]);
+    let missingPhotos = 0;
+    for (const group of displayGroups) {
+      for (const photoGroup of group.photoGroups) {
+        for (const slot of photoGroup.slots) {
+          if (!slot.isActive || slot.requirement === "optional") continue;
+          if (slot.savedFile === null && slot.pending?.kind !== "replace") {
+            missingPhotos += 1;
+          }
+        }
+      }
+    }
+    return missingByField.size + missingPhotos;
+  }, [missingByField, displayGroups]);
 
   function issuesFromError(error: unknown): FieldError[] {
     if (!(error instanceof ApiRequestError)) return [];
@@ -432,6 +485,94 @@ function ProjectForm({
           `[data-field-path="${path}"] input, [data-field-path="${path}"] textarea`,
         )
         ?.focus();
+    });
+  }
+
+  async function handleSlotFile(slotId: string, file: File): Promise<void> {
+    if (!/\.(jpe?g|png)$/i.test(file.name)) {
+      setIssues((previous) => [
+        ...previous.filter((issue) => issue.path !== `photos.${slotId}`),
+        { path: `photos.${slotId}`, message: t("projectWorkspace.photos.invalidType") },
+      ]);
+      setSaveFailed(true);
+      return;
+    }
+    setStagingSlot(slotId);
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      const chunk = 0x8000;
+      for (let index = 0; index < bytes.length; index += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+      }
+      const contentBase64 = btoa(binary);
+      const staged = await stagePhoto({
+        path: project.path,
+        slot_id: slotId,
+        file_name: file.name,
+        content_base64: contentBase64,
+      });
+      const superseded = pendingPhotos[slotId];
+      if (superseded?.kind === "replace") {
+        try {
+          await discardStagedPhotos({
+            path: project.path,
+            staged_ids: [superseded.stagedId],
+          });
+        } catch {
+          // Superseded temp files are harmless; the new selection takes precedence.
+        }
+      }
+      setPendingPhotos((previous) => ({
+        ...previous,
+        [slotId]: {
+          kind: "replace",
+          stagedId: staged.staged_id,
+          fileName: staged.file_name,
+          previewUrl: `data:${staged.content_type};base64,${contentBase64}`,
+        },
+      }));
+      setIssues((previous) => previous.filter((issue) => issue.path !== `photos.${slotId}`));
+    } catch (error) {
+      const fieldIssues = issuesFromError(error);
+      const message =
+        fieldIssues.length > 0
+          ? fieldIssues[0]?.message
+          : (translateApiError(t, error) ?? t("projectWorkspace.photos.stageFailed"));
+      setIssues((previous) => [
+        ...previous.filter((issue) => issue.path !== `photos.${slotId}`),
+        { path: `photos.${slotId}`, message: message ?? t("projectWorkspace.photos.stageFailed") },
+      ]);
+      setSaveFailed(true);
+    } finally {
+      setStagingSlot(null);
+    }
+  }
+
+  async function handleRemoveSlot(slotId: string): Promise<void> {
+    const existing = pendingPhotos[slotId];
+    if (existing?.kind === "replace") {
+      try {
+        await discardStagedPhotos({ path: project.path, staged_ids: [existing.stagedId] });
+      } catch {
+        // Temp files are cleaned on save or discard; keep the pending removal.
+      }
+    }
+    setPendingPhotos((previous) => ({ ...previous, [slotId]: { kind: "remove" } }));
+  }
+
+  function handleCancelPending(slotId: string): void {
+    const existing = pendingPhotos[slotId];
+    if (existing?.kind === "replace") {
+      void discardStagedPhotos({ path: project.path, staged_ids: [existing.stagedId] }).catch(
+        () => undefined,
+      );
+    }
+    setPendingPhotos((previous) => {
+      const next = { ...previous };
+      delete next[slotId];
+      return next;
     });
   }
 
@@ -473,11 +614,20 @@ function ProjectForm({
         const converted = toPayloadValue(fieldType, raw);
         if (converted !== undefined) payloadValues[fieldId] = converted;
       }
+      const photoChanges: Record<string, PhotoChange> = {};
+      for (const [slotId, pending] of Object.entries(pendingPhotos)) {
+        if (pending.kind === "replace") {
+          photoChanges[slotId] = { action: "replace", staged_id: pending.stagedId };
+        } else {
+          photoChanges[slotId] = { action: "remove" };
+        }
+      }
       const saved = await saveProject({
         path: project.path,
         name,
         chapter_ids: chapterIds,
         values: payloadValues as Record<string, string | string[]>,
+        photo_changes: photoChanges,
       });
       const nextValues: Record<string, string> = {};
       const stored = (saved.values ?? {}) as Record<string, unknown>;
@@ -489,6 +639,9 @@ function ProjectForm({
       setSavedValues(nextValues);
       setSavedRaw({ ...(stored as Record<string, unknown>) });
       setSavedChapters([...saved.chapter_ids]);
+      setSavedPhotos({ ...((saved.photos ?? {}) as Record<string, Record<string, string>>) });
+      setPendingPhotos({});
+      setPhotoNonce((nonce) => nonce + 1);
       setName(saved.name);
       setValues(nextValues);
       setChapterIds([...saved.chapter_ids]);
@@ -506,14 +659,25 @@ function ProjectForm({
     }
   }
 
-  function handleDiscard(): void {
+  async function handleDiscard(): Promise<void> {
+    const stagedIds = Object.values(pendingPhotos)
+      .filter((pending) => pending.kind === "replace")
+      .map((pending) => (pending as { stagedId: string }).stagedId);
     setName(savedName);
     setValues(savedValues);
     setChapterIds([...savedChapters]);
+    setPendingPhotos({});
     setIssues([]);
     setFailureMessage(null);
     setSuccessMessage(null);
     setSaveFailed(false);
+    if (stagedIds.length > 0) {
+      try {
+        await discardStagedPhotos({ path: project.path, staged_ids: stagedIds });
+      } catch {
+        // Temp files from this session are harmless without a save.
+      }
+    }
   }
 
   const chapters = standard.chapters ?? [];
@@ -671,6 +835,17 @@ function ProjectForm({
                           </div>
                         );
                       })}
+                      {group.photoGroups.length > 0 && (
+                        <ProjectWorkspacePhotos
+                          groups={group.photoGroups}
+                          projectPath={project.path}
+                          photoNonce={photoNonce}
+                          issueByPath={issueByPath}
+                          onSelectFile={(slotId, file) => void handleSlotFile(slotId, file)}
+                          onRemove={(slotId) => void handleRemoveSlot(slotId)}
+                          onCancelPending={handleCancelPending}
+                        />
+                      )}
                     </section>
                   ))}
                 </section>
@@ -707,7 +882,7 @@ function ProjectForm({
         <Button type="primary" onClick={() => void handleSave()} loading={saving}>
           {saving ? t("projectWorkspace.saving") : t("projectWorkspace.saveProject")}
         </Button>
-        <Button onClick={handleDiscard} disabled={!dirty && !saveFailed}>
+        <Button onClick={() => void handleDiscard()} disabled={!dirty && !saveFailed}>
           {t("projectWorkspace.discardChanges")}
         </Button>
       </div>
