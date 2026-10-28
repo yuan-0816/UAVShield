@@ -266,8 +266,9 @@ class StandardsRepository:
         if not document.structure_locked:
             raise StandardNotLockedError
 
-        corrected = apply_errata(document, errata, datetime.now(TAIPEI_TIMEZONE))
-        archive_path = self._archive_path(document)
+        corrected_at = datetime.now(TAIPEI_TIMEZONE)
+        corrected = apply_errata(document, errata, corrected_at)
+        archive_path = self._archive_path(document, corrected_at)
         try:
             write_json(archive_path, document.model_dump(mode="json"))
         except OSError as error:
@@ -280,11 +281,10 @@ class StandardsRepository:
             raise
         return corrected
 
-    def _archive_path(self, document: StandardDocument) -> Path:
-        timestamp = datetime.now(TAIPEI_TIMEZONE)
+    def _archive_path(self, document: StandardDocument, corrected_at: datetime) -> Path:
         base = (
             f"{document.standard_id}-{document.version}-"
-            f"{timestamp:%Y%m%dT%H%M%S}{timestamp.microsecond // 1000:03d}"
+            f"{corrected_at:%Y%m%dT%H%M%S}{corrected_at.microsecond // 1000:03d}"
         )
         candidate = self._archive_dir / f"{base}.json"
         suffix = 1

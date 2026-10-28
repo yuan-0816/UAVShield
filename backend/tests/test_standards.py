@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -918,6 +919,28 @@ def test_locked_version_accepts_text_errata_and_archives_the_previous_json(
     assert len(archived) == 1
     assert json.loads(archived[0].read_text(encoding="utf-8")) == original
     assert client.get(f"/api/standards/{standard_version_id}").json() == corrected
+
+
+def test_errata_archive_filename_matches_the_correction_time(
+    client: TestClient, data_dir: Path
+) -> None:
+    original = locked_document()
+    write_document(data_dir, original)
+    standard_version_id = "00000000-0000-0000-0000-000000000001"
+
+    response = client.patch(f"/api/standards/{standard_version_id}/errata", json=errata_payload())
+
+    assert response.status_code == 200
+    corrected = response.json()
+    assert corrected["last_corrected_at"] is not None
+    corrected_at = datetime.fromisoformat(corrected["last_corrected_at"])
+    expected_base = (
+        f"{original['standard_id']}-{original['version']}-"
+        f"{corrected_at:%Y%m%dT%H%M%S}{corrected_at.microsecond // 1000:03d}"
+    )
+    archived = archive_files(data_dir)
+    assert len(archived) == 1
+    assert archived[0].stem == expected_base
 
 
 def test_errata_is_rejected_for_an_unlocked_version(client: TestClient, data_dir: Path) -> None:
