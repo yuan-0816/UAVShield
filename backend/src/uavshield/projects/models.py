@@ -40,3 +40,25 @@ class ProjectCreateResponse(BaseModel):
     standard_locked: bool
     chapter_ids: list[str]
     values: dict[str, Any] = {}
+
+
+class ProjectOpenRequest(BaseModel):
+    path: str
+
+
+class ProjectOpenResponse(BaseModel):
+    project_id: str
+    name: str
+    path: str
+    standard_id: str
+    standard_version: str
+    standard_version_id: str
+    chapter_ids: list[str]
+    values: dict[str, Any] = {}
+
+
+class ProjectSaveRequest(BaseModel):
+    path: str
+    name: str
+    chapter_ids: list[str]
+    values: dict[str, Any] = {}

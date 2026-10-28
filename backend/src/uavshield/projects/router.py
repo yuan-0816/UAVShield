@@ -6,11 +6,21 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from uavshield.errors import ApiError, ApiIssue, error_response
-from uavshield.projects.models import ProjectCreateRequest, ProjectCreateResponse
+from uavshield.projects.models import (
+    ProjectCreateRequest,
+    ProjectCreateResponse,
+    ProjectOpenRequest,
+    ProjectOpenResponse,
+    ProjectSaveRequest,
+)
 from uavshield.projects.service import (
     ProjectCatalogCorruptError,
     ProjectCatalogInvalidError,
+    ProjectCorruptError,
+    ProjectIncompleteError,
+    ProjectNotFoundError,
     ProjectParentInvalidError,
+    ProjectPathInvalidError,
     ProjectService,
     ProjectStandardCorruptError,
     ProjectStandardMissingError,
@@ -86,5 +96,87 @@ def build_projects_router(service: ProjectService) -> APIRouter:
             )
         except ProjectWriteError:
             return error_response(500, "project_write_failed", "errors.projects.writeFailed")
+
+    @router.post("/projects/open", response_model=ProjectOpenResponse)
+    def open_project(request: ProjectOpenRequest) -> ProjectOpenResponse | JSONResponse:
+        try:
+            return service.open_project(request.path)
+        except ProjectPathInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_path_invalid",
+                "errors.projects.pathInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectNotFoundError:
+            return error_response(404, "project_not_found", "errors.projects.notFound")
+        except ProjectCorruptError:
+            return error_response(422, "project_corrupt", "errors.projects.corrupt")
+        except ProjectIncompleteError as error:
+            return error_response(
+                422,
+                "project_incomplete",
+                "errors.projects.incomplete",
+                params={"missing": error.missing},
+            )
+        except ProjectStandardMissingError:
+            return error_response(404, "standard_not_found", "errors.standards.notFound")
+        except ProjectStandardCorruptError:
+            return error_response(500, "standard_corrupt", "errors.standards.corrupt")
+
+    @router.put("/projects/save", response_model=ProjectOpenResponse)
+    def save_project(request: ProjectSaveRequest) -> ProjectOpenResponse | JSONResponse:
+        try:
+            return service.save_project(request)
+        except ProjectPathInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_path_invalid",
+                "errors.projects.pathInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectNotFoundError:
+            return error_response(404, "project_not_found", "errors.projects.notFound")
+        except ProjectCorruptError:
+            return error_response(422, "project_corrupt", "errors.projects.corrupt")
+        except ProjectIncompleteError as error:
+            return error_response(
+                422,
+                "project_incomplete",
+                "errors.projects.incomplete",
+                params={"missing": error.missing},
+            )
+        except ProjectValidationError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_invalid",
+                "errors.projects.saveInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectStandardMissingError:
+            return error_response(404, "standard_not_found", "errors.standards.notFound")
+        except ProjectStandardCorruptError:
+            return error_response(500, "standard_corrupt", "errors.standards.corrupt")
+        except ProjectCatalogInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_catalog_invalid",
+                "errors.projects.catalogInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectCatalogCorruptError:
+            return error_response(
+                500, "project_information_corrupt", "errors.projectInformation.corrupt"
+            )
+        except ProjectWriteError:
+            return error_response(500, "project_write_failed", "errors.projects.saveFailed")
 
     return router

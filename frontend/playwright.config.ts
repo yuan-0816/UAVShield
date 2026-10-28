@@ -6,6 +6,7 @@ const e2eDataDir = path.resolve("test-results/e2e-shared-data");
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
+  workers: 1,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
   reporter: "list",

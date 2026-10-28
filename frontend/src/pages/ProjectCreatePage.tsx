@@ -341,7 +341,9 @@ function CreateForm({
     try {
       const payload = buildPayload();
       const created = await createProject(payload);
-      navigate("/projects/workspace", { state: created });
+      navigate(`/projects/workspace?path=${encodeURIComponent(created.path)}`, {
+        state: created,
+      });
     } catch (error) {
       setIssues(issuesFromError(error));
       setFailureMessage(translateApiError(t, error) || t("projectCreate.createFailed"));
