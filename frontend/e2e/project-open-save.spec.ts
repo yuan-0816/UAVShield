@@ -229,6 +229,42 @@ test("開啟既有專案可編輯名稱資訊與範圍並以一次儲存提交",
   await expect(page.getByLabel("開啟檢測日期")).toHaveValue("2026-10-28");
 });
 
+test("基本照片可選擇暫存儲存並在重開後顯示縮圖", async ({ page, request }) => {
+  await fs.rm(parentRoot, { recursive: true, force: true });
+  await fs.mkdir(parentRoot, { recursive: true });
+  await seedCatalog(request);
+  const standard = await seedActiveStandard(request, "photo");
+  const created = await createProject(request, standard.standard_version_id);
+
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const uploadPath = path.join(parentRoot, "upload-front.png");
+  await fs.writeFile(uploadPath, Buffer.from(pngBase64, "base64"));
+
+  await page.goto(`/projects/workspace?path=${encodeURIComponent(created.path)}`);
+  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await expect(page.getByLabel("選擇照片：UAV 正面")).toBeVisible();
+
+  await page.getByLabel("選擇照片：UAV 正面").setInputFiles(uploadPath);
+  await expect(page.getByText("未儲存・新照片")).toBeVisible();
+
+  await page.getByRole("button", { name: "儲存專案" }).click();
+  await expect(page.getByText("專案已儲存")).toBeVisible();
+  await expect(page.getByText("uav.front.png")).toBeVisible();
+
+  const thumbnail = page.getByAltText("照片預覽：UAV 正面");
+  await expect(thumbnail).toBeVisible();
+  const content = await request.get(
+    `/api/projects/photos/content?path=${encodeURIComponent(created.path)}&slot_id=uav.front`,
+  );
+  expect(content.ok()).toBeTruthy();
+  expect(content.headers()["content-type"]).toBe("image/png");
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await expect(page.getByText("uav.front.png")).toBeVisible();
+});
+
 test("無效資料夾開啟顯示具體錯誤且不建立檔案", async ({ page, request }) => {
   await fs.rm(parentRoot, { recursive: true, force: true });
   await fs.mkdir(parentRoot, { recursive: true });

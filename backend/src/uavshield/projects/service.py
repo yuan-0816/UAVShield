@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import shutil
@@ -11,17 +13,34 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from uavshield.project_information.models import ProjectInfoCatalog, ProjectInfoField
+from uavshield.project_information.models import (
+    ProjectInfoCatalog,
+    ProjectInfoField,
+    ProjectInfoPhotoSlot,
+)
 from uavshield.project_information.repository import (
     ProjectInfoCorruptError,
     ProjectInfoRepository,
 )
 from uavshield.projects.models import (
+    PhotoChange,
+    PhotoDiscardResponse,
+    PhotoStageResponse,
     ProjectCreateRequest,
     ProjectCreateResponse,
     ProjectDocument,
     ProjectOpenResponse,
     ProjectSaveRequest,
+)
+from uavshield.projects.photos import (
+    MAX_PHOTO_BYTES,
+    PHOTO_GROUP_DIRS,
+    STAGING_DIR_NAME,
+    detect_media,
+    is_staged_id,
+    move_to_trash,
+    staging_path,
+    unique_final_name,
 )
 from uavshield.projects.validation import (
     ProjectIssue,
@@ -85,6 +104,38 @@ class ProjectWriteError(Exception):
     pass
 
 
+class PhotoSlotUnknownError(Exception):
+    def __init__(self, slot_id: str) -> None:
+        super().__init__(f"unknown photo slot: {slot_id}")
+        self.slot_id = slot_id
+
+
+class PhotoSlotInactiveError(Exception):
+    def __init__(self, slot_id: str) -> None:
+        super().__init__(f"photo slot is inactive: {slot_id}")
+        self.slot_id = slot_id
+
+
+class PhotoTypeInvalidError(Exception):
+    pass
+
+
+class PhotoTooLargeError(Exception):
+    pass
+
+
+class PhotoStagedMissingError(Exception):
+    pass
+
+
+class PhotoNotFoundError(Exception):
+    pass
+
+
+class PhotoWriteError(Exception):
+    pass
+
+
 class ProjectPathInvalidError(Exception):
     def __init__(self, issues: list[ProjectIssue]) -> None:
         super().__init__("project path is invalid")
@@ -111,6 +162,26 @@ def _field_by_id(catalog: ProjectInfoCatalog) -> dict[str, ProjectInfoField]:
         for field in group.fields:
             mapping[field.id] = field
     return mapping
+
+
+def _slot_by_id(catalog: ProjectInfoCatalog) -> dict[str, tuple[str, ProjectInfoPhotoSlot]]:
+    """Map photo slot ID to (photo group ID, slot model)."""
+    mapping: dict[str, tuple[str, ProjectInfoPhotoSlot]] = {}
+    for group in catalog.groups:
+        for field in group.fields:
+            if field.field_type != "photo_group":
+                continue
+            for slot in field.photo_slots:
+                mapping[slot.id] = (field.id, slot)
+    return mapping
+
+
+def _photos_or_empty(document: ProjectDocument) -> dict[str, dict[str, str]]:
+    photos: dict[str, dict[str, str]] = {group_id: {} for group_id in FIXED_PHOTO_GROUPS}
+    for group_id, slots in (document.photos or {}).items():
+        if group_id in photos:
+            photos[group_id] = {slot_id: name for slot_id, name in slots.items()}
+    return photos
 
 
 def _normalize_value(field_type: str, raw: Any) -> Any | None:
@@ -404,6 +475,7 @@ class ProjectService:
             standard_version_id=document.standard_version_id,
             chapter_ids=list(document.chapter_ids),
             values=dict(document.values),
+            photos=_photos_or_empty(document),
         )
 
     def save_project(self, request: ProjectSaveRequest) -> ProjectOpenResponse:
@@ -483,10 +555,21 @@ class ProjectService:
                 "values": normalized_values,
             }
         )
+        photos = _photos_or_empty(document)
+        trash_moves: list[tuple[Path, Path]] = []
+        placed: list[Path] = []
+        consumed: list[Path] = []
+        if request.photo_changes:
+            photos, trash_moves, placed, consumed = self._stage_photo_files(
+                resolved, photos, request.photo_changes
+            )
+            updated = updated.model_copy(update={"photos": photos})
         try:
             write_json(resolved / "project.json", updated.model_dump(mode="json"))
         except (OSError, ValueError) as error:
+            self._rollback_photo_files(trash_moves, placed)
             raise ProjectWriteError from error
+        self._consume_staged_files(consumed)
         return ProjectOpenResponse(
             project_id=updated.project_id,
             name=updated.name,
@@ -496,7 +579,195 @@ class ProjectService:
             standard_version_id=updated.standard_version_id,
             chapter_ids=list(updated.chapter_ids),
             values=dict(updated.values),
+            photos=photos,
         )
+
+    def stage_photo(
+        self, raw_path: str, slot_id: str, filename: str, content_base64: str
+    ) -> PhotoStageResponse:
+        resolved, path_issues = _resolve_project_path(raw_path)
+        if path_issues or resolved is None:
+            raise ProjectPathInvalidError(path_issues)
+        document = self._load_open_document(resolved)
+        self._require_bound_standard(document)
+
+        try:
+            catalog = self._catalogs.get()
+        except ProjectInfoCorruptError as error:
+            raise ProjectCatalogCorruptError from error
+        slots = _slot_by_id(catalog)
+        located = slots.get(slot_id)
+        if located is None:
+            raise PhotoSlotUnknownError(slot_id)
+        group_id, slot = located
+        if not slot.is_active:
+            raise PhotoSlotInactiveError(slot_id)
+
+        try:
+            content = base64.b64decode(content_base64, validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise PhotoTypeInvalidError from error
+        if len(content) > MAX_PHOTO_BYTES:
+            raise PhotoTooLargeError
+        detected = detect_media(filename, content)
+        if detected is None:
+            raise PhotoTypeInvalidError
+        extension, media = detected
+
+        staged_id = uuid.uuid4().hex
+        try:
+            staging_dir = resolved / STAGING_DIR_NAME
+            staging_dir.mkdir(parents=True, exist_ok=True)
+            staging_path(resolved, staged_id, extension).write_bytes(content)
+        except OSError as error:
+            raise PhotoWriteError from error
+        return PhotoStageResponse(
+            staged_id=staged_id,
+            slot_id=slot_id,
+            group_id=group_id,
+            file_name=Path(filename).name,
+            content_type=media,
+            size=len(content),
+        )
+
+    def discard_staged_photos(self, raw_path: str, staged_ids: list[str]) -> PhotoDiscardResponse:
+        resolved, path_issues = _resolve_project_path(raw_path)
+        if path_issues or resolved is None:
+            raise ProjectPathInvalidError(path_issues)
+        self._load_open_document(resolved)
+        staging_dir = resolved / STAGING_DIR_NAME
+        deleted: list[str] = []
+        for staged_id in staged_ids:
+            if not is_staged_id(staged_id):
+                continue
+            for candidate in staging_dir.glob(f"{staged_id}.*"):
+                try:
+                    candidate.unlink()
+                    deleted.append(staged_id)
+                except OSError:
+                    continue
+                break
+        return PhotoDiscardResponse(deleted=deleted)
+
+    def photo_content_path(self, raw_path: str, slot_id: str) -> tuple[Path, str]:
+        resolved, path_issues = _resolve_project_path(raw_path)
+        if path_issues or resolved is None:
+            raise ProjectPathInvalidError(path_issues)
+        document = self._load_open_document(resolved)
+        photos = _photos_or_empty(document)
+        for group_id, slots in photos.items():
+            if slot_id not in slots:
+                continue
+            group_dir = PHOTO_GROUP_DIRS.get(group_id)
+            if group_dir is None:
+                continue
+            candidate = resolved / "project-information" / group_dir / slots[slot_id]
+            try:
+                safe = candidate.resolve()
+            except OSError:
+                raise PhotoNotFoundError from None
+            if not safe.is_relative_to(resolved) or not safe.is_file():
+                raise PhotoNotFoundError
+            suffix = safe.suffix.lower()
+            media = "image/png" if suffix == ".png" else "image/jpeg"
+            return safe, media
+        raise PhotoNotFoundError
+
+    def _stage_photo_files(
+        self,
+        resolved: Path,
+        photos: dict[str, dict[str, str]],
+        changes: dict[str, PhotoChange],
+    ) -> tuple[dict[str, dict[str, str]], list[tuple[Path, Path]], list[Path], list[Path]]:
+        try:
+            catalog = self._catalogs.get()
+        except ProjectInfoCorruptError as error:
+            raise ProjectCatalogCorruptError from error
+        catalog_issues = self._check_catalog_ready(catalog)
+        if catalog_issues:
+            raise ProjectCatalogInvalidError(catalog_issues)
+        slots = _slot_by_id(catalog)
+
+        for slot_id, change in changes.items():
+            located = slots.get(slot_id)
+            if located is None:
+                raise PhotoSlotUnknownError(slot_id)
+            _, slot = located
+            if change.action == "replace":
+                if not slot.is_active:
+                    raise PhotoSlotInactiveError(slot_id)
+                if not change.staged_id or not is_staged_id(change.staged_id):
+                    raise PhotoStagedMissingError
+                if next((resolved / STAGING_DIR_NAME).glob(f"{change.staged_id}.*"), None) is None:
+                    raise PhotoStagedMissingError
+
+        updated_photos: dict[str, dict[str, str]] = {
+            group_id: dict(slots_map) for group_id, slots_map in photos.items()
+        }
+        trash_moves: list[tuple[Path, Path]] = []
+        placed: list[Path] = []
+        consumed: list[Path] = []
+        try:
+            for slot_id, change in changes.items():
+                if change.action == "keep":
+                    continue
+                group_id, _ = slots[slot_id]
+                group_dir = resolved / "project-information" / PHOTO_GROUP_DIRS[group_id]
+                group_dir.mkdir(parents=True, exist_ok=True)
+                current_name = updated_photos[group_id].pop(slot_id, None)
+                if current_name is not None:
+                    current_path = group_dir / current_name
+                    if current_path.is_file():
+                        trash_dir = (
+                            resolved / "trash" / "project-information" / PHOTO_GROUP_DIRS[group_id]
+                        )
+                        moved = move_to_trash(current_path, trash_dir, slot_id)
+                        trash_moves.append((moved, current_path))
+                if change.action == "remove" or change.staged_id is None:
+                    continue
+                staged_file = next(
+                    (resolved / STAGING_DIR_NAME).glob(f"{change.staged_id}.*"), None
+                )
+                if staged_file is None:
+                    raise PhotoStagedMissingError
+                final = group_dir / unique_final_name(slot_id, staged_file.suffix.lower())
+                shutil.copy2(staged_file, final)
+                placed.append(final)
+                consumed.append(staged_file)
+                updated_photos[group_id][slot_id] = final.name
+            return updated_photos, trash_moves, placed, consumed
+        except PhotoStagedMissingError, PhotoSlotUnknownError, PhotoSlotInactiveError:
+            self._rollback_photo_files(trash_moves, placed)
+            raise
+        except (OSError, ValueError) as error:
+            self._rollback_photo_files(trash_moves, placed)
+            raise ProjectWriteError from error
+
+    @staticmethod
+    def _rollback_photo_files(trash_moves: list[tuple[Path, Path]], placed: list[Path]) -> None:
+        for final in placed:
+            try:
+                final.unlink(missing_ok=True)
+            except OSError:
+                continue
+        for moved, original in reversed(trash_moves):
+            try:
+                shutil.move(str(moved), str(original))
+            except OSError:
+                continue
+
+    @staticmethod
+    def _consume_staged_files(consumed: list[Path]) -> None:
+        for staged in consumed:
+            try:
+                staged.unlink(missing_ok=True)
+            except OSError:
+                continue
+            parent = staged.parent
+            try:
+                parent.rmdir()
+            except OSError:
+                continue
 
     def _load_open_document(self, resolved: Path) -> ProjectDocument:
         config_path = resolved / "project.json"

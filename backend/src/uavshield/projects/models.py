@@ -1,6 +1,6 @@
 """Project creation and storage models."""
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -55,6 +55,12 @@ class ProjectOpenResponse(BaseModel):
     standard_version_id: str
     chapter_ids: list[str]
     values: dict[str, Any] = {}
+    photos: dict[str, dict[str, str]] = {}
+
+
+class PhotoChange(BaseModel):
+    action: Literal["keep", "replace", "remove"] = "keep"
+    staged_id: str | None = None
 
 
 class ProjectSaveRequest(BaseModel):
@@ -62,3 +68,29 @@ class ProjectSaveRequest(BaseModel):
     name: str
     chapter_ids: list[str]
     values: dict[str, Any] = {}
+    photo_changes: dict[str, PhotoChange] = {}
+
+
+class PhotoStageRequest(BaseModel):
+    path: str
+    slot_id: str
+    file_name: str
+    content_base64: str
+
+
+class PhotoStageResponse(BaseModel):
+    staged_id: str
+    slot_id: str
+    group_id: str
+    file_name: str
+    content_type: str
+    size: int
+
+
+class PhotoDiscardRequest(BaseModel):
+    path: str
+    staged_ids: list[str] = []
+
+
+class PhotoDiscardResponse(BaseModel):
+    deleted: list[str] = []
