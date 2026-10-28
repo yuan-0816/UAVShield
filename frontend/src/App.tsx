@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next";
 import { Link, Route, Routes } from "react-router-dom";
 
 import { HomePage } from "./pages/HomePage";
+import { ProjectCreatePage } from "./pages/ProjectCreatePage";
 import { ProjectInformationPage } from "./pages/ProjectInformationPage";
+import { ProjectWorkspacePage } from "./pages/ProjectWorkspacePage";
 import { StandardEditorPage } from "./pages/StandardEditorPage";
 import { StandardsPage } from "./pages/StandardsPage";
 import { NotFoundPage, WorkspacePage } from "./pages/WorkspacePage";
@@ -29,11 +31,14 @@ export function App() {
           <Route path="/standards" element={<StandardsPage />} />
           <Route path="/standards/:standardVersionId" element={<StandardEditorPage />} />
           <Route path="/settings/project-information" element={<ProjectInformationPage />} />
+          <Route path="/projects/new" element={<ProjectCreatePage />} />
+          <Route path="/projects/workspace" element={<ProjectWorkspacePage />} />
           {workspaces
             .filter(
               (workspace) =>
                 workspace.path !== "/standards" &&
-                workspace.path !== "/settings/project-information",
+                workspace.path !== "/settings/project-information" &&
+                workspace.path !== "/projects/new",
             )
             .map((workspace) => (
               <Route

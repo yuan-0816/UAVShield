@@ -1,5 +1,7 @@
 """FastAPI application factory."""
 
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
@@ -16,8 +18,12 @@ from uavshield.errors import (
 )
 from uavshield.frontend import register_frontend
 from uavshield.health import router as health_router
+from uavshield.picker.router import build_picker_router
+from uavshield.picker.service import PickerService
 from uavshield.project_information.repository import ProjectInfoRepository
 from uavshield.project_information.router import build_project_information_router
+from uavshield.projects.router import build_projects_router
+from uavshield.projects.service import ProjectService
 from uavshield.settings import (
     LOOPBACK_HOST,
     Settings,
@@ -30,23 +36,41 @@ from uavshield.standards.router import build_standards_router
 GRACEFUL_SHUTDOWN_SECONDS = 5
 
 
-def create_app(static_dir: Path | str | None = None, data_dir: Path | str | None = None) -> FastAPI:
+def create_app(
+    static_dir: Path | str | None = None,
+    data_dir: Path | str | None = None,
+    picker_dialog_runner: Callable[[], dict[str, str | None]] | None = None,
+) -> FastAPI:
+    picker_service = PickerService(dialog_runner=picker_dialog_runner)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
+        yield
+        picker_service.shutdown()
+
     app = FastAPI(
         title="UAVShield",
         version=__version__,
         openapi_url="/api/openapi.json",
         docs_url="/api/docs",
         redoc_url=None,
+        lifespan=lifespan,
     )
+    app.state.picker_service = picker_service
 
     app.include_router(health_router, prefix="/api")
 
     resolved_data_dir = Path(data_dir) if data_dir is not None else data_dir_from_environment()
+    standards_repository = StandardsRepository(resolved_data_dir)
+    catalog_repository = ProjectInfoRepository(resolved_data_dir)
+    app.include_router(build_standards_router(standards_repository), prefix="/api")
     app.include_router(
-        build_standards_router(StandardsRepository(resolved_data_dir)), prefix="/api"
+        build_project_information_router(catalog_repository),
+        prefix="/api",
     )
+    app.include_router(build_picker_router(picker_service), prefix="/api")
     app.include_router(
-        build_project_information_router(ProjectInfoRepository(resolved_data_dir)),
+        build_projects_router(ProjectService(standards_repository, catalog_repository)),
         prefix="/api",
     )
 
@@ -79,6 +103,7 @@ def serve(settings: Settings, *, reload: bool = False) -> None:
         factory=True,
         host=LOOPBACK_HOST,
         port=settings.port,
+        workers=1,
         reload=reload,
         reload_dirs=[str(Path(__file__).parent)] if reload else None,
         timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,

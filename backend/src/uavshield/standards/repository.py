@@ -261,6 +261,21 @@ class StandardsRepository:
         except OSError as error:
             raise StandardWriteError from error
 
+    def lock_for_first_use(self, standard_version_id: str) -> StandardDocument:
+        path, document = self._locate(standard_version_id)
+        if document.structure_locked:
+            return document
+        if document.status != "active":
+            raise StandardStatusConflictError
+        locked = document.model_copy(
+            update={
+                "structure_locked": True,
+                "locked_at": datetime.now(TAIPEI_TIMEZONE),
+            }
+        )
+        self._write(locked, previous_path=path)
+        return locked
+
     def correct(self, standard_version_id: str, errata: StandardErrata) -> StandardDocument:
         path, document = self._locate(standard_version_id)
         if not document.structure_locked:
