@@ -267,6 +267,7 @@ export const zhTW = {
       issueUnsupportedControlType: "不支援的控制項型別",
       issueNestedControl: "巢狀控制項",
       issueActualValue: "空白範本含實際值",
+      issueUnknown: "未知問題（{{kind}}）",
       syncTitle: "XML 同步",
       syncHint: "重複 Tag 的控制項需共用同一系統 Custom XML 節點，在 Word 輸入一處即同步全部。",
       fetchPlan: "查看同步計畫",

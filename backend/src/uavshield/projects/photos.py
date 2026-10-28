@@ -10,6 +10,10 @@ from pathlib import Path
 
 PHOTO_GROUP_DIRS = {"uav.photos": "UAV", "gcs.photos": "GCS", "environment.photos": "ENV"}
 STAGING_DIR_NAME = ".pending-photos"
+# Security hardening (not a spec contract): reject absurdly large uploads and
+# files whose magic bytes disagree with the extension so that a misnamed or
+# truncated file never enters the save transaction. If a legitimate fixture
+# hits this ceiling, widen the limit rather than deleting the check.
 MAX_PHOTO_BYTES = 20 * 1024 * 1024
 EXTENSION_MEDIA = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 JPEG_MAGIC = b"\xff\xd8\xff"
@@ -18,7 +22,12 @@ _STAGED_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 
 
 def detect_media(filename: str, content: bytes) -> tuple[str, str] | None:
-    """Return (extension, media type) when the file is an accepted JPEG or PNG."""
+    """Return (extension, media type) when the file is an accepted JPEG or PNG.
+
+    Security hardening (not a spec contract): both the suffix allow-list and
+    the JPEG/PNG magic bytes must agree. A mismatch means the file is not a
+    readable photo, not a new supported format.
+    """
     suffix = Path(filename).suffix.lower()
     media = EXTENSION_MEDIA.get(suffix)
     if media is None:

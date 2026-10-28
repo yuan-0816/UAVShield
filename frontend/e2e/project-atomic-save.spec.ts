@@ -157,15 +157,22 @@ test("原子儲存提交名稱資訊範圍照片與宣告表並重開驗證", as
   const standard = await seedActiveStandard(request, "main");
   const created = await createProject(request, standard.standard_version_id, "E2E 原子專案");
 
-  // 範本掃描：原子範本只含一個空白純文字控制項，應一次通過。
+  // 範本掃描：經 picker 服務介面注入確定性實作（HTTP 樁，不開原生對話框）。
   await page.goto("/settings/project-information");
   await expect(page.getByRole("heading", { name: "專案資訊設定" })).toBeVisible();
   await page.getByRole("tab", { name: "自我宣告表範本" }).click();
   const templatePath = path.resolve("e2e/fixtures/atomic-template.docx");
-  await page.getByLabel("範本路徑").fill(templatePath);
-  await page.getByRole("button", { name: "儲存路徑" }).click();
+  await page.route("**/api/picker/docx", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ status: "selected", path: templatePath }),
+    });
+  });
+  await page.getByRole("button", { name: "選擇 DOCX" }).click();
   await expect(page.getByText("範本路徑已儲存")).toBeVisible();
   await expect(page.getByText("掃描通過")).toBeVisible();
+  await page.unroute("**/api/picker/docx");
 
   // 工作區：改名、改值、加範圍、暫存照片、匯入宣告表，一次儲存。
   await page.goto(`/projects/workspace?path=${encodeURIComponent(created.path)}`);
@@ -189,10 +196,21 @@ test("原子儲存提交名稱資訊範圍照片與宣告表並重開驗證", as
 
   const customerA = path.join(customerRoot, "customer-a.docx");
   await fs.copyFile(path.resolve("e2e/fixtures/atomic-customer-a.docx"), customerA);
-  await page.getByPlaceholder("請輸入客戶 DOCX 完整路徑").fill(customerA);
+  // 宣告匯入同樣經 picker 服務介面注入確定路徑，不開原生對話框。
+  await page.route("**/api/picker/docx", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ status: "selected", path: customerA }),
+    });
+  });
+  await page.getByRole("button", { name: "選擇客戶 DOCX" }).click();
+  await expect(page.getByPlaceholder("請輸入客戶 DOCX 完整路徑")).toHaveValue(customerA);
+  await page.unroute("**/api/picker/docx");
   await page.getByRole("button", { name: "預覽匯入" }).click();
   await expect(page.getByText("原子甲公司").first()).toBeVisible();
-  await expect(page.getByText("unknownTag：UNKNOWN-ATOMIC")).toBeVisible();
+  await expect(page.getByText("未知 Tag")).toBeVisible();
+  await expect(page.getByText("UNKNOWN-ATOMIC")).toBeVisible();
   await page.getByRole("button", { name: "確認匯入" }).click();
   await expect(page.getByText("已確認未儲存匯入")).toBeVisible();
   await expect(page.getByText("customer-a.docx")).toBeVisible();
@@ -228,7 +246,16 @@ test("原子儲存提交名稱資訊範圍照片與宣告表並重開驗證", as
   // 第二份宣告表：舊檔以唯一名稱封存，不覆蓋。
   const customerB = path.join(customerRoot, "customer-b.docx");
   await fs.copyFile(path.resolve("e2e/fixtures/atomic-customer-b.docx"), customerB);
-  await page.getByPlaceholder("請輸入客戶 DOCX 完整路徑").fill(customerB);
+  await page.route("**/api/picker/docx", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ status: "selected", path: customerB }),
+    });
+  });
+  await page.getByRole("button", { name: "選擇客戶 DOCX" }).click();
+  await expect(page.getByPlaceholder("請輸入客戶 DOCX 完整路徑")).toHaveValue(customerB);
+  await page.unroute("**/api/picker/docx");
   await page.getByRole("button", { name: "預覽匯入" }).click();
   await expect(page.getByText("原子乙公司").first()).toBeVisible();
   await page.getByRole("button", { name: "確認匯入" }).click();

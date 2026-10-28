@@ -360,7 +360,14 @@ def _photo_group(group_id: str, slot_id: str) -> dict[str, Any]:
     }
 
 
-def _catalog_payload(tag: str = "客戶名稱") -> dict[str, Any]:
+def _catalog_payload(
+    tag: str = "客戶名稱",
+    *,
+    requirement: str = "optional",
+    display_name: str = "客戶名稱",
+    field_type: str = "single_line_text",
+    is_active: bool = True,
+) -> dict[str, Any]:
     return {
         "groups": [
             {
@@ -369,12 +376,12 @@ def _catalog_payload(tag: str = "客戶名稱") -> dict[str, Any]:
                 "fields": [
                     {
                         "id": "client.name",
-                        "display_name": "客戶名稱",
-                        "field_type": "single_line_text",
-                        "requirement": "optional",
+                        "display_name": display_name,
+                        "field_type": field_type,
+                        "requirement": requirement,
                         "declaration_tag": tag,
                         "declaration_tag_history": [],
-                        "is_active": True,
+                        "is_active": is_active,
                         "photo_slots": [],
                     }
                 ],
@@ -487,6 +494,47 @@ def test_approve_saves_baseline_and_catalog_change_marks_needs_update(tmp_path: 
     stale = client.get("/api/declaration-template/approval")
     assert stale.json()["approved"] is True
     assert stale.json()["needs_update"] is True
+
+
+def test_catalog_attribute_changes_mark_needs_update(tmp_path: Path) -> None:
+    """Approval fingerprint covers requirement/display name/type/active (spec 80).
+
+    baseline_fields stays minimal for display, but catalog_hash must change when
+    any directory attribute changes so that the approved template is marked as
+    needing update.
+    """
+
+    cases = [
+        _catalog_payload(requirement="required_on_create"),
+        _catalog_payload(display_name="客戶全名"),
+        _catalog_payload(field_type="multi_line_text"),
+        _catalog_payload(is_active=False),
+    ]
+    for index, payload in enumerate(cases):
+        # Use an isolated data dir per case so hashes do not leak across runs.
+        case_dir = tmp_path / f"case-{index}"
+        case_dir.mkdir(exist_ok=True)
+        client = _client(case_dir)
+        assert (
+            client.put("/api/project-information/catalog", json=_catalog_payload()).status_code
+            == 200
+        )
+        docx = write_docx(
+            case_dir / "template.docx",
+            _para(_sdt("客戶名稱", sdt_id=1)) + _para(_sdt("客戶名稱", sdt_id=2)),
+        )
+        _select(client, docx)
+        assert client.post("/api/declaration-template/sync-apply").status_code == 200
+        approved = client.post("/api/declaration-template/approve")
+        assert approved.status_code == 200
+        # Baseline stays minimal for backward compatibility.
+        assert approved.json()["baseline_fields"] == [
+            {"field_id": "client.name", "tag": "客戶名稱"}
+        ]
+        assert client.put("/api/project-information/catalog", json=payload).status_code == 200
+        stale = client.get("/api/declaration-template/approval")
+        assert stale.json()["approved"] is True
+        assert stale.json()["needs_update"] is True
 
 
 def test_approval_reports_missing_file_but_retains_path(tmp_path: Path) -> None:

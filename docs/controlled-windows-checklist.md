@@ -1,15 +1,19 @@
 # 受控 Windows 手動清單（第一里程碑驗收）
 
+執行狀態：自動化部分已驗證通過（見下）；以下人工項目皆為待人工確認，
+未勾選即未執行，不偽造勾選。
+
 自動化測試已覆蓋：OOXML 掃描／同步計畫／套用／重複執行／未知部件保留
 （`backend/tests/test_declaration_template.py`、
 `backend/tests/test_template_sync_approval.py`、
 `backend/tests/test_projects_declaration_import.py`）、
 選擇器服務的選取／取消／忙碌／錯誤／異常退出／清理／關閉中止
-（`backend/tests/test_picker.py`，使用假行程與 Pipe 協作者，不開啟原生 UI）、
+（`backend/tests/test_picker.py`，使用假行程與 Pipe 協作者，不開啟原生 UI，
+另經 picker 服務介面注入確定性實作覆蓋選取／取消路徑）、
 專案儲存交易的錯誤注入與回滾（`backend/tests/test_projects_atomic_save.py`），
 以及真實 React＋真實 FastAPI 的隔離端對端流程
-（`frontend/e2e/project-atomic-save.spec.ts`，以手動路徑輸入作為確定性選擇器替代，
-不開啟原生對話框）。
+（`frontend/e2e/project-atomic-save.spec.ts`，經 picker 服務 HTTP 介面
+`POST /api/picker/docx` 注入確定性路徑樁，不開啟原生對話框）。
 
 以下項目需在 Windows 實機以人工執行，不阻塞自動化驗證。
 

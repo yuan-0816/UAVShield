@@ -13,13 +13,14 @@ import {
   saveTemplateSelection,
   scanDeclarationTemplate,
   unlockTemplateForEdit,
-  type TemplateScanIssue,
   type TemplateScanResponse,
   type TemplateSyncPlanResponse,
 } from "../api/declarationTemplate";
 import { translateApiError } from "../api/messages";
 import { pickDocx } from "../api/picker";
 import type { ProjectInfoCatalog } from "../api/projectInformation";
+import { ScanIssueItem } from "../components/ScanIssueItem";
+import { controlTypeKey } from "../components/scanIssues";
 
 type ScanState = "unchecked" | "checking" | "valid" | "error";
 
@@ -31,80 +32,6 @@ const scanColors: Record<ScanState, string> = {
 };
 
 const TEXT_TYPES = new Set(["single_line_text", "multi_line_text"]);
-
-function controlTypeKey(controlType: string | null): string {
-  switch (controlType) {
-    case "plain_text":
-      return "declarationTemplate.typePlainText";
-    case "rich_text":
-      return "declarationTemplate.typeRichText";
-    case "picture":
-      return "declarationTemplate.typePicture";
-    case "combo_box":
-      return "declarationTemplate.typeComboBox";
-    case "drop_down":
-      return "declarationTemplate.typeDropDown";
-    case "date":
-      return "declarationTemplate.typeDate";
-    case "checkbox":
-      return "declarationTemplate.typeCheckbox";
-    case "doc_part_list":
-      return "declarationTemplate.typeDocPartList";
-    case "mixed":
-      return "declarationTemplate.typeMixed";
-    default:
-      return "declarationTemplate.noControl";
-  }
-}
-
-function IssueItem({ issue }: { issue: TemplateScanIssue }) {
-  const { t } = useTranslation();
-  const detail = issue.detail ?? {};
-  let text: string;
-  switch (issue.kind) {
-    case "missing":
-      text = t("declarationTemplate.issueMissing");
-      break;
-    case "count_mismatch":
-      text = t("declarationTemplate.issueCountMismatch", { actual: detail.actual ?? "?" });
-      break;
-    case "blank_tag":
-      text = t("declarationTemplate.issueBlankTag", { count: detail.count ?? "?" });
-      break;
-    case "unknown_tag":
-      text = t("declarationTemplate.issueUnknownTag");
-      break;
-    case "historical_tag":
-      text =
-        detail.current_tag !== undefined
-          ? t("declarationTemplate.issueHistoricalTag", { currentTag: detail.current_tag })
-          : t("declarationTemplate.issueHistoricalTagUnknown");
-      break;
-    case "deactivated_tag":
-      text = t("declarationTemplate.issueDeactivatedTag");
-      break;
-    case "unsupported_field_type":
-      text = t("declarationTemplate.issueUnsupportedFieldType");
-      break;
-    case "unsupported_control_type":
-      text = t("declarationTemplate.issueUnsupportedControlType");
-      break;
-    case "nested_control":
-      text = t("declarationTemplate.issueNestedControl");
-      break;
-    case "actual_value":
-      text = t("declarationTemplate.issueActualValue");
-      break;
-    default:
-      text = issue.kind;
-  }
-  return (
-    <li>
-      <Tag color="error">{text}</Tag>
-      {issue.tag !== null && issue.tag !== undefined && <span>{issue.tag}</span>}
-    </li>
-  );
-}
 
 export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalog }) {
   const { t } = useTranslation();
@@ -519,7 +446,10 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
             {scanResult.issues.length > 0 && (
               <ul>
                 {scanResult.issues.map((issue, index) => (
-                  <IssueItem key={`${issue.kind}-${issue.tag ?? "blank"}-${index}`} issue={issue} />
+                  <ScanIssueItem
+                    key={`${issue.kind}-${issue.tag ?? "blank"}-${index}`}
+                    issue={issue}
+                  />
                 ))}
               </ul>
             )}

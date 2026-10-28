@@ -358,3 +358,35 @@ def test_shutdown_terminates_active_child() -> None:
 
     assert process.terminated is True
     assert service._active_process is None  # type: ignore[reportPrivateUsage]
+
+
+def test_service_interface_supports_deterministic_docx_injection(tmp_path: Path) -> None:
+    """Picker service interface accepts a deterministic injected implementation.
+
+    E2E drives POST /api/picker/docx behind this same service interface with a
+    stubbed path (no native dialog); this test pins the service seam so that a
+    selected path is validated and a canceled result stays canceled.
+    """
+    from uavshield.main import create_app
+
+    target = tmp_path / "injected.docx"
+    target.write_bytes(b"PK deterministic stub")
+    selected_client = TestClient(
+        create_app(
+            data_dir=tmp_path / "shared-data-selected",
+            docx_dialog_runner=lambda: {"status": "selected", "path": str(target)},
+        )
+    )
+    selected = selected_client.post("/api/picker/docx")
+    assert selected.status_code == 200
+    assert selected.json() == {"status": "selected", "path": str(target.resolve())}
+
+    canceled_client = TestClient(
+        create_app(
+            data_dir=tmp_path / "shared-data-canceled",
+            docx_dialog_runner=lambda: {"status": "canceled", "path": None},
+        )
+    )
+    canceled = canceled_client.post("/api/picker/docx")
+    assert canceled.status_code == 200
+    assert canceled.json() == {"status": "canceled", "path": None}

@@ -30,6 +30,10 @@ from uavshield.projects.declarations import (
     DECLARATION_ARCHIVE_DIR_NAME,
     DECLARATION_DIR_NAME,
     MAX_DECLARATION_BYTES,
+    DeclarationNestedError,
+    DeclarationTooLargeError,
+    DeclarationTypeInvalidError,
+    DeclarationUnreadableError,
     discard_staged_declarations,
     has_nested_controls,
     move_to_archive,
@@ -39,26 +43,17 @@ from uavshield.projects.declarations import (
     validate_staged_content,
     write_staged_declaration,
 )
+
+# Single-identity re-exports for routers: these propagate directly from the
+# declarations module without a translation layer in this service.
 from uavshield.projects.declarations import (
-    DeclarationNestedError as DeclarationNestedServiceError,
+    DeclarationSourceInvalidError as DeclarationSourceInvalidError,
 )
 from uavshield.projects.declarations import (
-    DeclarationSourceInvalidError as DeclarationSourceInvalidServiceError,
+    DeclarationSourceMissingError as DeclarationSourceMissingError,
 )
 from uavshield.projects.declarations import (
-    DeclarationSourceMissingError as DeclarationSourceMissingServiceError,
-)
-from uavshield.projects.declarations import (
-    DeclarationTooLargeError as DeclarationTooLargeServiceError,
-)
-from uavshield.projects.declarations import (
-    DeclarationTypeInvalidError as DeclarationTypeInvalidServiceError,
-)
-from uavshield.projects.declarations import (
-    DeclarationUnreadableError as DeclarationUnreadableServiceError,
-)
-from uavshield.projects.declarations import (
-    DeclarationWriteError as DeclarationWriteServiceError,
+    DeclarationWriteError as DeclarationWriteError,
 )
 from uavshield.projects.declarations import (
     is_staged_id as is_declaration_staged_id,
@@ -185,32 +180,10 @@ class PhotoWriteError(Exception):
     pass
 
 
-class DeclarationSourceInvalidError(Exception):
-    pass
-
-
-class DeclarationSourceMissingError(Exception):
-    pass
-
-
-class DeclarationUnreadableError(Exception):
-    pass
-
-
-class DeclarationNestedError(Exception):
-    pass
-
-
-class DeclarationTooLargeError(Exception):
-    pass
-
-
-class DeclarationTypeInvalidError(Exception):
-    pass
-
-
-class DeclarationWriteError(Exception):
-    pass
+# Declaration file errors are defined once in uavshield.projects.declarations
+# and re-exported here (via the import above) so that routers import a single
+# identity instead of translating between two same-named hierarchies.
+# Only save-time errors unique to the project transaction live here.
 
 
 class DeclarationStagedMissingError(Exception):
@@ -723,12 +696,9 @@ class ProjectService:
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
         self._load_open_document(resolved)
-        try:
-            source = validate_source_path(source_raw)
-        except DeclarationSourceInvalidServiceError as error:
-            raise DeclarationSourceInvalidError from error
-        except DeclarationSourceMissingServiceError as error:
-            raise DeclarationSourceMissingError from error
+        # Declaration errors come directly from uavshield.projects.declarations
+        # (single identity re-exported above); no translation layer.
+        source = validate_source_path(source_raw)
         try:
             catalog = self._catalogs.get()
         except ProjectInfoCorruptError as error:
@@ -741,16 +711,12 @@ class ProjectService:
                 is_active=field.is_active,
                 current_tag=field.declaration_tag,
                 history_tags=list(field.declaration_tag_history),
+                requirement=field.requirement,
             )
             for group in catalog.groups
             for field in group.fields
         ]
-        try:
-            result = preview_customer_declaration(source, fields, current_values or {})
-        except DeclarationUnreadableServiceError as error:
-            raise DeclarationUnreadableError from error
-        except DeclarationTooLargeServiceError as error:
-            raise DeclarationTooLargeError from error
+        result = preview_customer_declaration(source, fields, current_values or {})
         if result.nested_detected:
             raise DeclarationNestedError
         from uavshield.projects.models import DeclarationPreviewChange, DeclarationPreviewIssue
@@ -786,16 +752,13 @@ class ProjectService:
             raise ProjectPathInvalidError(path_issues)
         document = self._load_open_document(resolved)
         self._require_bound_standard(document)
-        try:
-            source = validate_source_path(source_raw)
-        except DeclarationSourceInvalidServiceError as error:
-            raise DeclarationSourceInvalidError from error
-        except DeclarationSourceMissingServiceError as error:
-            raise DeclarationSourceMissingError from error
+        source = validate_source_path(source_raw)
         try:
             content = source.read_bytes()
         except OSError as error:
             raise DeclarationUnreadableError from error
+        # Security hardening, not a spec contract: cap bytes and require ZIP
+        # magic plus a readable document part (see declarations module).
         if len(content) > MAX_DECLARATION_BYTES:
             raise DeclarationTooLargeError
         if len(content) < 4 or content[:2] != b"PK":
@@ -805,17 +768,9 @@ class ProjectService:
                 archive.read("word/document.xml")
         except (zipfile.BadZipFile, KeyError) as error:
             raise DeclarationUnreadableError from error
-        try:
-            if has_nested_controls(content):
-                raise DeclarationNestedError
-        except DeclarationUnreadableServiceError as error:
-            raise DeclarationUnreadableError from error
-        except DeclarationNestedServiceError as error:
-            raise DeclarationNestedError from error
-        try:
-            staged_id = write_staged_declaration(resolved, content)
-        except DeclarationWriteServiceError as error:
-            raise DeclarationWriteError from error
+        if has_nested_controls(content):
+            raise DeclarationNestedError
+        staged_id = write_staged_declaration(resolved, content)
         return DeclarationStageResponse(
             staged_id=staged_id,
             file_name=source.name,
@@ -858,6 +813,8 @@ class ProjectService:
             content = base64.b64decode(content_base64, validate=True)
         except (binascii.Error, ValueError) as error:
             raise PhotoTypeInvalidError from error
+        # Security hardening, not a spec contract: cap bytes and require magic
+        # bytes to match the extension (see photos.detect_media).
         if len(content) > MAX_PHOTO_BYTES:
             raise PhotoTooLargeError
         detected = detect_media(filename, content)
@@ -1063,22 +1020,12 @@ class ProjectService:
         staged_file = declaration_staging_path(resolved, staged_id)
         if not staged_file.is_file():
             raise DeclarationStagedMissingError(staged_id)
-        try:
-            sanitized = sanitize_declaration_file_name(file_name)
-        except DeclarationTypeInvalidServiceError as error:
-            raise DeclarationTypeInvalidError from error
+        sanitized = sanitize_declaration_file_name(file_name)
         try:
             content = staged_file.read_bytes()
         except OSError as error:
             raise ProjectWriteError from error
-        try:
-            validate_staged_content(content)
-        except DeclarationTooLargeServiceError as error:
-            raise DeclarationTooLargeError from error
-        except DeclarationUnreadableServiceError as error:
-            raise DeclarationUnreadableError from error
-        except DeclarationNestedServiceError as error:
-            raise DeclarationNestedError from error
+        validate_staged_content(content)
         return {"mode": "promote", "staged_id": staged_id, "file_name": sanitized}
 
     def _current_declaration_abs(self, resolved: Path, document: ProjectDocument) -> Path | None:

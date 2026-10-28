@@ -146,6 +146,7 @@ class DeclarationTemplateService:
                 is_active=field.is_active,
                 current_tag=field.declaration_tag,
                 history_tags=list(field.declaration_tag_history),
+                requirement=field.requirement,
             )
             for group in catalog.groups
             for field in group.fields
