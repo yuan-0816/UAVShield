@@ -381,6 +381,27 @@ def test_whole_draft_save_persists_chapters_in_given_order(
     assert reopened.json()["chapters"] == saved["chapters"]
 
 
+def test_test_item_text_is_normalized_when_the_draft_is_saved(client: TestClient) -> None:
+    created = client.post("/api/standards").json()
+    item = item_payload("6.1.1")
+    item["name"] = "  測  項  "
+    item["purpose"] = "  第一行\n第二行  "
+    item["method"] = "  先開啟  裝置  "
+    item["criteria"] = ["  條件   一  ", "條件二"]
+
+    response = client.put(
+        f"/api/standards/{created['standard_version_id']}",
+        json=draft_payload(chapters=[chapter_payload("6", "章節", [item])]),
+    )
+
+    assert response.status_code == 200
+    saved = response.json()["chapters"][0]["test_items"][0]
+    assert saved["name"] == "測 項"
+    assert saved["purpose"] == "第一行\n第二行"
+    assert saved["method"] == "先開啟  裝置"
+    assert saved["criteria"] == ["條件 一", "條件二"]
+
+
 def test_whole_draft_save_allows_incomplete_and_duplicate_chapter_ids(
     client: TestClient,
 ) -> None:

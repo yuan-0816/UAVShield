@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Modal, Spin, Tag } from "antd";
+import { Alert, Button, Spin, Tag } from "antd";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
@@ -12,15 +12,30 @@ import {
   type StandardChapter,
   type StandardDocument,
   type StandardDraftUpdate,
+  type StandardTestItem,
 } from "../api/standards";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { formatTaipeiDateTime } from "../format";
-import { standardStatusColors } from "../standards";
+import {
+  inspectionTargets,
+  isIncompleteTestItem,
+  standardStatusColors,
+  suggestTestItemId,
+  type CriteriaLogic,
+} from "../standards";
+import { DeleteChapterModal, DeleteTestItemModal } from "./StandardDeleteModals";
+import { ChapterPanel, EditorField, TestItemPanel } from "./StandardEditorPanels";
 
 type Draft = StandardDraftUpdate;
 type InfoField = "name" | "standard_id" | "version";
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
-type Selection = { kind: "info" } | { kind: "chapter"; index: number };
+type Selection =
+  | { kind: "info" }
+  | { kind: "chapter"; index: number }
+  | { kind: "testItem"; chapterIndex: number; itemIndex: number };
+type DeleteTarget =
+  | { kind: "chapter"; index: number }
+  | { kind: "testItem"; chapterIndex: number; itemIndex: number };
 type FieldError =
   | { scope: "info"; field: InfoField; message: string }
   | { scope: "chapter"; index: number; field: "chapter_id"; message: string };
@@ -59,7 +74,23 @@ function sameSelection(left: Selection, right: Selection): boolean {
   if (left.kind === "info" || right.kind === "info") {
     return left.kind === right.kind;
   }
-  return left.index === right.index;
+  if (left.kind === "chapter" && right.kind === "chapter") {
+    return left.index === right.index;
+  }
+  if (left.kind === "testItem" && right.kind === "testItem") {
+    return left.chapterIndex === right.chapterIndex && left.itemIndex === right.itemIndex;
+  }
+  return false;
+}
+
+function chapterIndexOf(selection: Selection): number | null {
+  if (selection.kind === "chapter") {
+    return selection.index;
+  }
+  if (selection.kind === "testItem") {
+    return selection.chapterIndex;
+  }
+  return null;
 }
 
 function isInfoField(value: string | null): value is InfoField {
@@ -70,36 +101,38 @@ function isIncomplete(chapter: StandardChapter): boolean {
   return chapter.chapter_id.trim() === "" || chapter.name.trim() === "";
 }
 
-type EditorFieldProps = {
-  id: string;
-  label: string;
-  value: string;
-  error?: string | null;
-  onChange: (value: string) => void;
-  onBlur: () => void;
-};
+function withTestItem(
+  draft: Draft,
+  chapterIndex: number,
+  itemIndex: number,
+  changes: Partial<StandardTestItem>,
+): Draft {
+  return {
+    ...draft,
+    chapters: draft.chapters.map((chapter, currentChapterIndex) =>
+      currentChapterIndex === chapterIndex
+        ? {
+            ...chapter,
+            test_items: chapter.test_items.map((item, currentItemIndex) =>
+              currentItemIndex === itemIndex ? { ...item, ...changes } : item,
+            ),
+          }
+        : chapter,
+    ),
+  };
+}
 
-function EditorField({ id, label, value, error = null, onChange, onBlur }: EditorFieldProps) {
-  const errorId = `${id}-error`;
-  return (
-    <div className="editor-field">
-      <label htmlFor={id}>{label}</label>
-      <Input
-        id={id}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onBlur={onBlur}
-        status={error ? "error" : undefined}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
-      />
-      {error && (
-        <p className="editor-field-error" id={errorId} role="alert">
-          {error}
-        </p>
-      )}
-    </div>
-  );
+function swapped<T>(items: T[], index: number, offset: -1 | 1): T[] | null {
+  const target = index + offset;
+  const current = items[index];
+  const neighbour = items[target];
+  if (current === undefined || neighbour === undefined) {
+    return null;
+  }
+  const next = [...items];
+  next[index] = neighbour;
+  next[target] = current;
+  return next;
 }
 
 type StandardWorkspaceProps = {
@@ -135,7 +168,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [fieldError, setFieldError] = useState<FieldError | null>(null);
   const [failureMessage, setFailureMessage] = useState<string | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
 
   useEffect(() => {
     if (saveState === "saved") {
@@ -242,6 +275,18 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
     }
   }
 
+  function updateTestItem(
+    chapterIndex: number,
+    itemIndex: number,
+    changes: Partial<StandardTestItem>,
+  ): void {
+    const next = withTestItem(draftRef.current, chapterIndex, itemIndex, changes);
+    failedSaveRef.current = null;
+    draftRef.current = next;
+    setDraft(next);
+    setSaveState((state) => (state === "saving" ? state : "unsaved"));
+  }
+
   async function select(next: Selection): Promise<void> {
     if (sameSelection(selectionRef.current, next)) {
       return;
@@ -254,7 +299,10 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
     }
   }
 
-  async function commitStructural(next: Draft, nextSelection: Selection): Promise<void> {
+  async function commitImmediately(
+    next: Draft,
+    nextSelection: Selection = selectionRef.current,
+  ): Promise<void> {
     const previousDraft = draftRef.current;
     const previousSelection = selectionRef.current;
     failedSaveRef.current = null;
@@ -280,23 +328,18 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
       ...draftRef.current,
       chapters: [...draftRef.current.chapters, { chapter_id: "", name: "", test_items: [] }],
     };
-    void commitStructural(next, { kind: "chapter", index: next.chapters.length - 1 });
+    void commitImmediately(next, { kind: "chapter", index: next.chapters.length - 1 });
   }
 
   function moveChapter(index: number, offset: -1 | 1): void {
-    const target = index + offset;
-    const chapters = [...draftRef.current.chapters];
-    if (target < 0 || target >= chapters.length) {
+    const chapters = swapped(draftRef.current.chapters, index, offset);
+    if (chapters === null) {
       return;
     }
-    const current = chapters[index];
-    const neighbour = chapters[target];
-    if (current === undefined || neighbour === undefined) {
-      return;
-    }
-    chapters[index] = neighbour;
-    chapters[target] = current;
-    void commitStructural({ ...draftRef.current, chapters }, { kind: "chapter", index: target });
+    void commitImmediately(
+      { ...draftRef.current, chapters },
+      { kind: "chapter", index: index + offset },
+    );
   }
 
   function deleteChapter(index: number): void {
@@ -305,12 +348,160 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
       remaining.length === 0
         ? { kind: "info" }
         : { kind: "chapter", index: Math.min(index, remaining.length - 1) };
-    setDeleteOpen(false);
-    void commitStructural({ ...draftRef.current, chapters: remaining }, nextSelection);
+    setDeleteTarget(null);
+    void commitImmediately({ ...draftRef.current, chapters: remaining }, nextSelection);
   }
 
-  const selectedIndex = selection.kind === "chapter" ? selection.index : null;
-  const selectedChapter = selectedIndex === null ? null : (draft.chapters[selectedIndex] ?? null);
+  function addTestItem(chapterIndex: number): void {
+    const chapter = draftRef.current.chapters[chapterIndex];
+    if (chapter === undefined) {
+      return;
+    }
+    const created: StandardTestItem = {
+      test_item_id: suggestTestItemId(chapter),
+      name: "",
+      targets: [],
+      purpose: "",
+      method: "",
+      criteria: [],
+      criteria_logic: "AND",
+    };
+    const chapters = draftRef.current.chapters.map((current, index) =>
+      index === chapterIndex
+        ? { ...current, test_items: [...current.test_items, created] }
+        : current,
+    );
+    void commitImmediately(
+      { ...draftRef.current, chapters },
+      { kind: "testItem", chapterIndex, itemIndex: chapter.test_items.length },
+    );
+  }
+
+  function moveTestItem(chapterIndex: number, itemIndex: number, offset: -1 | 1): void {
+    const chapter = draftRef.current.chapters[chapterIndex];
+    if (chapter === undefined) {
+      return;
+    }
+    const testItems = swapped(chapter.test_items, itemIndex, offset);
+    if (testItems === null) {
+      return;
+    }
+    const chapters = draftRef.current.chapters.map((existing, index) =>
+      index === chapterIndex ? { ...existing, test_items: testItems } : existing,
+    );
+    void commitImmediately(
+      { ...draftRef.current, chapters },
+      { kind: "testItem", chapterIndex, itemIndex: itemIndex + offset },
+    );
+  }
+
+  function deleteTestItem(chapterIndex: number, itemIndex: number): void {
+    const chapter = draftRef.current.chapters[chapterIndex];
+    if (chapter === undefined) {
+      return;
+    }
+    const chapters = draftRef.current.chapters.map((existing, index) =>
+      index === chapterIndex
+        ? {
+            ...existing,
+            test_items: existing.test_items.filter(
+              (_, currentItemIndex) => currentItemIndex !== itemIndex,
+            ),
+          }
+        : existing,
+    );
+    setDeleteTarget(null);
+    void commitImmediately(
+      { ...draftRef.current, chapters },
+      { kind: "chapter", index: chapterIndex },
+    );
+  }
+
+  function updateCriterion(
+    chapterIndex: number,
+    itemIndex: number,
+    criterionIndex: number,
+    value: string,
+  ): void {
+    const item = draftRef.current.chapters[chapterIndex]?.test_items[itemIndex];
+    if (item === undefined) {
+      return;
+    }
+    const criteria = item.criteria.map((criterion, index) =>
+      index === criterionIndex ? value : criterion,
+    );
+    updateTestItem(chapterIndex, itemIndex, { criteria });
+  }
+
+  function addCriterion(chapterIndex: number, itemIndex: number): void {
+    const item = draftRef.current.chapters[chapterIndex]?.test_items[itemIndex];
+    if (item === undefined) {
+      return;
+    }
+    void commitImmediately(
+      withTestItem(draftRef.current, chapterIndex, itemIndex, {
+        criteria: [...item.criteria, ""],
+      }),
+    );
+  }
+
+  function removeCriterion(chapterIndex: number, itemIndex: number, criterionIndex: number): void {
+    const item = draftRef.current.chapters[chapterIndex]?.test_items[itemIndex];
+    if (item === undefined) {
+      return;
+    }
+    void commitImmediately(
+      withTestItem(draftRef.current, chapterIndex, itemIndex, {
+        criteria: item.criteria.filter((_, index) => index !== criterionIndex),
+      }),
+    );
+  }
+
+  function moveCriterion(
+    chapterIndex: number,
+    itemIndex: number,
+    criterionIndex: number,
+    offset: -1 | 1,
+  ): void {
+    const item = draftRef.current.chapters[chapterIndex]?.test_items[itemIndex];
+    if (item === undefined) {
+      return;
+    }
+    const criteria = swapped(item.criteria, criterionIndex, offset);
+    if (criteria === null) {
+      return;
+    }
+    void commitImmediately(withTestItem(draftRef.current, chapterIndex, itemIndex, { criteria }));
+  }
+
+  function setTestItemTargets(
+    chapterIndex: number,
+    itemIndex: number,
+    values: (string | number | boolean)[],
+  ): void {
+    const targets = inspectionTargets.filter((target) => values.includes(target));
+    void commitImmediately(withTestItem(draftRef.current, chapterIndex, itemIndex, { targets }));
+  }
+
+  function setTestItemLogic(chapterIndex: number, itemIndex: number, logic: CriteriaLogic): void {
+    void commitImmediately(
+      withTestItem(draftRef.current, chapterIndex, itemIndex, { criteria_logic: logic }),
+    );
+  }
+
+  const selectedChapterIndex = chapterIndexOf(selection);
+  const selectedChapter =
+    selectedChapterIndex === null ? null : (draft.chapters[selectedChapterIndex] ?? null);
+  const selectedItem =
+    selection.kind === "testItem"
+      ? (selectedChapter?.test_items[selection.itemIndex] ?? null)
+      : null;
+  const deleteChapterTarget =
+    deleteTarget?.kind === "chapter" ? (draft.chapters[deleteTarget.index] ?? null) : null;
+  const deleteItem =
+    deleteTarget?.kind === "testItem"
+      ? (draft.chapters[deleteTarget.chapterIndex]?.test_items[deleteTarget.itemIndex] ?? null)
+      : null;
   const saving = saveState === "saving";
 
   function infoFieldError(field: InfoField): string | null {
@@ -344,25 +535,60 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
             {t("standards.editor.standardInfo")}
           </button>
 
-          {draft.chapters.map((chapter, index) => (
-            <button
-              key={index}
-              type="button"
-              className="standard-editor-nav-item"
-              aria-current={
-                selection.kind === "chapter" && selection.index === index ? "page" : undefined
-              }
-              onClick={() => void select({ kind: "chapter", index })}
-            >
-              <span className="standard-editor-nav-id">
-                {chapter.chapter_id || t("standards.editor.unsetChapterId")}
-              </span>
-              <span className="standard-editor-nav-name">
-                {chapter.name || t("standards.editor.unsetChapterName")}
-              </span>
-              {isIncomplete(chapter) && <Tag color="gold">{t("standards.editor.incomplete")}</Tag>}
-              {chapterError(index) && <Tag color="red">{t("standards.editor.error")}</Tag>}
-            </button>
+          {draft.chapters.map((chapter, chapterIndex) => (
+            <div key={chapterIndex} className="standard-editor-nav-chapter">
+              <button
+                type="button"
+                className="standard-editor-nav-item"
+                aria-current={
+                  selection.kind === "chapter" && selection.index === chapterIndex
+                    ? "page"
+                    : undefined
+                }
+                onClick={() => void select({ kind: "chapter", index: chapterIndex })}
+              >
+                <span className="standard-editor-nav-id">
+                  {chapter.chapter_id || t("standards.editor.unsetChapterId")}
+                </span>
+                <span className="standard-editor-nav-name">
+                  {chapter.name || t("standards.editor.unsetChapterName")}
+                </span>
+                {isIncomplete(chapter) && (
+                  <Tag color="gold">{t("standards.editor.incomplete")}</Tag>
+                )}
+                {chapterError(chapterIndex) && <Tag color="red">{t("standards.editor.error")}</Tag>}
+              </button>
+
+              {chapter.test_items.length > 0 && (
+                <div className="standard-editor-nav-items">
+                  {chapter.test_items.map((item, itemIndex) => (
+                    <button
+                      key={itemIndex}
+                      type="button"
+                      className="standard-editor-nav-item standard-editor-nav-item-child"
+                      aria-current={
+                        selection.kind === "testItem" &&
+                        selection.chapterIndex === chapterIndex &&
+                        selection.itemIndex === itemIndex
+                          ? "page"
+                          : undefined
+                      }
+                      onClick={() => void select({ kind: "testItem", chapterIndex, itemIndex })}
+                    >
+                      <span className="standard-editor-nav-id">
+                        {item.test_item_id || t("standards.editor.unsetTestItemId")}
+                      </span>
+                      <span className="standard-editor-nav-name">
+                        {item.name || t("standards.editor.unsetTestItemName")}
+                      </span>
+                      {isIncompleteTestItem(item) && (
+                        <Tag color="gold">{t("standards.editor.incomplete")}</Tag>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
 
           <Button className="standard-editor-add" block disabled={saving} onClick={addChapter}>
@@ -428,91 +654,78 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
             </>
           )}
 
-          {selectedIndex !== null && selectedChapter && (
-            <>
-              <h2 className="standard-editor-heading">
-                {t("standards.editor.chapter")}
-                {isIncomplete(selectedChapter) && (
-                  <Tag color="gold">{t("standards.editor.incomplete")}</Tag>
-                )}
-              </h2>
+          {selection.kind === "chapter" && selectedChapter && (
+            <ChapterPanel
+              chapter={selectedChapter}
+              index={selection.index}
+              chapterCount={draft.chapters.length}
+              saving={saving}
+              error={chapterError(selection.index)}
+              onChange={(field, value) => updateChapterField(selection.index, field, value)}
+              onSave={() => void queueSave().catch(() => undefined)}
+              onMove={(offset) => moveChapter(selection.index, offset)}
+              onAddTestItem={() => addTestItem(selection.index)}
+              onDelete={() => setDeleteTarget({ kind: "chapter", index: selection.index })}
+            />
+          )}
 
-              <EditorField
-                id="chapter-id"
-                label={t("standards.editor.chapterId")}
-                value={selectedChapter.chapter_id}
-                error={chapterError(selectedIndex)}
-                onChange={(value) => updateChapterField(selectedIndex, "chapter_id", value)}
-                onBlur={() => void queueSave().catch(() => undefined)}
-              />
-              <EditorField
-                id="chapter-name"
-                label={t("standards.editor.chapterName")}
-                value={selectedChapter.name}
-                onChange={(value) => updateChapterField(selectedIndex, "name", value)}
-                onBlur={() => void queueSave().catch(() => undefined)}
-              />
-
-              <div className="standard-editor-actions">
-                <Button
-                  autoInsertSpace={false}
-                  disabled={saving || selectedIndex === 0}
-                  onClick={() => moveChapter(selectedIndex, -1)}
-                >
-                  {t("standards.editor.moveUp")}
-                </Button>
-                <Button
-                  autoInsertSpace={false}
-                  disabled={saving || selectedIndex === draft.chapters.length - 1}
-                  onClick={() => moveChapter(selectedIndex, 1)}
-                >
-                  {t("standards.editor.moveDown")}
-                </Button>
-                <Button danger disabled={saving} onClick={() => setDeleteOpen(true)}>
-                  {t("standards.editor.deleteChapter")}
-                </Button>
-              </div>
-            </>
+          {selection.kind === "testItem" && selectedItem && selectedChapter && (
+            <TestItemPanel
+              item={selectedItem}
+              index={selection.itemIndex}
+              itemCount={selectedChapter.test_items.length}
+              saving={saving}
+              onChange={(changes) =>
+                updateTestItem(selection.chapterIndex, selection.itemIndex, changes)
+              }
+              onTargetsChange={(values) =>
+                setTestItemTargets(selection.chapterIndex, selection.itemIndex, values)
+              }
+              onLogicChange={(logic) =>
+                setTestItemLogic(selection.chapterIndex, selection.itemIndex, logic)
+              }
+              onCriterionChange={(criterionIndex, value) =>
+                updateCriterion(selection.chapterIndex, selection.itemIndex, criterionIndex, value)
+              }
+              onAddCriterion={() => addCriterion(selection.chapterIndex, selection.itemIndex)}
+              onRemoveCriterion={(criterionIndex) =>
+                removeCriterion(selection.chapterIndex, selection.itemIndex, criterionIndex)
+              }
+              onMoveCriterion={(criterionIndex, offset) =>
+                moveCriterion(selection.chapterIndex, selection.itemIndex, criterionIndex, offset)
+              }
+              onSave={() => void queueSave().catch(() => undefined)}
+              onMove={(offset) => moveTestItem(selection.chapterIndex, selection.itemIndex, offset)}
+              onDelete={() =>
+                setDeleteTarget({
+                  kind: "testItem",
+                  chapterIndex: selection.chapterIndex,
+                  itemIndex: selection.itemIndex,
+                })
+              }
+            />
           )}
         </section>
       </div>
 
-      {deleteOpen && selectedIndex !== null && selectedChapter && (
-        <Modal
-          open
-          title={t("standards.editor.deleteChapterTitle")}
-          okText={t("standards.editor.confirmDelete")}
-          cancelText={t("standards.editor.cancel")}
-          cancelButtonProps={{ autoInsertSpace: false }}
-          okButtonProps={{ danger: true }}
-          onOk={() => deleteChapter(selectedIndex)}
-          onCancel={() => setDeleteOpen(false)}
-        >
-          <p className="standard-editor-delete-warning">
-            {t("standards.editor.deleteChapterPrompt")}
-          </p>
-          <dl className="standard-editor-delete-summary">
-            <dt>{t("standards.editor.chapterId")}</dt>
-            <dd>{selectedChapter.chapter_id || t("standards.editor.unsetChapterId")}</dd>
-            <dt>{t("standards.editor.chapterName")}</dt>
-            <dd>{selectedChapter.name || t("standards.editor.unsetChapterName")}</dd>
-            <dt>{t("standards.editor.testItems")}</dt>
-            <dd>
-              {t("standards.editor.testItemCount", {
-                count: selectedChapter.test_items.length,
-              })}
-            </dd>
-          </dl>
-          {selectedChapter.test_items.length > 0 && (
-            <ul className="standard-editor-delete-items">
-              {selectedChapter.test_items.map((item) => (
-                <li key={item.test_item_id}>
-                  {item.test_item_id} {item.name}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Modal>
+      {deleteChapterTarget !== null && (
+        <DeleteChapterModal
+          chapter={deleteChapterTarget}
+          onConfirm={() => {
+            if (deleteTarget?.kind === "chapter") {
+              deleteChapter(deleteTarget.index);
+            }
+          }}
+          onCancel={() => setDeleteTarget(null)}
+        />
+      )}
+
+      {deleteItem !== null && deleteTarget?.kind === "testItem" && (
+        <DeleteTestItemModal
+          item={deleteItem}
+          onConfirm={() => deleteTestItem(deleteTarget.chapterIndex, deleteTarget.itemIndex)}
+          onCancel={() => setDeleteTarget(null)}
+        />
       )}
     </StandardWorkspace>
   );

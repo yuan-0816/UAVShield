@@ -170,6 +170,19 @@ body {
   color: #57606a;
 }
 
+.standard-editor-nav-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 4px 12px;
+  padding-left: 8px;
+  border-left: 1px solid #e5e7eb;
+}
+
+.standard-editor-nav-item-child .standard-editor-nav-id {
+  font-size: 12px;
+}
+
 .standard-editor-add {
   margin-top: 8px;
 }
@@ -252,6 +265,45 @@ body {
 
 .editor-field label {
   font-weight: 600;
+}
+
+.editor-field-label {
+  font-weight: 600;
+}
+
+.editor-criteria {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.editor-criteria legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.editor-criteria-empty {
+  margin: 0;
+  color: #57606a;
+  font-size: 13px;
+}
+
+.editor-criterion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-criterion .ant-input {
+  flex: 1 1 auto;
+}
+
+.editor-criteria-add {
+  align-self: flex-start;
 }
 
 .editor-field-error {

@@ -1,12 +1,26 @@
 """Normalization rules for editable inspection standard drafts."""
 
-from uavshield.standards.models import Chapter, StandardDraftUpdate
+from uavshield.standards.models import Chapter, StandardDraftUpdate, TestItem
 from uavshield.standards.validation import (
     CHAPTER_ID_PATTERN,
     DraftFieldError,
     normalize_identity,
     normalize_single_line,
 )
+
+
+def normalize_test_items(test_items: list[TestItem]) -> list[TestItem]:
+    return [
+        item.model_copy(
+            update={
+                "name": normalize_single_line(item.name),
+                "purpose": item.purpose.strip(),
+                "method": item.method.strip(),
+                "criteria": [normalize_single_line(criterion) for criterion in item.criteria],
+            }
+        )
+        for item in test_items
+    ]
 
 
 def normalize_chapters(chapters: list[Chapter]) -> list[Chapter]:
@@ -16,7 +30,14 @@ def normalize_chapters(chapters: list[Chapter]) -> list[Chapter]:
             raise DraftFieldError(
                 f"chapters.{index}.chapter_id", "errors.standards.chapterIdInvalid"
             )
-        normalized.append(chapter.model_copy(update={"name": normalize_single_line(chapter.name)}))
+        normalized.append(
+            chapter.model_copy(
+                update={
+                    "name": normalize_single_line(chapter.name),
+                    "test_items": normalize_test_items(chapter.test_items),
+                }
+            )
+        )
     return normalized
 
 

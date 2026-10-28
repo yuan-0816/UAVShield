@@ -39,6 +39,22 @@ function chapter(chapterId: string, name: string, testItems: DraftChapter["test_
   return { chapter_id: chapterId, name, test_items: testItems };
 }
 
+function testItem(
+  testItemId: string,
+  overrides: Partial<DraftChapter["test_items"][number]> = {},
+): DraftChapter["test_items"][number] {
+  return {
+    test_item_id: testItemId,
+    name: "測項",
+    targets: ["UAV"],
+    purpose: "目的",
+    method: "方法",
+    criteria: ["條件"],
+    criteria_logic: "AND",
+    ...overrides,
+  };
+}
+
 function jsonResponse(body: unknown): Response {
   return { ok: true, status: 200, json: async () => body } as Response;
 }
@@ -597,5 +613,483 @@ describe("規範章節編輯", () => {
     expect(await screen.findByText("檢測規範儲存失敗，請確認磁碟狀態後重試")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /6.*無人機系統/ })).toBeInTheDocument();
     expect(screen.getByLabelText("章節 ID")).toHaveValue("6");
+  });
+});
+
+describe("規範測項編輯", () => {
+  it("在選定章節新增測項時建議編號、立即儲存並選取", async () => {
+    const document = { ...draft, name: "規範", chapters: [chapter("6", "無人機系統")] };
+    const created = testItem("6.1", {
+      name: "",
+      targets: [],
+      purpose: "",
+      method: "",
+      criteria: [],
+    });
+    const updated = { ...document, chapters: [chapter("6", "無人機系統", [created])] };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(jsonResponse(updated));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /6.*無人機系統/ }));
+    await user.click(screen.getByRole("button", { name: "新增測項" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(updateBody(fetchMock, 1)).toEqual({
+      name: "規範",
+      standard_id: "",
+      version: "",
+      chapters: [chapter("6", "無人機系統", [created])],
+    });
+    expect(screen.getByLabelText("測項 ID")).toHaveValue("6.1");
+    expect(screen.getByRole("button", { name: /6\.1.*未命名測項/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+  });
+
+  it("下一個測項編號依章節內既有最大尾碼遞增，且可人工修改", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      chapters: [chapter("8.1", "地面控制系統", [testItem("8.1.1"), testItem("8.1.2")])],
+    };
+    const created = testItem("8.1.3", {
+      name: "",
+      targets: [],
+      purpose: "",
+      method: "",
+      criteria: [],
+    });
+    const updated = {
+      ...document,
+      chapters: [chapter("8.1", "地面控制系統", [testItem("8.1.1"), testItem("8.1.2"), created])],
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(jsonResponse(updated));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /8\.1.*地面控制系統/ }));
+    await user.click(screen.getByRole("button", { name: "新增測項" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText("測項 ID")).toHaveValue("8.1.3");
+
+    const idInput = screen.getByLabelText("測項 ID");
+    await user.clear(idInput);
+    await user.type(idInput, "8.1.10");
+    await user.tab();
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(
+      (updateBody(fetchMock, 2) as { chapters: DraftChapter[] }).chapters[0]?.test_items[2]
+        ?.test_item_id,
+    ).toBe("8.1.10");
+  });
+
+  it("測項文字欄位在失去焦點時儲存", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      chapters: [chapter("6", "無人機系統", [testItem("6.1")])],
+    };
+    const renamed = {
+      ...document,
+      chapters: [
+        chapter("6", "無人機系統", [
+          testItem("6.1", {
+            name: "檢查項目",
+            purpose: "確認目的\n第二行",
+            method: "確認方法",
+          }),
+        ]),
+      ],
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          ...document,
+          chapters: [chapter("6", "無人機系統", [testItem("6.1", { name: "檢查項目" })])],
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          ...document,
+          chapters: [
+            chapter("6", "無人機系統", [
+              testItem("6.1", { name: "檢查項目", purpose: "確認目的\n第二行" }),
+            ]),
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse(renamed));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /6\.1.*測項/ }));
+
+    const nameInput = screen.getByLabelText("測項名稱");
+    await user.clear(nameInput);
+    await user.type(nameInput, "檢查項目");
+    await user.tab();
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(
+      (updateBody(fetchMock, 1) as { chapters: DraftChapter[] }).chapters[0]?.test_items[0],
+    ).toEqual(testItem("6.1", { name: "檢查項目" }));
+
+    const purposeInput = screen.getByLabelText("檢測目的");
+    await user.clear(purposeInput);
+    await user.type(purposeInput, "確認目的{enter}第二行");
+    await user.tab();
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(
+      (updateBody(fetchMock, 2) as { chapters: DraftChapter[] }).chapters[0]?.test_items[0]
+        ?.purpose,
+    ).toBe("確認目的\n第二行");
+
+    const methodInput = screen.getByLabelText("檢測方法");
+    await user.clear(methodInput);
+    await user.type(methodInput, "確認方法");
+    await user.tab();
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    expect(
+      (updateBody(fetchMock, 3) as { chapters: DraftChapter[] }).chapters[0]?.test_items[0],
+    ).toEqual(renamed.chapters[0]?.test_items[0]);
+  });
+
+  it("適用對象與判定邏輯變更後立即儲存", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      chapters: [
+        chapter("6", "無人機系統", [testItem("6.1", { targets: [], criteria_logic: "AND" })]),
+      ],
+    };
+    const withUav = {
+      ...document,
+      chapters: [chapter("6", "無人機系統", [testItem("6.1", { targets: ["UAV"] })])],
+    };
+    const withTargets = {
+      ...document,
+      chapters: [chapter("6", "無人機系統", [testItem("6.1", { targets: ["UAV", "GCS"] })])],
+    };
+    const withOr = {
+      ...withTargets,
+      chapters: [
+        chapter("6", "無人機系統", [
+          testItem("6.1", { targets: ["UAV", "GCS"], criteria_logic: "OR" }),
+        ]),
+      ],
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(jsonResponse(withUav))
+      .mockResolvedValueOnce(jsonResponse(withTargets))
+      .mockResolvedValueOnce(jsonResponse(withOr));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /6\.1.*測項/ }));
+
+    await user.click(screen.getByRole("checkbox", { name: "UAV" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await user.click(await screen.findByRole("checkbox", { name: "GCS" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(
+      (updateBody(fetchMock, 2) as { chapters: DraftChapter[] }).chapters[0]?.test_items[0]
+        ?.targets,
+    ).toEqual(["UAV", "GCS"]);
+
+    await user.click(screen.getByRole("radio", { name: "OR" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    expect(
+      (updateBody(fetchMock, 3) as { chapters: DraftChapter[] }).chapters[0]?.test_items[0]
+        ?.criteria_logic,
+    ).toBe("OR");
+  });
+
+  it("測項上移與下移只在所屬章節內生效", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      chapters: [
+        chapter("6", "無人機系統", [
+          testItem("6.1", { name: "甲" }),
+          testItem("6.2", { name: "乙" }),
+        ]),
+        chapter("7", "其他系統", [testItem("7.1", { name: "丙" })]),
+      ],
+    };
+    const reordered = {
+      ...document,
+      chapters: [
+        chapter("6", "無人機系統", [
+          testItem("6.2", { name: "乙" }),
+          testItem("6.1", { name: "甲" }),
+        ]),
+        chapter("7", "其他系統", [testItem("7.1", { name: "丙" })]),
+      ],
+    };
+    const restored = {
+      ...document,
+      chapters: [
+        chapter("6", "無人機系統", [
+          testItem("6.1", { name: "甲" }),
+          testItem("6.2", { name: "乙" }),
+        ]),
+        chapter("7", "其他系統", [testItem("7.1", { name: "丙" })]),
+      ],
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(jsonResponse(reordered))
+      .mockResolvedValueOnce(jsonResponse(restored));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /6\.2.*乙/ }));
+    expect(screen.getByRole("button", { name: "測項上移" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "測項下移" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "測項上移" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(updateBody(fetchMock, 1)).toEqual({
+      name: "規範",
+      standard_id: "",
+      version: "",
+      chapters: [
+        chapter("6", "無人機系統", [
+          testItem("6.2", { name: "乙" }),
+          testItem("6.1", { name: "甲" }),
+        ]),
+        chapter("7", "其他系統", [testItem("7.1", { name: "丙" })]),
+      ],
+    });
+    await waitFor(() => expect(screen.getByLabelText("測項 ID")).toHaveValue("6.2"));
+    expect(screen.getByRole("button", { name: "測項上移" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "測項下移" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /6\.2.*乙/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+
+    await user.click(screen.getByRole("button", { name: "測項下移" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(
+      (updateBody(fetchMock, 2) as { chapters: DraftChapter[] }).chapters[0]?.test_items,
+    ).toEqual([testItem("6.1", { name: "甲" }), testItem("6.2", { name: "乙" })]);
+    expect(
+      (updateBody(fetchMock, 2) as { chapters: DraftChapter[] }).chapters[1]?.test_items,
+    ).toEqual([testItem("7.1", { name: "丙" })]);
+    expect(screen.getByRole("button", { name: /6\.2.*乙/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("判定標準可新增、編輯、排序與移除", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      chapters: [chapter("6", "無人機系統", [testItem("6.1", { criteria: ["條件一", "條件二"] })])],
+    };
+    const added = {
+      ...document,
+      chapters: [
+        chapter("6", "無人機系統", [testItem("6.1", { criteria: ["條件一", "條件二", ""] })]),
+      ],
+    };
+    const filled = {
+      ...document,
+      chapters: [
+        chapter("6", "無人機系統", [testItem("6.1", { criteria: ["條件一", "條件二", "條件三"] })]),
+      ],
+    };
+    const reordered = {
+      ...document,
+      chapters: [
+        chapter("6", "無人機系統", [testItem("6.1", { criteria: ["條件一", "條件三", "條件二"] })]),
+      ],
+    };
+    const removed = {
+      ...document,
+      chapters: [chapter("6", "無人機系統", [testItem("6.1", { criteria: ["條件三", "條件二"] })])],
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(jsonResponse(added))
+      .mockResolvedValueOnce(jsonResponse(filled))
+      .mockResolvedValueOnce(jsonResponse(reordered))
+      .mockResolvedValueOnce(jsonResponse(removed));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /6\.1.*測項/ }));
+    await user.click(screen.getByRole("button", { name: "新增判定標準" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(
+      (updateBody(fetchMock, 1) as { chapters: DraftChapter[] }).chapters[0]?.test_items[0]
+        ?.criteria,
+    ).toEqual(["條件一", "條件二", ""]);
+
+    const thirdCriterion = await screen.findByLabelText("判定標準 3");
+    await user.type(thirdCriterion, "條件三");
+    await user.tab();
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(
+      (updateBody(fetchMock, 2) as { chapters: DraftChapter[] }).chapters[0]?.test_items[0]
+        ?.criteria,
+    ).toEqual(["條件一", "條件二", "條件三"]);
+
+    await user.click(screen.getByRole("button", { name: "將判定標準 3 上移" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    expect(
+      (updateBody(fetchMock, 3) as { chapters: DraftChapter[] }).chapters[0]?.test_items[0]
+        ?.criteria,
+    ).toEqual(["條件一", "條件三", "條件二"]);
+
+    await user.click(screen.getByRole("button", { name: "移除判定標準 1" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
+    expect(
+      (updateBody(fetchMock, 4) as { chapters: DraftChapter[] }).chapters[0]?.test_items[0]
+        ?.criteria,
+    ).toEqual(["條件三", "條件二"]);
+    expect(screen.queryByLabelText("判定標準 3")).not.toBeInTheDocument();
+  });
+
+  it("刪除測項前顯示內容並要求確認，取消時不變更", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      chapters: [
+        chapter("6", "無人機系統", [
+          testItem("6.1", {
+            name: "檢查項目",
+            targets: ["UAV", "GCS"],
+            purpose: "確認目的",
+            method: "確認方法",
+            criteria: ["條件一", "條件二"],
+          }),
+        ]),
+      ],
+    };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse(document));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /6\.1.*檢查項目/ }));
+    await user.click(screen.getByRole("button", { name: "刪除測項" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("6.1")).toBeInTheDocument();
+    expect(within(dialog).getByText("檢查項目")).toBeInTheDocument();
+    expect(within(dialog).getByText("UAV")).toBeInTheDocument();
+    expect(within(dialog).getByText("GCS")).toBeInTheDocument();
+    expect(within(dialog).getByText("確認目的")).toBeInTheDocument();
+    expect(within(dialog).getByText("確認方法")).toBeInTheDocument();
+    expect(within(dialog).getByText("條件一")).toBeInTheDocument();
+    expect(within(dialog).getByText("條件二")).toBeInTheDocument();
+    expect(within(dialog).getByText("此測項的內容將一併移除，且無法復原。")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("測項 ID")).toHaveValue("6.1");
+    expect(screen.getByRole("button", { name: /6\.1.*檢查項目/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("確認刪除測項後送出不含該測項的草稿並回到章節", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      chapters: [chapter("6", "無人機系統", [testItem("6.1"), testItem("6.2")])],
+    };
+    const updated = {
+      ...document,
+      chapters: [chapter("6", "無人機系統", [testItem("6.2")])],
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(jsonResponse(updated));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /6\.1.*測項/ }));
+    await user.click(screen.getByRole("button", { name: "刪除測項" }));
+    await user.click(await screen.findByRole("button", { name: "確認刪除" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(updateBody(fetchMock, 1)).toEqual({
+      name: "規範",
+      standard_id: "",
+      version: "",
+      chapters: [chapter("6", "無人機系統", [testItem("6.2")])],
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /6\.1.*測項/ })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText("章節 ID")).toHaveValue("6");
+  });
+
+  it("刪除測項寫入失敗時保留測項與選取", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      chapters: [chapter("6", "無人機系統", [testItem("6.1"), testItem("6.2")])],
+    };
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(
+        errorResponse(
+          {
+            code: "standard_write_failed",
+            message_key: "errors.standards.writeFailed",
+            field_path: null,
+            params: {},
+          },
+          500,
+        ),
+      );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /6\.1.*測項/ }));
+    await user.click(screen.getByRole("button", { name: "刪除測項" }));
+    await user.click(await screen.findByRole("button", { name: "確認刪除" }));
+
+    expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
+    expect(await screen.findByText("檢測規範儲存失敗，請確認磁碟狀態後重試")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /6\.1.*測項/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByLabelText("測項 ID")).toHaveValue("6.1");
   });
 });
