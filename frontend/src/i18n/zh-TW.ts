@@ -606,6 +606,8 @@ export const zhTW = {
         tooLarge: "客戶文件過大，請確認檔案大小",
         typeInvalid: "只接受 DOCX 檔案",
         writeFailed: "宣告表暫存失敗，請確認磁碟狀態後重試",
+        stagedMissing: "待提交宣告表已遺失，請重新選擇客戶文件",
+        saveConflict: "宣告表提升與移除不可同時儲存，請擇一後重試",
       },
     },
   },

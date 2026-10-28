@@ -10,8 +10,10 @@ import os
 import shutil
 import uuid
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
@@ -25,11 +27,16 @@ from uavshield.project_information.repository import (
     ProjectInfoRepository,
 )
 from uavshield.projects.declarations import (
+    DECLARATION_ARCHIVE_DIR_NAME,
+    DECLARATION_DIR_NAME,
     MAX_DECLARATION_BYTES,
     discard_staged_declarations,
     has_nested_controls,
+    move_to_archive,
     preview_customer_declaration,
+    sanitize_declaration_file_name,
     validate_source_path,
+    validate_staged_content,
     write_staged_declaration,
 )
 from uavshield.projects.declarations import (
@@ -45,10 +52,19 @@ from uavshield.projects.declarations import (
     DeclarationTooLargeError as DeclarationTooLargeServiceError,
 )
 from uavshield.projects.declarations import (
+    DeclarationTypeInvalidError as DeclarationTypeInvalidServiceError,
+)
+from uavshield.projects.declarations import (
     DeclarationUnreadableError as DeclarationUnreadableServiceError,
 )
 from uavshield.projects.declarations import (
     DeclarationWriteError as DeclarationWriteServiceError,
+)
+from uavshield.projects.declarations import (
+    is_staged_id as is_declaration_staged_id,
+)
+from uavshield.projects.declarations import (
+    staging_path as declaration_staging_path,
 )
 from uavshield.projects.models import (
     DeclarationDiscardResponse,
@@ -92,6 +108,7 @@ from uavshield.standards.repository import (
 from uavshield.storage import read_json, write_json
 
 FIXED_PHOTO_GROUPS = ("uav.photos", "gcs.photos", "environment.photos")
+TAIPEI_TIMEZONE = ZoneInfo("Asia/Taipei")
 
 
 class ProjectCatalogInvalidError(Exception):
@@ -193,6 +210,14 @@ class DeclarationTypeInvalidError(Exception):
 
 
 class DeclarationWriteError(Exception):
+    pass
+
+
+class DeclarationStagedMissingError(Exception):
+    pass
+
+
+class DeclarationSaveConflictError(Exception):
     pass
 
 
@@ -619,6 +644,9 @@ class ProjectService:
                 "values": normalized_values,
             }
         )
+        # Validate declaration intent before touching any file so that a bad
+        # staged reference never leaves photo trash or archive moves behind.
+        declaration_plan = self._validate_declaration_intent(resolved, document, request)
         photos = _photos_or_empty(document)
         trash_moves: list[tuple[Path, Path]] = []
         placed: list[Path] = []
@@ -628,12 +656,48 @@ class ProjectService:
                 resolved, photos, request.photo_changes
             )
             updated = updated.model_copy(update={"photos": photos})
+        declaration_archive_moves: list[tuple[Path, Path]] = []
+        declaration_placed: list[Path] = []
+        declaration_consumed: list[Path] = []
+        try:
+            (
+                declaration_rel,
+                declaration_confirmed,
+                declaration_archive_moves,
+                declaration_placed,
+                declaration_consumed,
+            ) = self._apply_declaration_files(resolved, document, declaration_plan)
+        except (
+            DeclarationStagedMissingError,
+            DeclarationSaveConflictError,
+            DeclarationTypeInvalidError,
+            DeclarationUnreadableError,
+            DeclarationNestedError,
+            DeclarationTooLargeError,
+        ):
+            self._rollback_photo_files(trash_moves, placed)
+            raise
+        except (OSError, ValueError) as error:
+            self._rollback_photo_files(trash_moves, placed)
+            self._rollback_declaration_files(declaration_archive_moves, declaration_placed)
+            raise ProjectWriteError from error
+        if declaration_plan["mode"] != "keep":
+            updated = updated.model_copy(
+                update={
+                    "declaration": ProjectDeclaration(
+                        current_path=declaration_rel,
+                        confirmed_at=declaration_confirmed,
+                    )
+                }
+            )
         try:
             write_json(resolved / "project.json", updated.model_dump(mode="json"))
         except (OSError, ValueError) as error:
             self._rollback_photo_files(trash_moves, placed)
+            self._rollback_declaration_files(declaration_archive_moves, declaration_placed)
             raise ProjectWriteError from error
         self._consume_staged_files(consumed)
+        self._consume_declaration_staged(declaration_consumed)
         return ProjectOpenResponse(
             project_id=updated.project_id,
             name=updated.name,
@@ -944,6 +1008,21 @@ class ProjectService:
                 continue
 
     @staticmethod
+    def _rollback_declaration_files(
+        archive_moves: list[tuple[Path, Path]], placed: list[Path]
+    ) -> None:
+        for final in placed:
+            try:
+                final.unlink(missing_ok=True)
+            except OSError:
+                continue
+        for moved, original in reversed(archive_moves):
+            try:
+                shutil.move(str(moved), str(original))
+            except OSError:
+                continue
+
+    @staticmethod
     def _consume_staged_files(consumed: list[Path]) -> None:
         for staged in consumed:
             try:
@@ -955,6 +1034,126 @@ class ProjectService:
                 parent.rmdir()
             except OSError:
                 continue
+
+    @staticmethod
+    def _consume_declaration_staged(consumed: list[Path]) -> None:
+        for staged in consumed:
+            try:
+                staged.unlink(missing_ok=True)
+            except OSError:
+                continue
+            parent = staged.parent
+            try:
+                parent.rmdir()
+            except OSError:
+                continue
+
+    def _validate_declaration_intent(
+        self, resolved: Path, document: ProjectDocument, request: ProjectSaveRequest
+    ) -> dict[str, Any]:
+        staged_id = request.declaration_staged_id
+        file_name = request.declaration_file_name
+        remove = bool(request.declaration_remove)
+        if remove and staged_id is not None:
+            raise DeclarationSaveConflictError("cannot promote and remove at once")
+        if staged_id is None:
+            return {"mode": "remove" if remove else "keep"}
+        if not is_declaration_staged_id(staged_id):
+            raise DeclarationStagedMissingError(staged_id)
+        staged_file = declaration_staging_path(resolved, staged_id)
+        if not staged_file.is_file():
+            raise DeclarationStagedMissingError(staged_id)
+        try:
+            sanitized = sanitize_declaration_file_name(file_name)
+        except DeclarationTypeInvalidServiceError as error:
+            raise DeclarationTypeInvalidError from error
+        try:
+            content = staged_file.read_bytes()
+        except OSError as error:
+            raise ProjectWriteError from error
+        try:
+            validate_staged_content(content)
+        except DeclarationTooLargeServiceError as error:
+            raise DeclarationTooLargeError from error
+        except DeclarationUnreadableServiceError as error:
+            raise DeclarationUnreadableError from error
+        except DeclarationNestedServiceError as error:
+            raise DeclarationNestedError from error
+        return {"mode": "promote", "staged_id": staged_id, "file_name": sanitized}
+
+    def _current_declaration_abs(
+        self, resolved: Path, document: ProjectDocument
+    ) -> Path | None:
+        current_rel = document.declaration.current_path
+        if not current_rel:
+            return None
+        candidate = resolved / current_rel
+        try:
+            declarations_root = (resolved / DECLARATION_DIR_NAME).resolve()
+            safe = candidate.resolve()
+        except OSError:
+            return None
+        if not safe.is_relative_to(declarations_root) or not safe.is_relative_to(resolved):
+            return None
+        if not safe.is_file():
+            return None
+        return safe
+
+    def _apply_declaration_files(
+        self, resolved: Path, document: ProjectDocument, plan: dict[str, Any]
+    ) -> tuple[str | None, str | None, list[tuple[Path, Path]], list[Path], list[Path]]:
+        mode = plan.get("mode", "keep")
+        if mode == "keep":
+            return (
+                document.declaration.current_path,
+                document.declaration.confirmed_at,
+                [],
+                [],
+                [],
+            )
+        archive_moves: list[tuple[Path, Path]] = []
+        placed: list[Path] = []
+        consumed: list[Path] = []
+        try:
+            if mode == "remove":
+                current_abs = self._current_declaration_abs(resolved, document)
+                if current_abs is not None:
+                    archive_dir = resolved / DECLARATION_ARCHIVE_DIR_NAME
+                    moved = move_to_archive(current_abs, archive_dir)
+                    archive_moves.append((moved, current_abs))
+                return None, None, archive_moves, placed, consumed
+            staged_id = plan["staged_id"]
+            file_name = plan["file_name"]
+            staged_file = declaration_staging_path(resolved, staged_id)
+            if not staged_file.is_file():
+                raise DeclarationStagedMissingError(staged_id)
+            current_abs = self._current_declaration_abs(resolved, document)
+            if current_abs is not None:
+                archive_dir = resolved / DECLARATION_ARCHIVE_DIR_NAME
+                moved = move_to_archive(current_abs, archive_dir)
+                archive_moves.append((moved, current_abs))
+            target_dir = resolved / DECLARATION_DIR_NAME
+            target_dir.mkdir(parents=True, exist_ok=True)
+            target = target_dir / file_name
+            shutil.copy2(staged_file, target)
+            placed.append(target)
+            consumed.append(staged_file)
+            confirmed_at = datetime.now(TAIPEI_TIMEZONE).isoformat()
+            relative = f"{DECLARATION_DIR_NAME}/{file_name}"
+            return relative, confirmed_at, archive_moves, placed, consumed
+        except (
+            DeclarationStagedMissingError,
+            DeclarationSaveConflictError,
+            DeclarationTypeInvalidError,
+            DeclarationUnreadableError,
+            DeclarationNestedError,
+            DeclarationTooLargeError,
+        ):
+            self._rollback_declaration_files(archive_moves, placed)
+            raise
+        except (OSError, ValueError) as error:
+            self._rollback_declaration_files(archive_moves, placed)
+            raise ProjectWriteError from error
 
     def _load_open_document(self, resolved: Path) -> ProjectDocument:
         config_path = resolved / "project.json"

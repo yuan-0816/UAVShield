@@ -25,8 +25,10 @@ from uavshield.projects.models import (
 )
 from uavshield.projects.service import (
     DeclarationNestedError,
+    DeclarationSaveConflictError,
     DeclarationSourceInvalidError,
     DeclarationSourceMissingError,
+    DeclarationStagedMissingError,
     DeclarationTooLargeError,
     DeclarationTypeInvalidError,
     DeclarationUnreadableError,
@@ -190,6 +192,43 @@ def build_projects_router(service: ProjectService) -> APIRouter:
             )
         except PhotoStagedMissingError:
             return error_response(422, "photo_staged_missing", "errors.photos.stagedMissing")
+        except DeclarationStagedMissingError:
+            return error_response(
+                422,
+                "declaration_staged_missing",
+                "errors.declaration.stagedMissing",
+                field_path="declaration",
+            )
+        except DeclarationSaveConflictError:
+            return error_response(
+                422,
+                "declaration_invalid",
+                "errors.declaration.saveConflict",
+                field_path="declaration",
+            )
+        except DeclarationTypeInvalidError:
+            return error_response(
+                422,
+                "declaration_type_invalid",
+                "errors.declaration.typeInvalid",
+                field_path="declaration",
+            )
+        except DeclarationTooLargeError:
+            return error_response(
+                422, "declaration_too_large", "errors.declaration.tooLarge",
+                field_path="declaration",
+            )
+        except DeclarationUnreadableError:
+            return error_response(
+                422,
+                "declaration_unreadable",
+                "errors.declaration.unreadable",
+                field_path="declaration",
+            )
+        except DeclarationNestedError:
+            return error_response(
+                422, "declaration_nested", "errors.declaration.nested", field_path="declaration"
+            )
         except ProjectValidationError as error:
             issues = _issues(error.issues)
             return error_response(
