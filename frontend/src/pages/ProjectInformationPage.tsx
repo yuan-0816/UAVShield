@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Modal, Select, Spin, Tag } from "antd";
+import { Alert, Button, Input, Modal, Select, Spin, Tabs, Tag } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,6 +12,7 @@ import {
   type ProjectInfoCatalogUpdate,
 } from "../api/projectInformation";
 import { WorkspaceShell } from "../components/WorkspaceShell";
+import { DeclarationTemplateTab } from "./DeclarationTemplateTab";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 type FieldIssue = { path: string; message: string };
@@ -128,7 +129,25 @@ export function ProjectInformationPage() {
     );
   }
 
-  return <CatalogEditor initial={catalogQuery.data} />;
+  return (
+    <WorkspaceShell title={t("workspaces.projectInformation")}>
+      <Tabs
+        defaultActiveKey="fields"
+        items={[
+          {
+            key: "fields",
+            label: t("declarationTemplate.tabFields"),
+            children: <CatalogEditor initial={catalogQuery.data} />,
+          },
+          {
+            key: "template",
+            label: t("declarationTemplate.tabTemplate"),
+            children: <DeclarationTemplateTab catalog={catalogQuery.data} />,
+          },
+        ]}
+      />
+    </WorkspaceShell>
+  );
 }
 
 function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
@@ -543,7 +562,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
           : "saved";
 
   return (
-    <WorkspaceShell title={t("workspaces.projectInformation")}>
+    <>
       <div className="catalog-toolbar">
         <Tag color={saveColors[displayState]}>{t(`projectInformation.save.${displayState}`)}</Tag>
         <Button type="primary" onClick={() => void handleSave()} loading={saveState === "saving"}>
@@ -1204,6 +1223,6 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       >
         <p>{t("projectInformation.deleteGroupPrompt")}</p>
       </Modal>
-    </WorkspaceShell>
+    </>
   );
 }
