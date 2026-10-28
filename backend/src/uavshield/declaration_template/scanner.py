@@ -37,6 +37,7 @@ class CatalogFieldView:
     is_active: bool
     current_tag: str | None
     history_tags: tuple[str, ...] = ()
+    requirement: str = "optional"
 
     def __init__(
         self,
@@ -46,6 +47,7 @@ class CatalogFieldView:
         is_active: bool,
         current_tag: str | None,
         history_tags: list[str] | tuple[str, ...] = (),
+        requirement: str = "optional",
     ) -> None:
         object.__setattr__(self, "field_id", field_id)
         object.__setattr__(self, "display_name", display_name)
@@ -53,6 +55,7 @@ class CatalogFieldView:
         object.__setattr__(self, "is_active", is_active)
         object.__setattr__(self, "current_tag", current_tag)
         object.__setattr__(self, "history_tags", tuple(history_tags))
+        object.__setattr__(self, "requirement", requirement)
 
 
 @dataclass(frozen=True, slots=True)

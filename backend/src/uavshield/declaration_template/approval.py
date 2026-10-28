@@ -40,7 +40,14 @@ class _ApprovalDocument(BaseModel):
 
 
 def baseline_of(fields: list[CatalogFieldView]) -> tuple[list[dict[str, str]], str]:
-    """Return (baseline_fields, catalog_hash) for the current catalog."""
+    """Return (baseline_fields, catalog_hash) for the current catalog.
+
+    baseline_fields stays minimal (field_id + tag) for display and backward
+    compatibility with existing approval files. catalog_hash is the approval
+    fingerprint (spec 80): it covers requirement, display name, field type,
+    active state, and history tags so that any catalog change marks the
+    approved template as needing update.
+    """
     baseline = sorted(
         (
             {"field_id": view.field_id, "tag": tag}
@@ -53,8 +60,25 @@ def baseline_of(fields: list[CatalogFieldView]) -> tuple[list[dict[str, str]], s
         ),
         key=lambda item: item["field_id"],
     )
+    fingerprint = sorted(
+        (
+            {
+                "field_id": view.field_id,
+                "tag": view.current_tag or "",
+                "display_name": view.display_name,
+                "field_type": view.field_type,
+                "requirement": view.requirement,
+                "is_active": view.is_active,
+                "history_tags": sorted(view.history_tags),
+            }
+            for view in fields
+            if view.current_tag not in (None, "")
+            and view.field_type in ("single_line_text", "multi_line_text")
+        ),
+        key=lambda item: str(item["field_id"]),
+    )
     digest = hashlib.sha256(
-        json.dumps(baseline, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(fingerprint, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()
     return baseline, digest
 

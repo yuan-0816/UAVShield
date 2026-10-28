@@ -7,12 +7,12 @@ import {
   previewDeclaration,
   stageDeclaration,
   type DeclarationPreviewChange,
-  type DeclarationPreviewIssue,
   type DeclarationPreviewResponse,
 } from "../api/declarations";
 import { ApiRequestError } from "../api/client";
 import { translateApiError } from "../api/messages";
 import { pickDocx } from "../api/picker";
+import { ScanIssueItem } from "../components/ScanIssueItem";
 
 export interface DeclarationPending {
   stagedId: string;
@@ -41,23 +41,6 @@ function fileNameOf(path: string | null): string | null {
   const normalized = path.replace(/\\/g, "/");
   const parts = normalized.split("/");
   return parts[parts.length - 1] ?? null;
-}
-
-function IssueItem({ issue }: { issue: DeclarationPreviewIssue }) {
-  const { t } = useTranslation();
-  let key = issue.kind;
-  if (key === "blank_tag") key = "blankTag";
-  if (key === "unknown_tag") key = "unknownTag";
-  if (key === "unsupported_field_type") key = "unsupportedFieldType";
-  if (key === "unsupported_control_type") key = "unsupportedControlType";
-  if (key === "deactivated_tag") key = "deactivatedTag";
-  if (key === "nested_control") key = "nestedControl";
-  return (
-    <li>
-      <Tag color="warning">{t(`projectWorkspace.declaration.issuesTitle`)}</Tag>
-      <span>{`${key}${issue.tag ? `：${issue.tag}` : ""}`}</span>
-    </li>
-  );
 }
 
 export function ProjectWorkspaceDeclaration({
@@ -397,7 +380,11 @@ export function ProjectWorkspaceDeclaration({
               <h4>{t("projectWorkspace.declaration.issuesTitle")}</h4>
               <ul>
                 {preview.issues.map((issue, index) => (
-                  <IssueItem key={`${issue.kind}-${issue.tag ?? "blank"}-${index}`} issue={issue} />
+                  <ScanIssueItem
+                    key={`${issue.kind}-${issue.tag ?? "blank"}-${index}`}
+                    issue={issue}
+                    tone="warning"
+                  />
                 ))}
               </ul>
             </div>

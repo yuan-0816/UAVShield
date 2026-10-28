@@ -514,3 +514,63 @@ def test_open_returns_saved_declaration_metadata(tmp_path: Path) -> None:
         "current_path": "documents/declarations/current.docx",
         "confirmed_at": "2026-01-01T00:00:00+08:00",
     }
+
+
+def test_declaration_size_and_magic_caps_are_hardening(tmp_path: Path) -> None:
+    """20MB cap and ZIP-magic check are security hardening, not spec contracts.
+
+    Normal DOCX fixtures are far below the cap; if a legitimate fixture ever
+    hits the ceiling, widen the limit rather than deleting the check.
+    """
+    from uavshield.projects import declarations as declarations_module
+    from uavshield.projects import service as service_module
+
+    assert declarations_module.MAX_DECLARATION_BYTES == 20 * 1024 * 1024
+    assert service_module.MAX_DECLARATION_BYTES == declarations_module.MAX_DECLARATION_BYTES
+
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"])
+    target = Path(created["path"])
+
+    valid = write_docx(
+        tmp_path / "valid.docx",
+        _para(_sdt("TAG-CLIENT", sdt_id=1, placeholder=False, value="甲")),
+    )
+    staged = client.post(
+        "/api/projects/declaration/stage",
+        json={"path": str(target), "source_path": str(valid)},
+    )
+    assert staged.status_code == 201
+
+    fake = tmp_path / "fake.docx"
+    fake.write_bytes(b"not a zip package")
+    rejected = client.post(
+        "/api/projects/declaration/stage",
+        json={"path": str(target), "source_path": str(fake)},
+    )
+    assert rejected.status_code == 422
+    # Non-PK magic fails the hardening gate as a type error, not unreadable.
+    assert rejected.json()["code"] == "declaration_type_invalid"
+
+    fake_zip = tmp_path / "fake-zip.docx"
+    fake_zip.write_bytes(b"PK\x03\x04corrupt-payload")
+    unreadable = client.post(
+        "/api/projects/declaration/stage",
+        json={"path": str(target), "source_path": str(fake_zip)},
+    )
+    assert unreadable.status_code == 422
+    assert unreadable.json()["code"] == "declaration_unreadable"
+
+    real_max = service_module.MAX_DECLARATION_BYTES
+    service_module.MAX_DECLARATION_BYTES = 10  # type: ignore[assignment]
+    try:
+        too_large = client.post(
+            "/api/projects/declaration/stage",
+            json={"path": str(target), "source_path": str(valid)},
+        )
+    finally:
+        service_module.MAX_DECLARATION_BYTES = real_max  # type: ignore[assignment]
+    assert too_large.status_code == 422
+    assert too_large.json()["code"] == "declaration_too_large"

@@ -1,0 +1,71 @@
+export interface ScanIssueLike {
+  kind: string;
+  tag?: string | null;
+  detail?: Record<string, string>;
+}
+
+export const CONTROL_TYPE_I18N_KEYS: Record<string, string> = {
+  plain_text: "declarationTemplate.typePlainText",
+  rich_text: "declarationTemplate.typeRichText",
+  picture: "declarationTemplate.typePicture",
+  combo_box: "declarationTemplate.typeComboBox",
+  drop_down: "declarationTemplate.typeDropDown",
+  date: "declarationTemplate.typeDate",
+  checkbox: "declarationTemplate.typeCheckbox",
+  doc_part_list: "declarationTemplate.typeDocPartList",
+  mixed: "declarationTemplate.typeMixed",
+};
+
+export function controlTypeKey(controlType: string | null): string {
+  if (controlType === null || controlType === undefined) {
+    return "declarationTemplate.noControl";
+  }
+  return CONTROL_TYPE_I18N_KEYS[controlType] ?? "declarationTemplate.noControl";
+}
+
+export const SCAN_ISSUE_I18N_KEYS = {
+  missing: "declarationTemplate.issueMissing",
+  count_mismatch: "declarationTemplate.issueCountMismatch",
+  blank_tag: "declarationTemplate.issueBlankTag",
+  unknown_tag: "declarationTemplate.issueUnknownTag",
+  historical_tag: "declarationTemplate.issueHistoricalTag",
+  historical_tag_unknown: "declarationTemplate.issueHistoricalTagUnknown",
+  deactivated_tag: "declarationTemplate.issueDeactivatedTag",
+  unsupported_field_type: "declarationTemplate.issueUnsupportedFieldType",
+  unsupported_control_type: "declarationTemplate.issueUnsupportedControlType",
+  nested_control: "declarationTemplate.issueNestedControl",
+  actual_value: "declarationTemplate.issueActualValue",
+  unknown: "declarationTemplate.issueUnknown",
+} as const;
+
+type TFn = (key: string, params?: Record<string, string>) => string;
+
+export function scanIssueText(t: TFn, issue: ScanIssueLike): string {
+  const detail = issue.detail ?? {};
+  switch (issue.kind) {
+    case "missing":
+      return t(SCAN_ISSUE_I18N_KEYS.missing);
+    case "count_mismatch":
+      return t(SCAN_ISSUE_I18N_KEYS.count_mismatch, { actual: detail.actual ?? "?" });
+    case "blank_tag":
+      return t(SCAN_ISSUE_I18N_KEYS.blank_tag, { count: detail.count ?? "?" });
+    case "unknown_tag":
+      return t(SCAN_ISSUE_I18N_KEYS.unknown_tag);
+    case "historical_tag":
+      return detail.current_tag !== undefined && detail.current_tag !== ""
+        ? t(SCAN_ISSUE_I18N_KEYS.historical_tag, { currentTag: detail.current_tag })
+        : t(SCAN_ISSUE_I18N_KEYS.historical_tag_unknown);
+    case "deactivated_tag":
+      return t(SCAN_ISSUE_I18N_KEYS.deactivated_tag);
+    case "unsupported_field_type":
+      return t(SCAN_ISSUE_I18N_KEYS.unsupported_field_type);
+    case "unsupported_control_type":
+      return t(SCAN_ISSUE_I18N_KEYS.unsupported_control_type);
+    case "nested_control":
+      return t(SCAN_ISSUE_I18N_KEYS.nested_control);
+    case "actual_value":
+      return t(SCAN_ISSUE_I18N_KEYS.actual_value);
+    default:
+      return t(SCAN_ISSUE_I18N_KEYS.unknown, { kind: issue.kind });
+  }
+}

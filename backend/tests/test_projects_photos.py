@@ -226,6 +226,11 @@ def test_stage_photo_reports_metadata_and_stays_temporary(tmp_path: Path) -> Non
 
 
 def test_stage_rejects_non_image_and_bad_magic(tmp_path: Path) -> None:
+    """Magic-bytes check is security hardening, not a spec contract.
+
+    Suffix alone never decides the type; JPEG/PNG magic must also match so a
+    misnamed file cannot enter the save transaction.
+    """
     client, parent = make_client(tmp_path)
     seed_catalog(client)
     standard = seed_active_standard(client)
@@ -239,6 +244,37 @@ def test_stage_rejects_non_image_and_bad_magic(tmp_path: Path) -> None:
     fake_png = stage(client, target, "uav.front", make_jpeg(), "fake.png")
     assert fake_png.status_code == 422
     assert fake_png.json()["code"] == "photo_type_invalid"
+
+
+def test_photo_size_cap_is_hardening_and_normal_fixture_passes(tmp_path: Path) -> None:
+    """20MB cap is security hardening, not a spec contract.
+
+    Normal fixtures are far below the cap; if a legitimate fixture ever hits
+    the ceiling, widen the limit rather than deleting the check.
+    """
+    from uavshield.projects import photos as photos_module
+    from uavshield.projects import service as service_module
+
+    assert photos_module.MAX_PHOTO_BYTES == 20 * 1024 * 1024
+    assert service_module.MAX_PHOTO_BYTES == photos_module.MAX_PHOTO_BYTES
+
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"])
+    target = Path(created["path"])
+
+    ok = stage(client, target, "uav.front", make_png(), "front.png")
+    assert ok.status_code == 201
+
+    real_max = service_module.MAX_PHOTO_BYTES
+    service_module.MAX_PHOTO_BYTES = 10  # type: ignore[assignment]
+    try:
+        too_large = stage(client, target, "uav.front", make_png(), "front.png")
+    finally:
+        service_module.MAX_PHOTO_BYTES = real_max  # type: ignore[assignment]
+    assert too_large.status_code == 422
+    assert too_large.json()["code"] == "photo_too_large"
 
 
 def test_stage_rejects_unknown_and_inactive_slot(tmp_path: Path) -> None:

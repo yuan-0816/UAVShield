@@ -30,6 +30,10 @@ from uavshield.projects.validation import normalize_multi_line, normalize_single
 STAGING_DIR_NAME = ".pending-declaration"
 DECLARATION_DIR_NAME = "documents/declarations"
 DECLARATION_ARCHIVE_DIR_NAME = "documents/declarations/archive"
+# Security hardening (not a spec contract): cap staged customer DOCX bytes and
+# require the ZIP magic ("PK") plus a readable word/document.xml part so that
+# corrupt or hostile uploads fail fast. If a legitimate fixture hits the cap,
+# widen the limit rather than deleting the check.
 MAX_DECLARATION_BYTES = 20 * 1024 * 1024
 DOCUMENT_PART = "word/document.xml"
 _STAGED_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")

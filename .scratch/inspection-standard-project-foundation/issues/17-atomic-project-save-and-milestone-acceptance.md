@@ -55,3 +55,15 @@ integration 自基線無變動故無需合併）：
  （`--testTimeout=60000 --maxWorkers=1`），Playwright 18 項全過；
   前端 Prettier `format:check` 於 70 檔失敗，基線同樣失敗（工作區 CRLF 換行），
   屬既有環境問題，本次新增行皆符合列寬與風格。
+
+2026-10-29（code-review followup，分支 fix/17-review-followup，worktree C:/Users/user/Documents/UAVShield-fix-17-review，基線 e654e68）：
+
+- Standards hard 1：兩處 IssueItem 改走 t() i18n 鍵，新增 declarationTemplate.issueUnknown；未知 kind 不再直接顯示內部 key。
+- Standards hard 2：抽共用元件 frontend/src/components/ScanIssueItem.tsx＋scanIssues.ts，兩頁共用。
+- Standards hard 3：controlTypeKey 與兩處 kind switch 改為共用 map。
+- Standards hard 4：projects/service.py 合併 import，刪除 7 個同名自定 Error，改為單一身份重匯出，移除 translation 層。
+- Spec 5：approval baseline_of 指紋擴大為 field_id＋tag＋display_name＋field_type＋requirement＋is_active＋history_tags；新增 test_catalog_attribute_changes_mark_needs_update。
+- Spec 6：E2E 改為經 picker 服務 HTTP 介面以 route 注入確定性路徑樁；另補 test_service_interface_supports_deterministic_docx_injection。原手動路徑已移除。
+- Spec 7：controlled-windows-checklist 維持全未勾不偽造，標註自動化已驗證／人工待確認。
+- Spec 8：前端 Prettier 僅修 13-17 觸及檔；ruff format --check 保持通過。
+- Spec 9：照片 20MB／magic、宣告檔 20MB／PK 上限保留為 hardening，補註解＋測試說明非 spec 契約。
