@@ -20,7 +20,7 @@ def test_unknown_api_route_returns_stable_error_envelope() -> None:
     assert response.status_code == 404
     assert response.json() == {
         "code": "not_found",
-        "message_key": "errors.not_found",
+        "message_key": "errors.notFound",
         "field_path": None,
         "params": {},
     }

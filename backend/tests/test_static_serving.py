@@ -65,6 +65,14 @@ def test_missing_build_reports_unbuilt_frontend(tmp_path: Path) -> None:
     assert response.json()["code"] == "frontend_not_built"
 
 
+def test_missing_static_asset_is_not_replaced_by_index(built_frontend: Path) -> None:
+    client = TestClient(create_app(static_dir=built_frontend))
+
+    response = client.get("/assets/missing.js")
+
+    assert response.status_code == 404
+
+
 def test_static_server_does_not_escape_build_directory(
     built_frontend: Path, tmp_path: Path
 ) -> None:
@@ -73,5 +81,5 @@ def test_static_server_does_not_escape_build_directory(
 
     response = client.get("/..%2Fsecret.txt")
 
-    assert response.status_code == 200
+    assert response.status_code == 404
     assert "secret" not in response.text

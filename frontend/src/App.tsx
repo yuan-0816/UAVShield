@@ -1,17 +1,17 @@
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Route, Routes } from "react-router-dom";
 
 import { HomePage } from "./pages/HomePage";
-import {
-  NotFoundPage,
-  ProjectCreatePage,
-  ProjectInformationSettingsPage,
-  ProjectOpenPage,
-  StandardsPage,
-} from "./pages/WorkspacePages";
+import { NotFoundPage, WorkspacePage } from "./pages/WorkspacePage";
+import { workspaces } from "./workspaces";
 
 export function App() {
   const { t } = useTranslation();
+
+  useEffect(() => {
+    document.title = t("app.name");
+  }, [t]);
 
   return (
     <div className="app-shell">
@@ -23,13 +23,13 @@ export function App() {
       <main className="app-content">
         <Routes>
           <Route path="/" element={<HomePage />} />
-          <Route path="/projects/new" element={<ProjectCreatePage />} />
-          <Route path="/projects/open" element={<ProjectOpenPage />} />
-          <Route path="/standards" element={<StandardsPage />} />
-          <Route
-            path="/settings/project-information"
-            element={<ProjectInformationSettingsPage />}
-          />
+          {workspaces.map((workspace) => (
+            <Route
+              key={workspace.path}
+              path={workspace.path}
+              element={<WorkspacePage workspaceKey={workspace.key} />}
+            />
+          ))}
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </main>

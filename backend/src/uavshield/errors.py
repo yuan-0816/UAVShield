@@ -31,17 +31,27 @@ def error_response(
 
 
 def not_found_response() -> JSONResponse:
-    return error_response(404, "not_found", "errors.not_found")
+    return error_response(404, "not_found", "errors.notFound")
 
 
 def frontend_not_built_response() -> JSONResponse:
-    return error_response(503, "frontend_not_built", "errors.frontend_not_built")
+    return error_response(503, "frontend_not_built", "errors.frontendNotBuilt")
 
 
-def http_exception_response(status_code: int, detail: Any) -> JSONResponse:
+def http_exception_response(status_code: int) -> JSONResponse:
     return error_response(
         status_code,
         "http_error",
         "errors.http",
         params={"status": str(status_code)},
+    )
+
+
+def validation_error_response(errors: list[dict[str, Any]]) -> JSONResponse:
+    first_field = ".".join(str(part) for part in errors[0]["loc"][1:]) if errors else None
+    return error_response(
+        422,
+        "validation_error",
+        "errors.validation",
+        field_path=first_field or None,
     )

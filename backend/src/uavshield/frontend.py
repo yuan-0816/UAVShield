@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from uavshield.errors import frontend_not_built_response
+from uavshield.errors import frontend_not_built_response, not_found_response
 
 
 def register_frontend(app: FastAPI, static_dir: Path | None) -> None:
@@ -21,7 +21,11 @@ def register_frontend(app: FastAPI, static_dir: Path | None) -> None:
             return frontend_not_built_response()
 
         candidate = (root / requested_path).resolve()
-        if candidate.is_file() and candidate.is_relative_to(root):
+        if not candidate.is_relative_to(root):
+            return not_found_response()
+        if candidate.is_file():
             return FileResponse(candidate)
+        if Path(requested_path).suffix:
+            return not_found_response()
 
         return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})

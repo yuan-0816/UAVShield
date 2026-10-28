@@ -12,6 +12,7 @@
 ```powershell
 uv sync --project backend
 pnpm install
+pnpm --filter uavshield-frontend exec playwright install chromium
 ```
 
 ## 開發模式
@@ -42,8 +43,9 @@ pnpm start
 | `pnpm typecheck` | Pyright、TypeScript strict 檢查 |
 | `pnpm test` | pytest 與 Vitest |
 | `pnpm test:e2e` | 建置前端後執行 Playwright 冒煙測試 |
-| `pnpm verify` | 依序執行以上全部 |
+| `pnpm verify` | 依序執行以上全部，並檢查前端 API 型別未漂移 |
 | `pnpm api:types` | 從 FastAPI OpenAPI 重新產生前端型別 |
+| `pnpm api:types:check` | 重新產生型別並確認與提交內容一致 |
 
 ## 目錄
 

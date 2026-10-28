@@ -46,6 +46,7 @@ describe("系統首頁", () => {
       "檢測規範管理",
       "專案資訊設定",
     ]);
+    expect(document.title).toBe("UAVShield");
   });
 
   it("點選入口後進入對應工作區", async () => {

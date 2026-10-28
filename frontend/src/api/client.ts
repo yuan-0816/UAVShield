@@ -19,13 +19,25 @@ export class ApiRequestError extends Error {
   }
 }
 
+async function readError(response: Response): Promise<ApiError> {
+  try {
+    return (await response.json()) as ApiError;
+  } catch {
+    return {
+      code: "invalid_response",
+      message_key: "errors.invalidResponse",
+      field_path: null,
+      params: {},
+    };
+  }
+}
+
 async function request<T>(path: string): Promise<T> {
   const response = await fetch(path, { headers: { Accept: "application/json" } });
-  const body: unknown = await response.json();
   if (!response.ok) {
-    throw new ApiRequestError(body as ApiError);
+    throw new ApiRequestError(await readError(response));
   }
-  return body as T;
+  return (await response.json()) as T;
 }
 
 export function fetchHealth(): Promise<HealthResponse> {

@@ -19,4 +19,4 @@
 - 後端位於 `backend/`，FastAPI 只綁 `127.0.0.1`，`/api/health` 回報狀態；生產模式由同源提供 `frontend/dist` 並對前端路由回退 `index.html`。
 - 前端位於 `frontend/`，首頁四個入口各自導向空白工作區；所有可見文字來自 `zh-TW` 語系資源，後端狀態同時以文字與顏色呈現。
 - `pnpm api:types` 由 FastAPI OpenAPI 產生 `frontend/src/api/generated.ts`，錯誤封包由後端 `ApiError` 模型定義。
-- 驗證：`pnpm verify` 通過，包含 Ruff、Prettier、ESLint、Pyright、TypeScript、8 個 pytest、4 個 Vitest、2 個 Playwright 測試。
+- 驗證：`pnpm verify` 通過，包含 Ruff、Prettier、ESLint、Pyright、TypeScript、9 個 pytest、4 個 Vitest、2 個 Playwright 測試，以及 OpenAPI 型別漂移檢查。
