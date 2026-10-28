@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from uavshield import __version__
+from uavshield.declaration_template.approval import TemplateApprovalRepository
 from uavshield.declaration_template.repository import DeclarationTemplateRepository
 from uavshield.declaration_template.router import build_declaration_template_router
 from uavshield.declaration_template.service import DeclarationTemplateService
@@ -80,6 +81,7 @@ def create_app(
             DeclarationTemplateService(
                 DeclarationTemplateRepository(resolved_data_dir),
                 catalog_repository,
+                TemplateApprovalRepository(resolved_data_dir),
             )
         ),
         prefix="/api",

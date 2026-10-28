@@ -1,15 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Input, Spin, Table, Tag } from "antd";
+import { Button, Input, Modal, Spin, Table, Tag } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiRequestError } from "../api/client";
 import {
+  applySyncPlan,
+  approveTemplate,
+  fetchSyncPlan,
+  fetchTemplateApproval,
   fetchTemplateSelection,
   saveTemplateSelection,
   scanDeclarationTemplate,
+  unlockTemplateForEdit,
   type TemplateScanIssue,
   type TemplateScanResponse,
+  type TemplateSyncPlanResponse,
 } from "../api/declarationTemplate";
 import { translateApiError } from "../api/messages";
 import { pickDocx } from "../api/picker";
@@ -116,11 +122,67 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
   const [pickerState, setPickerState] = useState<"idle" | "picking">("idle");
   const [pickerMessage, setPickerMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [plan, setPlan] = useState<TemplateSyncPlanResponse | null>(null);
+  const [planState, setPlanState] = useState<"idle" | "loading" | "ready" | "failed">("idle");
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [unlockOpen, setUnlockOpen] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [approving, setApproving] = useState(false);
   const autoScannedFor = useRef<string | null>(null);
+  const firstCatalogFingerprint = useRef(true);
 
   const savedPath = selectionQuery.data?.path ?? null;
   const savedExists = selectionQuery.data?.exists ?? false;
   const displayPath = pathOverride ?? savedPath ?? "";
+  const pathDirty = displayPath !== (savedPath ?? "");
+
+  const approvalQuery = useQuery({
+    queryKey: ["declaration-template", "approval"],
+    queryFn: fetchTemplateApproval,
+    retry: false,
+  });
+
+  const catalogFingerprint = useMemo(() => {
+    const tags: Array<{ id: string; tag: string }> = [];
+    for (const group of catalog.groups ?? []) {
+      for (const field of group.fields ?? []) {
+        if (
+          field.is_active &&
+          TEXT_TYPES.has(field.field_type) &&
+          field.declaration_tag !== null &&
+          field.declaration_tag !== undefined &&
+          field.declaration_tag !== ""
+        ) {
+          tags.push({ id: field.id, tag: field.declaration_tag });
+        }
+      }
+    }
+    tags.sort((left, right) => left.id.localeCompare(right.id));
+    return JSON.stringify(tags);
+  }, [catalog]);
+
+  useEffect(() => {
+    if (firstCatalogFingerprint.current) {
+      firstCatalogFingerprint.current = false;
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: ["declaration-template", "approval"] });
+    // Approval freshness follows the live catalog; refetch when Tags change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogFingerprint]);
+
+  useEffect(() => {
+    if (!pathDirty) {
+      return;
+    }
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [pathDirty]);
 
   const expected = useMemo(() => {
     const groups: Array<{
@@ -186,6 +248,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
       setPathOverride(path);
       setNotice(t("declarationTemplate.selectionSaved"));
       await runScan();
+      await queryClient.invalidateQueries({ queryKey: ["declaration-template", "approval"] });
       return true;
     } catch (error) {
       setNotice(translateApiError(t, error));
@@ -233,6 +296,80 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
     }
     await runScan();
   }
+
+  async function handleFetchPlan(): Promise<void> {
+    setPlanState("loading");
+    setPlanError(null);
+    try {
+      const response = await fetchSyncPlan();
+      setPlan(response);
+      setPlanState("ready");
+    } catch (error) {
+      setPlan(null);
+      setPlanState("failed");
+      setPlanError(translateApiError(t, error));
+    }
+  }
+
+  async function handleApplySync(): Promise<void> {
+    if (applying) {
+      return;
+    }
+    setApplying(true);
+    try {
+      const applied = await applySyncPlan();
+      setNotice(t("declarationTemplate.syncApplied", { count: applied.bound_tags.length }));
+      await handleFetchPlan();
+      await runScan();
+      await queryClient.invalidateQueries({ queryKey: ["declaration-template", "approval"] });
+    } catch (error) {
+      setNotice(translateApiError(t, error));
+    } finally {
+      setApplying(false);
+    }
+  }
+
+  async function handleUnlock(): Promise<void> {
+    if (unlocking) {
+      return;
+    }
+    setUnlocking(true);
+    try {
+      const result = await unlockTemplateForEdit();
+      setUnlockOpen(false);
+      setNotice(t("declarationTemplate.unlocked", { count: result.unlocked_count }));
+    } catch (error) {
+      setNotice(translateApiError(t, error));
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
+  async function handleApprove(): Promise<void> {
+    if (approving) {
+      return;
+    }
+    setApproving(true);
+    try {
+      const status = await approveTemplate();
+      queryClient.setQueryData(["declaration-template", "approval"], status);
+      setNotice(t("declarationTemplate.approvalSaved"));
+    } catch (error) {
+      setNotice(translateApiError(t, error));
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  const approval = approvalQuery.data ?? null;
+  const approvalTag =
+    approval === null || !approval.approved ? (
+      <Tag color="default">{t("declarationTemplate.approvalUnapproved")}</Tag>
+    ) : approval.needs_update ? (
+      <Tag color="warning">{t("declarationTemplate.approvalNeedsUpdate")}</Tag>
+    ) : (
+      <Tag color="success">{t("declarationTemplate.approvalApproved")}</Tag>
+    );
 
   if (selectionQuery.isPending) {
     return <Spin tip={t("projectInformation.loading")} />;
@@ -290,6 +427,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
           {savedPath !== null && !savedExists && (
             <p role="alert">{t("declarationTemplate.fileMissing")}</p>
           )}
+          {pathDirty && <p>{t("declarationTemplate.pathUnsaved")}</p>}
         </div>
       </section>
 
@@ -386,6 +524,127 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
               </ul>
             )}
           </>
+        )}
+      </section>
+
+      <section aria-label={t("declarationTemplate.syncTitle")}>
+        <h2>{t("declarationTemplate.syncTitle")}</h2>
+        <p>{t("declarationTemplate.syncHint")}</p>
+        <div>
+          <Button
+            onClick={() => void handleFetchPlan()}
+            loading={planState === "loading"}
+            disabled={displayPath.trim() === ""}
+          >
+            {t("declarationTemplate.fetchPlan")}
+          </Button>
+          <Button
+            onClick={() => void handleApplySync()}
+            loading={applying}
+            disabled={plan === null || plan.entries.length === 0 || !plan.can_apply || applying}
+          >
+            {t("declarationTemplate.applySync")}
+          </Button>
+        </div>
+        {planError !== null && <p role="alert">{planError}</p>}
+        {planState === "ready" && plan !== null && (
+          <>
+            {plan.entries.length === 0 ? (
+              <p>{t("declarationTemplate.planEmpty")}</p>
+            ) : (
+              <Table
+                dataSource={plan.entries}
+                rowKey={(entry) => `${entry.field_id}-${entry.tag}`}
+                pagination={false}
+                columns={[
+                  {
+                    title: t("declarationTemplate.planTag"),
+                    dataIndex: "tag",
+                    key: "tag",
+                  },
+                  {
+                    title: t("declarationTemplate.planField"),
+                    dataIndex: "field_id",
+                    key: "field",
+                  },
+                  {
+                    title: t("declarationTemplate.planCount"),
+                    dataIndex: "control_count",
+                    key: "count",
+                  },
+                  {
+                    title: t("declarationTemplate.planStatus"),
+                    key: "planStatus",
+                    render: (_, entry) =>
+                      entry.has_conflict ? (
+                        <span>
+                          <Tag color="error">{t("declarationTemplate.planConflict")}</Tag>
+                          <span>
+                            {t("declarationTemplate.planConflictValues", {
+                              values: entry.conflict_values.join("／"),
+                            })}
+                          </span>
+                        </span>
+                      ) : entry.already_synced ? (
+                        <Tag color="success">{t("declarationTemplate.planSynced")}</Tag>
+                      ) : (
+                        <Tag color="warning">{t("declarationTemplate.planPending")}</Tag>
+                      ),
+                  },
+                ]}
+              />
+            )}
+            {!plan.can_apply && plan.conflict_tags.length > 0 && (
+              <p role="alert">
+                {t("declarationTemplate.syncConflictHint", {
+                  tags: plan.conflict_tags.join("、"),
+                })}
+              </p>
+            )}
+          </>
+        )}
+      </section>
+
+      <section aria-label={t("declarationTemplate.unlockTitle")}>
+        <h2>{t("declarationTemplate.unlockTitle")}</h2>
+        <p>{t("declarationTemplate.unlockHint")}</p>
+        <Button onClick={() => setUnlockOpen(true)} disabled={displayPath.trim() === ""}>
+          {t("declarationTemplate.unlock")}
+        </Button>
+        <Modal
+          open={unlockOpen}
+          title={t("declarationTemplate.unlockConfirmTitle")}
+          okText={t("declarationTemplate.confirm")}
+          cancelText={t("declarationTemplate.cancel")}
+          confirmLoading={unlocking}
+          onOk={() => void handleUnlock()}
+          onCancel={() => setUnlockOpen(false)}
+        >
+          <p>{t("declarationTemplate.unlockConfirmContent")}</p>
+        </Modal>
+      </section>
+
+      <section aria-label={t("declarationTemplate.approvalTitle")}>
+        <h2>{t("declarationTemplate.approvalTitle")}</h2>
+        <p>{t("declarationTemplate.approvalHint")}</p>
+        <div>
+          {approvalTag}
+          {approval !== null && approval.approved && approval.approved_path !== null && (
+            <span>{approval.approved_path}</span>
+          )}
+          {approval !== null && approval.approved && !approval.approved_exists && (
+            <p role="alert">{t("declarationTemplate.approvalMissing")}</p>
+          )}
+          <Button
+            onClick={() => void handleApprove()}
+            loading={approving}
+            disabled={scanState !== "valid" || approving}
+          >
+            {t("declarationTemplate.approve")}
+          </Button>
+        </div>
+        {scanResult !== null && !scanResult.valid && (
+          <p>{t("declarationTemplate.approveBlocked")}</p>
         )}
       </section>
     </div>

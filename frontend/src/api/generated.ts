@@ -230,6 +230,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/declaration-template/sync-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Plan */
+        post: operations["sync_plan_api_declaration_template_sync_plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/declaration-template/sync-apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Apply */
+        post: operations["sync_apply_api_declaration_template_sync_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/declaration-template/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unlock Template */
+        post: operations["unlock_template_api_declaration_template_unlock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/declaration-template/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Approval */
+        get: operations["read_approval_api_declaration_template_approval_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/declaration-template/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Template */
+        post: operations["approve_template_api_declaration_template_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -703,6 +788,38 @@ export interface components {
             /** Last Corrected At */
             last_corrected_at: string | null;
         };
+        /** TemplateApprovalBaselineField */
+        TemplateApprovalBaselineField: {
+            /** Field Id */
+            field_id: string;
+            /** Tag */
+            tag: string;
+        };
+        /** TemplateApprovalStatus */
+        TemplateApprovalStatus: {
+            /** Selection Path */
+            selection_path: string | null;
+            /** Selection Exists */
+            selection_exists: boolean;
+            /** Approved */
+            approved: boolean;
+            /** Needs Update */
+            needs_update: boolean;
+            /** Approved Path */
+            approved_path?: string | null;
+            /**
+             * Approved Exists
+             * @default false
+             */
+            approved_exists: boolean;
+            /** Approved At */
+            approved_at?: string | null;
+            /**
+             * Baseline Fields
+             * @default []
+             */
+            baseline_fields: components["schemas"]["TemplateApprovalBaselineField"][];
+        };
         /** TemplateScanIssue */
         TemplateScanIssue: {
             /** Kind */
@@ -764,6 +881,66 @@ export interface components {
         TemplateSelectionUpdate: {
             /** Path */
             path: string;
+        };
+        /** TemplateSyncApplyResponse */
+        TemplateSyncApplyResponse: {
+            /** Path */
+            path: string;
+            /**
+             * Bound Tags
+             * @default []
+             */
+            bound_tags: string[];
+            /** Store Item Id */
+            store_item_id: string;
+            /**
+             * Created Parts
+             * @default []
+             */
+            created_parts: string[];
+        };
+        /** TemplateSyncPlanEntry */
+        TemplateSyncPlanEntry: {
+            /** Tag */
+            tag: string;
+            /** Field Id */
+            field_id: string;
+            /** Control Count */
+            control_count: number;
+            /** Store Item Id */
+            store_item_id: string;
+            /** Xpath */
+            xpath: string;
+            /** Already Synced */
+            already_synced: boolean;
+            /** Has Conflict */
+            has_conflict: boolean;
+            /**
+             * Conflict Values
+             * @default []
+             */
+            conflict_values: string[];
+        };
+        /** TemplateSyncPlanResponse */
+        TemplateSyncPlanResponse: {
+            /** Path */
+            path: string;
+            /** Entries */
+            entries: components["schemas"]["TemplateSyncPlanEntry"][];
+            /** Can Apply */
+            can_apply: boolean;
+            /**
+             * Conflict Tags
+             * @default []
+             */
+            conflict_tags: string[];
+        };
+        /** TemplateUnlockResponse */
+        TemplateUnlockResponse: {
+            /** Path */
+            path: string;
+            /** Unlocked Count */
+            unlocked_count: number;
         };
         /** TestItem */
         TestItem: {
@@ -1769,6 +1946,286 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TemplateScanResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    sync_plan_api_declaration_template_sync_plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateSyncPlanResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    sync_apply_api_declaration_template_sync_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateSyncApplyResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    unlock_template_api_declaration_template_unlock_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateUnlockResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_approval_api_declaration_template_approval_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateApprovalStatus"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    approve_template_api_declaration_template_approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateApprovalStatus"];
                 };
             };
             /** @description Not Found */

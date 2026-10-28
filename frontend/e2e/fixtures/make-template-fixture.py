@@ -62,6 +62,21 @@ def main() -> None:
         archive.writestr("word/_rels/document.xml.rels", DOCUMENT_RELS)
     print(f"wrote {out}")
 
+    duplicate = Path(__file__).resolve().parent / "duplicate-template.docx"
+    duplicate_body = para(sdt(11, "TAG-E2E-001"), before="unit-") + para(
+        sdt(12, "TAG-E2E-001"), before="unit-"
+    )
+    duplicate_document = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{W_NS}"><w:body>{duplicate_body}</w:body></w:document>'
+    )
+    with zipfile.ZipFile(duplicate, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
+        archive.writestr("_rels/.rels", PACKAGE_RELS)
+        archive.writestr("word/document.xml", duplicate_document)
+        archive.writestr("word/_rels/document.xml.rels", DOCUMENT_RELS)
+    print(f"wrote {duplicate}")
+
 
 if __name__ == "__main__":
     main()

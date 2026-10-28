@@ -37,3 +37,49 @@ class TemplateScanResponse(BaseModel):
     issues: list[TemplateScanIssue]
     nested_detected: bool
     valid: bool
+
+
+class TemplateSyncPlanEntry(BaseModel):
+    tag: str
+    field_id: str
+    control_count: int
+    store_item_id: str
+    xpath: str
+    already_synced: bool
+    has_conflict: bool
+    conflict_values: list[str] = []
+
+
+class TemplateSyncPlanResponse(BaseModel):
+    path: str
+    entries: list[TemplateSyncPlanEntry]
+    can_apply: bool
+    conflict_tags: list[str] = []
+
+
+class TemplateSyncApplyResponse(BaseModel):
+    path: str
+    bound_tags: list[str] = []
+    store_item_id: str
+    created_parts: list[str] = []
+
+
+class TemplateUnlockResponse(BaseModel):
+    path: str
+    unlocked_count: int
+
+
+class TemplateApprovalBaselineField(BaseModel):
+    field_id: str
+    tag: str
+
+
+class TemplateApprovalStatus(BaseModel):
+    selection_path: str | None
+    selection_exists: bool
+    approved: bool
+    needs_update: bool
+    approved_path: str | None = None
+    approved_exists: bool = False
+    approved_at: str | None = None
+    baseline_fields: list[TemplateApprovalBaselineField] = []
