@@ -562,7 +562,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
           : "saved";
 
   return (
-    <WorkspaceShell title={t("workspaces.projectInformation")}>
+    <>
       <div className="catalog-toolbar">
         <Tag color={saveColors[displayState]}>{t(`projectInformation.save.${displayState}`)}</Tag>
         <Button type="primary" onClick={() => void handleSave()} loading={saveState === "saving"}>
@@ -1223,6 +1223,6 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       >
         <p>{t("projectInformation.deleteGroupPrompt")}</p>
       </Modal>
-    </WorkspaceShell>
+    </>
   );
 }

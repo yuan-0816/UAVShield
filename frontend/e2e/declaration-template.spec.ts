@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { rm } from "node:fs/promises";
 import path from "node:path";
+
+const sharedDataDir = path.resolve("test-results/e2e-shared-data");
 
 function photoGroup(groupId: string, slotId: string, slotName: string) {
   return {
@@ -79,4 +82,7 @@ test("自我宣告表範本頁籤可掃描並定位未知 Tag", async ({ page, r
 
   await page.getByRole("button", { name: "重新掃描" }).click();
   await expect(page.getByText("發現問題 1 項")).toBeVisible();
+
+  await rm(path.join(sharedDataDir, "project-information", "catalog.json"), { force: true });
+  await rm(path.join(sharedDataDir, "declaration-template", "selection.json"), { force: true });
 });
