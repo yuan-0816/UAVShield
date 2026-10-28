@@ -4,7 +4,9 @@ import type { components } from "./generated";
 export type StandardDocument = components["schemas"]["StandardDocument"];
 export type StandardCatalog = components["schemas"]["StandardCatalog"];
 export type StandardVersionSummary = components["schemas"]["StandardVersionSummary"];
-export type StandardIdentityUpdate = components["schemas"]["StandardIdentityUpdate"];
+export type StandardDraftUpdate = components["schemas"]["StandardDraftUpdate"];
+export type StandardChapter = components["schemas"]["Chapter"];
+export type StandardTestItem = components["schemas"]["TestItem"];
 
 export function fetchStandards(): Promise<StandardCatalog> {
   return apiRequest<StandardCatalog>("/api/standards");
@@ -18,9 +20,9 @@ export function fetchStandard(standardVersionId: string): Promise<StandardDocume
   return apiRequest<StandardDocument>(`/api/standards/${standardVersionId}`);
 }
 
-export function updateStandardIdentity(
+export function updateStandardDraft(
   standardVersionId: string,
-  update: StandardIdentityUpdate,
+  update: StandardDraftUpdate,
 ): Promise<StandardDocument> {
   return apiRequest<StandardDocument>(`/api/standards/${standardVersionId}`, {
     method: "PUT",

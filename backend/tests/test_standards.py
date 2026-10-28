@@ -117,7 +117,7 @@ def test_identity_edit_is_persisted_across_app_restarts(client: TestClient, data
 
     updated = client.put(
         f"/api/standards/{created['standard_version_id']}",
-        json={"name": "  無人機  資安  ", "standard_id": "uav-security", "version": "1.2"},
+        json=draft_payload(name="  無人機  資安  ", standard_id="uav-security", version="1.2"),
     )
 
     assert updated.status_code == 200
@@ -199,7 +199,7 @@ def test_version_accepts_numeric_segments_separated_by_dots(
 
     response = client.put(
         f"/api/standards/{created['standard_version_id']}",
-        json={"name": "規範", "standard_id": "uav-security", "version": version},
+        json=draft_payload(version=version),
     )
 
     assert response.status_code == 200
@@ -216,7 +216,7 @@ def test_version_rejects_non_numeric_or_leading_zero_segments(
 
     response = client.put(
         f"/api/standards/{created['standard_version_id']}",
-        json={"name": "規範", "standard_id": "uav-security", "version": version},
+        json=draft_payload(version=version),
     )
 
     assert response.status_code == 422
@@ -230,7 +230,7 @@ def test_invalid_standard_id_is_reported_on_its_field(
 
     response = client.put(
         f"/api/standards/{created['standard_version_id']}",
-        json={"name": "規範", "standard_id": "UAV Security", "version": "1.0"},
+        json=draft_payload(standard_id="UAV Security"),
     )
 
     assert response.status_code == 422
@@ -242,13 +242,13 @@ def test_second_draft_cannot_reuse_an_existing_formal_identity(client: TestClien
     existing = client.post("/api/standards").json()
     client.put(
         f"/api/standards/{existing['standard_version_id']}",
-        json={"name": "規範", "standard_id": "uav-security", "version": "1.0"},
+        json=draft_payload(),
     )
     duplicate = client.post("/api/standards").json()
 
     response = client.put(
         f"/api/standards/{duplicate['standard_version_id']}",
-        json={"name": "另一個規範", "standard_id": "uav-security", "version": "1.0"},
+        json=draft_payload(name="另一個規範"),
     )
 
     assert response.status_code == 409
@@ -287,7 +287,7 @@ def test_write_failure_keeps_the_previous_document(
 
     response = client.put(
         f"/api/standards/{created['standard_version_id']}",
-        json={"name": "規範", "standard_id": "uav-security", "version": "1.0"},
+        json=draft_payload(),
     )
 
     assert response.status_code == 500
@@ -314,6 +314,157 @@ def test_corrupt_document_is_reported_instead_of_being_hidden(
     }
 
 
+def draft_payload(
+    *,
+    name: str = "規範",
+    standard_id: str = "uav-security",
+    version: str = "1.0",
+    chapters: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "standard_id": standard_id,
+        "version": version,
+        "chapters": chapters if chapters is not None else [],
+    }
+
+
+def chapter_payload(
+    chapter_id: str,
+    name: str,
+    test_items: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    return {
+        "chapter_id": chapter_id,
+        "name": name,
+        "test_items": test_items if test_items is not None else [],
+    }
+
+
+def item_payload(test_item_id: str = "6.1.1") -> dict[str, Any]:
+    return {
+        "test_item_id": test_item_id,
+        "name": "測項",
+        "targets": ["UAV"],
+        "purpose": "目的",
+        "method": "方法",
+        "criteria": ["條件"],
+        "criteria_logic": "AND",
+    }
+
+
+def test_whole_draft_save_persists_chapters_in_given_order(
+    client: TestClient, data_dir: Path
+) -> None:
+    created = client.post("/api/standards").json()
+    chapters = [
+        chapter_payload("8.1", "  地面  控制  ", [item_payload("8.1.1")]),
+        chapter_payload("6", "無人機系統", [item_payload("6.1.1")]),
+    ]
+
+    response = client.put(
+        f"/api/standards/{created['standard_version_id']}",
+        json=draft_payload(chapters=chapters),
+    )
+
+    assert response.status_code == 200
+    saved = response.json()
+    assert [chapter["chapter_id"] for chapter in saved["chapters"]] == ["8.1", "6"]
+    assert [chapter["name"] for chapter in saved["chapters"]] == ["地面 控制", "無人機系統"]
+    assert saved["chapters"][0]["test_items"][0]["test_item_id"] == "8.1.1"
+
+    stored = json.loads(draft_files(data_dir)[0].read_text(encoding="utf-8"))
+    assert stored["chapters"] == saved["chapters"]
+
+    restarted = TestClient(create_app(data_dir=data_dir))
+    reopened = restarted.get(f"/api/standards/{created['standard_version_id']}")
+    assert reopened.json()["chapters"] == saved["chapters"]
+
+
+def test_whole_draft_save_allows_incomplete_and_duplicate_chapter_ids(
+    client: TestClient,
+) -> None:
+    created = client.post("/api/standards").json()
+    chapters = [
+        chapter_payload("", ""),
+        chapter_payload("6", "第一章"),
+        chapter_payload("6", "重複 ID"),
+    ]
+
+    response = client.put(
+        f"/api/standards/{created['standard_version_id']}",
+        json=draft_payload(chapters=chapters),
+    )
+
+    assert response.status_code == 200
+    assert [chapter["chapter_id"] for chapter in response.json()["chapters"]] == ["", "6", "6"]
+
+
+@pytest.mark.parametrize("chapter_id", ["6.", ".6", "6..1", "6A", "6 1"])
+def test_chapter_id_must_use_numeric_dotted_segments(client: TestClient, chapter_id: str) -> None:
+    created = client.post("/api/standards").json()
+    before = client.get(f"/api/standards/{created['standard_version_id']}").json()
+
+    response = client.put(
+        f"/api/standards/{created['standard_version_id']}",
+        json=draft_payload(chapters=[chapter_payload(chapter_id, "章節")]),
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "standard_draft_invalid"
+    assert response.json()["message_key"] == "errors.standards.chapterIdInvalid"
+    assert response.json()["field_path"] == "chapters.0.chapter_id"
+    assert client.get(f"/api/standards/{created['standard_version_id']}").json() == before
+
+
+def test_removing_a_chapter_is_persisted_for_reopening(client: TestClient, data_dir: Path) -> None:
+    created = client.post("/api/standards").json()
+    client.put(
+        f"/api/standards/{created['standard_version_id']}",
+        json=draft_payload(
+            chapters=[chapter_payload("6", "第一章"), chapter_payload("8.1", "第二章")]
+        ),
+    )
+
+    removed = client.put(
+        f"/api/standards/{created['standard_version_id']}",
+        json=draft_payload(chapters=[chapter_payload("8.1", "第二章")]),
+    )
+
+    assert removed.status_code == 200
+    restarted = TestClient(create_app(data_dir=data_dir))
+    reopened = restarted.get(f"/api/standards/{created['standard_version_id']}").json()
+    assert [chapter["chapter_id"] for chapter in reopened["chapters"]] == ["8.1"]
+
+
+def test_chapter_write_failure_keeps_the_previous_draft(
+    client: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = client.post("/api/standards").json()
+    client.put(
+        f"/api/standards/{created['standard_version_id']}",
+        json=draft_payload(chapters=[chapter_payload("6", "第一章")]),
+    )
+    path = draft_files(data_dir)[0]
+    before = path.read_text(encoding="utf-8")
+
+    def fail_replace(source: object, destination: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("uavshield.storage.os.replace", fail_replace)
+
+    response = client.put(
+        f"/api/standards/{created['standard_version_id']}",
+        json=draft_payload(
+            chapters=[chapter_payload("6", "第一章"), chapter_payload("8.1", "新增")]
+        ),
+    )
+
+    assert response.status_code == 500
+    assert response.json()["code"] == "standard_write_failed"
+    assert path.read_text(encoding="utf-8") == before
+
+
 def test_active_version_cannot_be_edited_as_a_draft(client: TestClient, data_dir: Path) -> None:
     document = document_for_version("1.0")
     document["status"] = "active"
@@ -321,7 +472,7 @@ def test_active_version_cannot_be_edited_as_a_draft(client: TestClient, data_dir
 
     response = client.put(
         "/api/standards/00000000-0000-0000-0000-000000000001",
-        json={"name": "改名", "standard_id": "uav-security", "version": "1.0"},
+        json=draft_payload(name="改名"),
     )
 
     assert response.status_code == 409

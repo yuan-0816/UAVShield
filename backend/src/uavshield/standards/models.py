@@ -54,10 +54,11 @@ class StandardDocument(BaseModel):
         return value
 
 
-class StandardIdentityUpdate(BaseModel):
+class StandardDraftUpdate(BaseModel):
     name: str
     standard_id: str
     version: str
+    chapters: list[Chapter]
 
 
 class StandardVersionSummary(BaseModel):

@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from uavshield.standards.models import (
     StandardCatalog,
     StandardDocument,
+    StandardDraftUpdate,
     StandardGroup,
     StandardVersionSummary,
 )
@@ -100,21 +101,28 @@ class StandardsRepository:
             raise StandardNotFoundError
         return self._read(path)
 
-    def update_identity(
-        self, standard_version_id: str, name: str, standard_id: str, version: str
+    def update_draft(
+        self, standard_version_id: str, update: StandardDraftUpdate
     ) -> StandardDocument:
         document = self.get(standard_version_id)
         if document.status != "draft" or document.structure_locked:
             raise StandardNotEditableError
         if (
-            standard_id
-            and version
-            and self._identity_is_taken(standard_id, version, except_id=standard_version_id)
+            update.standard_id
+            and update.version
+            and self._identity_is_taken(
+                update.standard_id, update.version, except_id=standard_version_id
+            )
         ):
             raise StandardIdentityConflictError
 
         updated = document.model_copy(
-            update={"name": name, "standard_id": standard_id, "version": version}
+            update={
+                "name": update.name,
+                "standard_id": update.standard_id,
+                "version": update.version,
+                "chapters": update.chapters,
+            }
         )
         self._write(updated)
         return updated

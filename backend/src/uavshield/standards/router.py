@@ -6,10 +6,11 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from uavshield.errors import ApiError, error_response
+from uavshield.standards.draft import normalize_draft
 from uavshield.standards.models import (
     StandardCatalog,
     StandardDocument,
-    StandardIdentityUpdate,
+    StandardDraftUpdate,
 )
 from uavshield.standards.repository import (
     StandardCorruptError,
@@ -19,7 +20,7 @@ from uavshield.standards.repository import (
     StandardsRepository,
     StandardWriteError,
 )
-from uavshield.standards.validation import IdentityError, normalize_identity
+from uavshield.standards.validation import DraftFieldError
 
 RESPONSES: dict[int | str, dict[str, Any]] = {
     404: {"model": ApiError},
@@ -57,22 +58,20 @@ def build_standards_router(repository: StandardsRepository) -> APIRouter:
 
     @router.put("/standards/{standard_version_id}", response_model=StandardDocument)
     def update_standard(
-        standard_version_id: str, update: StandardIdentityUpdate
+        standard_version_id: str, update: StandardDraftUpdate
     ) -> StandardDocument | JSONResponse:
         try:
-            name, standard_id, version = normalize_identity(
-                update.name, update.standard_id, update.version
-            )
-        except IdentityError as error:
+            normalized = normalize_draft(update)
+        except DraftFieldError as error:
             return error_response(
                 422,
-                "standard_identity_invalid",
+                "standard_draft_invalid",
                 error.message_key,
                 field_path=error.field,
             )
 
         try:
-            return repository.update_identity(standard_version_id, name, standard_id, version)
+            return repository.update_draft(standard_version_id, normalized)
         except StandardNotFoundError:
             return error_response(404, "standard_not_found", "errors.standards.notFound")
         except StandardNotEditableError:

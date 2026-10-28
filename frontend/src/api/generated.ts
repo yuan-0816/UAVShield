@@ -122,21 +122,23 @@ export interface components {
             /** Chapters */
             chapters: components["schemas"]["Chapter"][];
         };
-        /** StandardGroup */
-        StandardGroup: {
-            /** Standard Id */
-            standard_id: string;
-            /** Versions */
-            versions: components["schemas"]["StandardVersionSummary"][];
-        };
-        /** StandardIdentityUpdate */
-        StandardIdentityUpdate: {
+        /** StandardDraftUpdate */
+        StandardDraftUpdate: {
             /** Name */
             name: string;
             /** Standard Id */
             standard_id: string;
             /** Version */
             version: string;
+            /** Chapters */
+            chapters: components["schemas"]["Chapter"][];
+        };
+        /** StandardGroup */
+        StandardGroup: {
+            /** Standard Id */
+            standard_id: string;
+            /** Versions */
+            versions: components["schemas"]["StandardVersionSummary"][];
         };
         /** StandardVersionSummary */
         StandardVersionSummary: {
@@ -397,7 +399,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["StandardIdentityUpdate"];
+                "application/json": components["schemas"]["StandardDraftUpdate"];
             };
         };
         responses: {

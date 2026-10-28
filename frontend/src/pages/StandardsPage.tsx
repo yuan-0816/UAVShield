@@ -7,12 +7,7 @@ import { translateApiError } from "../api/messages";
 import { createStandardDraft, fetchStandards, type StandardVersionSummary } from "../api/standards";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { formatTaipeiDateTime } from "../format";
-
-const statusColors: Record<StandardVersionSummary["status"], string> = {
-  draft: "gold",
-  active: "green",
-  inactive: "default",
-};
+import { standardStatusColors } from "../standards";
 
 export function StandardsPage() {
   const { t } = useTranslation();
@@ -96,7 +91,7 @@ export function StandardsPage() {
                   dataIndex: "status",
                   width: 96,
                   render: (_, version) => (
-                    <Tag color={statusColors[version.status]}>
+                    <Tag color={standardStatusColors[version.status]}>
                       {t(`standards.status.${version.status}`)}
                     </Tag>
                   ),
