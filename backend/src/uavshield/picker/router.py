@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from uavshield.errors import ApiError, error_response
-from uavshield.picker.models import FolderPickResult
+from uavshield.picker.models import DocxPickResult, FolderPickResult
 from uavshield.picker.service import (
     PickerBusyError,
     PickerFailedError,
@@ -41,5 +41,22 @@ def build_picker_router(service: PickerService) -> APIRouter:
                 return error_response(500, "picker_failed", "errors.picker.failed")
             return FolderPickResult(status="selected", path=path)
         return FolderPickResult(status="canceled", path=None)
+
+    @router.post("/picker/docx", response_model=DocxPickResult)
+    def pick_docx() -> DocxPickResult | JSONResponse:
+        try:
+            result = service.pick_docx()
+        except PickerBusyError:
+            return error_response(409, "picker_busy", "errors.picker.busy")
+        except PickerInvalidSelectionError:
+            return error_response(422, "picker_invalid_selection", "errors.picker.invalidSelection")
+        except PickerFailedError:
+            return error_response(500, "picker_failed", "errors.picker.failed")
+        if result.get("status") == "selected":
+            path = result.get("path")
+            if not isinstance(path, str):
+                return error_response(500, "picker_failed", "errors.picker.failed")
+            return DocxPickResult(status="selected", path=path)
+        return DocxPickResult(status="canceled", path=None)
 
     return router

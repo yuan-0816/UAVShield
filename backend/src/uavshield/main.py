@@ -11,6 +11,9 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from uavshield import __version__
+from uavshield.declaration_template.repository import DeclarationTemplateRepository
+from uavshield.declaration_template.router import build_declaration_template_router
+from uavshield.declaration_template.service import DeclarationTemplateService
 from uavshield.errors import (
     http_exception_response,
     not_found_response,
@@ -40,8 +43,11 @@ def create_app(
     static_dir: Path | str | None = None,
     data_dir: Path | str | None = None,
     picker_dialog_runner: Callable[[], dict[str, str | None]] | None = None,
+    docx_dialog_runner: Callable[[], dict[str, str | None]] | None = None,
 ) -> FastAPI:
-    picker_service = PickerService(dialog_runner=picker_dialog_runner)
+    picker_service = PickerService(
+        dialog_runner=picker_dialog_runner, docx_dialog_runner=docx_dialog_runner
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
@@ -69,6 +75,15 @@ def create_app(
         prefix="/api",
     )
     app.include_router(build_picker_router(picker_service), prefix="/api")
+    app.include_router(
+        build_declaration_template_router(
+            DeclarationTemplateService(
+                DeclarationTemplateRepository(resolved_data_dir),
+                catalog_repository,
+            )
+        ),
+        prefix="/api",
+    )
     app.include_router(
         build_projects_router(ProjectService(standards_repository, catalog_repository)),
         prefix="/api",
