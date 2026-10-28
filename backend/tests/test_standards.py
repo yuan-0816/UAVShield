@@ -1,7 +1,8 @@
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -922,8 +923,19 @@ def test_locked_version_accepts_text_errata_and_archives_the_previous_json(
 
 
 def test_errata_archive_filename_matches_the_correction_time(
-    client: TestClient, data_dir: Path
+    client: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from uavshield.standards import repository as repository_module
+
+    fixed = datetime(2026, 3, 5, 2, 5, 6, 123000, tzinfo=ZoneInfo("Asia/Taipei"))
+
+    class _FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return fixed
+
+    monkeypatch.setattr(repository_module, "datetime", _FrozenDateTime)
+
     original = locked_document()
     write_document(data_dir, original)
     standard_version_id = "00000000-0000-0000-0000-000000000001"
@@ -932,8 +944,9 @@ def test_errata_archive_filename_matches_the_correction_time(
 
     assert response.status_code == 200
     corrected = response.json()
-    assert corrected["last_corrected_at"] is not None
+    assert corrected["last_corrected_at"] == fixed.isoformat()
     corrected_at = datetime.fromisoformat(corrected["last_corrected_at"])
+    assert corrected_at.utcoffset() == timedelta(hours=8)
     expected_base = (
         f"{original['standard_id']}-{original['version']}-"
         f"{corrected_at:%Y%m%dT%H%M%S}{corrected_at.microsecond // 1000:03d}"
@@ -941,6 +954,41 @@ def test_errata_archive_filename_matches_the_correction_time(
     archived = archive_files(data_dir)
     assert len(archived) == 1
     assert archived[0].stem == expected_base
+
+
+def test_errata_archive_name_collision_appends_a_suffix(
+    client: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uavshield.standards import repository as repository_module
+
+    fixed = datetime(2026, 3, 5, 2, 5, 6, 123000, tzinfo=ZoneInfo("Asia/Taipei"))
+
+    class _FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return fixed
+
+    monkeypatch.setattr(repository_module, "datetime", _FrozenDateTime)
+
+    original = locked_document()
+    write_document(data_dir, original)
+    archive_dir = data_dir / "inspection-standards" / "archive"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    expected_base = (
+        f"{original['standard_id']}-{original['version']}-"
+        f"{fixed:%Y%m%dT%H%M%S}{fixed.microsecond // 1000:03d}"
+    )
+    (archive_dir / f"{expected_base}.json").write_text("{}", encoding="utf-8")
+    standard_version_id = "00000000-0000-0000-0000-000000000001"
+
+    response = client.patch(f"/api/standards/{standard_version_id}/errata", json=errata_payload())
+
+    assert response.status_code == 200
+    archived = archive_files(data_dir)
+    assert len(archived) == 2
+    suffixed = archive_dir / f"{expected_base}-1.json"
+    assert suffixed.is_file()
+    assert json.loads(suffixed.read_text(encoding="utf-8")) == original
 
 
 def test_errata_is_rejected_for_an_unlocked_version(client: TestClient, data_dir: Path) -> None:
