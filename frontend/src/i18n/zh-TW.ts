@@ -268,6 +268,13 @@ export const zhTW = {
       openFailed: "無法開啟專案",
       saveError: "無法儲存專案，請修正以下欄位後重試",
       missingPath: "請先選擇或輸入專案資料夾完整路徑",
+      deactivated: "已停用",
+      incompatible: "既有值與目前欄位型別不相容，請清除後重新填寫",
+      requiredOnCreate: "建立時必填",
+      requiredBeforeReport: "報告前必填",
+      missingRequiredOnCreate: "建立時必填／尚未填寫",
+      missingRequiredBeforeReport: "報告前必填／尚未填寫",
+      incompleteReport: "正式報告資料尚未完整（尚缺 {{count}} 項）",
     },
     projectOpen: {
       title: "開啟專案",

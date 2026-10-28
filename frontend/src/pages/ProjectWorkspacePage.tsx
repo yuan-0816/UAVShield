@@ -84,6 +84,43 @@ function toPayloadValue(fieldType: string, raw: string): string | string[] | und
   return raw;
 }
 
+function isValidDateString(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parts = value.split("-").map((part) => Number(part));
+  const year = parts[0];
+  const month = parts[1];
+  const day = parts[2];
+  if (year === undefined || month === undefined || day === undefined) return false;
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const checked = new Date(Date.UTC(year, month - 1, day));
+  return (
+    checked.getUTCFullYear() === year &&
+    checked.getUTCMonth() === month - 1 &&
+    checked.getUTCDate() === day
+  );
+}
+
+function isStoredCompatible(fieldType: string, stored: unknown): boolean {
+  if (stored === null || stored === undefined) return true;
+  if (fieldType === "single_line_text" || fieldType === "multi_line_text") {
+    return typeof stored === "string";
+  }
+  if (fieldType === "date") {
+    return typeof stored === "string" && isValidDateString(stored);
+  }
+  if (fieldType === "datetime_hour") {
+    if (typeof stored !== "string") return false;
+    const candidate =
+      stored.includes(" ") && !stored.includes("T") ? stored.replace(" ", "T") : stored;
+    return !Number.isNaN(Date.parse(candidate));
+  }
+  if (fieldType === "name_list") {
+    return Array.isArray(stored) && stored.every((item) => typeof item === "string");
+  }
+  return true;
+}
+
 export function ProjectWorkspacePage() {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
@@ -198,54 +235,57 @@ function ProjectForm({
 }) {
   const { t } = useTranslation();
 
-  const fieldTypeById = useMemo(() => {
-    const map = new Map<string, string>();
+  const fieldById = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        field_type: string;
+        display_name: string;
+        requirement: string;
+        is_active: boolean;
+        group_id: string;
+      }
+    >();
     for (const group of catalog.groups ?? []) {
       for (const field of group.fields ?? []) {
-        map.set(field.id, field.field_type);
+        if (field.field_type === "photo_group") continue;
+        map.set(field.id, {
+          field_type: field.field_type,
+          display_name: field.display_name,
+          requirement: (field as { requirement?: string }).requirement ?? "optional",
+          is_active: field.is_active,
+          group_id: group.id,
+        });
       }
     }
     return map;
   }, [catalog]);
 
-  const activeGroups = useMemo(() => {
-    const groups: Array<{
-      id: string;
-      display_name: string;
-      fields: Array<{ id: string; display_name: string; field_type: string }>;
-    }> = [];
-    for (const group of catalog.groups ?? []) {
-      const fields = (group.fields ?? []).filter(
-        (field) => field.is_active && field.field_type !== "photo_group",
-      );
-      if (fields.length > 0) {
-        groups.push({
-          id: group.id,
-          display_name: group.display_name,
-          fields: fields.map((field) => ({
-            id: field.id,
-            display_name: field.display_name,
-            field_type: field.field_type,
-          })),
-        });
-      }
+  const fieldTypeById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [id, meta] of fieldById) {
+      map.set(id, meta.field_type);
     }
-    return groups;
-  }, [catalog]);
+    return map;
+  }, [fieldById]);
+
+  const storedValues = useMemo(() => {
+    return { ...((project.values ?? {}) as Record<string, unknown>) };
+  }, [project]);
 
   const initialValues = useMemo(() => {
     const record: Record<string, string> = {};
-    const stored = (project.values ?? {}) as Record<string, unknown>;
-    for (const [fieldId, value] of Object.entries(stored)) {
+    for (const [fieldId, value] of Object.entries(storedValues)) {
       const fieldType = fieldTypeById.get(fieldId) ?? "single_line_text";
       record[fieldId] = toEditableString(fieldType, value);
     }
     return record;
-  }, [project, fieldTypeById]);
+  }, [storedValues, fieldTypeById]);
 
   const [savedName, setSavedName] = useState(project.name);
   const [savedValues, setSavedValues] = useState<Record<string, string>>(initialValues);
   const [savedChapters, setSavedChapters] = useState<string[]>([...project.chapter_ids]);
+  const [savedRaw, setSavedRaw] = useState<Record<string, unknown>>(() => ({ ...storedValues }));
 
   const [name, setName] = useState(project.name);
   const [values, setValues] = useState<Record<string, string>>(initialValues);
@@ -255,6 +295,61 @@ function ProjectForm({
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  const displayGroups = useMemo(() => {
+    const groups: Array<{
+      id: string;
+      display_name: string;
+      fields: Array<{
+        id: string;
+        display_name: string;
+        field_type: string;
+        requirement: string;
+        is_active: boolean;
+      }>;
+    }> = [];
+    for (const group of catalog.groups ?? []) {
+      const fields: Array<{
+        id: string;
+        display_name: string;
+        field_type: string;
+        requirement: string;
+        is_active: boolean;
+      }> = [];
+      for (const field of group.fields ?? []) {
+        if (field.field_type === "photo_group") continue;
+        const requirement = (field as { requirement?: string }).requirement ?? "optional";
+        if (field.is_active) {
+          fields.push({
+            id: field.id,
+            display_name: field.display_name,
+            field_type: field.field_type,
+            requirement,
+            is_active: true,
+          });
+        } else {
+          const savedRawValue = savedRaw[field.id];
+          if (savedRawValue !== undefined) {
+            fields.push({
+              id: field.id,
+              display_name: field.display_name,
+              field_type: field.field_type,
+              requirement,
+              is_active: false,
+            });
+          }
+        }
+      }
+      if (fields.length > 0) {
+        groups.push({
+          id: group.id,
+          display_name: group.display_name,
+          fields,
+        });
+      }
+    }
+    return groups;
+  }, [catalog, savedRaw]);
 
   const savedChapterSet = useMemo(() => new Set(savedChapters), [savedChapters]);
   const currentChapterSet = useMemo(() => new Set(chapterIds), [chapterIds]);
@@ -283,6 +378,39 @@ function ProjectForm({
     }
     return map;
   }, [issues]);
+
+  const incompatibleByField = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const [fieldId, meta] of fieldById) {
+      const stored = savedRaw[fieldId];
+      if (stored !== undefined && !isStoredCompatible(meta.field_type, stored)) {
+        map.set(fieldId, true);
+      }
+    }
+    return map;
+  }, [fieldById, savedRaw]);
+
+  const missingByField = useMemo(() => {
+    const map = new Map<string, "required_on_create" | "required_before_report">();
+    for (const [fieldId, meta] of fieldById) {
+      if (!meta.is_active) continue;
+      if (
+        meta.requirement !== "required_on_create" &&
+        meta.requirement !== "required_before_report"
+      ) {
+        continue;
+      }
+      const current = (values[fieldId] ?? "").trim();
+      if (current === "") {
+        map.set(fieldId, meta.requirement);
+      }
+    }
+    return map;
+  }, [fieldById, values]);
+
+  const incompleteCount = useMemo(() => {
+    return missingByField.size;
+  }, [missingByField]);
 
   function issuesFromError(error: unknown): FieldError[] {
     if (!(error instanceof ApiRequestError)) return [];
@@ -327,10 +455,21 @@ function ProjectForm({
     setFailureMessage(null);
     setSuccessMessage(null);
     try {
-      const payloadValues: Record<string, string | string[]> = {};
+      const payloadValues: Record<string, string | string[] | unknown> = {};
       for (const [fieldId, raw] of Object.entries(values)) {
         const fieldType = fieldTypeById.get(fieldId);
         if (fieldType === undefined) continue;
+        if (fieldType === "photo_group") continue;
+        const storedForField = savedRaw[fieldId];
+        const isIncompatible =
+          storedForField !== undefined && !isStoredCompatible(fieldType, storedForField);
+        if (isIncompatible) {
+          if (raw.trim() === "") continue;
+          if (raw === (savedValues[fieldId] ?? "")) {
+            (payloadValues as Record<string, unknown>)[fieldId] = storedForField;
+            continue;
+          }
+        }
         const converted = toPayloadValue(fieldType, raw);
         if (converted !== undefined) payloadValues[fieldId] = converted;
       }
@@ -338,7 +477,7 @@ function ProjectForm({
         path: project.path,
         name,
         chapter_ids: chapterIds,
-        values: payloadValues,
+        values: payloadValues as Record<string, string | string[]>,
       });
       const nextValues: Record<string, string> = {};
       const stored = (saved.values ?? {}) as Record<string, unknown>;
@@ -348,6 +487,7 @@ function ProjectForm({
       }
       setSavedName(saved.name);
       setSavedValues(nextValues);
+      setSavedRaw({ ...(stored as Record<string, unknown>) });
       setSavedChapters([...saved.chapter_ids]);
       setName(saved.name);
       setValues(nextValues);
@@ -444,8 +584,15 @@ function ProjectForm({
                 </div>
                 <section aria-label={t("projectWorkspace.values")}>
                   <h2>{t("projectWorkspace.values")}</h2>
-                  {activeGroups.length === 0 && <p>{t("projectWorkspace.noFields")}</p>}
-                  {activeGroups.map((group) => (
+                  {incompleteCount > 0 && (
+                    <Alert
+                      type="warning"
+                      message={t("projectWorkspace.incompleteReport", { count: incompleteCount })}
+                      showIcon
+                    />
+                  )}
+                  {displayGroups.length === 0 && <p>{t("projectWorkspace.noFields")}</p>}
+                  {displayGroups.map((group) => (
                     <section key={group.id} aria-label={group.display_name}>
                       <h3>{group.display_name}</h3>
                       {group.fields.map((field) => {
@@ -454,10 +601,35 @@ function ProjectForm({
                         const isLong =
                           field.field_type === "multi_line_text" ||
                           field.field_type === "name_list";
+                        const storedIncompatible = incompatibleByField.get(field.id) ?? false;
+                        const isIncompatible = storedIncompatible && value.trim() !== "";
+                        const missing = missingByField.get(field.id);
+                        const fieldError =
+                          issueByPath.get(fieldPath) ??
+                          (isIncompatible ? t("projectWorkspace.incompatible") : undefined) ??
+                          (missing === "required_on_create"
+                            ? t("projectWorkspace.missingRequiredOnCreate")
+                            : missing === "required_before_report"
+                              ? t("projectWorkspace.missingRequiredBeforeReport")
+                              : undefined);
+                        const hasError =
+                          issueByPath.has(fieldPath) || isIncompatible || missing !== undefined;
                         return (
                           <div key={field.id} data-field-path={fieldPath}>
                             <label>
                               <span>{field.display_name}</span>
+                              {!field.is_active && (
+                                <Tag color="default">{t("projectWorkspace.deactivated")}</Tag>
+                              )}
+                              {field.is_active && field.requirement === "required_on_create" && (
+                                <Tag color="error">{t("projectWorkspace.requiredOnCreate")}</Tag>
+                              )}
+                              {field.is_active &&
+                                field.requirement === "required_before_report" && (
+                                  <Tag color="warning">
+                                    {t("projectWorkspace.requiredBeforeReport")}
+                                  </Tag>
+                                )}
                               {isLong ? (
                                 <Input.TextArea
                                   value={value}
@@ -473,7 +645,7 @@ function ProjectForm({
                                       [field.id]: event.target.value,
                                     }))
                                   }
-                                  status={issueByPath.has(fieldPath) ? "error" : undefined}
+                                  status={hasError ? "error" : undefined}
                                 />
                               ) : (
                                 <Input
@@ -491,13 +663,11 @@ function ProjectForm({
                                       [field.id]: event.target.value,
                                     }))
                                   }
-                                  status={issueByPath.has(fieldPath) ? "error" : undefined}
+                                  status={hasError ? "error" : undefined}
                                 />
                               )}
                             </label>
-                            {issueByPath.get(fieldPath) && (
-                              <p role="alert">{issueByPath.get(fieldPath)}</p>
-                            )}
+                            {fieldError && <p role="alert">{fieldError}</p>}
                           </div>
                         );
                       })}

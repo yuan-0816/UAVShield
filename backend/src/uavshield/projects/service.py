@@ -445,11 +445,12 @@ class ProjectService:
             raise ProjectCatalogInvalidError(catalog_issues)
 
         fields = _field_by_id(catalog)
+        stored_values = dict(document.values)
         normalized_values: dict[str, Any] = {}
         value_issues: list[ProjectIssue] = []
         for field_id, raw in (request.values or {}).items():
             field = fields.get(field_id)
-            if field is None or not field.is_active:
+            if field is None:
                 value_issues.append(
                     ProjectIssue(f"values.{field_id}", "errors.projects.fieldUnknown")
                 )
@@ -462,6 +463,10 @@ class ProjectService:
             try:
                 cleaned = _normalize_value(field.field_type, raw)
             except ValueError:
+                stored_raw = stored_values.get(field_id)
+                if stored_raw is not None and raw == stored_raw:
+                    normalized_values[field_id] = stored_raw
+                    continue
                 value_issues.append(
                     ProjectIssue(f"values.{field_id}", "errors.projects.fieldTypeInvalid")
                 )
