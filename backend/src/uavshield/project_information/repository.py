@@ -35,6 +35,22 @@ class ProjectInfoWriteError(Exception):
     """Raised when the catalog cannot be written to disk."""
 
 
+def _merge_history(
+    old_current: str | None,
+    old_history: list[str],
+    new_current: str | None,
+    new_history: list[str],
+) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for tag in [*old_history, old_current, *new_history]:
+        if tag is None or tag == "" or tag == new_current or tag in seen:
+            continue
+        seen.add(tag)
+        merged.append(tag)
+    return merged
+
+
 class ProjectInfoRepository:
     def __init__(self, data_dir: Path) -> None:
         self._path = data_dir / "project-information" / "catalog.json"
@@ -48,7 +64,40 @@ class ProjectInfoRepository:
             raise ProjectInfoCorruptError from error
 
     def save(self, update: ProjectInfoCatalogUpdate) -> ProjectInfoCatalog:
-        issues = validate_catalog_update(update)
+        old: ProjectInfoCatalog | None = None
+        if self._path.is_file():
+            try:
+                old = ProjectInfoCatalog.model_validate(read_json(self._path))
+            except OSError, json.JSONDecodeError, ValidationError:
+                old = None
+
+        old_by_id: dict[str, ProjectInfoField] = {}
+        if old is not None:
+            for old_group in old.groups:
+                for old_field in old_group.fields:
+                    old_by_id[old_field.id] = old_field
+
+        for group in update.groups:
+            for field in group.fields:
+                new_current = field.declaration_tag if field.declaration_tag != "" else None
+                field.declaration_tag = new_current
+                cleaned_history: list[str] = []
+                for tag in field.declaration_tag_history:
+                    if tag is None or tag == "":  # type: ignore[unreachable]
+                        continue
+                    if tag not in cleaned_history:
+                        cleaned_history.append(tag)
+                field.declaration_tag_history = cleaned_history
+                old_field = old_by_id.get(field.id) if field.id != "" else None
+                if old_field is not None:
+                    field.declaration_tag_history = _merge_history(
+                        old_field.declaration_tag,
+                        list(old_field.declaration_tag_history),
+                        new_current,
+                        cleaned_history,
+                    )
+
+        issues = validate_catalog_update(update, old)
         if issues:
             raise ProjectInfoValidationError(issues)
         catalog = ProjectInfoCatalog(
@@ -60,8 +109,12 @@ class ProjectInfoRepository:
                         ProjectInfoField(
                             id=field.id,
                             display_name=field.display_name,
-                            # Validated above; safe for the narrowed Literal type.
+                            # Validated above; safe for the narrowed Literal types.
                             field_type=field.field_type,  # type: ignore[arg-type]
+                            requirement=field.requirement,  # type: ignore[arg-type]
+                            declaration_tag=field.declaration_tag,
+                            declaration_tag_history=list(field.declaration_tag_history),
+                            is_active=field.is_active,
                         )
                         for field in group.fields
                     ],

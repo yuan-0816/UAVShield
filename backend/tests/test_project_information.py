@@ -49,8 +49,12 @@ def test_whole_catalog_save_persists_groups_and_text_fields(client: TestClient) 
     response = client.put("/api/project-information/catalog", json=payload)
 
     assert response.status_code == 200
-    assert response.json() == payload
-    assert client.get("/api/project-information/catalog").json() == payload
+    body = response.json()
+    assert body["groups"][0]["fields"][0]["requirement"] == "optional"
+    assert body["groups"][0]["fields"][0]["declaration_tag"] is None
+    assert body["groups"][0]["fields"][0]["declaration_tag_history"] == []
+    assert body["groups"][0]["fields"][0]["is_active"] is True
+    assert client.get("/api/project-information/catalog").json() == body
 
 
 def test_duplicate_group_and_field_ids_are_rejected_together(
@@ -217,7 +221,22 @@ def test_write_failure_keeps_the_previous_catalog(
 
     monkeypatch.setattr("uavshield.storage.os.replace", fail_replace)
 
-    other: dict[str, Any] = {"groups": [{"id": "other", "display_name": "其他", "fields": []}]}
+    other: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "client",
+                "display_name": "委託方二",
+                "fields": [
+                    {
+                        "id": "client.name",
+                        "display_name": "委託單位",
+                        "field_type": "single_line_text",
+                    }
+                ],
+            },
+            {"id": "other", "display_name": "其他", "fields": []},
+        ]
+    }
     response = client.put(
         "/api/project-information/catalog",
         json=other,
@@ -237,3 +256,385 @@ def test_corrupt_catalog_is_reported_instead_of_hidden(client: TestClient, data_
 
     assert response.status_code == 500
     assert response.json()["code"] == "project_information_corrupt"
+
+
+def test_general_field_types_and_requirements_are_accepted(client: TestClient) -> None:
+    payload: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.single",
+                        "display_name": "單行",
+                        "field_type": "single_line_text",
+                        "requirement": "required_on_create",
+                    },
+                    {
+                        "id": "general.multi",
+                        "display_name": "多行",
+                        "field_type": "multi_line_text",
+                        "requirement": "required_before_report",
+                    },
+                    {
+                        "id": "general.date",
+                        "display_name": "日期",
+                        "field_type": "date",
+                        "requirement": "optional",
+                    },
+                    {
+                        "id": "general.datetime",
+                        "display_name": "日期時間",
+                        "field_type": "datetime_hour",
+                        "requirement": "required_before_report",
+                    },
+                    {
+                        "id": "general.list",
+                        "display_name": "清單",
+                        "field_type": "name_list",
+                        "requirement": "optional",
+                    },
+                ],
+            }
+        ]
+    }
+
+    response = client.put("/api/project-information/catalog", json=payload)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [field["field_type"] for field in body["groups"][0]["fields"]] == [
+        "single_line_text",
+        "multi_line_text",
+        "date",
+        "datetime_hour",
+        "name_list",
+    ]
+
+
+def test_invalid_requirement_is_rejected(client: TestClient) -> None:
+    payload: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.single",
+                        "display_name": "單行",
+                        "field_type": "single_line_text",
+                        "requirement": "required",
+                    }
+                ],
+            }
+        ]
+    }
+
+    response = client.put("/api/project-information/catalog", json=payload)
+
+    assert response.status_code == 422
+    assert response.json()["issues"][0]["field_path"] == "groups.0.fields.0.requirement"
+    assert (
+        response.json()["issues"][0]["message_key"]
+        == "errors.projectInformation.requirementInvalid"
+    )
+
+
+def test_only_text_fields_may_have_declaration_tag(client: TestClient) -> None:
+    payload: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.date",
+                        "display_name": "日期",
+                        "field_type": "date",
+                        "declaration_tag": "TAG-001",
+                    }
+                ],
+            }
+        ]
+    }
+
+    response = client.put("/api/project-information/catalog", json=payload)
+
+    assert response.status_code == 422
+    paths = {issue["field_path"]: issue["message_key"] for issue in response.json()["issues"]}
+    assert paths["groups.0.fields.0.declaration_tag"] == (
+        "errors.projectInformation.declarationTagTypeInvalid"
+    )
+
+
+def test_declaration_tags_must_be_globally_unique(client: TestClient) -> None:
+    payload: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "a",
+                "display_name": "甲",
+                "fields": [
+                    {
+                        "id": "a.one",
+                        "display_name": "一",
+                        "field_type": "single_line_text",
+                        "declaration_tag": "TAG-001",
+                    }
+                ],
+            },
+            {
+                "id": "b",
+                "display_name": "乙",
+                "fields": [
+                    {
+                        "id": "b.one",
+                        "display_name": "一",
+                        "field_type": "multi_line_text",
+                        "declaration_tag": "TAG-001",
+                    }
+                ],
+            },
+        ]
+    }
+
+    response = client.put("/api/project-information/catalog", json=payload)
+
+    assert response.status_code == 422
+    assert any(
+        issue["message_key"] == "errors.projectInformation.declarationTagDuplicate"
+        for issue in response.json()["issues"]
+    )
+
+
+def test_blank_and_padded_tags_are_rejected(client: TestClient) -> None:
+    for bad_tag in ["   ", " TAG-001", "TAG-001 "]:
+        payload: dict[str, Any] = {
+            "groups": [
+                {
+                    "id": "general",
+                    "display_name": "一般",
+                    "fields": [
+                        {
+                            "id": "general.single",
+                            "display_name": "單行",
+                            "field_type": "single_line_text",
+                            "declaration_tag": bad_tag,
+                        }
+                    ],
+                }
+            ]
+        }
+        response = client.put("/api/project-information/catalog", json=payload)
+        assert response.status_code == 422
+        assert response.json()["issues"][0]["message_key"] == (
+            "errors.projectInformation.declarationTagInvalid"
+        )
+
+
+def test_changing_tag_preserves_old_tag_in_history(client: TestClient) -> None:
+    first: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.single",
+                        "display_name": "單行",
+                        "field_type": "single_line_text",
+                        "declaration_tag": "TAG-001",
+                    }
+                ],
+            }
+        ]
+    }
+    assert client.put("/api/project-information/catalog", json=first).status_code == 200
+
+    second: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.single",
+                        "display_name": "單行",
+                        "field_type": "single_line_text",
+                        "declaration_tag": "TAG-002",
+                        "declaration_tag_history": [],
+                    }
+                ],
+            }
+        ]
+    }
+    response = client.put("/api/project-information/catalog", json=second)
+
+    assert response.status_code == 200
+    field = response.json()["groups"][0]["fields"][0]
+    assert field["declaration_tag"] == "TAG-002"
+    assert field["declaration_tag_history"] == ["TAG-001"]
+
+    third: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.single",
+                        "display_name": "單行",
+                        "field_type": "single_line_text",
+                        "declaration_tag": "TAG-002",
+                        "declaration_tag_history": ["TAG-001"],
+                    },
+                    {
+                        "id": "general.other",
+                        "display_name": "其他",
+                        "field_type": "single_line_text",
+                        "declaration_tag": "TAG-001",
+                    },
+                ],
+            }
+        ]
+    }
+    reused = client.put("/api/project-information/catalog", json=third)
+    assert reused.status_code == 422
+    assert any(
+        issue["message_key"] == "errors.projectInformation.declarationTagDuplicate"
+        for issue in reused.json()["issues"]
+    )
+
+
+def test_fields_cannot_be_permanently_deleted(client: TestClient) -> None:
+    before: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.single",
+                        "display_name": "單行",
+                        "field_type": "single_line_text",
+                    }
+                ],
+            }
+        ]
+    }
+    assert client.put("/api/project-information/catalog", json=before).status_code == 200
+
+    after: dict[str, Any] = {"groups": [{"id": "general", "display_name": "一般", "fields": []}]}
+    response = client.put("/api/project-information/catalog", json=after)
+
+    assert response.status_code == 422
+    assert response.json()["issues"][0]["message_key"] == ("errors.projectInformation.fieldDeleted")
+
+
+def test_deactivate_and_reactivate_preserves_identity(client: TestClient) -> None:
+    before: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.single",
+                        "display_name": "單行",
+                        "field_type": "single_line_text",
+                        "declaration_tag": "TAG-001",
+                    }
+                ],
+            }
+        ]
+    }
+    assert client.put("/api/project-information/catalog", json=before).status_code == 200
+
+    deactivated: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.single",
+                        "display_name": "單行",
+                        "field_type": "single_line_text",
+                        "declaration_tag": "TAG-001",
+                        "declaration_tag_history": [],
+                        "is_active": False,
+                    }
+                ],
+            }
+        ]
+    }
+    response = client.put("/api/project-information/catalog", json=deactivated)
+    assert response.status_code == 200
+    assert response.json()["groups"][0]["fields"][0]["is_active"] is False
+
+    reactivated: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.single",
+                        "display_name": "單行更名",
+                        "field_type": "date",
+                        "declaration_tag": None,
+                        "declaration_tag_history": ["TAG-001"],
+                        "is_active": True,
+                    }
+                ],
+            }
+        ]
+    }
+    response = client.put("/api/project-information/catalog", json=reactivated)
+    assert response.status_code == 200
+    field = response.json()["groups"][0]["fields"][0]
+    assert field["id"] == "general.single"
+    assert field["is_active"] is True
+    assert "TAG-001" in field["declaration_tag_history"]
+
+
+def test_non_photo_type_change_does_not_require_project_scan(client: TestClient) -> None:
+    before: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.single",
+                        "display_name": "單行",
+                        "field_type": "single_line_text",
+                        "declaration_tag": "TAG-001",
+                    }
+                ],
+            }
+        ]
+    }
+    assert client.put("/api/project-information/catalog", json=before).status_code == 200
+
+    after: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "general.single",
+                        "display_name": "單行",
+                        "field_type": "date",
+                        "declaration_tag": None,
+                        "declaration_tag_history": ["TAG-001"],
+                    }
+                ],
+            }
+        ]
+    }
+    response = client.put("/api/project-information/catalog", json=after)
+
+    assert response.status_code == 200
+    assert response.json()["groups"][0]["fields"][0]["field_type"] == "date"

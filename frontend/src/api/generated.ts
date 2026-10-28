@@ -276,7 +276,25 @@ export interface components {
              * Field Type
              * @enum {string}
              */
-            field_type: "single_line_text" | "multi_line_text";
+            field_type: "single_line_text" | "multi_line_text" | "date" | "datetime_hour" | "name_list";
+            /**
+             * Requirement
+             * @default optional
+             * @enum {string}
+             */
+            requirement: "required_on_create" | "required_before_report" | "optional";
+            /** Declaration Tag */
+            declaration_tag?: string | null;
+            /**
+             * Declaration Tag History
+             * @default []
+             */
+            declaration_tag_history: string[];
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
         };
         /** ProjectInfoFieldUpdate */
         ProjectInfoFieldUpdate: {
@@ -286,6 +304,23 @@ export interface components {
             display_name: string;
             /** Field Type */
             field_type: string;
+            /**
+             * Requirement
+             * @default optional
+             */
+            requirement: string;
+            /** Declaration Tag */
+            declaration_tag?: string | null;
+            /**
+             * Declaration Tag History
+             * @default []
+             */
+            declaration_tag_history: string[];
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
         };
         /** ProjectInfoGroup */
         ProjectInfoGroup: {

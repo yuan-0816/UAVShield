@@ -15,8 +15,7 @@ import { WorkspaceShell } from "../components/WorkspaceShell";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 type FieldIssue = { path: string; message: string };
-type DeleteTarget =
-  { kind: "group"; index: number } | { kind: "field"; groupIndex: number; fieldIndex: number };
+type DeleteTarget = { kind: "group"; index: number };
 
 const saveColors: Record<SaveState, string> = {
   unsaved: "warning",
@@ -25,12 +24,22 @@ const saveColors: Record<SaveState, string> = {
   failed: "error",
 };
 
+const TEXT_TYPES = new Set(["single_line_text", "multi_line_text"]);
+
 function toUpdate(catalog: ProjectInfoCatalog): ProjectInfoCatalogUpdate {
   return {
     groups: catalog.groups.map((group) => ({
       id: group.id,
       display_name: group.display_name,
-      fields: group.fields.map((field) => ({ ...field })),
+      fields: group.fields.map((field) => ({
+        id: field.id,
+        display_name: field.display_name,
+        field_type: field.field_type,
+        requirement: field.requirement,
+        declaration_tag: field.declaration_tag ?? null,
+        declaration_tag_history: [...(field.declaration_tag_history ?? [])],
+        is_active: field.is_active,
+      })),
     })),
   };
 }
@@ -204,7 +213,15 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
               ...group,
               fields: [
                 ...group.fields,
-                { id: "", display_name: "", field_type: "single_line_text" },
+                {
+                  id: "",
+                  display_name: "",
+                  field_type: "single_line_text",
+                  requirement: "optional",
+                  declaration_tag: null,
+                  declaration_tag_history: [],
+                  is_active: true,
+                },
               ],
             }
           : group,
@@ -227,7 +244,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     }
   }
 
-  function handleDeleteField(groupIndex: number, fieldIndex: number): void {
+  function handleRemoveUnsavedField(groupIndex: number, fieldIndex: number): void {
     markDirty({
       groups: draft.groups.map((group, i) =>
         i === groupIndex
@@ -235,7 +252,48 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
           : group,
       ),
     });
-    setDeleteTarget(null);
+  }
+
+  function handleToggleFieldActive(
+    groupIndex: number,
+    fieldIndex: number,
+    isActive: boolean,
+  ): void {
+    markDirty({
+      groups: draft.groups.map((group, i) =>
+        i === groupIndex
+          ? {
+              ...group,
+              fields: group.fields.map((entry, j) =>
+                j === fieldIndex ? { ...entry, is_active: isActive } : entry,
+              ),
+            }
+          : group,
+      ),
+    });
+  }
+
+  function handleFieldTypeChange(groupIndex: number, fieldIndex: number, value: string): void {
+    markDirty({
+      groups: draft.groups.map((group, i) =>
+        i === groupIndex
+          ? {
+              ...group,
+              fields: group.fields.map((entry, j) => {
+                if (j !== fieldIndex) {
+                  return entry;
+                }
+                const isText = TEXT_TYPES.has(value);
+                return {
+                  ...entry,
+                  field_type: value,
+                  declaration_tag: isText ? entry.declaration_tag : null,
+                };
+              }),
+            }
+          : group,
+      ),
+    });
   }
 
   const dirty = !sameCatalog(draft, savedSnapshot);
@@ -353,8 +411,19 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                 group.fields.map((field, fieldIndex) => {
                   const fieldPath = `${groupPath}.fields.${fieldIndex}`;
                   const fieldLocked = field.id !== "" && savedFieldIds.has(field.id);
+                  const isNewField = !fieldLocked;
+                  const isTextType = TEXT_TYPES.has(field.field_type);
                   return (
                     <div key={`${fieldPath}-${field.id}`}>
+                      <div>
+                        <Tag color={field.is_active ? "success" : "default"}>
+                          {t(
+                            field.is_active
+                              ? "projectInformation.fieldActive"
+                              : "projectInformation.fieldInactive",
+                          )}
+                        </Tag>
+                      </div>
                       <div data-field-path={`${fieldPath}.id`}>
                         <label>
                           {t("projectInformation.fieldId")}
@@ -423,20 +492,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                           <Select
                             value={field.field_type}
                             onChange={(value: string) =>
-                              markDirty({
-                                groups: draft.groups.map((item, i) =>
-                                  i === groupIndex
-                                    ? {
-                                        ...item,
-                                        fields: item.fields.map((entry, j) =>
-                                          j === fieldIndex
-                                            ? { ...entry, field_type: value }
-                                            : entry,
-                                        ),
-                                      }
-                                    : item,
-                                ),
-                              })
+                              handleFieldTypeChange(groupIndex, fieldIndex, value)
                             }
                             options={[
                               {
@@ -447,11 +503,110 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                                 value: "multi_line_text",
                                 label: t("projectInformation.multiLineText"),
                               },
+                              {
+                                value: "date",
+                                label: t("projectInformation.date"),
+                              },
+                              {
+                                value: "datetime_hour",
+                                label: t("projectInformation.datetimeHour"),
+                              },
+                              {
+                                value: "name_list",
+                                label: t("projectInformation.nameList"),
+                              },
                             ]}
                           />
                         </label>
                         {issueByPath.get(`${fieldPath}.field_type`) && (
                           <p role="alert">{issueByPath.get(`${fieldPath}.field_type`)}</p>
+                        )}
+                      </div>
+                      <div data-field-path={`${fieldPath}.requirement`}>
+                        <label>
+                          {t("projectInformation.fieldRequirement")}
+                          <Select
+                            value={field.requirement}
+                            onChange={(value: string) =>
+                              markDirty({
+                                groups: draft.groups.map((item, i) =>
+                                  i === groupIndex
+                                    ? {
+                                        ...item,
+                                        fields: item.fields.map((entry, j) =>
+                                          j === fieldIndex
+                                            ? { ...entry, requirement: value }
+                                            : entry,
+                                        ),
+                                      }
+                                    : item,
+                                ),
+                              })
+                            }
+                            options={[
+                              {
+                                value: "required_on_create",
+                                label: t("projectInformation.requirementRequiredOnCreate"),
+                              },
+                              {
+                                value: "required_before_report",
+                                label: t("projectInformation.requirementRequiredBeforeReport"),
+                              },
+                              {
+                                value: "optional",
+                                label: t("projectInformation.requirementOptional"),
+                              },
+                            ]}
+                          />
+                        </label>
+                        {issueByPath.get(`${fieldPath}.requirement`) && (
+                          <p role="alert">{issueByPath.get(`${fieldPath}.requirement`)}</p>
+                        )}
+                      </div>
+                      <div data-field-path={`${fieldPath}.declaration_tag`}>
+                        <label>
+                          {t("projectInformation.declarationTag")}
+                          <Input
+                            value={field.declaration_tag ?? ""}
+                            disabled={!isTextType}
+                            placeholder={t("projectInformation.declarationTagPlaceholder")}
+                            onChange={(event) =>
+                              markDirty({
+                                groups: draft.groups.map((item, i) =>
+                                  i === groupIndex
+                                    ? {
+                                        ...item,
+                                        fields: item.fields.map((entry, j) =>
+                                          j === fieldIndex
+                                            ? {
+                                                ...entry,
+                                                declaration_tag:
+                                                  event.target.value === ""
+                                                    ? null
+                                                    : event.target.value,
+                                              }
+                                            : entry,
+                                        ),
+                                      }
+                                    : item,
+                                ),
+                              })
+                            }
+                            status={
+                              issueByPath.has(`${fieldPath}.declaration_tag`) ? "error" : undefined
+                            }
+                          />
+                        </label>
+                        {issueByPath.get(`${fieldPath}.declaration_tag`) && (
+                          <p role="alert">{issueByPath.get(`${fieldPath}.declaration_tag`)}</p>
+                        )}
+                        {(field.declaration_tag_history ?? []).length > 0 && (
+                          <p>
+                            <span>{t("projectInformation.declarationTagHistory")}</span>{" "}
+                            {(field.declaration_tag_history ?? []).map((tag) => (
+                              <Tag key={tag}>{tag}</Tag>
+                            ))}
+                          </p>
                         )}
                       </div>
                       <Button
@@ -466,18 +621,27 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                       >
                         {t("projectInformation.moveDown")}
                       </Button>
-                      <Button
-                        danger
-                        onClick={() =>
-                          setDeleteTarget({
-                            kind: "field",
-                            groupIndex,
-                            fieldIndex,
-                          })
-                        }
-                      >
-                        {t("projectInformation.deleteField")}
-                      </Button>
+                      {isNewField ? (
+                        <Button
+                          danger
+                          onClick={() => handleRemoveUnsavedField(groupIndex, fieldIndex)}
+                        >
+                          {t("projectInformation.cancel")}
+                        </Button>
+                      ) : field.is_active ? (
+                        <Button
+                          danger
+                          onClick={() => handleToggleFieldActive(groupIndex, fieldIndex, false)}
+                        >
+                          {t("projectInformation.deactivateField")}
+                        </Button>
+                      ) : (
+                        <Button
+                          onClick={() => handleToggleFieldActive(groupIndex, fieldIndex, true)}
+                        >
+                          {t("projectInformation.reactivateField")}
+                        </Button>
+                      )}
                     </div>
                   );
                 })
@@ -489,29 +653,17 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
 
       <Modal
         open={deleteTarget !== null}
-        title={t(
-          deleteTarget?.kind === "field"
-            ? "projectInformation.deleteFieldTitle"
-            : "projectInformation.deleteGroupTitle",
-        )}
+        title={t("projectInformation.deleteGroupTitle")}
         okText={t("projectInformation.confirmDelete")}
         cancelText={t("projectInformation.cancel")}
         onOk={() => {
           if (deleteTarget?.kind === "group") {
             handleDeleteGroup(deleteTarget.index);
-          } else if (deleteTarget?.kind === "field") {
-            handleDeleteField(deleteTarget.groupIndex, deleteTarget.fieldIndex);
           }
         }}
         onCancel={() => setDeleteTarget(null)}
       >
-        <p>
-          {t(
-            deleteTarget?.kind === "field"
-              ? "projectInformation.deleteFieldPrompt"
-              : "projectInformation.deleteGroupPrompt",
-          )}
-        </p>
+        <p>{t("projectInformation.deleteGroupPrompt")}</p>
       </Modal>
     </WorkspaceShell>
   );
