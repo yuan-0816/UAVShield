@@ -276,7 +276,7 @@ export interface components {
              * Field Type
              * @enum {string}
              */
-            field_type: "single_line_text" | "multi_line_text" | "date" | "datetime_hour" | "name_list";
+            field_type: "single_line_text" | "multi_line_text" | "date" | "datetime_hour" | "name_list" | "photo_group";
             /**
              * Requirement
              * @default optional
@@ -295,6 +295,11 @@ export interface components {
              * @default true
              */
             is_active: boolean;
+            /**
+             * Photo Slots
+             * @default []
+             */
+            photo_slots: components["schemas"]["ProjectInfoPhotoSlot"][];
         };
         /** ProjectInfoFieldUpdate */
         ProjectInfoFieldUpdate: {
@@ -321,6 +326,11 @@ export interface components {
              * @default true
              */
             is_active: boolean;
+            /**
+             * Photo Slots
+             * @default []
+             */
+            photo_slots: components["schemas"]["ProjectInfoPhotoSlotUpdate"][];
         };
         /** ProjectInfoGroup */
         ProjectInfoGroup: {
@@ -345,6 +355,41 @@ export interface components {
              * @default []
              */
             fields: components["schemas"]["ProjectInfoFieldUpdate"][];
+        };
+        /** ProjectInfoPhotoSlot */
+        ProjectInfoPhotoSlot: {
+            /** Id */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Requirement
+             * @default optional
+             * @enum {string}
+             */
+            requirement: "required_on_create" | "required_before_report" | "optional";
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+        };
+        /** ProjectInfoPhotoSlotUpdate */
+        ProjectInfoPhotoSlotUpdate: {
+            /** Id */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Requirement
+             * @default optional
+             */
+            requirement: string;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
         };
         /** StandardCatalog */
         StandardCatalog: {

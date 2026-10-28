@@ -15,21 +15,27 @@ test("一般欄位型別、必填與停用流程可儲存並重開保留", async
   await page.getByLabel("自我宣告表 Tag", { exact: true }).fill("TAG-E2E-001");
 
   const combos = page.getByRole("combobox");
-  await expect(combos).toHaveCount(2);
+  await expect(combos).toHaveCount(5);
   await combos.nth(1).click();
   await page.getByText("建立時必填").click();
+
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole("combobox").last().click();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+  }
 
   await page.getByRole("button", { name: "儲存設定" }).click();
   await expect(page.getByText("已儲存")).toBeVisible();
 
   await page.getByRole("button", { name: "新增欄位" }).click();
   const fieldIds = page.getByLabel("欄位 ID", { exact: true });
-  await fieldIds.nth(1).fill("e2e.general.date");
+  await fieldIds.last().fill("e2e.general.date");
   const fieldNames = page.getByLabel("欄位顯示名稱", { exact: true });
-  await fieldNames.nth(1).fill("日期");
+  await fieldNames.last().fill("日期");
 
   const combosAfter = page.getByRole("combobox");
-  await combosAfter.nth(2).click();
+  await combosAfter.nth((await combosAfter.count()) - 2).click();
   await page.getByText("日期", { exact: true }).click();
 
   await expect(page.getByLabel("自我宣告表 Tag", { exact: true }).nth(1)).toBeDisabled();

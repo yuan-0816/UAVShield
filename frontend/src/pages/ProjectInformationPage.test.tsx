@@ -150,7 +150,7 @@ describe("一般欄位型別與生命週期", () => {
     await user.type(screen.getByLabelText("欄位顯示名稱"), "日期");
 
     const combos = screen.getAllByRole("combobox");
-    expect(combos).toHaveLength(2);
+    expect(combos).toHaveLength(5);
 
     await user.click(combos[0]!);
     await user.click(await screen.findByText("日期"));
@@ -255,5 +255,102 @@ describe("一般欄位型別與生命週期", () => {
     await user.click(screen.getByRole("button", { name: "儲存設定" }));
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("固定照片組與照片槽位", () => {
+  it("缺少固定照片組時顯示尚未分組並可放入既有分組", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse({ groups: [] }));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "新增分組" }));
+    const groupIdInputs = await screen.findAllByLabelText("分組 ID");
+    await user.type(groupIdInputs[0]!, "basic");
+    await user.type(screen.getByLabelText("分組顯示名稱"), "基本");
+
+    expect(await screen.findByText("尚未分組")).toBeInTheDocument();
+    expect(screen.getByText("UAV 照片 (uav.photos)")).toBeInTheDocument();
+  });
+
+  it("照片組槽位可編輯並以整份儲存送出", async () => {
+    const savedCatalog = {
+      groups: [
+        {
+          id: "basic",
+          display_name: "基本",
+          fields: [
+            {
+              id: "uav.photos",
+              display_name: "UAV 照片",
+              field_type: "photo_group",
+              requirement: "optional",
+              declaration_tag: null,
+              declaration_tag_history: [],
+              is_active: true,
+              photo_slots: [
+                {
+                  id: "uav.front",
+                  display_name: "UAV 正面",
+                  requirement: "required_before_report",
+                  is_active: true,
+                },
+              ],
+            },
+            {
+              id: "gcs.photos",
+              display_name: "GCS 照片",
+              field_type: "photo_group",
+              requirement: "optional",
+              declaration_tag: null,
+              declaration_tag_history: [],
+              is_active: true,
+              photo_slots: [
+                {
+                  id: "gcs.front",
+                  display_name: "GCS 正面",
+                  requirement: "required_before_report",
+                  is_active: true,
+                },
+              ],
+            },
+            {
+              id: "environment.photos",
+              display_name: "環境照片",
+              field_type: "photo_group",
+              requirement: "optional",
+              declaration_tag: null,
+              declaration_tag_history: [],
+              is_active: true,
+              photo_slots: [
+                {
+                  id: "environment.overview",
+                  display_name: "檢測環境總覽",
+                  requirement: "required_before_report",
+                  is_active: true,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(savedCatalog))
+      .mockResolvedValueOnce(jsonResponse(savedCatalog));
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByDisplayValue("uav.front");
+    const addSlotButtons = screen.getAllByRole("button", { name: "新增照片槽位" });
+    await user.click(addSlotButtons[0]!);
+    await user.click(screen.getByRole("button", { name: "儲存設定" }));
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    const lastBody = JSON.parse((fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string) as {
+      groups: Array<{ fields: Array<{ photo_slots?: Array<Record<string, unknown>> }> }>;
+    };
+    expect(lastBody.groups[0]?.fields[0]?.photo_slots).toHaveLength(2);
   });
 });

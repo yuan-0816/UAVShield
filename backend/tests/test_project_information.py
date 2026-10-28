@@ -17,6 +17,51 @@ def client(data_dir: Path) -> TestClient:
     return TestClient(create_app(data_dir=data_dir))
 
 
+def photo_group_payload() -> dict[str, Any]:
+    return {
+        "id": "photos",
+        "display_name": "照片",
+        "fields": [
+            {
+                "id": "uav.photos",
+                "display_name": "UAV 照片",
+                "field_type": "photo_group",
+                "photo_slots": [
+                    {
+                        "id": "uav.front",
+                        "display_name": "UAV 正面",
+                        "requirement": "required_before_report",
+                    }
+                ],
+            },
+            {
+                "id": "gcs.photos",
+                "display_name": "GCS 照片",
+                "field_type": "photo_group",
+                "photo_slots": [
+                    {
+                        "id": "gcs.front",
+                        "display_name": "GCS 正面",
+                        "requirement": "required_before_report",
+                    }
+                ],
+            },
+            {
+                "id": "environment.photos",
+                "display_name": "環境照片",
+                "field_type": "photo_group",
+                "photo_slots": [
+                    {
+                        "id": "environment.overview",
+                        "display_name": "檢測環境總覽",
+                        "requirement": "required_before_report",
+                    }
+                ],
+            },
+        ],
+    }
+
+
 def test_empty_catalog_returns_no_groups(client: TestClient) -> None:
     response = client.get("/api/project-information/catalog")
 
@@ -42,7 +87,8 @@ def test_whole_catalog_save_persists_groups_and_text_fields(client: TestClient) 
                         "field_type": "multi_line_text",
                     },
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
 
@@ -84,6 +130,7 @@ def test_duplicate_group_and_field_ids_are_rejected_together(
                     }
                 ],
             },
+            photo_group_payload(),
         ]
     }
 
@@ -107,10 +154,11 @@ def test_invalid_ids_and_names_report_field_paths(client: TestClient) -> None:
                     {
                         "id": "",
                         "display_name": "",
-                        "field_type": "photo_group",
+                        "field_type": "unknown_type",
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
 
@@ -157,6 +205,7 @@ def test_field_display_names_must_be_unique_within_their_group(
                     }
                 ],
             },
+            photo_group_payload(),
         ]
     }
 
@@ -179,6 +228,7 @@ def test_group_display_names_must_be_unique_across_the_catalog(
         "groups": [
             {"id": "a", "display_name": "委託方", "fields": []},
             {"id": "b", "display_name": "委託方", "fields": []},
+            photo_group_payload(),
         ]
     }
 
@@ -209,7 +259,8 @@ def test_write_failure_keeps_the_previous_catalog(
                         "field_type": "single_line_text",
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
     assert client.put("/api/project-information/catalog", json=before).status_code == 200
@@ -235,6 +286,7 @@ def test_write_failure_keeps_the_previous_catalog(
                 ],
             },
             {"id": "other", "display_name": "其他", "fields": []},
+            photo_group_payload(),
         ]
     }
     response = client.put(
@@ -296,7 +348,8 @@ def test_general_field_types_and_requirements_are_accepted(client: TestClient) -
                         "requirement": "optional",
                     },
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
 
@@ -327,7 +380,8 @@ def test_invalid_requirement_is_rejected(client: TestClient) -> None:
                         "requirement": "required",
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
 
@@ -355,7 +409,8 @@ def test_only_text_fields_may_have_declaration_tag(client: TestClient) -> None:
                         "declaration_tag": "TAG-001",
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
 
@@ -395,6 +450,7 @@ def test_declaration_tags_must_be_globally_unique(client: TestClient) -> None:
                     }
                 ],
             },
+            photo_group_payload(),
         ]
     }
 
@@ -422,7 +478,8 @@ def test_blank_and_padded_tags_are_rejected(client: TestClient) -> None:
                             "declaration_tag": bad_tag,
                         }
                     ],
-                }
+                },
+                photo_group_payload(),
             ]
         }
         response = client.put("/api/project-information/catalog", json=payload)
@@ -446,7 +503,8 @@ def test_changing_tag_preserves_old_tag_in_history(client: TestClient) -> None:
                         "declaration_tag": "TAG-001",
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
     assert client.put("/api/project-information/catalog", json=first).status_code == 200
@@ -465,7 +523,8 @@ def test_changing_tag_preserves_old_tag_in_history(client: TestClient) -> None:
                         "declaration_tag_history": [],
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
     response = client.put("/api/project-information/catalog", json=second)
@@ -495,7 +554,8 @@ def test_changing_tag_preserves_old_tag_in_history(client: TestClient) -> None:
                         "declaration_tag": "TAG-001",
                     },
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
     reused = client.put("/api/project-information/catalog", json=third)
@@ -519,12 +579,18 @@ def test_fields_cannot_be_permanently_deleted(client: TestClient) -> None:
                         "field_type": "single_line_text",
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
     assert client.put("/api/project-information/catalog", json=before).status_code == 200
 
-    after: dict[str, Any] = {"groups": [{"id": "general", "display_name": "一般", "fields": []}]}
+    after: dict[str, Any] = {
+        "groups": [
+            {"id": "general", "display_name": "一般", "fields": []},
+            photo_group_payload(),
+        ]
+    }
     response = client.put("/api/project-information/catalog", json=after)
 
     assert response.status_code == 422
@@ -545,7 +611,8 @@ def test_deactivate_and_reactivate_preserves_identity(client: TestClient) -> Non
                         "declaration_tag": "TAG-001",
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
     assert client.put("/api/project-information/catalog", json=before).status_code == 200
@@ -565,7 +632,8 @@ def test_deactivate_and_reactivate_preserves_identity(client: TestClient) -> Non
                         "is_active": False,
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
     response = client.put("/api/project-information/catalog", json=deactivated)
@@ -587,7 +655,8 @@ def test_deactivate_and_reactivate_preserves_identity(client: TestClient) -> Non
                         "is_active": True,
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
     response = client.put("/api/project-information/catalog", json=reactivated)
@@ -612,7 +681,8 @@ def test_non_photo_type_change_does_not_require_project_scan(client: TestClient)
                         "declaration_tag": "TAG-001",
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
     assert client.put("/api/project-information/catalog", json=before).status_code == 200
@@ -631,10 +701,255 @@ def test_non_photo_type_change_does_not_require_project_scan(client: TestClient)
                         "declaration_tag_history": ["TAG-001"],
                     }
                 ],
-            }
+            },
+            photo_group_payload(),
         ]
     }
     response = client.put("/api/project-information/catalog", json=after)
 
     assert response.status_code == 200
     assert response.json()["groups"][0]["fields"][0]["field_type"] == "date"
+
+
+def full_nine_slot_groups() -> list[dict[str, Any]]:
+    base = photo_group_payload()
+    fields = {field["id"]: field for field in base["fields"]}
+    fields["uav.photos"]["photo_slots"] = [
+        {"id": "uav.front", "display_name": "UAV 正面", "requirement": "required_before_report"},
+        {"id": "uav.back", "display_name": "UAV 背面", "requirement": "required_before_report"},
+        {"id": "uav.left", "display_name": "UAV 左側", "requirement": "required_before_report"},
+        {"id": "uav.right", "display_name": "UAV 右側", "requirement": "required_before_report"},
+        {"id": "uav.top", "display_name": "UAV 上方", "requirement": "required_before_report"},
+        {"id": "uav.bottom", "display_name": "UAV 下方", "requirement": "required_before_report"},
+    ]
+    fields["gcs.photos"]["photo_slots"] = [
+        {"id": "gcs.front", "display_name": "GCS 正面", "requirement": "required_before_report"},
+        {"id": "gcs.back", "display_name": "GCS 背面", "requirement": "required_before_report"},
+    ]
+    fields["environment.photos"]["photo_slots"] = [
+        {
+            "id": "environment.overview",
+            "display_name": "檢測環境總覽",
+            "requirement": "required_before_report",
+        }
+    ]
+    return [base]
+
+
+def test_fixed_photo_groups_with_nine_initial_slots_are_accepted(client: TestClient) -> None:
+    payload: dict[str, Any] = {"groups": full_nine_slot_groups()}
+
+    response = client.put("/api/project-information/catalog", json=payload)
+
+    assert response.status_code == 200
+    body = response.json()
+    slots = {field["id"]: field["photo_slots"] for field in body["groups"][0]["fields"]}
+    assert len(slots["uav.photos"]) == 6
+    assert len(slots["gcs.photos"]) == 2
+    assert len(slots["environment.photos"]) == 1
+
+
+def test_missing_fixed_photo_group_is_rejected(client: TestClient) -> None:
+    payload: dict[str, Any] = {"groups": [{"id": "a", "display_name": "甲", "fields": []}]}
+
+    response = client.put("/api/project-information/catalog", json=payload)
+
+    assert response.status_code == 422
+    keys = {issue["message_key"] for issue in response.json()["issues"]}
+    assert "errors.projectInformation.photoGroupMissing" in keys
+
+
+def test_photo_group_cannot_be_deactivated_converted_or_extended(client: TestClient) -> None:
+    base_groups = full_nine_slot_groups()
+
+    deactivated = {
+        "groups": [
+            {
+                "id": base_groups[0]["id"],
+                "display_name": base_groups[0]["display_name"],
+                "fields": [
+                    {**field, "is_active": False} if field["id"] == "uav.photos" else field
+                    for field in base_groups[0]["fields"]
+                ],
+            }
+        ]
+    }
+    response = client.put("/api/project-information/catalog", json=deactivated)
+    assert response.status_code == 422
+    assert any(
+        issue["message_key"] == "errors.projectInformation.photoGroupInactive"
+        for issue in response.json()["issues"]
+    )
+
+    converted: dict[str, Any] = {
+        "groups": [
+            {
+                "id": base_groups[0]["id"],
+                "display_name": base_groups[0]["display_name"],
+                "fields": [
+                    {**field, "field_type": "single_line_text", "photo_slots": []}
+                    if field["id"] == "uav.photos"
+                    else field
+                    for field in base_groups[0]["fields"]
+                ],
+            }
+        ]
+    }
+    response = client.put("/api/project-information/catalog", json=converted)
+    assert response.status_code == 422
+    assert any(
+        issue["message_key"] == "errors.projectInformation.photoGroupInvalid"
+        for issue in response.json()["issues"]
+    )
+
+    extended: dict[str, Any] = {
+        "groups": [
+            {
+                "id": base_groups[0]["id"],
+                "display_name": base_groups[0]["display_name"],
+                "fields": [
+                    *base_groups[0]["fields"],
+                    {
+                        "id": "extra.photos",
+                        "display_name": "額外照片",
+                        "field_type": "photo_group",
+                        "photo_slots": [
+                            {
+                                "id": "extra.one",
+                                "display_name": "額外一",
+                                "requirement": "optional",
+                            }
+                        ],
+                    },
+                ],
+            }
+        ]
+    }
+    response = client.put("/api/project-information/catalog", json=extended)
+    assert response.status_code == 422
+    assert any(
+        issue["message_key"] == "errors.projectInformation.photoGroupInvalid"
+        for issue in response.json()["issues"]
+    )
+
+
+def test_photo_group_requires_at_least_one_active_slot(client: TestClient) -> None:
+    base_groups = full_nine_slot_groups()
+    emptied: dict[str, Any] = {
+        "groups": [
+            {
+                "id": base_groups[0]["id"],
+                "display_name": base_groups[0]["display_name"],
+                "fields": [
+                    {**field, "photo_slots": []} if field["id"] == "gcs.photos" else field
+                    for field in base_groups[0]["fields"]
+                ],
+            }
+        ]
+    }
+
+    response = client.put("/api/project-information/catalog", json=emptied)
+
+    assert response.status_code == 422
+    assert any(
+        issue["message_key"] == "errors.projectInformation.photoGroupEmpty"
+        for issue in response.json()["issues"]
+    )
+
+
+def test_photo_slot_ids_require_prefix_and_unique_names_per_group(
+    client: TestClient,
+) -> None:
+    base_groups = full_nine_slot_groups()
+    bad_prefix: dict[str, Any] = {
+        "groups": [
+            {
+                "id": base_groups[0]["id"],
+                "display_name": base_groups[0]["display_name"],
+                "fields": [
+                    {
+                        **field,
+                        "photo_slots": [
+                            {
+                                "id": "gcs.front",
+                                "display_name": "UAV 正面",
+                                "requirement": "optional",
+                            }
+                        ],
+                    }
+                    if field["id"] == "uav.photos"
+                    else field
+                    for field in base_groups[0]["fields"]
+                ],
+            }
+        ]
+    }
+    response = client.put("/api/project-information/catalog", json=bad_prefix)
+    assert response.status_code == 422
+    assert any(
+        issue["message_key"] == "errors.projectInformation.photoSlotIdPrefixInvalid"
+        for issue in response.json()["issues"]
+    )
+
+    bad_name: dict[str, Any] = {
+        "groups": [
+            {
+                "id": base_groups[0]["id"],
+                "display_name": base_groups[0]["display_name"],
+                "fields": [
+                    {
+                        **field,
+                        "photo_slots": [
+                            {
+                                "id": "uav.front",
+                                "display_name": "正面",
+                                "requirement": "optional",
+                            }
+                        ],
+                    }
+                    if field["id"] == "uav.photos"
+                    else field
+                    for field in base_groups[0]["fields"]
+                ],
+            }
+        ]
+    }
+    response = client.put("/api/project-information/catalog", json=bad_name)
+    assert response.status_code == 422
+    assert any(
+        issue["message_key"] == "errors.projectInformation.photoSlotNameInvalid"
+        for issue in response.json()["issues"]
+    )
+
+
+def test_photo_slots_cannot_be_permanently_deleted(client: TestClient) -> None:
+    before: dict[str, Any] = {"groups": full_nine_slot_groups()}
+    assert client.put("/api/project-information/catalog", json=before).status_code == 200
+
+    base_groups = full_nine_slot_groups()
+    after: dict[str, Any] = {
+        "groups": [
+            {
+                "id": base_groups[0]["id"],
+                "display_name": base_groups[0]["display_name"],
+                "fields": [
+                    {
+                        **field,
+                        "photo_slots": [
+                            slot for slot in field["photo_slots"] if slot["id"] != "uav.front"
+                        ],
+                    }
+                    if field["id"] == "uav.photos"
+                    else field
+                    for field in base_groups[0]["fields"]
+                ],
+            }
+        ]
+    }
+    response = client.put("/api/project-information/catalog", json=after)
+
+    assert response.status_code == 422
+    assert any(
+        issue["message_key"] == "errors.projectInformation.photoSlotDeleted"
+        for issue in response.json()["issues"]
+    )

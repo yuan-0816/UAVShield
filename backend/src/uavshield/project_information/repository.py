@@ -10,6 +10,7 @@ from uavshield.project_information.models import (
     ProjectInfoCatalogUpdate,
     ProjectInfoField,
     ProjectInfoGroup,
+    ProjectInfoPhotoSlot,
 )
 from uavshield.project_information.validation import CatalogIssue, validate_catalog_update
 from uavshield.storage import read_json, write_json
@@ -115,6 +116,15 @@ class ProjectInfoRepository:
                             declaration_tag=field.declaration_tag,
                             declaration_tag_history=list(field.declaration_tag_history),
                             is_active=field.is_active,
+                            photo_slots=[
+                                ProjectInfoPhotoSlot(
+                                    id=slot.id,
+                                    display_name=slot.display_name,
+                                    requirement=slot.requirement,  # type: ignore[arg-type]
+                                    is_active=slot.is_active,
+                                )
+                                for slot in field.photo_slots
+                            ],
                         )
                         for field in group.fields
                     ],
