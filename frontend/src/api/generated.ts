@@ -143,6 +143,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/project-information/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Catalog */
+        get: operations["read_catalog_api_project_information_catalog_get"];
+        /** Replace Catalog */
+        put: operations["replace_catalog_api_project_information_catalog_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -231,6 +249,67 @@ export interface components {
             status: "ok";
             /** Version */
             version: string;
+        };
+        /** ProjectInfoCatalog */
+        ProjectInfoCatalog: {
+            /**
+             * Groups
+             * @default []
+             */
+            groups: components["schemas"]["ProjectInfoGroup"][];
+        };
+        /** ProjectInfoCatalogUpdate */
+        ProjectInfoCatalogUpdate: {
+            /**
+             * Groups
+             * @default []
+             */
+            groups: components["schemas"]["ProjectInfoGroupUpdate"][];
+        };
+        /** ProjectInfoField */
+        ProjectInfoField: {
+            /** Id */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Field Type
+             * @enum {string}
+             */
+            field_type: "single_line_text" | "multi_line_text";
+        };
+        /** ProjectInfoFieldUpdate */
+        ProjectInfoFieldUpdate: {
+            /** Id */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /** Field Type */
+            field_type: string;
+        };
+        /** ProjectInfoGroup */
+        ProjectInfoGroup: {
+            /** Id */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Fields
+             * @default []
+             */
+            fields: components["schemas"]["ProjectInfoField"][];
+        };
+        /** ProjectInfoGroupUpdate */
+        ProjectInfoGroupUpdate: {
+            /** Id */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Fields
+             * @default []
+             */
+            fields: components["schemas"]["ProjectInfoFieldUpdate"][];
         };
         /** StandardCatalog */
         StandardCatalog: {
@@ -919,6 +998,122 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StandardDocument"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_catalog_api_project_information_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectInfoCatalog"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    replace_catalog_api_project_information_catalog_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectInfoCatalogUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectInfoCatalog"];
                 };
             };
             /** @description Not Found */
