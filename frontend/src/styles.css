@@ -239,6 +239,22 @@ body {
   align-items: center;
 }
 
+.standard-editor-issues {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.standard-editor-issue {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #b42318;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .standard-editor-meta {
   display: grid;
   grid-template-columns: max-content 1fr;

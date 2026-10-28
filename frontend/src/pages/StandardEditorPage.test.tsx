@@ -72,6 +72,7 @@ function renderPage() {
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[`/standards/${standardVersionId}`]}>
         <Routes>
+          <Route path="/standards" element={<p>規範清單</p>} />
           <Route path="/standards/:standardVersionId" element={<StandardEditorPage />} />
         </Routes>
       </MemoryRouter>
@@ -1091,5 +1092,261 @@ describe("規範測項編輯", () => {
       "page",
     );
     expect(screen.getByLabelText("測項 ID")).toHaveValue("6.1");
+  });
+});
+
+describe("規範版本生命週期", () => {
+  it("啟用前先等待最新草稿儲存完成，成功後切換為唯讀", async () => {
+    const document = {
+      ...draft,
+      name: "",
+      standard_id: "uav-security",
+      version: "1.0",
+    };
+    const saved = { ...document, name: "規範" };
+    const active = { ...saved, status: "active" };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(jsonResponse(saved))
+      .mockResolvedValueOnce(jsonResponse(active));
+    const user = userEvent.setup();
+    renderPage();
+
+    const nameInput = await screen.findByLabelText("規範名稱");
+    await user.type(nameInput, "規範");
+    await user.click(screen.getByRole("button", { name: "啟用" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "PUT" }));
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(`/api/standards/${standardVersionId}/activate`);
+    expect(fetchMock.mock.calls[2]?.[1]).toEqual(expect.objectContaining({ method: "POST" }));
+    await waitFor(() => expect(nameInput).toBeDisabled());
+    expect(screen.getByRole("button", { name: "退回草稿" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "啟用" })).not.toBeInTheDocument();
+  });
+
+  it("啟用驗證失敗時集中顯示所有錯誤並選取第一個錯誤欄位", async () => {
+    const document = {
+      ...draft,
+      standard_id: "uav-security",
+      version: "1.0",
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(
+        errorResponse({
+          code: "standard_invalid",
+          message_key: "errors.standards.invalidForActivation",
+          field_path: "name",
+          params: {},
+          issues: [
+            {
+              field_path: "name",
+              message_key: "errors.standards.nameRequired",
+              params: {},
+            },
+            {
+              field_path: "chapters",
+              message_key: "errors.standards.chapterRequired",
+              params: {},
+            },
+          ],
+        }),
+      );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "啟用" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("請填寫規範名稱")).toBeInTheDocument();
+    expect(screen.getByText("至少需要一個檢測章節")).toBeInTheDocument();
+    expect(screen.getByText("規範尚未完成，請修正以下欄位後再啟用")).toBeInTheDocument();
+    expect(screen.getByLabelText("規範名稱")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "規範資訊" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("點選集中錯誤清單可切換到對應章節", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      standard_id: "uav-security",
+      version: "1.0",
+      chapters: [chapter("6", "無人機系統", [testItem("6.1")])],
+    };
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(
+        errorResponse({
+          code: "standard_invalid",
+          message_key: "errors.standards.invalidForActivation",
+          field_path: "chapters.0.name",
+          params: {},
+          issues: [
+            {
+              field_path: "chapters.0.name",
+              message_key: "errors.standards.chapterNameRequired",
+              params: {},
+            },
+          ],
+        }),
+      );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "啟用" }));
+    await user.click(await screen.findByRole("button", { name: "請填寫章節名稱" }));
+
+    expect(screen.getByLabelText("章節名稱")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText("章節名稱")).toHaveValue("無人機系統");
+  });
+
+  it("已啟用且未鎖定的版本為唯讀，退回草稿後可繼續編輯", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      standard_id: "uav-security",
+      version: "1.0",
+      status: "active",
+    };
+    const returned = { ...document, status: "draft" };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(jsonResponse(returned));
+    const user = userEvent.setup();
+    renderPage();
+
+    const nameInput = await screen.findByLabelText("規範名稱");
+    expect(nameInput).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "新增章節" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "退回草稿" }));
+
+    await waitFor(() => expect(nameInput).toBeEnabled());
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+      `/api/standards/${standardVersionId}/return-to-draft`,
+    );
+    expect(screen.getByRole("button", { name: "新增章節" })).toBeInTheDocument();
+  });
+
+  it("已鎖定版本可停用並重新啟用，且不提供刪除", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      standard_id: "uav-security",
+      version: "1.0",
+      status: "active",
+      structure_locked: true,
+      locked_at: "2026-03-01T00:00:00Z",
+    };
+    const inactive = { ...document, status: "inactive" };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(jsonResponse(inactive))
+      .mockResolvedValueOnce(jsonResponse(document));
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(await screen.findByRole("button", { name: "停用" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "刪除版本" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "停用" }));
+
+    await user.click(await screen.findByRole("button", { name: "重新啟用" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`/api/standards/${standardVersionId}/deactivate`);
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(`/api/standards/${standardVersionId}/activate`);
+    expect(screen.getByRole("button", { name: "停用" })).toBeInTheDocument();
+  });
+
+  it("建立新版本時以建議版本開啟複製草稿，且沿用來源規範識別碼", async () => {
+    const document = {
+      ...draft,
+      name: "規範",
+      standard_id: "uav-security",
+      version: "1.0",
+      chapters: [chapter("6", "無人機系統", [testItem("6.1")])],
+    };
+    const copied = {
+      ...document,
+      standard_version_id: "00000000-0000-0000-0000-000000000099",
+      version: "2.0",
+      copied_from_standard_version_id: standardVersionId,
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce(jsonResponse(copied))
+      .mockResolvedValueOnce(jsonResponse(copied));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "建立新版本" }));
+
+    const dialog = await screen.findByRole("dialog");
+    const versionInput = within(dialog).getByLabelText("新版本");
+    expect(versionInput).toHaveValue("1.1");
+    await user.clear(versionInput);
+    await user.type(versionInput, "2.0");
+    await user.click(within(dialog).getByRole("button", { name: "建立" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`/api/standards/${standardVersionId}/copy`);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ version: "2.0" });
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(
+      "/api/standards/00000000-0000-0000-0000-000000000099",
+    );
+    expect(await screen.findByLabelText("版本")).toHaveValue("2.0");
+    expect(screen.getByLabelText("規範識別碼")).toBeDisabled();
+  });
+
+  it("刪除版本前顯示識別資訊並在確認後回到規範清單", async () => {
+    const document = {
+      ...draft,
+      name: "待刪除規範",
+      standard_id: "uav-security",
+      version: "3.0",
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(document))
+      .mockResolvedValueOnce({ ok: true, status: 204 } as Response);
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "刪除版本" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("待刪除規範")).toBeInTheDocument();
+    expect(within(dialog).getByText("uav-security")).toBeInTheDocument();
+    expect(within(dialog).getByText("3.0")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "確認刪除" }));
+
+    expect(await screen.findByText("規範清單")).toBeInTheDocument();
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(`/api/standards/${standardVersionId}`);
+    expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "DELETE" }));
+  });
+
+  it("複製草稿的規範識別碼固定沿用來源", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      jsonResponse({
+        ...draft,
+        standard_id: "uav-security",
+        version: "1.1",
+        copied_from_standard_version_id: standardVersionId,
+      }),
+    );
+    renderPage();
+
+    expect(await screen.findByLabelText("規範識別碼")).toBeDisabled();
+    expect(screen.getByLabelText("版本")).toBeEnabled();
   });
 });

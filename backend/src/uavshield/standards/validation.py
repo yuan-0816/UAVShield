@@ -6,6 +6,7 @@ from dataclasses import dataclass
 STANDARD_ID_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 VERSION_PATTERN = re.compile(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))*")
 CHAPTER_ID_PATTERN = re.compile(r"\d+(?:\.\d+)*")
+TEST_ITEM_ID_PATTERN = re.compile(r"\d+(?:\.\d+)*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,10 +27,15 @@ def normalize_identity(name: str, standard_id: str, version: str) -> tuple[str, 
 
     if standard_id and STANDARD_ID_PATTERN.fullmatch(standard_id) is None:
         raise DraftFieldError("standard_id", "errors.standards.standardIdInvalid")
-    if version and VERSION_PATTERN.fullmatch(version) is None:
-        raise DraftFieldError("version", "errors.standards.versionInvalid")
+    normalize_version(version)
 
     return normalized_name, standard_id, version
+
+
+def normalize_version(version: str) -> str:
+    if version and VERSION_PATTERN.fullmatch(version) is None:
+        raise DraftFieldError("version", "errors.standards.versionInvalid")
+    return version
 
 
 def version_sort_key(version: str) -> tuple[int, ...]:

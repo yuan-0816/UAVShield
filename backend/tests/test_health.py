@@ -23,4 +23,5 @@ def test_unknown_api_route_returns_stable_error_envelope() -> None:
         "message_key": "errors.notFound",
         "field_path": None,
         "params": {},
+        "issues": [],
     }

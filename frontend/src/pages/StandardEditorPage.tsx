@@ -1,13 +1,19 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Spin, Tag } from "antd";
+import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 
-import { ApiRequestError } from "../api/client";
+import { ApiRequestError, type ApiIssue } from "../api/client";
 import { translateApiError } from "../api/messages";
 import {
+  activateStandard,
+  copyStandardVersion,
+  deactivateStandard,
+  deleteStandardVersion,
   fetchStandard,
+  returnStandardToDraft,
   updateStandardDraft,
   type StandardChapter,
   type StandardDocument,
@@ -25,9 +31,13 @@ import {
 } from "../standards";
 import { DeleteChapterModal, DeleteTestItemModal } from "./StandardDeleteModals";
 import { ChapterPanel, EditorField, TestItemPanel } from "./StandardEditorPanels";
+import {
+  CopyStandardModal,
+  DeleteStandardModal,
+  LifecycleActions,
+} from "./StandardLifecyclePanels";
 
 type Draft = StandardDraftUpdate;
-type InfoField = "name" | "standard_id" | "version";
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 type Selection =
   | { kind: "info" }
@@ -36,9 +46,8 @@ type Selection =
 type DeleteTarget =
   | { kind: "chapter"; index: number }
   | { kind: "testItem"; chapterIndex: number; itemIndex: number };
-type FieldError =
-  | { scope: "info"; field: InfoField; message: string }
-  | { scope: "chapter"; index: number; field: "chapter_id"; message: string };
+type FieldIssue = { path: string; message: string };
+type InfoField = "name" | "standard_id" | "version";
 
 const saveColors: Record<SaveState, string> = {
   unsaved: "warning",
@@ -46,8 +55,6 @@ const saveColors: Record<SaveState, string> = {
   saved: "success",
   failed: "error",
 };
-
-const infoFields: InfoField[] = ["name", "standard_id", "version"];
 
 function draftOf(document: StandardDocument): Draft {
   return {
@@ -93,12 +100,32 @@ function chapterIndexOf(selection: Selection): number | null {
   return null;
 }
 
-function isInfoField(value: string | null): value is InfoField {
-  return value !== null && infoFields.some((field) => field === value);
-}
-
 function isIncomplete(chapter: StandardChapter): boolean {
   return chapter.chapter_id.trim() === "" || chapter.name.trim() === "";
+}
+
+function selectionForPath(path: string): Selection {
+  const chapterMatch = /^chapters\.(\d+)/.exec(path);
+  if (chapterMatch === null) {
+    return { kind: "info" };
+  }
+  const chapterIndex = Number(chapterMatch[1]);
+  const itemMatch = /^chapters\.\d+\.test_items\.(\d+)/.exec(path);
+  if (itemMatch === null) {
+    return { kind: "chapter", index: chapterIndex };
+  }
+  return {
+    kind: "testItem",
+    chapterIndex,
+    itemIndex: Number(itemMatch[1]),
+  };
+}
+
+function issueMessage(t: TFunction, issue: ApiIssue): FieldIssue {
+  return {
+    path: issue.field_path ?? "",
+    message: t(issue.message_key, issue.params),
+  };
 }
 
 function withTestItem(
@@ -156,6 +183,7 @@ type DraftEditorProps = {
 function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [draft, setDraft] = useState<Draft>(() => draftOf(document));
   const draftRef = useRef<Draft>(draft);
   const savedRef = useRef<Draft>(draft);
@@ -166,9 +194,20 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
   const selectionRef = useRef<Selection>({ kind: "info" });
 
   const [saveState, setSaveState] = useState<SaveState>("saved");
-  const [fieldError, setFieldError] = useState<FieldError | null>(null);
+  const [fieldIssues, setFieldIssues] = useState<FieldIssue[]>([]);
+  const [activationIssues, setActivationIssues] = useState<FieldIssue[]>([]);
   const [failureMessage, setFailureMessage] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [lifecycleError, setLifecycleError] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const editable = document.status === "draft" && !document.structure_locked;
+  const standardIdFixed = document.copied_from_standard_version_id != null;
+  const allIssues = [...fieldIssues, ...activationIssues];
 
   useEffect(() => {
     if (saveState === "saved") {
@@ -187,22 +226,35 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
     setSelection(next);
   }
 
-  function saveFailure(error: unknown): { fieldError: FieldError | null; message: string | null } {
+  function issuesFromError(error: unknown): FieldIssue[] {
     if (!(error instanceof ApiRequestError)) {
-      return { fieldError: null, message: t("errors.unexpected") };
+      return [];
     }
-    const message = translateApiError(t, error);
-    if (isInfoField(error.fieldPath)) {
-      return { fieldError: { scope: "info", field: error.fieldPath, message }, message: null };
+    if (error.issues.length > 0) {
+      return error.issues.map((issue) => issueMessage(t, issue));
     }
-    const match = /^chapters\.(\d+)\.chapter_id$/.exec(error.fieldPath ?? "");
-    if (match !== null) {
-      return {
-        fieldError: { scope: "chapter", index: Number(match[1]), field: "chapter_id", message },
-        message: null,
-      };
+    if (error.fieldPath === null) {
+      return [];
     }
-    return { fieldError: null, message };
+    return [{ path: error.fieldPath, message: translateApiError(t, error) }];
+  }
+
+  function clearIssues(): void {
+    setFieldIssues([]);
+    setActivationIssues([]);
+    setFailureMessage(null);
+    setLifecycleError(null);
+  }
+
+  function applyDocument(next: StandardDocument): void {
+    queryClient.setQueryData(["standard", standardVersionId], next);
+    const nextDraft = draftOf(next);
+    savedRef.current = nextDraft;
+    failedSaveRef.current = null;
+    draftRef.current = nextDraft;
+    setDraft(nextDraft);
+    setSaveState("saved");
+    void queryClient.invalidateQueries({ queryKey: ["standards"] });
   }
 
   function queueSave(): Promise<void> {
@@ -210,7 +262,6 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
       const values = draftRef.current;
       if (sameDraft(values, savedRef.current)) {
         failedSaveRef.current = null;
-        setFieldError(null);
         setFailureMessage(null);
         setSaveState("saved");
         return;
@@ -220,7 +271,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
       }
 
       setSaveState("saving");
-      setFieldError(null);
+      setFieldIssues([]);
       setFailureMessage(null);
       try {
         const saved = await updateStandardDraft(standardVersionId, values);
@@ -239,10 +290,10 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
         }
       } catch (error) {
         setSaveState("failed");
-        const failure = saveFailure(error);
-        failedSaveRef.current = failure.fieldError === null ? null : { draft: values, error };
-        setFieldError(failure.fieldError);
-        setFailureMessage(failure.message);
+        const issues = issuesFromError(error);
+        failedSaveRef.current = issues.length === 0 ? null : { draft: values, error };
+        setFieldIssues(issues);
+        setFailureMessage(issues.length === 0 ? translateApiError(t, error) : null);
         throw error;
       }
     });
@@ -256,9 +307,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
     draftRef.current = next;
     setDraft(next);
     setSaveState((state) => (state === "saving" ? state : "unsaved"));
-    if (fieldError?.scope === "info" && fieldError.field === field) {
-      setFieldError(null);
-    }
+    clearIssues();
   }
 
   function updateChapterField(index: number, field: "chapter_id" | "name", value: string): void {
@@ -270,9 +319,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
     draftRef.current = next;
     setDraft(next);
     setSaveState((state) => (state === "saving" ? state : "unsaved"));
-    if (fieldError?.scope === "chapter" && fieldError.index === index) {
-      setFieldError(null);
-    }
+    clearIssues();
   }
 
   function updateTestItem(
@@ -285,6 +332,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
     draftRef.current = next;
     setDraft(next);
     setSaveState((state) => (state === "saving" ? state : "unsaved"));
+    clearIssues();
   }
 
   async function select(next: Selection): Promise<void> {
@@ -320,6 +368,81 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
       if (sameSelection(selectionRef.current, nextSelection)) {
         updateSelection(previousSelection);
       }
+    }
+  }
+
+  async function activate(): Promise<void> {
+    if (lifecycleBusy) {
+      return;
+    }
+    clearIssues();
+    setLifecycleBusy(true);
+    try {
+      await queueSave();
+    } catch {
+      setLifecycleBusy(false);
+      return;
+    }
+    try {
+      applyDocument(await activateStandard(standardVersionId));
+    } catch (error) {
+      const issues = issuesFromError(error);
+      const first = issues[0];
+      if (first === undefined) {
+        setLifecycleError(translateApiError(t, error));
+      } else {
+        setActivationIssues(issues);
+        updateSelection(selectionForPath(first.path));
+      }
+    } finally {
+      setLifecycleBusy(false);
+    }
+  }
+
+  async function runLifecycle(action: () => Promise<StandardDocument>): Promise<void> {
+    if (lifecycleBusy) {
+      return;
+    }
+    setLifecycleError(null);
+    setLifecycleBusy(true);
+    try {
+      applyDocument(await action());
+    } catch (error) {
+      setLifecycleError(translateApiError(t, error));
+    } finally {
+      setLifecycleBusy(false);
+    }
+  }
+
+  async function confirmCopy(version: string): Promise<void> {
+    setCopyError(null);
+    setLifecycleBusy(true);
+    try {
+      const copied = await copyStandardVersion(standardVersionId, version);
+      queryClient.setQueryData(["standard", copied.standard_version_id], copied);
+      void queryClient.invalidateQueries({ queryKey: ["standards"] });
+      setCopyOpen(false);
+      navigate(`/standards/${copied.standard_version_id}`);
+    } catch (error) {
+      setCopyError(translateApiError(t, error));
+    } finally {
+      setLifecycleBusy(false);
+    }
+  }
+
+  async function confirmDelete(): Promise<void> {
+    setDeleteError(null);
+    setLifecycleBusy(true);
+    try {
+      await deleteStandardVersion(standardVersionId);
+      setDeleteOpen(false);
+      navigate("/standards");
+      queryClient.removeQueries({ queryKey: ["standard", standardVersionId] });
+      void queryClient.invalidateQueries({ queryKey: ["standards"] });
+    } catch (error) {
+      setDeleteError(translateApiError(t, error));
+    } finally {
+      setLifecycleBusy(false);
     }
   }
 
@@ -504,23 +627,30 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
       : null;
   const saving = saveState === "saving";
 
-  function infoFieldError(field: InfoField): string | null {
-    return fieldError?.scope === "info" && fieldError.field === field ? fieldError.message : null;
+  function fieldError(path: string): string | null {
+    return fieldIssues.find((issue) => issue.path === path)?.message ?? null;
   }
 
-  function chapterError(index: number): string | null {
-    return fieldError?.scope === "chapter" && fieldError.index === index
-      ? fieldError.message
-      : null;
+  function fieldInvalid(path: string): boolean {
+    return allIssues.some((issue) => issue.path === path);
   }
 
-  const visibleFieldError =
-    fieldError !== null &&
-    ((fieldError.scope === "info" && selection.kind === "info") ||
-      (fieldError.scope === "chapter" &&
-        selection.kind === "chapter" &&
-        selection.index === fieldError.index));
-  const alertMessage = failureMessage ?? (visibleFieldError ? null : (fieldError?.message ?? null));
+  function chapterHasError(index: number): boolean {
+    const prefix = `chapters.${index}`;
+    return allIssues.some((issue) => issue.path === prefix || issue.path.startsWith(`${prefix}.`));
+  }
+
+  function testItemHasError(chapterIndex: number, itemIndex: number): boolean {
+    return allIssues.some((issue) =>
+      issue.path.startsWith(`chapters.${chapterIndex}.test_items.${itemIndex}.`),
+    );
+  }
+
+  function issueIsVisible(issue: FieldIssue): boolean {
+    return sameSelection(selectionForPath(issue.path), selection);
+  }
+
+  const hiddenFieldIssue = fieldIssues.find((issue) => !issueIsVisible(issue)) ?? null;
 
   return (
     <StandardWorkspace title={draft.name || t("standards.editor.title")}>
@@ -556,7 +686,9 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
                 {isIncomplete(chapter) && (
                   <Tag color="gold">{t("standards.editor.incomplete")}</Tag>
                 )}
-                {chapterError(chapterIndex) && <Tag color="red">{t("standards.editor.error")}</Tag>}
+                {chapterHasError(chapterIndex) && (
+                  <Tag color="red">{t("standards.editor.error")}</Tag>
+                )}
               </button>
 
               {chapter.test_items.length > 0 && (
@@ -584,6 +716,9 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
                       {isIncompleteTestItem(item) && (
                         <Tag color="gold">{t("standards.editor.incomplete")}</Tag>
                       )}
+                      {testItemHasError(chapterIndex, itemIndex) && (
+                        <Tag color="red">{t("standards.editor.error")}</Tag>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -591,9 +726,11 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
             </div>
           ))}
 
-          <Button className="standard-editor-add" block disabled={saving} onClick={addChapter}>
-            {t("standards.editor.addChapter")}
-          </Button>
+          {editable && (
+            <Button className="standard-editor-add" block disabled={saving} onClick={addChapter}>
+              {t("standards.editor.addChapter")}
+            </Button>
+          )}
         </nav>
 
         <section className="standard-editor-panel">
@@ -601,7 +738,50 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
             <Tag color={saveColors[saveState]}>{t(`standards.save.${saveState}`)}</Tag>
           </div>
 
-          {alertMessage && <Alert type="error" showIcon title={alertMessage} />}
+          <LifecycleActions
+            document={document}
+            busy={lifecycleBusy}
+            onActivate={() => void activate()}
+            onReturnToDraft={() =>
+              void runLifecycle(() => returnStandardToDraft(standardVersionId))
+            }
+            onDeactivate={() => void runLifecycle(() => deactivateStandard(standardVersionId))}
+            onCopy={() => {
+              setCopyError(null);
+              setCopyOpen(true);
+            }}
+            onDelete={() => {
+              setDeleteError(null);
+              setDeleteOpen(true);
+            }}
+          />
+
+          {lifecycleError && <Alert type="error" showIcon title={lifecycleError} />}
+          {failureMessage && <Alert type="error" showIcon title={failureMessage} />}
+          {hiddenFieldIssue && <Alert type="error" showIcon title={hiddenFieldIssue.message} />}
+
+          {activationIssues.length > 0 && (
+            <Alert
+              type="error"
+              showIcon
+              title={t("standards.editor.activationFailed")}
+              description={
+                <ul className="standard-editor-issues">
+                  {activationIssues.map((issue, issueIndex) => (
+                    <li key={`${issue.path}-${issueIndex}`}>
+                      <button
+                        type="button"
+                        className="standard-editor-issue"
+                        onClick={() => void select(selectionForPath(issue.path))}
+                      >
+                        {issue.message}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              }
+            />
+          )}
 
           {selection.kind === "info" && (
             <>
@@ -609,7 +789,9 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
                 id="standard-name"
                 label={t("standards.editor.name")}
                 value={draft.name}
-                error={infoFieldError("name")}
+                disabled={!editable}
+                error={fieldError("name")}
+                invalid={fieldInvalid("name")}
                 onChange={(value) => updateInfoField("name", value)}
                 onBlur={() => void queueSave().catch(() => undefined)}
               />
@@ -617,7 +799,9 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
                 id="standard-identifier"
                 label={t("standards.editor.standardId")}
                 value={draft.standard_id}
-                error={infoFieldError("standard_id")}
+                disabled={!editable || standardIdFixed}
+                error={fieldError("standard_id")}
+                invalid={fieldInvalid("standard_id")}
                 onChange={(value) => updateInfoField("standard_id", value)}
                 onBlur={() => void queueSave().catch(() => undefined)}
               />
@@ -625,7 +809,9 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
                 id="standard-version"
                 label={t("standards.editor.version")}
                 value={draft.version}
-                error={infoFieldError("version")}
+                disabled={!editable}
+                error={fieldError("version")}
+                invalid={fieldInvalid("version")}
                 onChange={(value) => updateInfoField("version", value)}
                 onBlur={() => void queueSave().catch(() => undefined)}
               />
@@ -660,7 +846,10 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
               index={selection.index}
               chapterCount={draft.chapters.length}
               saving={saving}
-              error={chapterError(selection.index)}
+              editable={editable}
+              testItemsNotice={fieldError(`chapters.${selection.index}.test_items`)}
+              fieldError={(field) => fieldError(`chapters.${selection.index}.${field}`)}
+              fieldInvalid={(field) => fieldInvalid(`chapters.${selection.index}.${field}`)}
               onChange={(field, value) => updateChapterField(selection.index, field, value)}
               onSave={() => void queueSave().catch(() => undefined)}
               onMove={(offset) => moveChapter(selection.index, offset)}
@@ -675,6 +864,17 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
               index={selection.itemIndex}
               itemCount={selectedChapter.test_items.length}
               saving={saving}
+              editable={editable}
+              fieldError={(field) =>
+                fieldError(
+                  `chapters.${selection.chapterIndex}.test_items.${selection.itemIndex}.${field}`,
+                )
+              }
+              fieldInvalid={(field) =>
+                fieldInvalid(
+                  `chapters.${selection.chapterIndex}.test_items.${selection.itemIndex}.${field}`,
+                )
+              }
               onChange={(changes) =>
                 updateTestItem(selection.chapterIndex, selection.itemIndex, changes)
               }
@@ -727,6 +927,26 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
           onCancel={() => setDeleteTarget(null)}
         />
       )}
+
+      {copyOpen && (
+        <CopyStandardModal
+          document={document}
+          busy={lifecycleBusy}
+          error={copyError}
+          onConfirm={(version) => void confirmCopy(version)}
+          onCancel={() => setCopyOpen(false)}
+        />
+      )}
+
+      {deleteOpen && (
+        <DeleteStandardModal
+          document={document}
+          busy={lifecycleBusy}
+          error={deleteError}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => setDeleteOpen(false)}
+        />
+      )}
     </StandardWorkspace>
   );
 }
@@ -746,7 +966,7 @@ export function StandardEditorPage() {
         <Alert
           type="error"
           showIcon
-          message={t("standards.editor.loadFailed")}
+          title={t("standards.editor.loadFailed")}
           description={translateApiError(t, standard.error)}
         />
       </StandardWorkspace>

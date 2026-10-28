@@ -23,6 +23,18 @@ export function isIncompleteTestItem(item: StandardTestItem): boolean {
   );
 }
 
+const VERSION_PATTERN = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))*$/;
+
+export function suggestNextVersion(version: string): string {
+  if (!VERSION_PATTERN.test(version)) {
+    return "";
+  }
+  const segments = version.split(".").map(Number);
+  const lastIndex = segments.length - 1;
+  segments[lastIndex] = (segments[lastIndex] ?? 0) + 1;
+  return segments.join(".");
+}
+
 export function suggestTestItemId(chapter: StandardChapter): string {
   const chapterId = chapter.chapter_id.trim();
   if (chapterId === "") {

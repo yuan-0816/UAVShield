@@ -6,11 +6,18 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 
+class ApiIssue(BaseModel):
+    field_path: str | None = None
+    message_key: str
+    params: dict[str, str] = Field(default_factory=dict)
+
+
 class ApiError(BaseModel):
     code: str
     message_key: str
     field_path: str | None = None
-    params: dict[str, str] = Field(default_factory=dict)
+    params: dict[str, str] = Field(default_factory=dict[str, str])
+    issues: list[ApiIssue] = Field(default_factory=list[ApiIssue])
 
 
 def error_response(
@@ -20,12 +27,14 @@ def error_response(
     *,
     field_path: str | None = None,
     params: dict[str, str] | None = None,
+    issues: list[ApiIssue] | None = None,
 ) -> JSONResponse:
     payload = ApiError(
         code=code,
         message_key=message_key,
         field_path=field_path,
         params=params or {},
+        issues=issues or [],
     )
     return JSONResponse(status_code=status_code, content=payload.model_dump())
 

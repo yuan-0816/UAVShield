@@ -22,12 +22,20 @@ def draft_files(data_dir: Path) -> list[Path]:
     return sorted((data_dir / "inspection-standards" / "drafts").glob("*.json"))
 
 
+def published_files(data_dir: Path) -> list[Path]:
+    return sorted((data_dir / "inspection-standards").glob("*.json"))
+
+
 def write_document(data_dir: Path, document: dict[str, Any]) -> None:
-    drafts = data_dir / "inspection-standards" / "drafts"
-    drafts.mkdir(parents=True, exist_ok=True)
-    (drafts / f"{document['standard_version_id']}.json").write_text(
-        json.dumps(document, ensure_ascii=False), encoding="utf-8"
-    )
+    base = data_dir / "inspection-standards"
+    if document["status"] == "draft":
+        directory = base / "drafts"
+        name = f"{document['standard_version_id']}.json"
+    else:
+        directory = base
+        name = f"{document['standard_id']}-{document['version']}.json"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / name).write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
 
 
 def test_empty_catalog_lists_no_groups(client: TestClient) -> None:
@@ -95,6 +103,7 @@ def test_unknown_standard_is_reported_with_stable_error(client: TestClient) -> N
         "message_key": "errors.standards.notFound",
         "field_path": None,
         "params": {},
+        "issues": [],
     }
 
 
@@ -257,6 +266,7 @@ def test_second_draft_cannot_reuse_an_existing_formal_identity(client: TestClien
         "message_key": "errors.standards.identityConflict",
         "field_path": "version",
         "params": {},
+        "issues": [],
     }
     assert client.get(f"/api/standards/{duplicate['standard_version_id']}").json() == duplicate
 
@@ -311,6 +321,7 @@ def test_corrupt_document_is_reported_instead_of_being_hidden(
         "message_key": "errors.standards.corrupt",
         "field_path": None,
         "params": {},
+        "issues": [],
     }
 
 
@@ -498,3 +509,364 @@ def test_active_version_cannot_be_edited_as_a_draft(client: TestClient, data_dir
 
     assert response.status_code == 409
     assert response.json()["code"] == "standard_not_editable"
+
+
+def valid_chapters() -> list[dict[str, Any]]:
+    return [chapter_payload("6", "無人機系統", [item_payload("6.1.1")])]
+
+
+def complete_payload(*, version: str = "1.0") -> dict[str, Any]:
+    return draft_payload(
+        name="無人機資安規範",
+        standard_id="uav-security",
+        version=version,
+        chapters=valid_chapters(),
+    )
+
+
+def activate(client: TestClient, standard_version_id: str):
+    return client.post(f"/api/standards/{standard_version_id}/activate")
+
+
+def test_activation_reports_every_missing_identity_and_structure_field_at_once(
+    client: TestClient,
+) -> None:
+    created = client.post("/api/standards").json()
+
+    response = activate(client, created["standard_version_id"])
+
+    assert response.status_code == 422
+    error = response.json()
+    assert error["code"] == "standard_invalid"
+    assert error["message_key"] == "errors.standards.invalidForActivation"
+    assert [(issue["field_path"], issue["message_key"]) for issue in error["issues"]] == [
+        ("name", "errors.standards.nameRequired"),
+        ("standard_id", "errors.standards.standardIdRequired"),
+        ("version", "errors.standards.versionRequired"),
+        ("chapters", "errors.standards.chapterRequired"),
+    ]
+
+
+def test_activation_reports_chapter_and_test_item_problems_with_field_paths(
+    client: TestClient,
+) -> None:
+    created = client.post("/api/standards").json()
+    client.put(
+        f"/api/standards/{created['standard_version_id']}",
+        json=draft_payload(
+            name="規範",
+            chapters=[
+                chapter_payload("", ""),
+                chapter_payload(
+                    "6",
+                    "",
+                    [
+                        item_payload("")
+                        | {
+                            "name": "",
+                            "targets": [],
+                            "purpose": "",
+                            "method": "",
+                            "criteria": ["", "有效條件"],
+                        }
+                    ],
+                ),
+            ],
+        ),
+    )
+
+    response = activate(client, created["standard_version_id"])
+
+    assert response.status_code == 422
+    assert [(issue["field_path"], issue["message_key"]) for issue in response.json()["issues"]] == [
+        ("chapters.0.chapter_id", "errors.standards.chapterIdRequired"),
+        ("chapters.0.name", "errors.standards.chapterNameRequired"),
+        ("chapters.0.test_items", "errors.standards.chapterTestItemRequired"),
+        ("chapters.1.name", "errors.standards.chapterNameRequired"),
+        ("chapters.1.test_items.0.test_item_id", "errors.standards.testItemIdRequired"),
+        ("chapters.1.test_items.0.name", "errors.standards.testItemNameRequired"),
+        ("chapters.1.test_items.0.targets", "errors.standards.targetsRequired"),
+        ("chapters.1.test_items.0.purpose", "errors.standards.purposeRequired"),
+        ("chapters.1.test_items.0.method", "errors.standards.methodRequired"),
+        ("chapters.1.test_items.0.criteria.0", "errors.standards.criterionRequired"),
+    ]
+
+
+def test_activation_rejects_duplicate_chapter_and_test_item_ids(client: TestClient) -> None:
+    created = client.post("/api/standards").json()
+    client.put(
+        f"/api/standards/{created['standard_version_id']}",
+        json=draft_payload(
+            name="規範",
+            chapters=[
+                chapter_payload("6", "第一章", [item_payload("6.1"), item_payload("6.1")]),
+                chapter_payload("6", "第二章", [item_payload("6.2")]),
+            ],
+        ),
+    )
+
+    response = activate(client, created["standard_version_id"])
+
+    assert response.status_code == 422
+    assert [(issue["field_path"], issue["message_key"]) for issue in response.json()["issues"]] == [
+        ("chapters.0.test_items.1.test_item_id", "errors.standards.testItemIdDuplicate"),
+        ("chapters.1.chapter_id", "errors.standards.chapterIdDuplicate"),
+    ]
+
+
+def test_complete_draft_is_activated_and_persisted(client: TestClient, data_dir: Path) -> None:
+    created = client.post("/api/standards").json()
+    client.put(f"/api/standards/{created['standard_version_id']}", json=complete_payload())
+
+    response = activate(client, created["standard_version_id"])
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "active"
+    assert response.json()["structure_locked"] is False
+    assert draft_files(data_dir) == []
+    stored_files = published_files(data_dir)
+    assert [path.name for path in stored_files] == ["uav-security-1.0.json"]
+    assert json.loads(stored_files[0].read_text(encoding="utf-8"))["status"] == "active"
+
+
+def test_multiple_versions_of_one_standard_can_be_active_together(client: TestClient) -> None:
+    first = client.post("/api/standards").json()
+    client.put(f"/api/standards/{first['standard_version_id']}", json=complete_payload())
+    second = client.post(
+        f"/api/standards/{first['standard_version_id']}/copy", json={"version": "2.0"}
+    ).json()
+    client.put(
+        f"/api/standards/{second['standard_version_id']}",
+        json=complete_payload(version="2.0") | {"name": "規範第二版"},
+    )
+
+    assert activate(client, first["standard_version_id"]).status_code == 200
+    assert activate(client, second["standard_version_id"]).status_code == 200
+
+    versions = client.get("/api/standards").json()["groups"][0]["versions"]
+    assert [version["status"] for version in versions] == ["active", "active"]
+
+
+def test_blank_draft_cannot_activate_with_an_existing_standard_id(client: TestClient) -> None:
+    original = client.post("/api/standards").json()
+    client.put(f"/api/standards/{original['standard_version_id']}", json=complete_payload())
+    new_standard = client.post("/api/standards").json()
+    client.put(
+        f"/api/standards/{new_standard['standard_version_id']}",
+        json=complete_payload(version="9.9"),
+    )
+
+    response = activate(client, new_standard["standard_version_id"])
+
+    assert response.status_code == 422
+    assert response.json()["issues"] == [
+        {
+            "field_path": "standard_id",
+            "message_key": "errors.standards.standardIdExisting",
+            "params": {},
+        }
+    ]
+
+
+def test_active_unlocked_version_returns_to_draft_and_becomes_editable(
+    client: TestClient, data_dir: Path
+) -> None:
+    created = client.post("/api/standards").json()
+    client.put(f"/api/standards/{created['standard_version_id']}", json=complete_payload())
+    activate(client, created["standard_version_id"])
+
+    returned = client.post(f"/api/standards/{created['standard_version_id']}/return-to-draft")
+
+    assert returned.status_code == 200
+    assert returned.json()["status"] == "draft"
+    assert published_files(data_dir) == []
+    assert [path.name for path in draft_files(data_dir)] == [
+        f"{created['standard_version_id']}.json"
+    ]
+    edited = client.put(
+        f"/api/standards/{created['standard_version_id']}",
+        json=complete_payload() | {"name": "修正後規範"},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["name"] == "修正後規範"
+
+
+def test_locked_version_cannot_return_to_draft(client: TestClient, data_dir: Path) -> None:
+    locked = document_for_version("1.0")
+    locked["status"] = "active"
+    locked["structure_locked"] = True
+    locked["locked_at"] = "2026-03-01T00:00:00Z"
+    write_document(data_dir, locked)
+
+    response = client.post("/api/standards/00000000-0000-0000-0000-000000000001/return-to-draft")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "standard_structure_locked"
+
+
+def test_locked_active_version_can_be_deactivated_and_reactivated(
+    client: TestClient, data_dir: Path
+) -> None:
+    locked = document_for_version("1.0")
+    locked["status"] = "active"
+    locked["structure_locked"] = True
+    locked["locked_at"] = "2026-03-01T00:00:00Z"
+    write_document(data_dir, locked)
+    standard_version_id = "00000000-0000-0000-0000-000000000001"
+
+    deactivated = client.post(f"/api/standards/{standard_version_id}/deactivate")
+    restored = client.post(f"/api/standards/{standard_version_id}/activate")
+
+    assert deactivated.status_code == 200
+    assert deactivated.json()["status"] == "inactive"
+    assert restored.status_code == 200
+    assert restored.json()["status"] == "active"
+    assert [path.name for path in published_files(data_dir)] == ["uav-security-1.0.json"]
+    assert draft_files(data_dir) == []
+
+
+def test_unlocked_active_version_cannot_be_deactivated(client: TestClient) -> None:
+    created = client.post("/api/standards").json()
+    client.put(f"/api/standards/{created['standard_version_id']}", json=complete_payload())
+    activate(client, created["standard_version_id"])
+
+    response = client.post(f"/api/standards/{created['standard_version_id']}/deactivate")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "standard_not_deactivatable"
+
+
+def test_copying_a_version_creates_an_independent_draft_with_the_same_standard_id(
+    client: TestClient, data_dir: Path
+) -> None:
+    source = client.post("/api/standards").json()
+    client.put(
+        f"/api/standards/{source['standard_version_id']}",
+        json=complete_payload(),
+    )
+
+    copied = client.post(
+        f"/api/standards/{source['standard_version_id']}/copy", json={"version": "1.1"}
+    )
+
+    assert copied.status_code == 201
+    copy = copied.json()
+    assert copy["standard_version_id"] != source["standard_version_id"]
+    assert copy["standard_id"] == "uav-security"
+    assert copy["name"] == "無人機資安規範"
+    assert copy["version"] == "1.1"
+    assert copy["status"] == "draft"
+    assert copy["structure_locked"] is False
+    assert copy["copied_from_standard_version_id"] == source["standard_version_id"]
+    assert copy["chapters"] == complete_payload()["chapters"]
+
+    client.put(
+        f"/api/standards/{copy['standard_version_id']}",
+        json={
+            "name": "獨立副本",
+            "standard_id": "uav-security",
+            "version": "1.1",
+            "chapters": [chapter_payload("8.1", "地面控制系統", [item_payload("8.1.1")])],
+        },
+    )
+    source_document = client.get(f"/api/standards/{source['standard_version_id']}").json()
+    assert source_document["chapters"] == complete_payload()["chapters"]
+
+
+def test_copy_requires_a_new_valid_version_and_unique_identity(client: TestClient) -> None:
+    source = client.post("/api/standards").json()
+    client.put(f"/api/standards/{source['standard_version_id']}", json=complete_payload())
+
+    missing = client.post(
+        f"/api/standards/{source['standard_version_id']}/copy", json={"version": ""}
+    )
+    invalid = client.post(
+        f"/api/standards/{source['standard_version_id']}/copy", json={"version": "1.01"}
+    )
+    duplicate = client.post(
+        f"/api/standards/{source['standard_version_id']}/copy", json={"version": "1.0"}
+    )
+
+    assert missing.status_code == 422
+    assert missing.json()["field_path"] == "version"
+    assert invalid.status_code == 422
+    assert invalid.json()["field_path"] == "version"
+    assert duplicate.status_code == 409
+    assert duplicate.json()["code"] == "standard_identity_conflict"
+
+
+def test_unidentified_draft_cannot_be_copied(client: TestClient) -> None:
+    created = client.post("/api/standards").json()
+
+    response = client.post(
+        f"/api/standards/{created['standard_version_id']}/copy", json={"version": "1.0"}
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "standard_copy_unavailable"
+
+
+def test_copied_draft_cannot_change_its_standard_id(client: TestClient) -> None:
+    source = client.post("/api/standards").json()
+    client.put(f"/api/standards/{source['standard_version_id']}", json=complete_payload())
+    copy = client.post(
+        f"/api/standards/{source['standard_version_id']}/copy", json={"version": "1.1"}
+    ).json()
+
+    response = client.put(
+        f"/api/standards/{copy['standard_version_id']}",
+        json={
+            "name": "副本",
+            "standard_id": "another-standard",
+            "version": "1.1",
+            "chapters": valid_chapters(),
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "standard_identity_fixed"
+    assert client.get(f"/api/standards/{copy['standard_version_id']}").json() == copy
+
+
+def test_unused_unlocked_version_can_be_deleted(client: TestClient, data_dir: Path) -> None:
+    created = client.post("/api/standards").json()
+
+    response = client.delete(f"/api/standards/{created['standard_version_id']}")
+
+    assert response.status_code == 204
+    assert draft_files(data_dir) == []
+    assert client.get(f"/api/standards/{created['standard_version_id']}").status_code == 404
+
+
+def test_locked_version_cannot_be_deleted(client: TestClient, data_dir: Path) -> None:
+    locked = document_for_version("1.0")
+    locked["structure_locked"] = True
+    locked["locked_at"] = "2026-03-01T00:00:00Z"
+    write_document(data_dir, locked)
+    path = draft_files(data_dir)[0]
+
+    response = client.delete("/api/standards/00000000-0000-0000-0000-000000000001")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "standard_structure_locked"
+    assert path.is_file()
+
+
+def test_activation_write_failure_keeps_the_draft(
+    client: TestClient, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = client.post("/api/standards").json()
+    client.put(f"/api/standards/{created['standard_version_id']}", json=complete_payload())
+
+    def fail_replace(source: object, destination: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("uavshield.storage.os.replace", fail_replace)
+
+    response = activate(client, created["standard_version_id"])
+
+    assert response.status_code == 500
+    assert response.json()["code"] == "standard_write_failed"
+    assert (
+        client.get(f"/api/standards/{created['standard_version_id']}").json()["status"] == "draft"
+    )

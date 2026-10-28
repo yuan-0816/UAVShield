@@ -37,6 +37,7 @@ class StandardDocument(BaseModel):
     structure_locked: bool
     locked_at: datetime | None
     last_corrected_at: datetime | None
+    copied_from_standard_version_id: str | None = None
     chapters: list[Chapter]
 
     @field_validator("standard_id")
@@ -59,6 +60,10 @@ class StandardDraftUpdate(BaseModel):
     standard_id: str
     version: str
     chapters: list[Chapter]
+
+
+class StandardCopyRequest(BaseModel):
+    version: str
 
 
 class StandardVersionSummary(BaseModel):

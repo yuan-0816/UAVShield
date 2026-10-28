@@ -6,6 +6,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from uavshield.standards.activation import StandardIssue, validate_for_activation
 from uavshield.standards.models import (
     StandardCatalog,
     StandardDocument,
@@ -13,7 +14,7 @@ from uavshield.standards.models import (
     StandardGroup,
     StandardVersionSummary,
 )
-from uavshield.standards.validation import version_sort_key
+from uavshield.standards.validation import DraftFieldError, normalize_version, version_sort_key
 from uavshield.storage import read_json, write_json
 
 
@@ -33,13 +34,42 @@ class StandardIdentityConflictError(Exception):
     """Raised when another version already uses the same formal identity."""
 
 
+class StandardIdentityFixedError(Exception):
+    """Raised when a copied draft tries to change its inherited standard_id."""
+
+
+class StandardStructureLockedError(Exception):
+    """Raised when a lifecycle operation is forbidden for a locked version."""
+
+
+class StandardStatusConflictError(Exception):
+    """Raised when a lifecycle operation does not fit the current status."""
+
+
+class StandardNotDeactivatableError(Exception):
+    """Raised when an unlocked active version is asked to deactivate."""
+
+
+class StandardCopyUnavailableError(Exception):
+    """Raised when an unidentified draft cannot seed a new version."""
+
+
+class StandardActivationError(Exception):
+    """Raised when a draft cannot be activated because content is incomplete."""
+
+    def __init__(self, issues: list[StandardIssue]) -> None:
+        super().__init__("standard is not valid for activation")
+        self.issues = issues
+
+
 class StandardWriteError(Exception):
     """Raised when a standard document cannot be written to disk."""
 
 
 class StandardsRepository:
     def __init__(self, data_dir: Path) -> None:
-        self._drafts_dir = data_dir / "inspection-standards" / "drafts"
+        self._root_dir = data_dir / "inspection-standards"
+        self._drafts_dir = self._root_dir / "drafts"
 
     def catalog(self) -> StandardCatalog:
         grouped: dict[str, list[StandardDocument]] = {}
@@ -76,9 +106,30 @@ class StandardsRepository:
         return StandardCatalog(groups=groups)
 
     def list_documents(self) -> list[StandardDocument]:
-        if not self._drafts_dir.is_dir():
-            return []
-        return [self._read(path) for path in sorted(self._drafts_dir.glob("*.json"))]
+        return [document for _, document in self._entries()]
+
+    def _entries(self) -> list[tuple[Path, StandardDocument]]:
+        entries: list[tuple[Path, StandardDocument]] = []
+        for directory in (self._drafts_dir, self._root_dir):
+            if not directory.is_dir():
+                continue
+            for path in sorted(directory.glob("*.json")):
+                try:
+                    entries.append((path, self._read(path)))
+                except FileNotFoundError:
+                    continue
+        return entries
+
+    def _locate(self, standard_version_id: str) -> tuple[Path, StandardDocument]:
+        for path, document in self._entries():
+            if document.standard_version_id == standard_version_id:
+                return path, document
+        raise StandardNotFoundError
+
+    def _target_path(self, document: StandardDocument) -> Path:
+        if document.status == "draft":
+            return self._drafts_dir / f"{document.standard_version_id}.json"
+        return self._root_dir / f"{document.standard_id}-{document.version}.json"
 
     def create_draft(self) -> StandardDocument:
         document = StandardDocument(
@@ -96,17 +147,20 @@ class StandardsRepository:
         return document
 
     def get(self, standard_version_id: str) -> StandardDocument:
-        path = self._path_for(standard_version_id)
-        if path is None or not path.is_file():
-            raise StandardNotFoundError
-        return self._read(path)
+        _, document = self._locate(standard_version_id)
+        return document
 
     def update_draft(
         self, standard_version_id: str, update: StandardDraftUpdate
     ) -> StandardDocument:
-        document = self.get(standard_version_id)
+        path, document = self._locate(standard_version_id)
         if document.status != "draft" or document.structure_locked:
             raise StandardNotEditableError
+        if (
+            document.copied_from_standard_version_id is not None
+            and update.standard_id != document.standard_id
+        ):
+            raise StandardIdentityFixedError
         if (
             update.standard_id
             and update.version
@@ -124,8 +178,77 @@ class StandardsRepository:
                 "chapters": update.chapters,
             }
         )
-        self._write(updated)
+        self._write(updated, previous_path=path)
         return updated
+
+    def activate(self, standard_version_id: str) -> StandardDocument:
+        path, document = self._locate(standard_version_id)
+        if document.status == "active":
+            raise StandardStatusConflictError
+        issues = (
+            []
+            if document.structure_locked
+            else validate_for_activation(document, self.list_documents())
+        )
+        if issues:
+            raise StandardActivationError(issues)
+        updated = document.model_copy(update={"status": "active"})
+        self._write(updated, previous_path=path)
+        return updated
+
+    def deactivate(self, standard_version_id: str) -> StandardDocument:
+        path, document = self._locate(standard_version_id)
+        if document.status != "active":
+            raise StandardStatusConflictError
+        if not document.structure_locked:
+            raise StandardNotDeactivatableError
+        updated = document.model_copy(update={"status": "inactive"})
+        self._write(updated, previous_path=path)
+        return updated
+
+    def return_to_draft(self, standard_version_id: str) -> StandardDocument:
+        path, document = self._locate(standard_version_id)
+        if document.structure_locked:
+            raise StandardStructureLockedError
+        if document.status != "active":
+            raise StandardStatusConflictError
+        updated = document.model_copy(update={"status": "draft"})
+        self._write(updated, previous_path=path)
+        return updated
+
+    def copy_version(self, standard_version_id: str, version: str) -> StandardDocument:
+        _, source = self._locate(standard_version_id)
+        if source.standard_id == "":
+            raise StandardCopyUnavailableError
+        if version == "":
+            raise DraftFieldError("version", "errors.standards.versionRequired")
+        normalize_version(version)
+        if self._identity_is_taken(source.standard_id, version, except_id=""):
+            raise StandardIdentityConflictError
+
+        copied = source.model_copy(
+            deep=True,
+            update={
+                "standard_version_id": str(uuid.uuid4()),
+                "version": version,
+                "status": "draft",
+                "structure_locked": False,
+                "locked_at": None,
+                "last_corrected_at": None,
+                "copied_from_standard_version_id": source.standard_version_id,
+            },
+        )
+        self._write(copied)
+        return copied
+
+    def delete(self, standard_version_id: str) -> None:
+        path, document = self._locate(standard_version_id)
+        if document.structure_locked:
+            raise StandardStructureLockedError
+        try:
+            path.unlink()
+        except OSError as error:
+            raise StandardWriteError from error
 
     def _identity_is_taken(self, standard_id: str, version: str, *, except_id: str) -> bool:
         return any(
@@ -135,26 +258,19 @@ class StandardsRepository:
             for document in self.list_documents()
         )
 
-    def _path_for(self, standard_version_id: str) -> Path | None:
-        try:
-            identifier = uuid.UUID(standard_version_id)
-        except ValueError:
-            return None
-        if str(identifier) != standard_version_id:
-            return None
-        return self._drafts_dir / f"{identifier}.json"
-
     def _read(self, path: Path) -> StandardDocument:
         try:
             return StandardDocument.model_validate(read_json(path))
+        except FileNotFoundError:
+            raise
         except (OSError, json.JSONDecodeError, ValidationError) as error:
             raise StandardCorruptError(path.name) from error
 
-    def _write(self, document: StandardDocument) -> None:
-        path = self._path_for(document.standard_version_id)
-        if path is None:
-            raise StandardWriteError
+    def _write(self, document: StandardDocument, *, previous_path: Path | None = None) -> None:
+        path = self._target_path(document)
         try:
             write_json(path, document.model_dump(mode="json"))
+            if previous_path is not None and previous_path != path:
+                previous_path.unlink(missing_ok=True)
         except OSError as error:
             raise StandardWriteError from error
