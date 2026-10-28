@@ -50,13 +50,17 @@ describe("系統首頁", () => {
   });
 
   it("點選入口後進入對應工作區", async () => {
-    mockHealth({ ok: true, body: { status: "ok", version: "0.1.0" } });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const body = url === "/api/standards" ? { groups: [] } : { status: "ok", version: "0.1.0" };
+      return { ok: true, json: async () => body } as Response;
+    });
     const user = userEvent.setup();
     renderApp();
 
     await user.click(screen.getByRole("link", { name: "檢測規範管理" }));
 
-    expect(screen.getByRole("heading", { name: "檢測規範管理" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "檢測規範管理" })).toBeInTheDocument();
   });
 
   it("後端可用時以文字顯示正常狀態", async () => {

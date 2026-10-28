@@ -226,3 +226,4 @@ frontend/.openapi.json
 
 # Python / backend
 backend/.venv/
+backend/shared-data/

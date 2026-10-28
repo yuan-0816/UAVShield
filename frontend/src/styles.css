@@ -91,3 +91,81 @@ body {
 .workspace-back:hover {
   text-decoration: underline;
 }
+
+.standards-toolbar {
+  margin: 20px 0 8px;
+}
+
+.standard-group {
+  margin-top: 28px;
+}
+
+.standard-group-header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.standard-group-header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.standard-group-id {
+  font-family: Consolas, monospace;
+  font-size: 13px;
+  color: #57606a;
+}
+
+.standards-empty {
+  color: #57606a;
+}
+
+.standard-editor {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 24px;
+}
+
+.standard-editor-nav {
+  padding-right: 16px;
+  border-right: 1px solid #e5e7eb;
+}
+
+.standard-editor-nav-item {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #eef3fd;
+}
+
+.standard-editor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 520px;
+}
+
+.standard-editor-status {
+  display: flex;
+  align-items: center;
+}
+
+.identity-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.identity-field label {
+  font-weight: 600;
+}
+
+.identity-field-error {
+  margin: 0;
+  color: #cf1322;
+  font-size: 13px;
+}

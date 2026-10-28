@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Link, Route, Routes } from "react-router-dom";
 
 import { HomePage } from "./pages/HomePage";
+import { StandardEditorPage } from "./pages/StandardEditorPage";
+import { StandardsPage } from "./pages/StandardsPage";
 import { NotFoundPage, WorkspacePage } from "./pages/WorkspacePage";
 import { workspaces } from "./workspaces";
 
@@ -23,13 +25,17 @@ export function App() {
       <main className="app-content">
         <Routes>
           <Route path="/" element={<HomePage />} />
-          {workspaces.map((workspace) => (
-            <Route
-              key={workspace.path}
-              path={workspace.path}
-              element={<WorkspacePage workspaceKey={workspace.key} />}
-            />
-          ))}
+          <Route path="/standards" element={<StandardsPage />} />
+          <Route path="/standards/:standardVersionId" element={<StandardEditorPage />} />
+          {workspaces
+            .filter((workspace) => workspace.path !== "/standards")
+            .map((workspace) => (
+              <Route
+                key={workspace.path}
+                path={workspace.path}
+                element={<WorkspacePage workspaceKey={workspace.key} />}
+              />
+            ))}
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </main>

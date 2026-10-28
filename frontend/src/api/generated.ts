@@ -21,6 +21,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/standards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Standards */
+        get: operations["list_standards_api_standards_get"];
+        put?: never;
+        /** Create Standard */
+        post: operations["create_standard_api_standards_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/standards/{standard_version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Standard */
+        get: operations["read_standard_api_standards__standard_version_id__get"];
+        /** Update Standard */
+        put: operations["update_standard_api_standards__standard_version_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -38,6 +74,15 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** Chapter */
+        Chapter: {
+            /** Chapter Id */
+            chapter_id: string;
+            /** Name */
+            name: string;
+            /** Test Items */
+            test_items: components["schemas"]["TestItem"][];
+        };
         /** HealthResponse */
         HealthResponse: {
             /**
@@ -47,6 +92,91 @@ export interface components {
             status: "ok";
             /** Version */
             version: string;
+        };
+        /** StandardCatalog */
+        StandardCatalog: {
+            /** Groups */
+            groups: components["schemas"]["StandardGroup"][];
+        };
+        /** StandardDocument */
+        StandardDocument: {
+            /** Standard Version Id */
+            standard_version_id: string;
+            /** Standard Id */
+            standard_id: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "active" | "inactive";
+            /** Structure Locked */
+            structure_locked: boolean;
+            /** Locked At */
+            locked_at: string | null;
+            /** Last Corrected At */
+            last_corrected_at: string | null;
+            /** Chapters */
+            chapters: components["schemas"]["Chapter"][];
+        };
+        /** StandardGroup */
+        StandardGroup: {
+            /** Standard Id */
+            standard_id: string;
+            /** Versions */
+            versions: components["schemas"]["StandardVersionSummary"][];
+        };
+        /** StandardIdentityUpdate */
+        StandardIdentityUpdate: {
+            /** Name */
+            name: string;
+            /** Standard Id */
+            standard_id: string;
+            /** Version */
+            version: string;
+        };
+        /** StandardVersionSummary */
+        StandardVersionSummary: {
+            /** Standard Version Id */
+            standard_version_id: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "active" | "inactive";
+            /** Structure Locked */
+            structure_locked: boolean;
+            /** Locked At */
+            locked_at: string | null;
+            /** Last Corrected At */
+            last_corrected_at: string | null;
+        };
+        /** TestItem */
+        TestItem: {
+            /** Test Item Id */
+            test_item_id: string;
+            /** Name */
+            name: string;
+            /** Targets */
+            targets: ("UAV" | "GCS")[];
+            /** Purpose */
+            purpose: string;
+            /** Method */
+            method: string;
+            /** Criteria */
+            criteria: string[];
+            /**
+             * Criteria Logic
+             * @enum {string}
+             */
+            criteria_logic: "AND" | "OR";
         };
     };
     responses: never;
@@ -73,6 +203,238 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    list_standards_api_standards_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandardCatalog"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_standard_api_standards_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandardDocument"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_standard_api_standards__standard_version_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                standard_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandardDocument"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_standard_api_standards__standard_version_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                standard_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StandardIdentityUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandardDocument"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Internal Server Error */

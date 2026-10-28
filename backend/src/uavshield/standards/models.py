@@ -1,0 +1,79 @@
+"""Validated JSON models for an inspection standard version."""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, field_validator
+
+from uavshield.standards.validation import STANDARD_ID_PATTERN, VERSION_PATTERN
+
+StandardStatus = Literal["draft", "active", "inactive"]
+CriterionLogic = Literal["AND", "OR"]
+InspectionTarget = Literal["UAV", "GCS"]
+
+
+class TestItem(BaseModel):
+    test_item_id: str
+    name: str
+    targets: list[InspectionTarget]
+    purpose: str
+    method: str
+    criteria: list[str]
+    criteria_logic: CriterionLogic
+
+
+class Chapter(BaseModel):
+    chapter_id: str
+    name: str
+    test_items: list[TestItem]
+
+
+class StandardDocument(BaseModel):
+    standard_version_id: str
+    standard_id: str
+    name: str
+    version: str
+    status: StandardStatus
+    structure_locked: bool
+    locked_at: datetime | None
+    last_corrected_at: datetime | None
+    chapters: list[Chapter]
+
+    @field_validator("standard_id")
+    @classmethod
+    def validate_standard_id(cls, value: str) -> str:
+        if value and STANDARD_ID_PATTERN.fullmatch(value) is None:
+            raise ValueError("standard_id must use lowercase letters, digits, and hyphens")
+        return value
+
+    @field_validator("version")
+    @classmethod
+    def validate_version(cls, value: str) -> str:
+        if value and VERSION_PATTERN.fullmatch(value) is None:
+            raise ValueError("version must use dot-separated numeric segments")
+        return value
+
+
+class StandardIdentityUpdate(BaseModel):
+    name: str
+    standard_id: str
+    version: str
+
+
+class StandardVersionSummary(BaseModel):
+    standard_version_id: str
+    name: str
+    version: str
+    status: StandardStatus
+    structure_locked: bool
+    locked_at: datetime | None
+    last_corrected_at: datetime | None
+
+
+class StandardGroup(BaseModel):
+    standard_id: str
+    versions: list[StandardVersionSummary]
+
+
+class StandardCatalog(BaseModel):
+    groups: list[StandardGroup]

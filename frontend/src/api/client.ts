@@ -32,8 +32,11 @@ async function readError(response: Response): Promise<ApiError> {
   }
 }
 
-async function request<T>(path: string): Promise<T> {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
+export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    headers: { Accept: "application/json", ...init?.headers },
+  });
   if (!response.ok) {
     throw new ApiRequestError(await readError(response));
   }
@@ -41,5 +44,5 @@ async function request<T>(path: string): Promise<T> {
 }
 
 export function fetchHealth(): Promise<HealthResponse> {
-  return request<HealthResponse>("/api/health");
+  return apiRequest<HealthResponse>("/api/health");
 }

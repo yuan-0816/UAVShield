@@ -16,12 +16,19 @@ from uavshield.errors import (
 )
 from uavshield.frontend import register_frontend
 from uavshield.health import router as health_router
-from uavshield.settings import LOOPBACK_HOST, Settings, static_dir_from_environment
+from uavshield.settings import (
+    LOOPBACK_HOST,
+    Settings,
+    data_dir_from_environment,
+    static_dir_from_environment,
+)
+from uavshield.standards.repository import StandardsRepository
+from uavshield.standards.router import build_standards_router
 
 GRACEFUL_SHUTDOWN_SECONDS = 5
 
 
-def create_app(static_dir: Path | str | None = None) -> FastAPI:
+def create_app(static_dir: Path | str | None = None, data_dir: Path | str | None = None) -> FastAPI:
     app = FastAPI(
         title="UAVShield",
         version=__version__,
@@ -31,6 +38,11 @@ def create_app(static_dir: Path | str | None = None) -> FastAPI:
     )
 
     app.include_router(health_router, prefix="/api")
+
+    resolved_data_dir = Path(data_dir) if data_dir is not None else data_dir_from_environment()
+    app.include_router(
+        build_standards_router(StandardsRepository(resolved_data_dir)), prefix="/api"
+    )
 
     @app.api_route(
         "/api/{rest:path}",
