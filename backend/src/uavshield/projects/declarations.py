@@ -1,9 +1,11 @@
-"""Staged customer declaration files and read-only import preview.
+"""Staged customer declaration files and unified save promotion.
 
 Ticket 16 stages the untouched customer DOCX under ``.pending-declaration/``
-without touching formal project data. Promotion, archiving, and removal are
-deferred to ticket 17's unified save transaction; this module only reserves
-the staging structure and guarantees read-only scanning.
+without touching formal project data. Ticket 17 promotes the staged file to
+``documents/declarations/<original-name>`` and archives the previous current
+file under ``documents/declarations/archive/`` with a unique name, or removes
+the current association while archiving the document. All file helpers here
+leave unknown parts and unmanaged Custom XML untouched by copying bytes.
 """
 
 from __future__ import annotations
@@ -12,9 +14,11 @@ import base64
 import binascii
 import io
 import re
+import shutil
 import uuid
 import zipfile
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +28,36 @@ from uavshield.declaration_template.scanner import W_NS, CatalogFieldView
 from uavshield.projects.validation import normalize_multi_line, normalize_single_line
 
 STAGING_DIR_NAME = ".pending-declaration"
+DECLARATION_DIR_NAME = "documents/declarations"
+DECLARATION_ARCHIVE_DIR_NAME = "documents/declarations/archive"
 MAX_DECLARATION_BYTES = 20 * 1024 * 1024
 DOCUMENT_PART = "word/document.xml"
 _STAGED_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+_WINDOWS_RESERVED = set('\\/:*?"<>|')
+_RESERVED_BASENAMES = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+}
 
 W14_NS = "http://schemas.microsoft.com/office/word/2010/wordml"
 _NS = {"w": W_NS}
@@ -532,3 +563,58 @@ def discard_staged_declarations(project_root: Path, staged_ids: list[str]) -> li
         except OSError:
             continue
     return deleted
+
+
+def sanitize_declaration_file_name(raw: str | None) -> str:
+    """Return a safe basename for the promoted current declaration file."""
+    if raw is None or raw == "":
+        raise DeclarationTypeInvalidError("missing declaration file name")
+    if "/" in raw or "\\" in raw or Path(raw).name != raw:
+        raise DeclarationTypeInvalidError(f"invalid declaration file name: {raw}")
+    base = raw
+    if base == "" or base in (".", ".."):
+        raise DeclarationTypeInvalidError(f"invalid declaration file name: {raw}")
+    if len(base) > 100:
+        raise DeclarationTypeInvalidError(f"invalid declaration file name: {raw}")
+    if base != base.strip() or base.endswith("."):
+        raise DeclarationTypeInvalidError(f"invalid declaration file name: {raw}")
+    for char in base:
+        if char in _WINDOWS_RESERVED or ord(char) < 32:
+            raise DeclarationTypeInvalidError(f"invalid declaration file name: {raw}")
+    if Path(base).suffix.lower() != ".docx":
+        raise DeclarationTypeInvalidError(f"not a docx file: {raw}")
+    stem = base[: -len(Path(base).suffix)] if Path(base).suffix != "" else base
+    if stem.upper() in _RESERVED_BASENAMES:
+        raise DeclarationTypeInvalidError(f"invalid declaration file name: {raw}")
+    return base
+
+
+def archive_name(original_name: str) -> str:
+    """Build a unique archive filename that never overwrites existing files."""
+    suffix = Path(original_name).suffix
+    stem = original_name[: -len(suffix)] if suffix != "" else original_name
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    return f"{stem}_{stamp}_{uuid.uuid4().hex[:8]}{suffix}"
+
+
+def move_to_archive(current: Path, archive_dir: Path) -> Path:
+    """Move the previous current declaration into the archive with a unique name."""
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    target = archive_dir / archive_name(current.name)
+    shutil.move(str(current), str(target))
+    return target
+
+
+def validate_staged_content(content: bytes) -> None:
+    """Re-validate staged bytes at save time so corruption never promotes silently."""
+    if len(content) > MAX_DECLARATION_BYTES:
+        raise DeclarationTooLargeError
+    if len(content) < 4 or content[:2] != b"PK":
+        raise DeclarationUnreadableError("not a readable docx package")
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            archive.read(DOCUMENT_PART)
+    except (zipfile.BadZipFile, KeyError) as error:
+        raise DeclarationUnreadableError(str(error)) from error
+    if has_nested_controls(content):
+        raise DeclarationNestedError

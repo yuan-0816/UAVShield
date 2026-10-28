@@ -124,6 +124,9 @@ class ProjectSaveRequest(BaseModel):
     chapter_ids: list[str]
     values: dict[str, Any] = {}
     photo_changes: dict[str, PhotoChange] = {}
+    declaration_staged_id: str | None = None
+    declaration_file_name: str | None = None
+    declaration_remove: bool = False
 
 
 class PhotoStageRequest(BaseModel):

@@ -1004,6 +1004,15 @@ export interface components {
             photo_changes: {
                 [key: string]: components["schemas"]["PhotoChange"];
             };
+            /** Declaration Staged Id */
+            declaration_staged_id?: string | null;
+            /** Declaration File Name */
+            declaration_file_name?: string | null;
+            /**
+             * Declaration Remove
+             * @default false
+             */
+            declaration_remove: boolean;
         };
         /** StandardCatalog */
         StandardCatalog: {

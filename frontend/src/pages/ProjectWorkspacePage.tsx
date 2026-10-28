@@ -635,6 +635,9 @@ function ProjectForm({
         chapter_ids: chapterIds,
         values: payloadValues as Record<string, string | string[]>,
         photo_changes: photoChanges,
+        declaration_staged_id: pendingDeclaration?.stagedId ?? null,
+        declaration_file_name: pendingDeclaration?.fileName ?? null,
+        declaration_remove: removalPending,
       });
       const nextValues: Record<string, string> = {};
       const stored = (saved.values ?? {}) as Record<string, unknown>;
@@ -656,9 +659,12 @@ function ProjectForm({
       setName(saved.name);
       setValues(nextValues);
       setChapterIds([...saved.chapter_ids]);
-      // Ticket 16 reserves the staged declaration for ticket 17's unified
-      // transaction: values are durable now, but the pending DOCX and removal
-      // intent stay pending until promotion/archive lands.
+      // Ticket 17 unifies declaration promotion, archiving, and removal into
+      // this same save transaction: a new staged DOCX becomes current with the
+      // previous file archived, and removal clears the association. Either
+      // intent is durable now, so no pending declaration state remains.
+      setPendingDeclaration(null);
+      setRemovalPending(false);
       setSaveFailed(false);
       setSuccessMessage(t("projectWorkspace.saveSuccess"));
     } catch (error) {

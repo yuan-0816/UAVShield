@@ -43,6 +43,17 @@ def sdt(sdt_id: int, tag: str) -> str:
     )
 
 
+def valued_sdt(sdt_id: int, tag: str, value: str) -> str:
+    return (
+        "<w:sdt><w:sdtPr>"
+        f'<w:id w:val="{sdt_id}"/><w:tag w:val="{tag}"/><w:alias w:val="display"/>'
+        '<w:text w:multiLine="0"/></w:sdtPr>'
+        "<w:sdtContent>"
+        f'<w:p><w:r><w:t xml:space="preserve">{value}</w:t></w:r></w:p>'
+        "</w:sdtContent></w:sdt>"
+    )
+
+
 def para(inner: str, before: str = "") -> str:
     before_xml = f'<w:r><w:t xml:space="preserve">{before}</w:t></w:r>' if before else ""
     return f"<w:p>{before_xml}{inner}</w:p>"
@@ -76,6 +87,35 @@ def main() -> None:
         archive.writestr("word/document.xml", duplicate_document)
         archive.writestr("word/_rels/document.xml.rels", DOCUMENT_RELS)
     print(f"wrote {duplicate}")
+
+    here = Path(__file__).resolve().parent
+
+    def write(name: str, body: str) -> None:
+        out = here / name
+        document = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:document xmlns:w="{W_NS}"><w:body>{body}</w:body></w:document>'
+        )
+        with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", CONTENT_TYPES)
+            archive.writestr("_rels/.rels", PACKAGE_RELS)
+            archive.writestr("word/document.xml", document)
+            archive.writestr("word/_rels/document.xml.rels", DOCUMENT_RELS)
+        print(f"wrote {out}")
+
+    # Ticket 17 atomic-save fixtures: one placeholder template plus two
+    # customer files sharing TAG-E2E-ATOMIC with different values.
+    write("atomic-template.docx", para(sdt(1, "TAG-E2E-ATOMIC"), before="atomic-"))
+    write(
+        "atomic-customer-a.docx",
+        para(valued_sdt(1, "TAG-E2E-ATOMIC", "原子甲公司"))
+        + para(valued_sdt(2, "UNKNOWN-ATOMIC", "未知值")),
+    )
+    write(
+        "atomic-customer-b.docx",
+        para(valued_sdt(1, "TAG-E2E-ATOMIC", "原子乙公司"))
+        + para(valued_sdt(2, "UNKNOWN-ATOMIC", "未知值")),
+    )
 
 
 if __name__ == "__main__":
