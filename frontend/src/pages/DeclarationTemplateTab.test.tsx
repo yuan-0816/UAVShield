@@ -355,7 +355,11 @@ describe("自我宣告表範本頁籤", () => {
     await user.click(unlockButton);
     const dialog = await screen.findByRole("dialog");
     const dialogButtons = within(dialog).getAllByRole("button");
-    await user.click(dialogButtons[dialogButtons.length - 1]);
+    const okButton = dialogButtons[dialogButtons.length - 1];
+    if (okButton === undefined) {
+      throw new Error("找不到確認按鈕");
+    }
+    await user.click(okButton);
 
     const message = "檔案被 Word 開啟佔用中，請先關閉 Word 再試";
     expect(await within(dialog).findByText(message)).toBeInTheDocument();
