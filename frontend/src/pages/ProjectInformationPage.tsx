@@ -595,7 +595,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
           const groupLocked = group.id !== "" && savedGroupIds.has(group.id);
           return (
             <section
-              key={`${groupPath}-${group.id}`}
+              key={groupPath}
               aria-label={`${t("projectInformation.groupName")} ${groupIndex + 1}`}
             >
               <h2>{`${group.display_name || t("projectInformation.groupName")} (${group.id || "-"})`}</h2>
@@ -667,7 +667,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                   const fieldPath = `${groupPath}.fields.${fieldIndex}`;
                   if (field.field_type === "photo_group") {
                     return (
-                      <div key={`${fieldPath}-${field.id}`}>
+                      <div key={fieldPath}>
                         <div>
                           <Tag color="processing">{t("projectInformation.photoGroup")}</Tag>
                         </div>
@@ -742,7 +742,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                             savedSlotIds.has(slot.id);
                           const isNewSlot = !savedSlotIds.has(slot.id) || slot.id === "";
                           return (
-                            <div key={`${slotPath}-${slot.id}`}>
+                            <div key={slotPath}>
                               <div>
                                 <Tag color={slot.is_active ? "success" : "default"}>
                                   {t(
@@ -946,7 +946,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                   const isNewField = !fieldLocked;
                   const isTextType = TEXT_TYPES.has(field.field_type);
                   return (
-                    <div key={`${fieldPath}-${field.id}`}>
+                    <div key={fieldPath}>
                       <div>
                         <Tag color={field.is_active ? "success" : "default"}>
                           {t(

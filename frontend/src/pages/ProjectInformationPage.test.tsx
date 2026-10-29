@@ -110,6 +110,24 @@ describe("專案資訊分組與文字欄位", () => {
     expect(await screen.findAllByText("分組 ID 重複")).not.toHaveLength(0);
     expect(screen.getByText("儲存失敗")).toBeInTheDocument();
   });
+
+  it("輸入分組 ID 與欄位 ID 時焦點不跳走", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ groups: [] }));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "新增分組" }));
+    await user.type((await screen.findAllByLabelText("分組 ID"))[0]!, "abc");
+    expect((await screen.findAllByLabelText("分組 ID"))[0]).toHaveFocus();
+    expect(((await screen.findAllByLabelText("分組 ID"))[0] as HTMLInputElement).value).toBe(
+      "abc",
+    );
+
+    await user.click(screen.getByRole("button", { name: "新增欄位" }));
+    await user.type(screen.getByLabelText("欄位 ID"), "abc.def");
+    expect(screen.getByLabelText("欄位 ID")).toHaveFocus();
+    expect((screen.getByLabelText("欄位 ID") as HTMLInputElement).value).toBe("abc.def");
+  });
 });
 
 describe("一般欄位型別與生命週期", () => {
