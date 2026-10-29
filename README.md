@@ -17,13 +17,24 @@ pnpm --filter uavshield-frontend exec playwright install chromium
 
 ## 開發模式
 
+開兩個 PowerShell 視窗，分開跑，分開停。視窗一：
+
 ```powershell
-pnpm dev
+pnpm dev:api
+```
+
+視窗二：
+
+```powershell
+pnpm dev:web
 ```
 
 - 前端：<http://127.0.0.1:5173>
 - 後端：<http://127.0.0.1:8000>
 - Vite 將 `/api` 代理至後端，前後端分開啟動。
+- 要停就在各自視窗按 Ctrl+C。不要用會一次開兩個的 `pnpm dev`，
+  它在 Windows 下 Ctrl+C 常常只停外層，裡面的 API 會變孤兒一直跑，
+  只能用工作管理員或 `Stop-Process` 收。分開跑就不會有這個問題。
 
 ## 生產模式
 

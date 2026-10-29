@@ -1,0 +1,122 @@
+"""Generate the committed E2E fixture DOCX with stdlib zipfile only."""
+
+import zipfile
+from pathlib import Path
+
+W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+CONTENT_TYPES = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    '<Default Extension="rels" '
+    'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    '<Default Extension="xml" ContentType="application/xml"/>'
+    '<Override PartName="/word/document.xml" '
+    'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+    "</Types>"
+)
+
+PACKAGE_RELS = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    '<Relationship Id="rId1" '
+    'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+    'Target="word/document.xml"/>'
+    "</Relationships>"
+)
+
+DOCUMENT_RELS = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    "</Relationships>"
+)
+
+
+def sdt(sdt_id: int, tag: str) -> str:
+    return (
+        "<w:sdt><w:sdtPr>"
+        f'<w:id w:val="{sdt_id}"/><w:tag w:val="{tag}"/><w:alias w:val="display"/>'
+        '<w:text w:multiLine="0"/></w:sdtPr>'
+        "<w:sdtContent><w:showingPlcHdr/>"
+        '<w:p><w:r><w:t xml:space="preserve">please fill in</w:t></w:r></w:p>'
+        "</w:sdtContent></w:sdt>"
+    )
+
+
+def valued_sdt(sdt_id: int, tag: str, value: str) -> str:
+    return (
+        "<w:sdt><w:sdtPr>"
+        f'<w:id w:val="{sdt_id}"/><w:tag w:val="{tag}"/><w:alias w:val="display"/>'
+        '<w:text w:multiLine="0"/></w:sdtPr>'
+        "<w:sdtContent>"
+        f'<w:p><w:r><w:t xml:space="preserve">{value}</w:t></w:r></w:p>'
+        "</w:sdtContent></w:sdt>"
+    )
+
+
+def para(inner: str, before: str = "") -> str:
+    before_xml = f'<w:r><w:t xml:space="preserve">{before}</w:t></w:r>' if before else ""
+    return f"<w:p>{before_xml}{inner}</w:p>"
+
+
+def main() -> None:
+    out = Path(__file__).resolve().parent / "blank-template.docx"
+    body = para(sdt(1, "TAG-E2E-001"), before="unit-") + para(sdt(2, "UNKNOWN-E2E"))
+    document = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{W_NS}"><w:body>{body}</w:body></w:document>'
+    )
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
+        archive.writestr("_rels/.rels", PACKAGE_RELS)
+        archive.writestr("word/document.xml", document)
+        archive.writestr("word/_rels/document.xml.rels", DOCUMENT_RELS)
+    print(f"wrote {out}")
+
+    duplicate = Path(__file__).resolve().parent / "duplicate-template.docx"
+    duplicate_body = para(sdt(11, "TAG-E2E-001"), before="unit-") + para(
+        sdt(12, "TAG-E2E-001"), before="unit-"
+    )
+    duplicate_document = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{W_NS}"><w:body>{duplicate_body}</w:body></w:document>'
+    )
+    with zipfile.ZipFile(duplicate, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
+        archive.writestr("_rels/.rels", PACKAGE_RELS)
+        archive.writestr("word/document.xml", duplicate_document)
+        archive.writestr("word/_rels/document.xml.rels", DOCUMENT_RELS)
+    print(f"wrote {duplicate}")
+
+    here = Path(__file__).resolve().parent
+
+    def write(name: str, body: str) -> None:
+        out = here / name
+        document = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:document xmlns:w="{W_NS}"><w:body>{body}</w:body></w:document>'
+        )
+        with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", CONTENT_TYPES)
+            archive.writestr("_rels/.rels", PACKAGE_RELS)
+            archive.writestr("word/document.xml", document)
+            archive.writestr("word/_rels/document.xml.rels", DOCUMENT_RELS)
+        print(f"wrote {out}")
+
+    # Ticket 17 atomic-save fixtures: one placeholder template plus two
+    # customer files sharing TAG-E2E-ATOMIC with different values.
+    write("atomic-template.docx", para(sdt(1, "TAG-E2E-ATOMIC"), before="atomic-"))
+    write(
+        "atomic-customer-a.docx",
+        para(valued_sdt(1, "TAG-E2E-ATOMIC", "原子甲公司"))
+        + para(valued_sdt(2, "UNKNOWN-ATOMIC", "未知值")),
+    )
+    write(
+        "atomic-customer-b.docx",
+        para(valued_sdt(1, "TAG-E2E-ATOMIC", "原子乙公司"))
+        + para(valued_sdt(2, "UNKNOWN-ATOMIC", "未知值")),
+    )
+
+
+if __name__ == "__main__":
+    main()

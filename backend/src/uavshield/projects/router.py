@@ -3,10 +3,20 @@
 from typing import Any
 
 from fastapi import APIRouter
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from uavshield.errors import ApiError, ApiIssue, error_response
 from uavshield.projects.models import (
+    DeclarationDiscardRequest,
+    DeclarationDiscardResponse,
+    DeclarationPreviewRequest,
+    DeclarationPreviewResponse,
+    DeclarationStageRequest,
+    DeclarationStageResponse,
+    PhotoDiscardRequest,
+    PhotoDiscardResponse,
+    PhotoStageRequest,
+    PhotoStageResponse,
     ProjectCreateRequest,
     ProjectCreateResponse,
     ProjectOpenRequest,
@@ -14,6 +24,22 @@ from uavshield.projects.models import (
     ProjectSaveRequest,
 )
 from uavshield.projects.service import (
+    DeclarationNestedError,
+    DeclarationSaveConflictError,
+    DeclarationSourceInvalidError,
+    DeclarationSourceMissingError,
+    DeclarationStagedMissingError,
+    DeclarationTooLargeError,
+    DeclarationTypeInvalidError,
+    DeclarationUnreadableError,
+    DeclarationWriteError,
+    PhotoNotFoundError,
+    PhotoSlotInactiveError,
+    PhotoSlotUnknownError,
+    PhotoStagedMissingError,
+    PhotoTooLargeError,
+    PhotoTypeInvalidError,
+    PhotoWriteError,
     ProjectCatalogCorruptError,
     ProjectCatalogInvalidError,
     ProjectCorruptError,
@@ -150,6 +176,61 @@ def build_projects_router(service: ProjectService) -> APIRouter:
                 "errors.projects.incomplete",
                 params={"missing": error.missing},
             )
+        except PhotoSlotUnknownError as error:
+            return error_response(
+                422,
+                "photo_slot_unknown",
+                "errors.photos.slotUnknown",
+                field_path=f"photos.{error.slot_id}",
+            )
+        except PhotoSlotInactiveError as error:
+            return error_response(
+                422,
+                "photo_slot_inactive",
+                "errors.photos.slotInactive",
+                field_path=f"photos.{error.slot_id}",
+            )
+        except PhotoStagedMissingError:
+            return error_response(422, "photo_staged_missing", "errors.photos.stagedMissing")
+        except DeclarationStagedMissingError:
+            return error_response(
+                422,
+                "declaration_staged_missing",
+                "errors.declaration.stagedMissing",
+                field_path="declaration",
+            )
+        except DeclarationSaveConflictError:
+            return error_response(
+                422,
+                "declaration_invalid",
+                "errors.declaration.saveConflict",
+                field_path="declaration",
+            )
+        except DeclarationTypeInvalidError:
+            return error_response(
+                422,
+                "declaration_type_invalid",
+                "errors.declaration.typeInvalid",
+                field_path="declaration",
+            )
+        except DeclarationTooLargeError:
+            return error_response(
+                422,
+                "declaration_too_large",
+                "errors.declaration.tooLarge",
+                field_path="declaration",
+            )
+        except DeclarationUnreadableError:
+            return error_response(
+                422,
+                "declaration_unreadable",
+                "errors.declaration.unreadable",
+                field_path="declaration",
+            )
+        except DeclarationNestedError:
+            return error_response(
+                422, "declaration_nested", "errors.declaration.nested", field_path="declaration"
+            )
         except ProjectValidationError as error:
             issues = _issues(error.issues)
             return error_response(
@@ -178,5 +259,206 @@ def build_projects_router(service: ProjectService) -> APIRouter:
             )
         except ProjectWriteError:
             return error_response(500, "project_write_failed", "errors.projects.saveFailed")
+
+    @router.post("/projects/photos/stage", response_model=PhotoStageResponse, status_code=201)
+    def stage_photo(request: PhotoStageRequest) -> PhotoStageResponse | JSONResponse:
+        try:
+            return service.stage_photo(
+                request.path, request.slot_id, request.file_name, request.content_base64
+            )
+        except ProjectPathInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_path_invalid",
+                "errors.projects.pathInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectNotFoundError:
+            return error_response(404, "project_not_found", "errors.projects.notFound")
+        except ProjectCorruptError:
+            return error_response(422, "project_corrupt", "errors.projects.corrupt")
+        except PhotoSlotUnknownError as error:
+            return error_response(
+                422,
+                "photo_slot_unknown",
+                "errors.photos.slotUnknown",
+                field_path=f"photos.{error.slot_id}",
+            )
+        except PhotoSlotInactiveError as error:
+            return error_response(
+                422,
+                "photo_slot_inactive",
+                "errors.photos.slotInactive",
+                field_path=f"photos.{error.slot_id}",
+            )
+        except PhotoTypeInvalidError:
+            return error_response(
+                422,
+                "photo_type_invalid",
+                "errors.photos.typeInvalid",
+                field_path=f"photos.{request.slot_id}",
+            )
+        except PhotoTooLargeError:
+            return error_response(
+                422,
+                "photo_too_large",
+                "errors.photos.tooLarge",
+                field_path=f"photos.{request.slot_id}",
+            )
+        except PhotoWriteError:
+            return error_response(500, "photo_write_failed", "errors.photos.writeFailed")
+
+    @router.post("/projects/photos/discard", response_model=PhotoDiscardResponse)
+    def discard_staged_photos(request: PhotoDiscardRequest) -> PhotoDiscardResponse | JSONResponse:
+        try:
+            return service.discard_staged_photos(request.path, request.staged_ids)
+        except ProjectPathInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_path_invalid",
+                "errors.projects.pathInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectNotFoundError:
+            return error_response(404, "project_not_found", "errors.projects.notFound")
+        except ProjectCorruptError:
+            return error_response(422, "project_corrupt", "errors.projects.corrupt")
+
+    @router.post("/projects/declaration/preview", response_model=DeclarationPreviewResponse)
+    def preview_declaration(
+        request: DeclarationPreviewRequest,
+    ) -> DeclarationPreviewResponse | JSONResponse:
+        try:
+            return service.preview_declaration(
+                request.path, request.source_path, request.current_values
+            )
+        except ProjectPathInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_path_invalid",
+                "errors.projects.pathInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectNotFoundError:
+            return error_response(404, "project_not_found", "errors.projects.notFound")
+        except ProjectCorruptError:
+            return error_response(422, "project_corrupt", "errors.projects.corrupt")
+        except ProjectIncompleteError as error:
+            return error_response(
+                422,
+                "project_incomplete",
+                "errors.projects.incomplete",
+                params={"missing": error.missing},
+            )
+        except ProjectCatalogInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_catalog_invalid",
+                "errors.projects.catalogInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectCatalogCorruptError:
+            return error_response(
+                500, "project_information_corrupt", "errors.projectInformation.corrupt"
+            )
+        except DeclarationSourceInvalidError:
+            return error_response(422, "declaration_invalid", "errors.declaration.invalidPath")
+        except DeclarationSourceMissingError:
+            return error_response(
+                404, "declaration_source_not_found", "errors.declaration.sourceNotFound"
+            )
+        except DeclarationTooLargeError:
+            return error_response(422, "declaration_too_large", "errors.declaration.tooLarge")
+        except DeclarationUnreadableError:
+            return error_response(422, "declaration_unreadable", "errors.declaration.unreadable")
+        except DeclarationNestedError:
+            return error_response(422, "declaration_nested", "errors.declaration.nested")
+
+    @router.post(
+        "/projects/declaration/stage", response_model=DeclarationStageResponse, status_code=201
+    )
+    def stage_declaration(
+        request: DeclarationStageRequest,
+    ) -> DeclarationStageResponse | JSONResponse:
+        try:
+            return service.stage_declaration(request.path, request.source_path)
+        except ProjectPathInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_path_invalid",
+                "errors.projects.pathInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectNotFoundError:
+            return error_response(404, "project_not_found", "errors.projects.notFound")
+        except ProjectCorruptError:
+            return error_response(422, "project_corrupt", "errors.projects.corrupt")
+        except DeclarationSourceInvalidError:
+            return error_response(422, "declaration_invalid", "errors.declaration.invalidPath")
+        except DeclarationSourceMissingError:
+            return error_response(
+                404, "declaration_source_not_found", "errors.declaration.sourceNotFound"
+            )
+        except DeclarationTypeInvalidError:
+            return error_response(422, "declaration_type_invalid", "errors.declaration.typeInvalid")
+        except DeclarationTooLargeError:
+            return error_response(422, "declaration_too_large", "errors.declaration.tooLarge")
+        except DeclarationUnreadableError:
+            return error_response(422, "declaration_unreadable", "errors.declaration.unreadable")
+        except DeclarationNestedError:
+            return error_response(422, "declaration_nested", "errors.declaration.nested")
+        except DeclarationWriteError:
+            return error_response(500, "declaration_write_failed", "errors.declaration.writeFailed")
+
+    @router.post("/projects/declaration/discard", response_model=DeclarationDiscardResponse)
+    def discard_staged_declaration(
+        request: DeclarationDiscardRequest,
+    ) -> DeclarationDiscardResponse | JSONResponse:
+        try:
+            return service.discard_staged_declarations(request.path, request.staged_ids)
+        except ProjectPathInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_path_invalid",
+                "errors.projects.pathInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectNotFoundError:
+            return error_response(404, "project_not_found", "errors.projects.notFound")
+        except ProjectCorruptError:
+            return error_response(422, "project_corrupt", "errors.projects.corrupt")
+
+    @router.get("/projects/photos/content", response_model=None)
+    def photo_content(path: str, slot_id: str) -> FileResponse | JSONResponse:
+        try:
+            resolved, media = service.photo_content_path(path, slot_id)
+        except ProjectPathInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_path_invalid",
+                "errors.projects.pathInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectNotFoundError:
+            return error_response(404, "project_not_found", "errors.projects.notFound")
+        except ProjectCorruptError:
+            return error_response(422, "project_corrupt", "errors.projects.corrupt")
+        except PhotoNotFoundError:
+            return error_response(404, "photo_not_found", "errors.photos.notFound")
+        return FileResponse(str(resolved), media_type=media)
 
     return router

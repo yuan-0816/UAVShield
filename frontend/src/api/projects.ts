@@ -6,6 +6,11 @@ export type ProjectCreateResponse = components["schemas"]["ProjectCreateResponse
 export type ProjectOpenRequest = components["schemas"]["ProjectOpenRequest"];
 export type ProjectOpenResponse = components["schemas"]["ProjectOpenResponse"];
 export type ProjectSaveRequest = components["schemas"]["ProjectSaveRequest"];
+export type PhotoChange = components["schemas"]["PhotoChange"];
+export type PhotoStageRequest = components["schemas"]["PhotoStageRequest"];
+export type PhotoStageResponse = components["schemas"]["PhotoStageResponse"];
+export type PhotoDiscardRequest = components["schemas"]["PhotoDiscardRequest"];
+export type PhotoDiscardResponse = components["schemas"]["PhotoDiscardResponse"];
 
 export function createProject(request: ProjectCreateRequest): Promise<ProjectCreateResponse> {
   return apiRequest<ProjectCreateResponse>("/api/projects", {
@@ -29,4 +34,25 @@ export function saveProject(request: ProjectSaveRequest): Promise<ProjectOpenRes
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
+}
+
+export function stagePhoto(request: PhotoStageRequest): Promise<PhotoStageResponse> {
+  return apiRequest<PhotoStageResponse>("/api/projects/photos/stage", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function discardStagedPhotos(request: PhotoDiscardRequest): Promise<PhotoDiscardResponse> {
+  return apiRequest<PhotoDiscardResponse>("/api/projects/photos/discard", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function photoContentUrl(path: string, slotId: string, nonce: number): string {
+  const params = new URLSearchParams({ path, slot_id: slotId, t: String(nonce) });
+  return `/api/projects/photos/content?${params.toString()}`;
 }

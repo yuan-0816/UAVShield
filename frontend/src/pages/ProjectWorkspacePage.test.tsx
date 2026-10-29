@@ -242,6 +242,117 @@ describe("開啟編輯及儲存專案核心", () => {
     expect((await screen.findAllByText("欄位值格式不正確")).length).toBeGreaterThan(0);
   });
 
+  it("儲存時送出宣告表意圖欄位", async () => {
+    let savedBody: unknown = null;
+    mockHappy(async (url, init) => {
+      if (url === "/api/projects/save" && init?.method === "PUT") {
+        savedBody = JSON.parse(String(init.body));
+        return jsonResponse({
+          ...project,
+          name: "改名專案",
+          chapter_ids: ["6"],
+          values: { "client.name": "委託單位" },
+          photos: {},
+          declaration: { current_path: null, confirmed_at: null },
+        });
+      }
+      throw new Error("pass");
+    });
+    const user = userEvent.setup();
+    renderWorkspace(projectPath);
+    await screen.findByText("33333333-3333-3333-3333-333333333333");
+
+    await user.clear(screen.getByLabelText(/專案名稱/));
+    await user.type(screen.getByLabelText(/專案名稱/), "改名專案");
+    await user.click(screen.getByRole("button", { name: "儲存專案" }));
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    const body = savedBody as {
+      declaration_staged_id: string | null;
+      declaration_file_name: string | null;
+      declaration_remove: boolean;
+    };
+    expect(body.declaration_staged_id).toBeNull();
+    expect(body.declaration_file_name).toBeNull();
+    expect(body.declaration_remove).toBe(false);
+  });
+
+  it("移除宣告表以待儲存意圖送出並在成功後清除", async () => {
+    const projectWithDeclaration = {
+      ...project,
+      values: { "client.name": "委託單位" },
+      photos: {},
+      declaration: {
+        current_path: "documents/declarations/current.docx",
+        confirmed_at: "2026-01-01T00:00:00+08:00",
+      },
+    };
+    let savedBody: unknown = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/projects/open") return jsonResponse(projectWithDeclaration);
+      if (url === "/api/project-information/catalog") return jsonResponse(catalog);
+      if (url === "/api/standards/11111111-1111-1111-1111-111111111111")
+        return jsonResponse(standard);
+      if (url === "/api/projects/save" && (init as RequestInit | undefined)?.method === "PUT") {
+        savedBody = JSON.parse(String((init as RequestInit).body));
+        return jsonResponse({
+          ...projectWithDeclaration,
+          declaration: { current_path: null, confirmed_at: null },
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    const user = userEvent.setup();
+    renderWorkspace(projectPath);
+    await screen.findByText("current.docx");
+
+    await user.click(screen.getByRole("button", { name: "移除目前宣告表" }));
+    expect(await screen.findByText("未儲存・將移除關聯")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "儲存專案" }));
+    expect(await screen.findByText("尚未確認自我宣告表")).toBeInTheDocument();
+    const body = savedBody as { declaration_remove: boolean };
+    expect(body.declaration_remove).toBe(true);
+  });
+
+  it("儲存失敗保留宣告表移除意圖供重試", async () => {
+    const projectWithDeclaration = {
+      ...project,
+      values: { "client.name": "委託單位" },
+      photos: {},
+      declaration: {
+        current_path: "documents/declarations/current.docx",
+        confirmed_at: "2026-01-01T00:00:00+08:00",
+      },
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/projects/open") return jsonResponse(projectWithDeclaration);
+      if (url === "/api/project-information/catalog") return jsonResponse(catalog);
+      if (url === "/api/standards/11111111-1111-1111-1111-111111111111")
+        return jsonResponse(standard);
+      if (url === "/api/projects/save") {
+        return errorResponse(500, {
+          code: "project_write_failed",
+          message_key: "errors.projects.saveFailed",
+          field_path: null,
+          params: {},
+          issues: [],
+        });
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderWorkspace(projectPath);
+    await screen.findByText("current.docx");
+
+    await user.click(screen.getByRole("button", { name: "移除目前宣告表" }));
+    await user.click(screen.getByRole("button", { name: "儲存專案" }));
+
+    expect((await screen.findAllByText("儲存失敗")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("未儲存・將移除關聯")).toBeInTheDocument();
+  });
+
   it("無效資料夾顯示具體錯誤且不自動修復", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);

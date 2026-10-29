@@ -178,6 +178,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/picker/docx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pick Docx */
+        post: operations["pick_docx_api_picker_docx_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/declaration-template/selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Selection */
+        get: operations["read_selection_api_declaration_template_selection_get"];
+        /** Replace Selection */
+        put: operations["replace_selection_api_declaration_template_selection_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/declaration-template/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Scan Template */
+        post: operations["scan_template_api_declaration_template_scan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/declaration-template/sync-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Plan */
+        post: operations["sync_plan_api_declaration_template_sync_plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/declaration-template/sync-apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Apply */
+        post: operations["sync_apply_api_declaration_template_sync_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/declaration-template/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unlock Template */
+        post: operations["unlock_template_api_declaration_template_unlock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/declaration-template/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Approval */
+        get: operations["read_approval_api_declaration_template_approval_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/declaration-template/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Template */
+        post: operations["approve_template_api_declaration_template_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -229,6 +366,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/photos/stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stage Photo */
+        post: operations["stage_photo_api_projects_photos_stage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/photos/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discard Staged Photos */
+        post: operations["discard_staged_photos_api_projects_photos_discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/declaration/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Declaration */
+        post: operations["preview_declaration_api_projects_declaration_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/declaration/stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stage Declaration */
+        post: operations["stage_declaration_api_projects_declaration_stage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/declaration/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discard Staged Declaration */
+        post: operations["discard_staged_declaration_api_projects_declaration_discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/photos/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Photo Content */
+        get: operations["photo_content_api_projects_photos_content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -267,6 +506,134 @@ export interface components {
             name: string;
             /** Test Items */
             test_items: components["schemas"]["TestItem"][];
+        };
+        /** DeclarationDiscardRequest */
+        DeclarationDiscardRequest: {
+            /** Path */
+            path: string;
+            /**
+             * Staged Ids
+             * @default []
+             */
+            staged_ids: string[];
+        };
+        /** DeclarationDiscardResponse */
+        DeclarationDiscardResponse: {
+            /**
+             * Deleted
+             * @default []
+             */
+            deleted: string[];
+        };
+        /** DeclarationPreviewChange */
+        DeclarationPreviewChange: {
+            /** Field Id */
+            field_id: string;
+            /** Display Name */
+            display_name: string;
+            /** Tag */
+            tag: string;
+            /** Tag Origin */
+            tag_origin: string;
+            /** Field Type */
+            field_type: string;
+            /** Control Count */
+            control_count: number;
+            /** Current Value */
+            current_value?: string | null;
+            /** Document Value */
+            document_value?: string | null;
+            /**
+             * Document Values
+             * @default []
+             */
+            document_values: string[];
+            /**
+             * Has Conflict
+             * @default false
+             */
+            has_conflict: boolean;
+            /**
+             * Conflict Values
+             * @default []
+             */
+            conflict_values: string[];
+            /**
+             * Is Deactivated
+             * @default false
+             */
+            is_deactivated: boolean;
+        };
+        /** DeclarationPreviewIssue */
+        DeclarationPreviewIssue: {
+            /** Kind */
+            kind: string;
+            /** Tag */
+            tag?: string | null;
+            /**
+             * Detail
+             * @default {}
+             */
+            detail: {
+                [key: string]: string;
+            };
+        };
+        /** DeclarationPreviewRequest */
+        DeclarationPreviewRequest: {
+            /** Path */
+            path: string;
+            /** Source Path */
+            source_path: string;
+            /**
+             * Current Values
+             * @default {}
+             */
+            current_values: {
+                [key: string]: unknown;
+            };
+        };
+        /** DeclarationPreviewResponse */
+        DeclarationPreviewResponse: {
+            /** Source Path */
+            source_path: string;
+            /**
+             * Changes
+             * @default []
+             */
+            changes: components["schemas"]["DeclarationPreviewChange"][];
+            /**
+             * Issues
+             * @default []
+             */
+            issues: components["schemas"]["DeclarationPreviewIssue"][];
+        };
+        /** DeclarationStageRequest */
+        DeclarationStageRequest: {
+            /** Path */
+            path: string;
+            /** Source Path */
+            source_path: string;
+        };
+        /** DeclarationStageResponse */
+        DeclarationStageResponse: {
+            /** Staged Id */
+            staged_id: string;
+            /** File Name */
+            file_name: string;
+            /** Size */
+            size: number;
+            /** Source Path */
+            source_path: string;
+        };
+        /** DocxPickResult */
+        DocxPickResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "selected" | "canceled";
+            /** Path */
+            path?: string | null;
         };
         /** ErrataChapterChange */
         ErrataChapterChange: {
@@ -328,6 +695,61 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** PhotoChange */
+        PhotoChange: {
+            /**
+             * Action
+             * @default keep
+             * @enum {string}
+             */
+            action: "keep" | "replace" | "remove";
+            /** Staged Id */
+            staged_id?: string | null;
+        };
+        /** PhotoDiscardRequest */
+        PhotoDiscardRequest: {
+            /** Path */
+            path: string;
+            /**
+             * Staged Ids
+             * @default []
+             */
+            staged_ids: string[];
+        };
+        /** PhotoDiscardResponse */
+        PhotoDiscardResponse: {
+            /**
+             * Deleted
+             * @default []
+             */
+            deleted: string[];
+        };
+        /** PhotoStageRequest */
+        PhotoStageRequest: {
+            /** Path */
+            path: string;
+            /** Slot Id */
+            slot_id: string;
+            /** File Name */
+            file_name: string;
+            /** Content Base64 */
+            content_base64: string;
+        };
+        /** PhotoStageResponse */
+        PhotoStageResponse: {
+            /** Staged Id */
+            staged_id: string;
+            /** Slot Id */
+            slot_id: string;
+            /** Group Id */
+            group_id: string;
+            /** File Name */
+            file_name: string;
+            /** Content Type */
+            content_type: string;
+            /** Size */
+            size: number;
+        };
         /** ProjectCreateRequest */
         ProjectCreateRequest: {
             /** Name */
@@ -371,6 +793,13 @@ export interface components {
             values: {
                 [key: string]: unknown;
             };
+        };
+        /** ProjectDeclaration */
+        ProjectDeclaration: {
+            /** Current Path */
+            current_path?: string | null;
+            /** Confirmed At */
+            confirmed_at?: string | null;
         };
         /** ProjectInfoCatalog */
         ProjectInfoCatalog: {
@@ -541,6 +970,17 @@ export interface components {
             values: {
                 [key: string]: unknown;
             };
+            /**
+             * Photos
+             * @default {}
+             */
+            photos: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            /** @default {} */
+            declaration: components["schemas"]["ProjectDeclaration"];
         };
         /** ProjectSaveRequest */
         ProjectSaveRequest: {
@@ -557,6 +997,22 @@ export interface components {
             values: {
                 [key: string]: unknown;
             };
+            /**
+             * Photo Changes
+             * @default {}
+             */
+            photo_changes: {
+                [key: string]: components["schemas"]["PhotoChange"];
+            };
+            /** Declaration Staged Id */
+            declaration_staged_id?: string | null;
+            /** Declaration File Name */
+            declaration_file_name?: string | null;
+            /**
+             * Declaration Remove
+             * @default false
+             */
+            declaration_remove: boolean;
         };
         /** StandardCatalog */
         StandardCatalog: {
@@ -640,6 +1096,160 @@ export interface components {
             locked_at: string | null;
             /** Last Corrected At */
             last_corrected_at: string | null;
+        };
+        /** TemplateApprovalBaselineField */
+        TemplateApprovalBaselineField: {
+            /** Field Id */
+            field_id: string;
+            /** Tag */
+            tag: string;
+        };
+        /** TemplateApprovalStatus */
+        TemplateApprovalStatus: {
+            /** Selection Path */
+            selection_path: string | null;
+            /** Selection Exists */
+            selection_exists: boolean;
+            /** Approved */
+            approved: boolean;
+            /** Needs Update */
+            needs_update: boolean;
+            /** Approved Path */
+            approved_path?: string | null;
+            /**
+             * Approved Exists
+             * @default false
+             */
+            approved_exists: boolean;
+            /** Approved At */
+            approved_at?: string | null;
+            /**
+             * Baseline Fields
+             * @default []
+             */
+            baseline_fields: components["schemas"]["TemplateApprovalBaselineField"][];
+        };
+        /** TemplateScanIssue */
+        TemplateScanIssue: {
+            /** Kind */
+            kind: string;
+            /** Tag */
+            tag: string | null;
+            /**
+             * Detail
+             * @default {}
+             */
+            detail: {
+                [key: string]: string;
+            };
+        };
+        /** TemplateScanResponse */
+        TemplateScanResponse: {
+            /** Path */
+            path: string;
+            /** Rows */
+            rows: components["schemas"]["TemplateScanRow"][];
+            /** Issues */
+            issues: components["schemas"]["TemplateScanIssue"][];
+            /** Nested Detected */
+            nested_detected: boolean;
+            /** Valid */
+            valid: boolean;
+        };
+        /** TemplateScanRow */
+        TemplateScanRow: {
+            /** Field Id */
+            field_id: string | null;
+            /** Display Name */
+            display_name: string | null;
+            /** Tag */
+            tag: string;
+            /** Expected Count */
+            expected_count: number;
+            /** Actual Count */
+            actual_count: number;
+            /** Control Type */
+            control_type: string | null;
+            /** Sync Status */
+            sync_status: string;
+            /** Text Status */
+            text_status: string;
+            /** Status */
+            status: string;
+            /** Nearby Text */
+            nearby_text: string | null;
+        };
+        /** TemplateSelection */
+        TemplateSelection: {
+            /** Path */
+            path: string | null;
+            /** Exists */
+            exists: boolean;
+        };
+        /** TemplateSelectionUpdate */
+        TemplateSelectionUpdate: {
+            /** Path */
+            path: string;
+        };
+        /** TemplateSyncApplyResponse */
+        TemplateSyncApplyResponse: {
+            /** Path */
+            path: string;
+            /**
+             * Bound Tags
+             * @default []
+             */
+            bound_tags: string[];
+            /** Store Item Id */
+            store_item_id: string;
+            /**
+             * Created Parts
+             * @default []
+             */
+            created_parts: string[];
+        };
+        /** TemplateSyncPlanEntry */
+        TemplateSyncPlanEntry: {
+            /** Tag */
+            tag: string;
+            /** Field Id */
+            field_id: string;
+            /** Control Count */
+            control_count: number;
+            /** Store Item Id */
+            store_item_id: string;
+            /** Xpath */
+            xpath: string;
+            /** Already Synced */
+            already_synced: boolean;
+            /** Has Conflict */
+            has_conflict: boolean;
+            /**
+             * Conflict Values
+             * @default []
+             */
+            conflict_values: string[];
+        };
+        /** TemplateSyncPlanResponse */
+        TemplateSyncPlanResponse: {
+            /** Path */
+            path: string;
+            /** Entries */
+            entries: components["schemas"]["TemplateSyncPlanEntry"][];
+            /** Can Apply */
+            can_apply: boolean;
+            /**
+             * Conflict Tags
+             * @default []
+             */
+            conflict_tags: string[];
+        };
+        /** TemplateUnlockResponse */
+        TemplateUnlockResponse: {
+            /** Path */
+            path: string;
+            /** Unlocked Count */
+            unlocked_count: number;
         };
         /** TestItem */
         TestItem: {
@@ -1457,6 +2067,514 @@ export interface operations {
             };
         };
     };
+    pick_docx_api_picker_docx_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocxPickResult"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_selection_api_declaration_template_selection_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateSelection"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    replace_selection_api_declaration_template_selection_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateSelectionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateSelection"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    scan_template_api_declaration_template_scan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateScanResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    sync_plan_api_declaration_template_sync_plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateSyncPlanResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    sync_apply_api_declaration_template_sync_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateSyncApplyResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    unlock_template_api_declaration_template_unlock_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateUnlockResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_approval_api_declaration_template_approval_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateApprovalStatus"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    approve_template_api_declaration_template_approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateApprovalStatus"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     create_project_api_projects_post: {
         parameters: {
             query?: never;
@@ -1597,6 +2715,365 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectOpenResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    stage_photo_api_projects_photos_stage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotoStageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoStageResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    discard_staged_photos_api_projects_photos_discard_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotoDiscardRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoDiscardResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    preview_declaration_api_projects_declaration_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeclarationPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeclarationPreviewResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    stage_declaration_api_projects_declaration_stage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeclarationStageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeclarationStageResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    discard_staged_declaration_api_projects_declaration_discard_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeclarationDiscardRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeclarationDiscardResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    photo_content_api_projects_photos_content_get: {
+        parameters: {
+            query: {
+                path: string;
+                slot_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Not Found */

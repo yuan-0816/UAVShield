@@ -1,0 +1,390 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../i18n";
+import type { ProjectInfoCatalog } from "../api/projectInformation";
+import { DeclarationTemplateTab } from "./DeclarationTemplateTab";
+
+function jsonResponse(body: unknown): Response {
+  return { ok: true, status: 200, json: async () => body } as Response;
+}
+
+function errorResponse(status: number, body: unknown): Response {
+  return { ok: false, status, json: async () => body } as Response;
+}
+
+const catalog: ProjectInfoCatalog = {
+  groups: [
+    {
+      id: "client",
+      display_name: "委託方",
+      fields: [
+        {
+          id: "client.name",
+          display_name: "客戶名稱",
+          field_type: "single_line_text",
+          requirement: "optional",
+          declaration_tag: "TAG-CLIENT-NAME",
+          declaration_tag_history: [],
+          is_active: true,
+          photo_slots: [],
+        },
+        {
+          id: "client.date",
+          display_name: "檢測日期",
+          field_type: "date",
+          requirement: "optional",
+          declaration_tag: null,
+          declaration_tag_history: [],
+          is_active: true,
+          photo_slots: [],
+        },
+      ],
+    },
+  ],
+};
+
+const unapproved = {
+  selection_path: null,
+  selection_exists: false,
+  approved: false,
+  needs_update: false,
+  approved_path: null,
+  approved_exists: false,
+  approved_at: null,
+  baseline_fields: [],
+};
+
+function validScanBody() {
+  return {
+    path: "C:/docs/template.docx",
+    valid: true,
+    nested_detected: false,
+    rows: [
+      {
+        field_id: "client.name",
+        display_name: "客戶名稱",
+        tag: "TAG-CLIENT-NAME",
+        expected_count: 1,
+        actual_count: 1,
+        control_type: "plain_text",
+        sync_status: "single",
+        text_status: "placeholder",
+        status: "valid",
+        nearby_text: "委託單位-",
+      },
+    ],
+    issues: [],
+  };
+}
+
+function mockFetch(routes: Record<string, Array<unknown | Response>>) {
+  const queues = new Map<string, Array<unknown | Response>>(
+    Object.entries(routes).map(([url, bodies]) => [url, [...bodies]]),
+  );
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input);
+    const queue = queues.get(url);
+    if (queue === undefined || queue.length === 0) {
+      throw new Error(`unexpected fetch: ${url}`);
+    }
+    const next = queue.shift();
+    if (typeof next === "object" && next !== null && "ok" in next) {
+      return next as Response;
+    }
+    if (next instanceof Response) {
+      return next;
+    }
+    return jsonResponse(next);
+  });
+}
+
+function renderTab() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <DeclarationTemplateTab catalog={catalog} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("自我宣告表範本頁籤", () => {
+  it("顯示預期製作清單且尚未掃描", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: null, exists: false }],
+      "/api/declaration-template/approval": [unapproved],
+    });
+    renderTab();
+
+    expect(await screen.findByText("預期製作清單")).toBeInTheDocument();
+    expect(await screen.findByText("客戶名稱")).toBeInTheDocument();
+    expect(screen.queryByText("檢測日期")).not.toBeInTheDocument();
+    expect(await screen.findByText("尚未選擇範本")).toBeInTheDocument();
+    expect(await screen.findByText("尚未掃描")).toBeInTheDocument();
+    expect(await screen.findByText("尚未確認")).toBeInTheDocument();
+    expect(screen.queryByText("目前沒有重複 Tag，無需同步。")).not.toBeInTheDocument();
+  });
+
+  it("載入已儲存路徑後自動掃描並顯示逐欄結果", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [validScanBody(), validScanBody()],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    expect(await screen.findByDisplayValue("C:/docs/template.docx")).toBeInTheDocument();
+    const row = await screen.findByRole("row", { name: /客戶名稱/ });
+    expect(within(row).getAllByText("1")).toHaveLength(2);
+    expect(within(row).getByText("純文字")).toBeInTheDocument();
+    expect(within(row).getByText("單一")).toBeInTheDocument();
+    expect(within(row).getByText("空白")).toBeInTheDocument();
+    expect(within(row).getByText("正確")).toBeInTheDocument();
+    expect(within(row).getByText("委託單位-")).toBeInTheDocument();
+    expect(await screen.findByText("掃描通過")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "重新掃描" }));
+    expect(await screen.findByText("掃描通過")).toBeInTheDocument();
+  });
+
+  it("選擇 DOCX 後儲存路徑並顯示未知 Tag 問題", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [
+        { path: null, exists: false },
+        { path: "C:/docs/picked.docx", exists: true },
+      ],
+      "/api/declaration-template/approval": [unapproved, unapproved],
+      "/api/picker/docx": [{ status: "selected", path: "C:/docs/picked.docx" }],
+      "/api/declaration-template/scan": [
+        {
+          path: "C:/docs/picked.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [
+            {
+              field_id: "client.name",
+              display_name: "客戶名稱",
+              tag: "TAG-CLIENT-NAME",
+              expected_count: 1,
+              actual_count: 1,
+              control_type: "rich_text",
+              sync_status: "single",
+              text_status: "placeholder",
+              status: "error",
+              nearby_text: null,
+            },
+          ],
+          issues: [
+            { kind: "unknown_tag", tag: "UNKNOWN-TAG", detail: { count: "1" } },
+            {
+              kind: "unsupported_control_type",
+              tag: "TAG-CLIENT-NAME",
+              detail: { control_type: "rich_text" },
+            },
+          ],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "選擇 DOCX" }));
+    expect(await screen.findByDisplayValue("C:/docs/picked.docx")).toBeInTheDocument();
+    expect(await screen.findByText("發現問題 2 項")).toBeInTheDocument();
+    expect(await screen.findByText("未知 Tag，出現 1 次")).toBeInTheDocument();
+    expect(await screen.findByText("UNKNOWN-TAG")).toBeInTheDocument();
+    expect(await screen.findByText("不支援的控制項型別")).toBeInTheDocument();
+    expect(await screen.findByText("錯誤")).toBeInTheDocument();
+    expect(await screen.findByText("掃描尚未完全通過，無法確認")).toBeInTheDocument();
+  });
+
+  it("範本檔案遺失時保留路徑並顯示提示", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/gone.docx", exists: false }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [
+        errorResponse(404, {
+          code: "template_not_found",
+          message_key: "errors.declarationTemplate.notFound",
+          field_path: null,
+          params: {},
+        }),
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    expect(await screen.findByText("檔案不存在，路徑已保留，請重新選擇")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "重新掃描" }));
+    expect(await screen.findByText("找不到範本檔案，原路徑已保留")).toBeInTheDocument();
+  });
+
+  it("同步計畫顯示待同步項目並可套用", async () => {
+    const plan = {
+      path: "C:/docs/template.docx",
+      entries: [
+        {
+          tag: "TAG-CLIENT-NAME",
+          field_id: "client.name",
+          control_count: 2,
+          store_item_id: "{STORE}",
+          xpath: "/ns:fields/ns:field[@id='client.name']",
+          already_synced: false,
+          has_conflict: false,
+          conflict_values: [],
+        },
+      ],
+      can_apply: true,
+      conflict_tags: [],
+    };
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved, unapproved],
+      "/api/declaration-template/scan": [validScanBody(), validScanBody()],
+      "/api/declaration-template/sync-plan": [plan, plan],
+      "/api/declaration-template/sync-apply": [
+        {
+          path: "C:/docs/template.docx",
+          bound_tags: ["TAG-CLIENT-NAME"],
+          store_item_id: "{STORE}",
+          created_parts: [],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "查看同步計畫" }));
+    expect(await screen.findByText("待同步")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "套用同步" }));
+    expect(await screen.findByText("同步已套用，共綁定 1 組重複控制項")).toBeInTheDocument();
+  });
+
+  it("同步計畫顯示值衝突並停用套用", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [validScanBody()],
+      "/api/declaration-template/sync-plan": [
+        {
+          path: "C:/docs/template.docx",
+          entries: [
+            {
+              tag: "TAG-CLIENT-NAME",
+              field_id: "client.name",
+              control_count: 2,
+              store_item_id: "{STORE}",
+              xpath: "/ns:fields/ns:field[@id='client.name']",
+              already_synced: false,
+              has_conflict: true,
+              conflict_values: ["甲公司", "乙公司"],
+            },
+          ],
+          can_apply: false,
+          conflict_tags: ["TAG-CLIENT-NAME"],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "查看同步計畫" }));
+    expect(await screen.findByText("值衝突")).toBeInTheDocument();
+    expect(await screen.findByText(/衝突值：/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "套用同步" })).toBeDisabled();
+    expect(await screen.findByText(/以下 Tag 存在不同實際值，已停止同步/)).toBeInTheDocument();
+  });
+
+  it("掃描通過後可確認為範本標準", async () => {
+    const approved = {
+      selection_path: "C:/docs/template.docx",
+      selection_exists: true,
+      approved: true,
+      needs_update: false,
+      approved_path: "C:/docs/template.docx",
+      approved_exists: true,
+      approved_at: "2026-10-29T00:00:00+00:00",
+      baseline_fields: [{ field_id: "client.name", tag: "TAG-CLIENT-NAME" }],
+    };
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved, approved],
+      "/api/declaration-template/scan": [validScanBody()],
+      "/api/declaration-template/approve": [approved],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    expect(await screen.findByText("尚未確認")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "確認為範本標準" }));
+    expect(await screen.findByText("範本標準已確認")).toBeInTheDocument();
+  });
+
+  it("Word 開啟佔用時解除鎖定顯示關閉 Word 提示", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved, unapproved],
+      "/api/declaration-template/scan": [validScanBody(), validScanBody()],
+      "/api/declaration-template/unlock": [
+        errorResponse(409, {
+          code: "template_locked",
+          message_key: "errors.declarationTemplate.locked",
+          field_path: null,
+          params: {},
+        }),
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    const unlockButton = await screen.findByRole("button", { name: "進入範本編輯模式" });
+    await waitFor(() => expect(unlockButton).toBeEnabled());
+    await user.click(unlockButton);
+    const dialog = await screen.findByRole("dialog");
+    const dialogButtons = within(dialog).getAllByRole("button");
+    const okButton = dialogButtons[dialogButtons.length - 1];
+    if (okButton === undefined) {
+      throw new Error("找不到確認按鈕");
+    }
+    await user.click(okButton);
+
+    const message = "檔案被 Word 開啟佔用中，請先關閉 Word 再試";
+    expect(await within(dialog).findByText(message)).toBeInTheDocument();
+    expect((await screen.findAllByText(message))).toHaveLength(2);
+  });
+
+  it("目錄變更後顯示需重新確認", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [
+        {
+          selection_path: "C:/docs/template.docx",
+          selection_exists: true,
+          approved: true,
+          needs_update: true,
+          approved_path: "C:/docs/template.docx",
+          approved_exists: true,
+          approved_at: "2026-10-29T00:00:00+00:00",
+          baseline_fields: [{ field_id: "client.name", tag: "TAG-CLIENT-NAME" }],
+        },
+      ],
+      "/api/declaration-template/scan": [validScanBody()],
+    });
+    renderTab();
+
+    expect(await screen.findByText("目錄已變更，需重新確認")).toBeInTheDocument();
+  });
+});
