@@ -347,7 +347,7 @@ def test_tag_on_non_text_field_is_a_type_error(tmp_path: Path) -> None:
     assert result.issues[0].detail == {"field_type": "date"}
 
 
-def test_unsupported_control_types_are_issues(tmp_path: Path) -> None:
+def test_unsupported_control_types_are_ignored(tmp_path: Path) -> None:
     docx = write_docx(
         tmp_path / "template.docx",
         _para(_sdt("甲", control="rich"))
@@ -363,8 +363,12 @@ def test_unsupported_control_types_are_issues(tmp_path: Path) -> None:
     result = scan_declaration_template(docx, fields)
 
     assert result.valid is False
-    assert [issue.kind for issue in result.issues] == ["unsupported_control_type"] * 3
-    assert {row.control_type for row in result.rows} == {"rich_text", "checkbox", "date"}
+    kinds = [issue.kind for issue in result.issues]
+    assert "unsupported_control_type" not in kinds
+    assert kinds.count("missing") == 2
+    by_tag = {row.tag: row for row in result.rows}
+    assert by_tag["丙"].control_type == "date"
+    assert by_tag["丙"].status == "valid"
 
 
 def test_nested_controls_are_structural_errors(tmp_path: Path) -> None:

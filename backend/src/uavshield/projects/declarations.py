@@ -302,9 +302,9 @@ def preview_customer_declaration(
             nested_detected=True,
         )
 
-    # Tag mapping uses stable field IDs. Only currently compatible text field
-    # types produce applicable values; unknown, non-text, and unsupported
-    # controls are reported as issues while valid fields continue.
+    # Tag mapping uses stable field IDs. Only plain-text and date-picker
+    # controls on currently compatible text fields produce applicable values;
+    # other control types are ignored entirely while valid fields continue.
     current_active: dict[str, CatalogFieldView] = {}
     history_active: dict[str, CatalogFieldView] = {}
     deactivated: dict[str, CatalogFieldView] = {}
@@ -347,6 +347,9 @@ def preview_customer_declaration(
         if _is_nested(sdt):
             continue
         sdt_pr = sdt.find("w:sdtPr", namespaces=_NS)
+        control_type = _control_type(sdt_pr)
+        if control_type not in ("plain_text", "date"):
+            continue
         tag_element = sdt_pr.find("w:tag", namespaces=_NS) if sdt_pr is not None else None
         raw_tag: Any = tag_element.get(f"{{{W_NS}}}val") if tag_element is not None else None
         tag: str | None = raw_tag if raw_tag not in (None, "") else None
@@ -354,7 +357,7 @@ def preview_customer_declaration(
         by_tag.setdefault(tag, []).append(
             _Entry(
                 tag=tag or "",
-                control_type=_control_type(sdt_pr),
+                control_type=control_type,
                 is_placeholder=is_placeholder,
                 raw_value=raw_value,
             )
@@ -422,8 +425,9 @@ def preview_customer_declaration(
         slot = grouped[field_id]
         view: CatalogFieldView = slot["view"]
         entries: list[_Entry] = slot["entries"]
-        # Unsupported control types never produce applicable values.
-        bad = [entry for entry in entries if entry.control_type != "plain_text"]
+        # Unsupported control types are ignored upstream, so remaining
+        # entries are always plain-text or date-picker.
+        bad = [entry for entry in entries if entry.control_type not in ("plain_text", "date")]
         if bad:
             control_type = bad[0].control_type
             issues.append(

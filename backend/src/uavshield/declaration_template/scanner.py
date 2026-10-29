@@ -1,11 +1,12 @@
 """Read-only scan of self-declaration template DOCX content controls.
 
-Only plain-text content controls in ordinary body paragraphs and table cells
-belong to the template contract. Title (``w:alias``) never participates in
-mapping; only the exact Tag (``w:tag``) is compared. Placeholder state comes
-from ``w:showingPlcHdr``, never from comparing the visible prompt wording.
-Headers, footers, text boxes, footnotes, rich text, checkboxes, dates and
-other control types are outside the contract.
+Only plain-text and date-picker content controls in ordinary body paragraphs
+and table cells belong to the template contract. Title (``w:alias``) never
+participates in mapping; only the exact Tag (``w:tag``) is compared.
+Placeholder state comes from ``w:showingPlcHdr``, never from comparing the
+visible prompt wording. Headers, footers, text boxes, footnotes, rich text,
+checkboxes, drop-downs and other control types are outside the contract and
+are ignored entirely.
 
 Scanning never modifies the package: it only reads ``word/document.xml``.
 """
@@ -23,6 +24,8 @@ NS = {"w": W_NS, "w14": W14_NS}
 
 DOCUMENT_PART = "word/document.xml"
 NEARBY_TEXT_LIMIT = 80
+
+SUPPORTED_CONTROL_TYPES = frozenset({"plain_text", "date"})
 
 
 class TemplateParseError(Exception):
@@ -251,11 +254,14 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
         tag_element: Any = sdt_pr.find("w:tag", namespaces=NS) if sdt_pr is not None else None
         raw_tag: Any = tag_element.get(f"{{{W_NS}}}val") if tag_element is not None else None
         tag: str | None = raw_tag if raw_tag not in (None, "") else None
+        control_type = _control_type(sdt_pr)
+        if control_type not in SUPPORTED_CONTROL_TYPES:
+            continue
         is_placeholder, has_value = _content_text(sdt)
         controls.append(
             _Control(
                 tag=tag,
-                control_type=_control_type(sdt_pr),
+                control_type=control_type,
                 is_placeholder=is_placeholder,
                 has_value=has_value,
                 binding=_binding(sdt_pr),
@@ -378,7 +384,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                     detail={"actual": str(actual)},
                 )
             )
-        if control_type != "plain_text":
+        if not {c.control_type for c in group} <= set(SUPPORTED_CONTROL_TYPES):
             status = "error"
             issues.append(
                 TemplateScanIssue(

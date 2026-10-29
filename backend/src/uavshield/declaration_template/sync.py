@@ -9,15 +9,15 @@ Contract (proven by the 2026-10-28 Word round-trip spike):
 - System Custom XML uses the fixed namespace
   ``urn:uavshield:project-fields:v1``. XPath identities use immutable project
   information field IDs, never the mutable Word Tag.
-- Every supported plain-text control for one Tag shares one ``storeItemID``
+- Every supported plain-text or date-picker control for one Tag shares one ``storeItemID``
   and one Custom XML field node. The XPath points at that field ID.
 - Repeated controls holding conflicting non-placeholder values stop the
   whole synchronization; the system never picks a value.
 - Application only adds or rewrites system-owned parts (the system Custom
   XML item, its props, its rels entry, the document rel, and target
-  ``w:sdt`` elements). Unknown parts, unknown controls, and unmanaged
-  Custom XML are preserved byte-for-byte, and repeated application is
-  idempotent.
+  ``w:sdt`` elements). Unknown parts, unsupported controls, unknown
+  controls, and unmanaged Custom XML are preserved byte-for-byte, and
+  repeated application is idempotent.
 """
 
 from __future__ import annotations
@@ -260,7 +260,7 @@ def _collect_targets(root: Any, by_tag: dict[str, CatalogFieldView]) -> dict[str
         view = by_tag.get(raw)
         if view is None:
             continue
-        if _control_type(sdt_pr) != "plain_text":
+        if _control_type(sdt_pr) not in ("plain_text", "date"):
             continue
         is_placeholder, value = _content_of(sdt)
         grouped.setdefault(raw, []).append(

@@ -349,7 +349,7 @@ def test_preview_unknown_and_unsupported_tags_are_warnings_not_changes(
     assert body["changes"] == []
     kinds = {issue["kind"] for issue in body["issues"]}
     assert "unknown_tag" in kinds
-    assert "unsupported_control_type" in kinds
+    assert "unsupported_control_type" not in kinds
 
 
 def test_preview_duplicate_equal_values_merge_and_conflicts_require_choice(
