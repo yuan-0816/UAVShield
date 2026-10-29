@@ -381,11 +381,18 @@ def preview_customer_declaration(
                 PreviewIssue(
                     kind="unsupported_field_type",
                     tag=tag,
-                    detail={"field_type": nontext[tag].field_type},
+                    detail={
+                        "field_type": nontext[tag].field_type,
+                        "count": str(len(group)),
+                    },
                 )
             )
         else:
-            issues.append(PreviewIssue(kind="unknown_tag", tag=tag))
+            issues.append(
+                PreviewIssue(
+                    kind="unknown_tag", tag=tag, detail={"count": str(len(group))}
+                )
+            )
 
     # Group applicable tags by stable field ID so historical Tags merge.
     grouped: dict[str, dict[str, Any]] = {}

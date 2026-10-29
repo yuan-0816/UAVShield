@@ -321,7 +321,23 @@ def test_historical_tag_reports_current_tag(tmp_path: Path) -> None:
     historical = [issue for issue in result.issues if issue.kind == "historical_tag"]
     assert len(historical) == 1
     assert historical[0].tag == "舊名稱"
-    assert historical[0].detail == {"current_tag": "新名稱"}
+    assert historical[0].detail == {"current_tag": "新名稱", "count": "1"}
+
+
+def test_repeated_unknown_tag_reports_count(tmp_path: Path) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("UNKNOWN-X", sdt_id=1)) + _para(_sdt("UNKNOWN-X", sdt_id=2)),
+    )
+
+    result = scan_declaration_template(docx, [])
+
+    assert result.valid is False
+    assert result.rows == []
+    unknown = [issue for issue in result.issues if issue.kind == "unknown_tag"]
+    assert len(unknown) == 1
+    assert unknown[0].tag == "UNKNOWN-X"
+    assert unknown[0].detail == {"count": "2"}
 
 
 def test_deactivated_field_tag_is_an_issue(tmp_path: Path) -> None:
@@ -344,7 +360,7 @@ def test_tag_on_non_text_field_is_a_type_error(tmp_path: Path) -> None:
     assert result.valid is False
     assert result.rows == []
     assert [issue.kind for issue in result.issues] == ["unsupported_field_type"]
-    assert result.issues[0].detail == {"field_type": "date"}
+    assert result.issues[0].detail == {"field_type": "date", "count": "1"}
 
 
 def test_unsupported_control_types_are_ignored(tmp_path: Path) -> None:

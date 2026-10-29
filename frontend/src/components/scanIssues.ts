@@ -42,23 +42,24 @@ type TFn = (key: string, params?: Record<string, string>) => string;
 
 export function scanIssueText(t: TFn, issue: ScanIssueLike): string {
   const detail = issue.detail ?? {};
+  const count = detail.count ?? "?";
   switch (issue.kind) {
     case "missing":
       return t(SCAN_ISSUE_I18N_KEYS.missing);
     case "count_mismatch":
       return t(SCAN_ISSUE_I18N_KEYS.count_mismatch, { actual: detail.actual ?? "?" });
     case "blank_tag":
-      return t(SCAN_ISSUE_I18N_KEYS.blank_tag, { count: detail.count ?? "?" });
+      return t(SCAN_ISSUE_I18N_KEYS.blank_tag, { count });
     case "unknown_tag":
-      return t(SCAN_ISSUE_I18N_KEYS.unknown_tag);
+      return t(SCAN_ISSUE_I18N_KEYS.unknown_tag, { count });
     case "historical_tag":
       return detail.current_tag !== undefined && detail.current_tag !== ""
-        ? t(SCAN_ISSUE_I18N_KEYS.historical_tag, { currentTag: detail.current_tag })
-        : t(SCAN_ISSUE_I18N_KEYS.historical_tag_unknown);
+        ? t(SCAN_ISSUE_I18N_KEYS.historical_tag, { currentTag: detail.current_tag, count })
+        : t(SCAN_ISSUE_I18N_KEYS.historical_tag_unknown, { count });
     case "deactivated_tag":
-      return t(SCAN_ISSUE_I18N_KEYS.deactivated_tag);
+      return t(SCAN_ISSUE_I18N_KEYS.deactivated_tag, { count });
     case "unsupported_field_type":
-      return t(SCAN_ISSUE_I18N_KEYS.unsupported_field_type);
+      return t(SCAN_ISSUE_I18N_KEYS.unsupported_field_type, { count });
     case "unsupported_control_type":
       return t(SCAN_ISSUE_I18N_KEYS.unsupported_control_type);
     case "nested_control":

@@ -187,7 +187,7 @@ describe("自我宣告表範本頁籤", () => {
             },
           ],
           issues: [
-            { kind: "unknown_tag", tag: "UNKNOWN-TAG", detail: {} },
+            { kind: "unknown_tag", tag: "UNKNOWN-TAG", detail: { count: "1" } },
             {
               kind: "unsupported_control_type",
               tag: "TAG-CLIENT-NAME",
@@ -203,7 +203,7 @@ describe("自我宣告表範本頁籤", () => {
     await user.click(await screen.findByRole("button", { name: "選擇 DOCX" }));
     expect(await screen.findByDisplayValue("C:/docs/picked.docx")).toBeInTheDocument();
     expect(await screen.findByText("發現問題 2 項")).toBeInTheDocument();
-    expect(await screen.findByText("未知 Tag")).toBeInTheDocument();
+    expect(await screen.findByText("未知 Tag，出現 1 次")).toBeInTheDocument();
     expect(await screen.findByText("UNKNOWN-TAG")).toBeInTheDocument();
     expect(await screen.findByText("不支援的控制項型別")).toBeInTheDocument();
     expect(await screen.findByText("錯誤")).toBeInTheDocument();

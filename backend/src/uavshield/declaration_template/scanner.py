@@ -315,22 +315,36 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
             continue
         if tag in current_by_tag:
             continue
+        count_detail = str(len(group))
         if tag in history_owner:
             owner = history_owner[tag]
-            detail = {"current_tag": owner.current_tag} if owner.current_tag else {}
+            detail = {"count": count_detail}
+            if owner.current_tag:
+                detail["current_tag"] = owner.current_tag
             issues.append(TemplateScanIssue(kind="historical_tag", tag=tag, detail=detail))
         elif tag in inactive_by_tag:
-            issues.append(TemplateScanIssue(kind="deactivated_tag", tag=tag, detail={}))
+            issues.append(
+                TemplateScanIssue(
+                    kind="deactivated_tag", tag=tag, detail={"count": count_detail}
+                )
+            )
         elif tag in nontext_by_tag:
             issues.append(
                 TemplateScanIssue(
                     kind="unsupported_field_type",
                     tag=tag,
-                    detail={"field_type": nontext_by_tag[tag].field_type},
+                    detail={
+                        "field_type": nontext_by_tag[tag].field_type,
+                        "count": count_detail,
+                    },
                 )
             )
         else:
-            issues.append(TemplateScanIssue(kind="unknown_tag", tag=tag, detail={}))
+            issues.append(
+                TemplateScanIssue(
+                    kind="unknown_tag", tag=tag, detail={"count": count_detail}
+                )
+            )
 
     for view in fields:
         if view.current_tag in (None, ""):
