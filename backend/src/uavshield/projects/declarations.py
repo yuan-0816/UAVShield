@@ -149,6 +149,11 @@ def _control_type(sdt_pr: Any | None) -> str:
 
 
 def _content_of(sdt: Any) -> tuple[bool, str]:
+    # Real Word writes w:showingPlcHdr inside w:sdtPr; check there first,
+    # then fall back to w:sdtContent for compatibility.
+    sdt_pr = sdt.find("w:sdtPr", namespaces=_NS)
+    if sdt_pr is not None and sdt_pr.find("w:showingPlcHdr", namespaces=_NS) is not None:
+        return True, ""
     content = sdt.find("w:sdtContent", namespaces=_NS)
     if content is None:
         return False, ""

@@ -325,6 +325,39 @@ def test_preview_historical_tag_maps_to_stable_field_id(tmp_path: Path) -> None:
     assert body["changes"][0]["tag_origin"] == "historical"
 
 
+def test_preview_word_style_placeholder_in_sdtpr_is_ignored(tmp_path: Path) -> None:
+    """Real Word puts w:showingPlcHdr in w:sdtPr; it must not count as a value."""
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"])
+    target = Path(created["path"])
+    customer = write_docx(
+        tmp_path / "customer.docx",
+        "<w:p><w:sdt><w:sdtPr>"
+        '<w:id w:val="1"/><w:tag w:val="TAG-CLIENT"/>'
+        '<w:alias w:val="顯示"/><w:text w:multiLine="0"/>'
+        "<w:showingPlcHdr/>"
+        "</w:sdtPr><w:sdtContent>"
+        "<w:p><w:r><w:t>按一下或點選這裡以輸入文字。</w:t></w:r></w:p>"
+        "</w:sdtContent></w:sdt></w:p>",
+    )
+
+    response = client.post(
+        "/api/projects/declaration/preview",
+        json={
+            "path": str(target),
+            "source_path": str(customer),
+            "current_values": {"client.name": "甲公司"},
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["changes"] == []
+    assert body["issues"] == []
+
+
 def test_preview_unknown_and_unsupported_tags_are_warnings_not_changes(
     tmp_path: Path,
 ) -> None:

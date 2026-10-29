@@ -137,7 +137,14 @@ def _control_type(sdt_pr: Any | None) -> str:
 
 
 def _content_text(sdt: Any) -> tuple[bool, bool]:
-    """Return (is_placeholder, has_value) for one content control."""
+    """Return (is_placeholder, has_value) for one content control.
+
+    Real Word writes ``w:showingPlcHdr`` inside ``w:sdtPr``; check there
+    first, then fall back to ``w:sdtContent`` for compatibility.
+    """
+    sdt_pr = sdt.find("w:sdtPr", namespaces=NS)
+    if sdt_pr is not None and sdt_pr.find("w:showingPlcHdr", namespaces=NS) is not None:
+        return True, False
     content = sdt.find("w:sdtContent", namespaces=NS)
     if content is None:
         return False, False

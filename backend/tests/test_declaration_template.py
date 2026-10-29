@@ -249,6 +249,26 @@ def test_duplicate_tags_with_shared_binding_report_synced(tmp_path: Path) -> Non
     assert result.valid is True
 
 
+def test_word_style_placeholder_flag_in_sdtpr_is_empty(tmp_path: Path) -> None:
+    """Real Word puts w:showingPlcHdr in w:sdtPr, not in w:sdtContent."""
+    docx = write_docx(
+        tmp_path / "template.docx",
+        "<w:p><w:sdt><w:sdtPr>"
+        '<w:id w:val="1"/><w:tag w:val="客戶名稱"/>'
+        '<w:alias w:val="顯示名稱"/><w:text w:multiLine="0"/>'
+        "<w:showingPlcHdr/>"
+        "</w:sdtPr><w:sdtContent>"
+        "<w:p><w:r><w:t>按一下或點選這裡以輸入文字。</w:t></w:r></w:p>"
+        "</w:sdtContent></w:sdt></w:p>",
+    )
+
+    result = scan_declaration_template(docx, [text_field()])
+
+    assert result.valid is True
+    assert result.rows[0].text_status == "placeholder"
+    assert result.rows[0].status == "valid"
+
+
 def test_blank_and_empty_tags_are_issues(tmp_path: Path) -> None:
     docx = write_docx(
         tmp_path / "template.docx",
