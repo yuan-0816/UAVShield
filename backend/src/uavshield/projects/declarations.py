@@ -394,9 +394,7 @@ def preview_customer_declaration(
             )
         else:
             issues.append(
-                PreviewIssue(
-                    kind="unknown_tag", tag=tag, detail={"count": str(len(group))}
-                )
+                PreviewIssue(kind="unknown_tag", tag=tag, detail={"count": str(len(group))})
             )
 
     # Group applicable tags by stable field ID so historical Tags merge.

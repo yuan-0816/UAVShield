@@ -132,6 +132,8 @@ def _read_package(path: Path) -> tuple[dict[str, bytes], dict[str, zipfile.ZipIn
             order = [info.filename for info in archive.infolist()]
             infos = {info.filename: info for info in archive.infolist()}
             parts = {name: archive.read(name) for name in order}
+    except PermissionError:
+        raise
     except zipfile.BadZipFile as error:
         raise SyncPackageError("not a readable docx package") from error
     except OSError as error:

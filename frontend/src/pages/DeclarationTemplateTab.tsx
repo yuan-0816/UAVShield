@@ -55,6 +55,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
   const [applying, setApplying] = useState(false);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
   const autoScannedFor = useRef<string | null>(null);
   const firstCatalogFingerprint = useRef(true);
@@ -261,12 +262,15 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
       return;
     }
     setUnlocking(true);
+    setUnlockError(null);
     try {
       const result = await unlockTemplateForEdit();
       setUnlockOpen(false);
       setNotice(t("declarationTemplate.unlocked", { count: result.unlocked_count }));
     } catch (error) {
-      setNotice(translateApiError(t, error));
+      const message = translateApiError(t, error);
+      setUnlockError(message);
+      setNotice(message);
     } finally {
       setUnlocking(false);
     }
@@ -538,7 +542,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
       <section aria-label={t("declarationTemplate.unlockTitle")}>
         <h2>{t("declarationTemplate.unlockTitle")}</h2>
         <p>{t("declarationTemplate.unlockHint")}</p>
-        <Button onClick={() => setUnlockOpen(true)} disabled={displayPath.trim() === ""}>
+        <Button onClick={() => { setUnlockError(null); setUnlockOpen(true); }} disabled={displayPath.trim() === ""}>
           {t("declarationTemplate.unlock")}
         </Button>
         <Modal
@@ -551,6 +555,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
           onCancel={() => setUnlockOpen(false)}
         >
           <p>{t("declarationTemplate.unlockConfirmContent")}</p>
+          {unlockError !== null && <p role="alert">{unlockError}</p>}
         </Modal>
       </section>
 

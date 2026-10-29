@@ -558,6 +558,7 @@ export const zhTW = {
         writeFailed: "範本路徑儲存失敗，請確認磁碟狀態後重試",
         notSelected: "尚未選擇自我宣告表範本",
         unreadable: "範本文件無法讀取，請確認檔案未損壞",
+        locked: "檔案被 Word 開啟佔用中，請先關閉 Word 再試",
         syncConflict: "重複控制項存在不同實際值，已停止同步，請在 Word 中統一後再試：{{tags}}",
         notApproved: "範本尚未通過完整檢查，無法確認：{{reason}}",
         approvalCorrupt: "範本核准紀錄損壞，無法讀取",

@@ -27,6 +27,7 @@ from uavshield.declaration_template.service import (
     ApprovalStatusView,
     DeclarationTemplateService,
     TemplateApprovalNotReadyError,
+    TemplateLockedError,
     TemplateMissingError,
     TemplateNotSelectedError,
     TemplateSyncConflictError,
@@ -86,6 +87,8 @@ def build_declaration_template_router(
             )
         except TemplateMissingError:
             return error_response(404, "template_not_found", "errors.declarationTemplate.notFound")
+        except TemplateLockedError:
+            return error_response(409, "template_locked", "errors.declarationTemplate.locked")
         except TemplateUnreadableError:
             return error_response(
                 422, "template_unreadable", "errors.declarationTemplate.unreadable"
@@ -102,6 +105,8 @@ def build_declaration_template_router(
             )
         except TemplateMissingError:
             return error_response(404, "template_not_found", "errors.declarationTemplate.notFound")
+        except TemplateLockedError:
+            return error_response(409, "template_locked", "errors.declarationTemplate.locked")
         except TemplateUnreadableError:
             return error_response(
                 422, "template_unreadable", "errors.declarationTemplate.unreadable"
@@ -142,6 +147,8 @@ def build_declaration_template_router(
                 "errors.declarationTemplate.syncConflict",
                 params={"tags": ", ".join(sorted(error.conflicts))},
             )
+        except TemplateLockedError:
+            return error_response(409, "template_locked", "errors.declarationTemplate.locked")
         except TemplateUnreadableError:
             return error_response(
                 422, "template_unreadable", "errors.declarationTemplate.unreadable"
@@ -163,6 +170,8 @@ def build_declaration_template_router(
             )
         except TemplateMissingError:
             return error_response(404, "template_not_found", "errors.declarationTemplate.notFound")
+        except TemplateLockedError:
+            return error_response(409, "template_locked", "errors.declarationTemplate.locked")
         except TemplateUnreadableError:
             return error_response(
                 422, "template_unreadable", "errors.declarationTemplate.unreadable"

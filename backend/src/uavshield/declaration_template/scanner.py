@@ -231,6 +231,8 @@ def _read_document(path: Path) -> Any:
                 payload = archive.read(DOCUMENT_PART)
             except KeyError as error:
                 raise TemplateParseError(f"missing {DOCUMENT_PART}") from error
+    except PermissionError:
+        raise
     except zipfile.BadZipFile as error:
         raise TemplateParseError("not a readable docx package") from error
     except OSError as error:
@@ -331,9 +333,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
             issues.append(TemplateScanIssue(kind="historical_tag", tag=tag, detail=detail))
         elif tag in inactive_by_tag:
             issues.append(
-                TemplateScanIssue(
-                    kind="deactivated_tag", tag=tag, detail={"count": count_detail}
-                )
+                TemplateScanIssue(kind="deactivated_tag", tag=tag, detail={"count": count_detail})
             )
         elif tag in nontext_by_tag:
             issues.append(
@@ -348,9 +348,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
             )
         else:
             issues.append(
-                TemplateScanIssue(
-                    kind="unknown_tag", tag=tag, detail={"count": count_detail}
-                )
+                TemplateScanIssue(kind="unknown_tag", tag=tag, detail={"count": count_detail})
             )
 
     for view in fields:

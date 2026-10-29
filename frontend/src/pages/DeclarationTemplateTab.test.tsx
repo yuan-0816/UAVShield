@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -331,6 +331,35 @@ describe("自我宣告表範本頁籤", () => {
     expect(await screen.findByText("尚未確認")).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "確認為範本標準" }));
     expect(await screen.findByText("範本標準已確認")).toBeInTheDocument();
+  });
+
+  it("Word 開啟佔用時解除鎖定顯示關閉 Word 提示", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved, unapproved],
+      "/api/declaration-template/scan": [validScanBody(), validScanBody()],
+      "/api/declaration-template/unlock": [
+        errorResponse(409, {
+          code: "template_locked",
+          message_key: "errors.declarationTemplate.locked",
+          field_path: null,
+          params: {},
+        }),
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    const unlockButton = await screen.findByRole("button", { name: "進入範本編輯模式" });
+    await waitFor(() => expect(unlockButton).toBeEnabled());
+    await user.click(unlockButton);
+    const dialog = await screen.findByRole("dialog");
+    const dialogButtons = within(dialog).getAllByRole("button");
+    await user.click(dialogButtons[dialogButtons.length - 1]);
+
+    const message = "檔案被 Word 開啟佔用中，請先關閉 Word 再試";
+    expect(await within(dialog).findByText(message)).toBeInTheDocument();
+    expect((await screen.findAllByText(message))).toHaveLength(2);
   });
 
   it("目錄變更後顯示需重新確認", async () => {

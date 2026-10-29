@@ -575,3 +575,29 @@ def test_unlock_enters_edit_mode_through_api(tmp_path: Path) -> None:
     assert unlocked.status_code == 200
     assert unlocked.json()["unlocked_count"] == 1
     assert controls_have_deletion_lock(docx, [text_field()]) is False
+
+
+def _raise_locked(path: Path, fields: list[Any]) -> None:
+    raise PermissionError(13, "Permission denied")
+
+
+def test_locked_file_reports_close_word_hint_through_api(tmp_path: Path, monkeypatch: Any) -> None:
+    client = _client(tmp_path)
+    assert (
+        client.put("/api/project-information/catalog", json=_catalog_payload()).status_code == 200
+    )
+    docx = write_docx(tmp_path / "template.docx", _para(_sdt("客戶名稱")))
+    _select(client, docx)
+
+    monkeypatch.setattr(
+        "uavshield.declaration_template.service.unlock_template_for_edit", _raise_locked
+    )
+    unlocked = client.post("/api/declaration-template/unlock")
+    assert unlocked.status_code == 409
+    assert unlocked.json()["code"] == "template_locked"
+    assert unlocked.json()["message_key"] == "errors.declarationTemplate.locked"
+
+    monkeypatch.setattr("uavshield.declaration_template.service.apply_sync_plan", _raise_locked)
+    applied = client.post("/api/declaration-template/sync-apply")
+    assert applied.status_code == 409
+    assert applied.json()["code"] == "template_locked"

@@ -56,6 +56,10 @@ class TemplateUnreadableError(Exception):
     """Raised when the saved template cannot be parsed as DOCX."""
 
 
+class TemplateLockedError(Exception):
+    """Raised when the template file is held open by another program."""
+
+
 class TemplateSyncConflictError(Exception):
     """Raised when repeated controls hold conflicting actual values."""
 
@@ -129,6 +133,8 @@ class DeclarationTemplateService:
         fields = self._catalog_fields()
         try:
             result = scan_declaration_template(resolved, fields)
+        except PermissionError as error:
+            raise TemplateLockedError from error
         except TemplateParseError as error:
             raise TemplateUnreadableError from error
         return resolved, result
@@ -171,6 +177,8 @@ class DeclarationTemplateService:
         fields = self._catalog_fields()
         try:
             plan = build_sync_plan(resolved, fields)
+        except PermissionError as error:
+            raise TemplateLockedError from error
         except SyncPackageError as error:
             raise TemplateUnreadableError from error
         return resolved, plan
@@ -182,6 +190,8 @@ class DeclarationTemplateService:
             applied = apply_sync_plan(resolved, fields)
         except SyncConflictError as error:
             raise TemplateSyncConflictError(error.conflicts) from error
+        except PermissionError as error:
+            raise TemplateLockedError from error
         except SyncPackageError as error:
             raise TemplateUnreadableError from error
         except OSError as error:
@@ -193,6 +203,8 @@ class DeclarationTemplateService:
         fields = self._catalog_fields()
         try:
             unlocked = unlock_template_for_edit(resolved, fields)
+        except PermissionError as error:
+            raise TemplateLockedError from error
         except SyncPackageError as error:
             raise TemplateUnreadableError from error
         except OSError as error:
