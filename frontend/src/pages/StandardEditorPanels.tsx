@@ -1,6 +1,7 @@
 import { Button, Checkbox, Input, Radio, Tag } from "antd";
 import { useTranslation } from "react-i18next";
 
+import { RocDatePicker } from "../components/RocDatePicker";
 import type { StandardChapter, StandardTestItem } from "../api/standards";
 import {
   criteriaLogics,
@@ -59,6 +60,16 @@ export function EditorField({
       <label htmlFor={id}>{label}</label>
       {multiline ? (
         <Input.TextArea {...shared} autoSize={{ minRows: 3, maxRows: 8 }} />
+      ) : inputType === "date" ? (
+        <RocDatePicker
+          id={id}
+          value={value}
+          disabled={disabled}
+          ariaInvalid={marked ? true : undefined}
+          ariaDescribedBy={describedBy === "" ? undefined : describedBy}
+          onChange={onChange}
+          onBlur={onBlur}
+        />
       ) : (
         <Input {...shared} type={inputType} />
       )}

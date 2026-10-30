@@ -328,6 +328,48 @@ body {
   font-size: 13px;
 }
 
+.editor-field-hint {
+  margin: 0;
+  color: #57606a;
+  font-size: 13px;
+}
+
+.roc-date-picker {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.roc-date-picker input[aria-invalid="true"] {
+  border-color: #cf1322;
+}
+
+.roc-date-picker-header {
+  display: flex;
+  gap: 8px;
+  padding: 8px 8px 0;
+  align-items: center;
+}
+
+.roc-date-picker-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+}
+
+.roc-date-picker-grid [role="row"] {
+  display: grid;
+  grid-template-columns: repeat(7, 32px);
+  gap: 2px;
+  align-items: center;
+  justify-items: center;
+}
+
+.roc-date-picker-day-selected {
+  font-weight: 700;
+}
+
 .errata-changes {
   display: flex;
   flex-direction: column;
