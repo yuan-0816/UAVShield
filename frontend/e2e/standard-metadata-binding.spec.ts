@@ -67,6 +67,7 @@ test.afterAll(async () => {
   await rm(path.resolve("test-results/e2e-meta1-projects"), { recursive: true, force: true });
   await rm(path.resolve("test-results/e2e-date-projects"), { recursive: true, force: true });
   await rm(path.resolve("test-results/e2e-disconnect-working.docx"), { force: true });
+  await rm(path.resolve("test-results/e2e-pick-working.docx"), { force: true });
 });
 
 test("規範版本文號日期可建立啟用並勘誤即時顯示", async ({ page, request }) => {
@@ -365,7 +366,10 @@ test("範本掃描選 Tag 後儲存重掃可確認標準", async ({ page, reques
   await expect(page.getByRole("heading", { name: "專案資訊設定" })).toBeVisible();
   await page.getByRole("tab", { name: "自我宣告表範本" }).click();
 
-  const fixture = path.resolve("e2e/fixtures/blank-template.docx");
+  const fixture = path.resolve("test-results/e2e-pick-working.docx");
+  await rm(fixture, { force: true });
+  const { copyFile } = await import("node:fs/promises");
+  await copyFile(path.resolve("e2e/fixtures/blank-template.docx"), fixture);
   await page.getByLabel("範本路徑").fill(fixture);
   await page.getByRole("button", { name: "儲存路徑" }).click();
   await expect(page.getByText("範本路徑已儲存")).toBeVisible();
