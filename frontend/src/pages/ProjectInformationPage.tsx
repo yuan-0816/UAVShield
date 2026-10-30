@@ -25,7 +25,7 @@ const saveColors: Record<SaveState, string> = {
   failed: "error",
 };
 
-const TEXT_TYPES = new Set(["single_line_text", "multi_line_text"]);
+const TEXT_TYPES = new Set(["single_line_text", "multi_line_text", "date"]);
 const FIXED_PHOTO_GROUPS = ["uav.photos", "gcs.photos", "environment.photos"] as const;
 type FixedPhotoGroupId = (typeof FIXED_PHOTO_GROUPS)[number];
 const PHOTO_SLOT_PREFIXES: Record<FixedPhotoGroupId, string> = {

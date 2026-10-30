@@ -16,7 +16,7 @@ ALLOWED_FIELD_TYPES = {
     "photo_group",
 }
 ALLOWED_REQUIREMENTS = {"required_on_create", "required_before_report", "optional"}
-TEXT_FIELD_TYPES = {"single_line_text", "multi_line_text"}
+TEXT_FIELD_TYPES = {"single_line_text", "multi_line_text", "date"}
 FIXED_PHOTO_GROUPS: dict[str, str] = {
     "uav.photos": "uav.",
     "gcs.photos": "gcs.",

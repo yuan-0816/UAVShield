@@ -175,12 +175,13 @@ describe("一般欄位型別與生命週期", () => {
     await user.click(combos[1]!);
     await user.click(await screen.findByText("報告前必填"));
 
-    expect(screen.getByLabelText("自我宣告表 Tag")).toBeDisabled();
+    expect(screen.getByLabelText("自我宣告表 Tag")).toBeEnabled();
+    await user.type(screen.getByLabelText("自我宣告表 Tag"), "TAG-DATE");
     await user.click(screen.getByRole("button", { name: "儲存設定" }));
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
   });
 
-  it("非文字型別設定 Tag 會顯示後端錯誤", async () => {
+  it("非綁定型別設定 Tag 會顯示後端錯誤", async () => {
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
         jsonResponse({
@@ -190,9 +191,9 @@ describe("一般欄位型別與生命週期", () => {
               display_name: "一般",
               fields: [
                 {
-                  id: "general.date",
-                  display_name: "日期",
-                  field_type: "date",
+                  id: "general.moment",
+                  display_name: "時刻",
+                  field_type: "datetime_hour",
                   requirement: "optional",
                   declaration_tag: "TAG-001",
                   declaration_tag_history: [],
@@ -227,7 +228,7 @@ describe("一般欄位型別與生命週期", () => {
     await user.click(screen.getByRole("button", { name: "儲存設定" }));
 
     expect(
-      await screen.findAllByText("只有單行文字與多行文字可設定自我宣告表 Tag"),
+      await screen.findAllByText("只有單行文字、多行文字與日期可設定自我宣告表 Tag"),
     ).not.toHaveLength(0);
     expect(screen.getByText("儲存失敗")).toBeInTheDocument();
   });

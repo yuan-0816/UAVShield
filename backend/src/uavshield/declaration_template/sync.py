@@ -239,7 +239,7 @@ def _active_text_fields(fields: list[CatalogFieldView]) -> dict[str, CatalogFiel
         tag = view.current_tag
         if (
             view.is_active
-            and view.field_type in ("single_line_text", "multi_line_text")
+            and view.field_type in ("single_line_text", "multi_line_text", "date")
             and tag is not None
             and tag != ""
         ):

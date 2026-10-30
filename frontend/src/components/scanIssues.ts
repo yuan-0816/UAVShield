@@ -32,6 +32,8 @@ export const SCAN_ISSUE_I18N_KEYS = {
   historical_tag_unknown: "declarationTemplate.issueHistoricalTagUnknown",
   deactivated_tag: "declarationTemplate.issueDeactivatedTag",
   unsupported_field_type: "declarationTemplate.issueUnsupportedFieldType",
+  type_mismatch: "declarationTemplate.issueTypeMismatch",
+  invalid_date: "declarationTemplate.issueInvalidDate",
   unsupported_control_type: "declarationTemplate.issueUnsupportedControlType",
   nested_control: "declarationTemplate.issueNestedControl",
   actual_value: "declarationTemplate.issueActualValue",
@@ -60,6 +62,10 @@ export function scanIssueText(t: TFn, issue: ScanIssueLike): string {
       return t(SCAN_ISSUE_I18N_KEYS.deactivated_tag, { count });
     case "unsupported_field_type":
       return t(SCAN_ISSUE_I18N_KEYS.unsupported_field_type, { count });
+    case "type_mismatch":
+      return t(SCAN_ISSUE_I18N_KEYS.type_mismatch);
+    case "invalid_date":
+      return t(SCAN_ISSUE_I18N_KEYS.invalid_date);
     case "unsupported_control_type":
       return t(SCAN_ISSUE_I18N_KEYS.unsupported_control_type);
     case "nested_control":

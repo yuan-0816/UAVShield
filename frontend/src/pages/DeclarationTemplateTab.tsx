@@ -31,7 +31,7 @@ const scanColors: Record<ScanState, string> = {
   error: "error",
 };
 
-const TEXT_TYPES = new Set(["single_line_text", "multi_line_text"]);
+const TEXT_TYPES = new Set(["single_line_text", "multi_line_text", "date"]);
 
 export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalog }) {
   const { t } = useTranslation();

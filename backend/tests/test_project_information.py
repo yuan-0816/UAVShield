@@ -395,7 +395,7 @@ def test_invalid_requirement_is_rejected(client: TestClient) -> None:
     )
 
 
-def test_only_text_fields_may_have_declaration_tag(client: TestClient) -> None:
+def test_only_bindable_fields_may_have_declaration_tag(client: TestClient) -> None:
     payload: dict[str, Any] = {
         "groups": [
             {
@@ -403,9 +403,9 @@ def test_only_text_fields_may_have_declaration_tag(client: TestClient) -> None:
                 "display_name": "一般",
                 "fields": [
                     {
-                        "id": "general.date",
-                        "display_name": "日期",
-                        "field_type": "date",
+                        "id": "inspect.moment",
+                        "display_name": "時刻",
+                        "field_type": "datetime_hour",
                         "declaration_tag": "TAG-001",
                     }
                 ],
@@ -421,6 +421,30 @@ def test_only_text_fields_may_have_declaration_tag(client: TestClient) -> None:
     assert paths["groups.0.fields.0.declaration_tag"] == (
         "errors.projectInformation.declarationTagTypeInvalid"
     )
+
+
+def test_date_field_may_have_declaration_tag(client: TestClient) -> None:
+    payload: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "inspect.date",
+                        "display_name": "日期",
+                        "field_type": "date",
+                        "declaration_tag": "TAG-001",
+                    }
+                ],
+            },
+            photo_group_payload(),
+        ]
+    }
+
+    response = client.put("/api/project-information/catalog", json=payload)
+
+    assert response.status_code == 200
 
 
 def test_declaration_tags_must_be_globally_unique(client: TestClient) -> None:

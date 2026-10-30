@@ -372,15 +372,26 @@ def test_deactivated_field_tag_is_an_issue(tmp_path: Path) -> None:
 
 
 def test_tag_on_non_text_field_is_a_type_error(tmp_path: Path) -> None:
-    docx = write_docx(tmp_path / "template.docx", _para(_sdt("檢測日期")))
-    fields = [text_field(field_id="inspect.date", tag="檢測日期", field_type="date")]
+    docx = write_docx(tmp_path / "template.docx", _para(_sdt("檢測時刻")))
+    fields = [text_field(field_id="inspect.moment", tag="檢測時刻", field_type="datetime_hour")]
 
     result = scan_declaration_template(docx, fields)
 
     assert result.valid is False
     assert result.rows == []
     assert [issue.kind for issue in result.issues] == ["unsupported_field_type"]
-    assert result.issues[0].detail == {"field_type": "date", "count": "1"}
+    assert result.issues[0].detail == {"field_type": "datetime_hour", "count": "1"}
+
+
+def test_tag_with_mismatched_control_type_is_a_type_error(tmp_path: Path) -> None:
+    docx = write_docx(tmp_path / "template.docx", _para(_sdt("檢測日期")))
+
+    result = scan_declaration_template(
+        docx, [text_field(field_id="inspect.date", tag="檢測日期", field_type="date")]
+    )
+
+    assert result.valid is False
+    assert [(issue.kind, issue.tag) for issue in result.issues] == [("type_mismatch", "檢測日期")]
 
 
 def test_unsupported_control_types_are_ignored(tmp_path: Path) -> None:
@@ -393,7 +404,7 @@ def test_unsupported_control_types_are_ignored(tmp_path: Path) -> None:
     fields = [
         text_field(field_id="f.a", tag="甲"),
         text_field(field_id="f.b", tag="乙"),
-        text_field(field_id="f.c", tag="丙"),
+        text_field(field_id="f.c", tag="丙", field_type="date"),
     ]
 
     result = scan_declaration_template(docx, fields)

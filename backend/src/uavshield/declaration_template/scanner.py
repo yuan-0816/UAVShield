@@ -27,6 +27,14 @@ NEARBY_TEXT_LIMIT = 80
 
 SUPPORTED_CONTROL_TYPES = frozenset({"plain_text", "date"})
 
+BINDABLE_FIELD_TYPES = frozenset({"single_line_text", "multi_line_text", "date"})
+
+EXPECTED_CONTROLS: dict[str, frozenset[str]] = {
+    "single_line_text": frozenset({"plain_text"}),
+    "multi_line_text": frozenset({"plain_text"}),
+    "date": frozenset({"date"}),
+}
+
 
 class TemplateParseError(Exception):
     """Raised when the file is not a readable DOCX document part."""
@@ -288,7 +296,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
         else:
             current = view.current_tag
         if current is not None:
-            if view.is_active and view.field_type in ("single_line_text", "multi_line_text"):
+            if view.is_active and view.field_type in BINDABLE_FIELD_TYPES:
                 current_by_tag[current] = view
             elif not view.is_active:
                 inactive_by_tag[current] = view
@@ -299,7 +307,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                 continue
             if history_tag in current_by_tag:
                 continue
-            if view.is_active and view.field_type in ("single_line_text", "multi_line_text"):
+            if view.is_active and view.field_type in BINDABLE_FIELD_TYPES:
                 history_owner.setdefault(history_tag, view)
             elif not view.is_active:
                 inactive_by_tag.setdefault(history_tag, view)
@@ -354,7 +362,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
     for view in fields:
         if view.current_tag in (None, ""):
             continue
-        if not (view.is_active and view.field_type in ("single_line_text", "multi_line_text")):
+        if not (view.is_active and view.field_type in BINDABLE_FIELD_TYPES):
             continue
         group = by_tag.get(view.current_tag, [])
         actual = len(group)
@@ -378,6 +386,20 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
         control_type: str | None = (
             group[0].control_type if len({c.control_type for c in group}) == 1 else "mixed"
         )
+        status = "valid"
+        expected_controls = EXPECTED_CONTROLS.get(view.field_type, frozenset())
+        type_matched = {c.control_type for c in group} <= expected_controls
+        if not type_matched:
+            issues.append(
+                TemplateScanIssue(
+                    kind="type_mismatch",
+                    tag=view.current_tag,
+                    detail={
+                        "field_type": view.field_type,
+                        "control_type": control_type or "unknown",
+                    },
+                )
+            )
         if actual == 1:
             bindings = {c.binding for c in group}
             sync_status = "single"
@@ -394,6 +416,8 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                 text_status = "actual_value"
                 break
         status = "valid"
+        if not type_matched:
+            status = "error"
         if actual > 1 and sync_status != "synced":
             status = "error"
             issues.append(

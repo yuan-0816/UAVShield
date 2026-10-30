@@ -91,6 +91,10 @@ class DeclarationTypeInvalidError(Exception):
     pass
 
 
+class InvalidDateError(ValueError):
+    """Raised when a date control value is not a valid YYYY-MM-DD date."""
+
+
 class DeclarationWriteError(Exception):
     pass
 
@@ -228,6 +232,15 @@ def _normalize_text(field_type: str, raw: str) -> str | None:
     if field_type == "multi_line_text":
         cleaned = normalize_multi_line(raw)
         return cleaned if cleaned.strip() != "" else None
+    if field_type == "date":
+        cleaned = raw.strip()
+        if cleaned == "":
+            return None
+        try:
+            datetime.strptime(cleaned, "%Y-%m-%d")
+        except ValueError as error:
+            raise InvalidDateError(cleaned) from error
+        return cleaned
     raise ValueError(f"unsupported field type: {field_type}")
 
 
@@ -316,7 +329,7 @@ def preview_customer_declaration(
     deactivated_history: dict[str, CatalogFieldView] = {}
     nontext: dict[str, CatalogFieldView] = {}
     for view in fields:
-        is_text = view.field_type in ("single_line_text", "multi_line_text")
+        is_text = view.field_type in ("single_line_text", "multi_line_text", "date")
         if view.current_tag not in (None, ""):
             tag = view.current_tag or ""
             if view.is_active and is_text:
@@ -435,16 +448,18 @@ def preview_customer_declaration(
         slot = grouped[field_id]
         view: CatalogFieldView = slot["view"]
         entries: list[_Entry] = slot["entries"]
-        # Unsupported control types are ignored upstream, so remaining
-        # entries are always plain-text or date-picker.
-        bad = [entry for entry in entries if entry.control_type not in ("plain_text", "date")]
-        if bad:
-            control_type = bad[0].control_type
+        # Text fields bind only plain-text controls; date fields bind only
+        # date-picker controls. Anything else is a type error for this field.
+        expected_controls = {"date"} if view.field_type == "date" else {"plain_text"}
+        if any(entry.control_type not in expected_controls for entry in entries):
             issues.append(
                 PreviewIssue(
-                    kind="unsupported_control_type",
+                    kind="type_mismatch",
                     tag=slot["tags"][0],
-                    detail={"control_type": control_type or "unknown"},
+                    detail={
+                        "field_type": view.field_type,
+                        "control_type": entries[0].control_type,
+                    },
                 )
             )
             continue
@@ -458,6 +473,15 @@ def preview_customer_declaration(
             continue
         try:
             normalized_all = [_normalize_text(view.field_type, item) for item in observed_raw]
+        except InvalidDateError:
+            issues.append(
+                PreviewIssue(
+                    kind="invalid_date",
+                    tag=slot["tags"][0],
+                    detail={"count": str(len(entries))},
+                )
+            )
+            continue
         except ValueError:
             issues.append(
                 PreviewIssue(
