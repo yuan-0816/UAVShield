@@ -33,6 +33,9 @@ class StandardDocument(BaseModel):
     standard_id: str
     name: str
     version: str
+    release_date: str = ""
+    doc_moda_no: str = ""
+    doc_motc_no: str = ""
     status: StandardStatus
     structure_locked: bool
     locked_at: datetime | None
@@ -59,6 +62,9 @@ class StandardDraftUpdate(BaseModel):
     name: str
     standard_id: str
     version: str
+    release_date: str = ""
+    doc_moda_no: str = ""
+    doc_motc_no: str = ""
     chapters: list[Chapter]
 
 
@@ -93,6 +99,9 @@ class ErrataChapterChange(BaseModel):
 
 class StandardErrata(BaseModel):
     name: ErrataTextChange | None = None
+    release_date: ErrataTextChange | None = None
+    doc_moda_no: ErrataTextChange | None = None
+    doc_motc_no: ErrataTextChange | None = None
     chapters: list[ErrataChapterChange] = []
 
 
@@ -100,6 +109,9 @@ class StandardVersionSummary(BaseModel):
     standard_version_id: str
     name: str
     version: str
+    release_date: str = ""
+    doc_moda_no: str = ""
+    doc_motc_no: str = ""
     status: StandardStatus
     structure_locked: bool
     locked_at: datetime | None

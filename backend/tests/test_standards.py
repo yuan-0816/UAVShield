@@ -85,6 +85,9 @@ def test_created_draft_can_be_reopened_and_relisted(client: TestClient) -> None:
                         "standard_version_id": created["standard_version_id"],
                         "name": "",
                         "version": "",
+                        "release_date": "",
+                        "doc_moda_no": "",
+                        "doc_motc_no": "",
                         "status": "draft",
                         "structure_locked": False,
                         "locked_at": None,
@@ -148,6 +151,9 @@ def document_for_version(version: str) -> dict[str, Any]:
         "standard_id": "uav-security",
         "name": f"規範 {version}",
         "version": version,
+        "release_date": "2026-01-15",
+        "doc_moda_no": "數位韌性字第1155000517號",
+        "doc_motc_no": "交航字第11500099111號",
         "status": "draft",
         "structure_locked": False,
         "locked_at": None,
@@ -332,12 +338,18 @@ def draft_payload(
     name: str = "規範",
     standard_id: str = "uav-security",
     version: str = "1.0",
+    release_date: str = "2026-01-15",
+    doc_moda_no: str = "數位韌性字第1155000517號",
+    doc_motc_no: str = "交航字第11500099111號",
     chapters: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
         "name": name,
         "standard_id": standard_id,
         "version": version,
+        "release_date": release_date,
+        "doc_moda_no": doc_moda_no,
+        "doc_motc_no": doc_motc_no,
         "chapters": chapters if chapters is not None else [],
     }
 
@@ -545,6 +557,9 @@ def test_activation_reports_every_missing_identity_and_structure_field_at_once(
         ("name", "errors.standards.nameRequired"),
         ("standard_id", "errors.standards.standardIdRequired"),
         ("version", "errors.standards.versionRequired"),
+        ("release_date", "errors.standards.releaseDateRequired"),
+        ("doc_moda_no", "errors.standards.docModaNoRequired"),
+        ("doc_motc_no", "errors.standards.docMotcNoRequired"),
         ("chapters", "errors.standards.chapterRequired"),
     ]
 
@@ -764,12 +779,11 @@ def test_copying_a_version_creates_an_independent_draft_with_the_same_standard_i
 
     client.put(
         f"/api/standards/{copy['standard_version_id']}",
-        json={
-            "name": "獨立副本",
-            "standard_id": "uav-security",
-            "version": "1.1",
-            "chapters": [chapter_payload("8.1", "地面控制系統", [item_payload("8.1.1")])],
-        },
+        json=draft_payload(
+            name="獨立副本",
+            version="1.1",
+            chapters=[chapter_payload("8.1", "地面控制系統", [item_payload("8.1.1")])],
+        ),
     )
     source_document = client.get(f"/api/standards/{source['standard_version_id']}").json()
     assert source_document["chapters"] == complete_payload()["chapters"]
@@ -817,12 +831,12 @@ def test_copied_draft_cannot_change_its_standard_id(client: TestClient) -> None:
 
     response = client.put(
         f"/api/standards/{copy['standard_version_id']}",
-        json={
-            "name": "副本",
-            "standard_id": "another-standard",
-            "version": "1.1",
-            "chapters": valid_chapters(),
-        },
+        json=draft_payload(
+            name="副本",
+            standard_id="another-standard",
+            version="1.1",
+            chapters=valid_chapters(),
+        ),
     )
 
     assert response.status_code == 409

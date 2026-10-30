@@ -50,7 +50,7 @@ type DeleteTarget =
   | { kind: "chapter"; index: number }
   | { kind: "testItem"; chapterIndex: number; itemIndex: number };
 type FieldIssue = { path: string; message: string };
-type InfoField = "name" | "standard_id" | "version";
+type InfoField = "name" | "standard_id" | "version" | "release_date" | "doc_moda_no" | "doc_motc_no";
 
 const saveColors: Record<SaveState, string> = {
   unsaved: "warning",
@@ -64,6 +64,9 @@ function draftOf(document: StandardDocument): Draft {
     name: document.name,
     standard_id: document.standard_id,
     version: document.version,
+    release_date: document.release_date ?? "",
+    doc_moda_no: document.doc_moda_no ?? "",
+    doc_motc_no: document.doc_motc_no ?? "",
     chapters: document.chapters.map((chapter) => ({
       chapter_id: chapter.chapter_id,
       name: chapter.name,
@@ -794,6 +797,36 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
                 error={fieldError("version")}
                 invalid={fieldInvalid("version")}
                 onChange={(value) => updateInfoField("version", value)}
+                onBlur={() => void queueSave().catch(() => undefined)}
+              />
+              <EditorField
+                id="standard-release-date"
+                label={t("standards.editor.releaseDate")}
+                value={draft.release_date ?? ""}
+                disabled={!editable}
+                error={fieldError("release_date")}
+                invalid={fieldInvalid("release_date")}
+                onChange={(value) => updateInfoField("release_date", value)}
+                onBlur={() => void queueSave().catch(() => undefined)}
+              />
+              <EditorField
+                id="standard-doc-moda-no"
+                label={t("standards.editor.docModaNo")}
+                value={draft.doc_moda_no ?? ""}
+                disabled={!editable}
+                error={fieldError("doc_moda_no")}
+                invalid={fieldInvalid("doc_moda_no")}
+                onChange={(value) => updateInfoField("doc_moda_no", value)}
+                onBlur={() => void queueSave().catch(() => undefined)}
+              />
+              <EditorField
+                id="standard-doc-motc-no"
+                label={t("standards.editor.docMotcNo")}
+                value={draft.doc_motc_no ?? ""}
+                disabled={!editable}
+                error={fieldError("doc_motc_no")}
+                invalid={fieldInvalid("doc_motc_no")}
+                onChange={(value) => updateInfoField("doc_motc_no", value)}
                 onBlur={() => void queueSave().catch(() => undefined)}
               />
 

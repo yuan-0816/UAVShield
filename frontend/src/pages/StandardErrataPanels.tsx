@@ -13,6 +13,12 @@ function ErrataChangeList({ changes }: ErrataChangeListProps) {
 
   function label(change: ErrataChange): string {
     switch (change.field) {
+      case "release_date":
+        return t("standards.editor.releaseDate");
+      case "doc_moda_no":
+        return t("standards.editor.docModaNo");
+      case "doc_motc_no":
+        return t("standards.editor.docMotcNo");
       case "purpose":
         return t("standards.editor.purpose");
       case "method":

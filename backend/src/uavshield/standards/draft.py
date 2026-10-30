@@ -5,6 +5,7 @@ from uavshield.standards.validation import (
     CHAPTER_ID_PATTERN,
     DraftFieldError,
     normalize_identity,
+    normalize_release_date,
     normalize_single_line,
 )
 
@@ -48,6 +49,9 @@ def normalize_draft(update: StandardDraftUpdate) -> StandardDraftUpdate:
             "name": name,
             "standard_id": standard_id,
             "version": version,
+            "release_date": normalize_release_date(update.release_date),
+            "doc_moda_no": normalize_single_line(update.doc_moda_no),
+            "doc_motc_no": normalize_single_line(update.doc_motc_no),
             "chapters": normalize_chapters(update.chapters),
         }
     )

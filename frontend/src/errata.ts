@@ -7,7 +7,7 @@ import type {
   StandardErrata,
 } from "./api/standards";
 
-export type ErrataField = "name" | "purpose" | "method" | "criterion";
+export type ErrataField = "name" | "release_date" | "doc_moda_no" | "doc_motc_no" | "purpose" | "method" | "criterion";
 
 export type ErrataChange = {
   path: string;
@@ -38,6 +38,9 @@ export function errataDraftOf(document: StandardDocument): StandardDraftUpdate {
     name: document.name,
     standard_id: document.standard_id,
     version: document.version,
+    release_date: document.release_date ?? "",
+    doc_moda_no: document.doc_moda_no ?? "",
+    doc_motc_no: document.doc_motc_no ?? "",
     chapters: document.chapters.map((chapter) => ({
       chapter_id: chapter.chapter_id,
       name: chapter.name,
@@ -69,6 +72,33 @@ export function buildErrata(document: StandardDocument, draft: StandardDraftUpda
     });
     if (nameChange.new === "") {
       blankPaths.push("name");
+    }
+  }
+
+  const metadataFields = [
+    { field: "release_date" as const, oldValue: document.release_date ?? "", value: draft.release_date ?? "" },
+    { field: "doc_moda_no" as const, oldValue: document.doc_moda_no ?? "", value: draft.doc_moda_no ?? "" },
+    { field: "doc_motc_no" as const, oldValue: document.doc_motc_no ?? "", value: draft.doc_motc_no ?? "" },
+  ];
+  const metadataChanges: Record<string, ErrataTextChange> = {};
+  for (const entry of metadataFields) {
+    const normalized = normalizeSingleLine(entry.value);
+    const change = textChange(entry.oldValue, normalized);
+    if (change === null) {
+      continue;
+    }
+    metadataChanges[entry.field] = change;
+    changes.push({
+      path: entry.field,
+      chapterIndex: null,
+      itemIndex: null,
+      field: entry.field,
+      criterionIndex: null,
+      oldValue: change.old,
+      newValue: change.new,
+    });
+    if (change.new === "") {
+      blankPaths.push(entry.field);
     }
   }
 
@@ -198,6 +228,15 @@ export function buildErrata(document: StandardDocument, draft: StandardDraftUpda
   const payload: StandardErrata = { chapters };
   if (nameChange !== null) {
     payload.name = nameChange;
+  }
+  if (metadataChanges.release_date !== undefined) {
+    payload.release_date = metadataChanges.release_date;
+  }
+  if (metadataChanges.doc_moda_no !== undefined) {
+    payload.doc_moda_no = metadataChanges.doc_moda_no;
+  }
+  if (metadataChanges.doc_motc_no !== undefined) {
+    payload.doc_motc_no = metadataChanges.doc_motc_no;
   }
   return { payload, changes, blankPaths };
 }

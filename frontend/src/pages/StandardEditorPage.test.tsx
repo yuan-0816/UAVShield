@@ -28,6 +28,9 @@ const draft = {
   standard_id: "",
   name: "",
   version: "",
+  release_date: "",
+  doc_moda_no: "",
+  doc_motc_no: "",
   status: "draft",
   structure_locked: false,
   locked_at: null,
@@ -111,6 +114,9 @@ describe("規範草稿身分編輯", () => {
       name: "",
       standard_id: "",
       version: "1.0",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [],
     });
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
@@ -259,6 +265,9 @@ describe("規範章節編輯", () => {
       name: "規範",
       standard_id: "",
       version: "",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [chapter("6.1", "無人機系統")],
     });
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
@@ -273,6 +282,9 @@ describe("規範章節編輯", () => {
       name: "規範",
       standard_id: "",
       version: "",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [chapter("6.1", "無人機系統檢測")],
     });
     await waitFor(() => expect(nameInput).toHaveValue("無人機系統檢測"));
@@ -298,6 +310,9 @@ describe("規範章節編輯", () => {
       name: "規範",
       standard_id: "",
       version: "",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [chapter("6", "無人機系統"), chapter("", "")],
     });
     expect(screen.getByLabelText("章節 ID")).toHaveValue("");
@@ -332,6 +347,9 @@ describe("規範章節編輯", () => {
       name: "規範",
       standard_id: "",
       version: "",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [chapter("8.1", "地面控制系統"), chapter("6", "無人機系統")],
     });
     await waitFor(() => expect(screen.getByLabelText("章節 ID")).toHaveValue("6"));
@@ -508,6 +526,9 @@ describe("規範章節編輯", () => {
       name: "規範",
       standard_id: "",
       version: "",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [chapter("6", "無人機系統檢測"), chapter("8.1", "地面控制系統")],
     });
     await waitFor(() => expect(screen.getByLabelText("章節 ID")).toHaveValue("8.1"));
@@ -576,6 +597,9 @@ describe("規範章節編輯", () => {
       name: "規範",
       standard_id: "",
       version: "",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [chapter("8.1", "地面控制系統")],
     });
     await waitFor(() =>
@@ -643,6 +667,9 @@ describe("規範測項編輯", () => {
       name: "規範",
       standard_id: "",
       version: "",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [chapter("6", "無人機系統", [created])],
     });
     expect(screen.getByLabelText("測項 ID")).toHaveValue("6.1");
@@ -875,6 +902,9 @@ describe("規範測項編輯", () => {
       name: "規範",
       standard_id: "",
       version: "",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [
         chapter("6", "無人機系統", [
           testItem("6.2", { name: "乙" }),
@@ -1051,6 +1081,9 @@ describe("規範測項編輯", () => {
       name: "規範",
       standard_id: "",
       version: "",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [chapter("6", "無人機系統", [testItem("6.2")])],
     });
     await waitFor(() =>
@@ -1101,6 +1134,9 @@ function lockedDocument() {
     name: "規範",
     standard_id: "uav-security",
     version: "1.0",
+    release_date: "2026-01-15",
+    doc_moda_no: "數位韌性字第1155000517號",
+    doc_motc_no: "交航字第11500099111號",
     status: "active",
     structure_locked: true,
     locked_at: "2026-03-01T00:00:00Z",
@@ -1327,6 +1363,9 @@ describe("規範版本生命週期", () => {
       name: "",
       standard_id: "uav-security",
       version: "1.0",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
     };
     const saved = { ...document, name: "規範" };
     const active = { ...saved, status: "active" };
@@ -1356,6 +1395,9 @@ describe("規範版本生命週期", () => {
       ...draft,
       standard_id: "uav-security",
       version: "1.0",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
     };
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
@@ -1402,6 +1444,9 @@ describe("規範版本生命週期", () => {
       name: "規範",
       standard_id: "uav-security",
       version: "1.0",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [chapter("6", "無人機系統", [testItem("6.1")])],
     };
     vi.spyOn(globalThis, "fetch")
@@ -1437,6 +1482,9 @@ describe("規範版本生命週期", () => {
       name: "規範",
       standard_id: "uav-security",
       version: "1.0",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       status: "active",
     };
     const returned = { ...document, status: "draft" };
@@ -1466,6 +1514,9 @@ describe("規範版本生命週期", () => {
       name: "規範",
       standard_id: "uav-security",
       version: "1.0",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       status: "active",
       structure_locked: true,
       locked_at: "2026-03-01T00:00:00Z",
@@ -1498,12 +1549,18 @@ describe("規範版本生命週期", () => {
       name: "規範",
       standard_id: "uav-security",
       version: "1.0",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       chapters: [chapter("6", "無人機系統", [testItem("6.1")])],
     };
     const copied = {
       ...document,
       standard_version_id: "00000000-0000-0000-0000-000000000099",
       version: "2.0",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
       copied_from_standard_version_id: standardVersionId,
     };
     const fetchMock = vi
@@ -1539,6 +1596,9 @@ describe("規範版本生命週期", () => {
       name: "待刪除規範",
       standard_id: "uav-security",
       version: "3.0",
+      release_date: "",
+      doc_moda_no: "",
+      doc_motc_no: "",
     };
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
@@ -1566,6 +1626,9 @@ describe("規範版本生命週期", () => {
         ...draft,
         standard_id: "uav-security",
         version: "1.1",
+        release_date: "",
+        doc_moda_no: "",
+        doc_motc_no: "",
         copied_from_standard_version_id: standardVersionId,
       }),
     );

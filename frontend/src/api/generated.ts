@@ -1035,6 +1035,21 @@ export interface components {
             /** Version */
             version: string;
             /**
+             * Release Date
+             * @default
+             */
+            release_date: string;
+            /**
+             * Doc Moda No
+             * @default
+             */
+            doc_moda_no: string;
+            /**
+             * Doc Motc No
+             * @default
+             */
+            doc_motc_no: string;
+            /**
              * Status
              * @enum {string}
              */
@@ -1058,12 +1073,30 @@ export interface components {
             standard_id: string;
             /** Version */
             version: string;
+            /**
+             * Release Date
+             * @default
+             */
+            release_date: string;
+            /**
+             * Doc Moda No
+             * @default
+             */
+            doc_moda_no: string;
+            /**
+             * Doc Motc No
+             * @default
+             */
+            doc_motc_no: string;
             /** Chapters */
             chapters: components["schemas"]["Chapter"][];
         };
         /** StandardErrata */
         StandardErrata: {
             name?: components["schemas"]["ErrataTextChange"] | null;
+            release_date?: components["schemas"]["ErrataTextChange"] | null;
+            doc_moda_no?: components["schemas"]["ErrataTextChange"] | null;
+            doc_motc_no?: components["schemas"]["ErrataTextChange"] | null;
             /**
              * Chapters
              * @default []
@@ -1085,6 +1118,21 @@ export interface components {
             name: string;
             /** Version */
             version: string;
+            /**
+             * Release Date
+             * @default
+             */
+            release_date: string;
+            /**
+             * Doc Moda No
+             * @default
+             */
+            doc_moda_no: string;
+            /**
+             * Doc Motc No
+             * @default
+             */
+            doc_motc_no: string;
             /**
              * Status
              * @enum {string}

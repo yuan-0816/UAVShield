@@ -68,6 +68,11 @@ export function StandardErrataEditor({
     clearFeedback();
   }
 
+  function updateInfoField(field: "release_date" | "doc_moda_no" | "doc_motc_no", value: string): void {
+    setDraft((current) => ({ ...current, [field]: value }));
+    clearFeedback();
+  }
+
   function updateChapterName(index: number, value: string): void {
     setDraft((current) => ({
       ...current,
@@ -337,6 +342,30 @@ export function StandardErrataEditor({
                 value={draft.version}
                 disabled
                 onChange={() => undefined}
+              />
+              <EditorField
+                id="standard-release-date"
+                label={t("standards.editor.releaseDate")}
+                value={draft.release_date ?? ""}
+                error={fieldError("release_date")}
+                invalid={fieldInvalid("release_date")}
+                onChange={(value) => updateInfoField("release_date", value)}
+              />
+              <EditorField
+                id="standard-doc-moda-no"
+                label={t("standards.editor.docModaNo")}
+                value={draft.doc_moda_no ?? ""}
+                error={fieldError("doc_moda_no")}
+                invalid={fieldInvalid("doc_moda_no")}
+                onChange={(value) => updateInfoField("doc_moda_no", value)}
+              />
+              <EditorField
+                id="standard-doc-motc-no"
+                label={t("standards.editor.docMotcNo")}
+                value={draft.doc_motc_no ?? ""}
+                error={fieldError("doc_motc_no")}
+                invalid={fieldInvalid("doc_motc_no")}
+                onChange={(value) => updateInfoField("doc_motc_no", value)}
               />
 
               <dl className="standard-editor-meta">

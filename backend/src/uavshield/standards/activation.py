@@ -8,6 +8,8 @@ from uavshield.standards.validation import (
     STANDARD_ID_PATTERN,
     TEST_ITEM_ID_PATTERN,
     VERSION_PATTERN,
+    is_valid_release_date,
+    normalize_release_date,
     normalize_single_line,
 )
 
@@ -24,6 +26,7 @@ def validate_for_activation(
 ) -> list[StandardIssue]:
     issues: list[StandardIssue] = []
     issues.extend(_identity_issues(document, other_documents))
+    issues.extend(_metadata_issues(document))
     issues.extend(_chapter_issues(document))
     return issues
 
@@ -61,6 +64,20 @@ def _identity_issues(
     ):
         issues.append(StandardIssue("version", "errors.standards.versionDuplicate"))
 
+    return issues
+
+
+def _metadata_issues(document: StandardDocument) -> list[StandardIssue]:
+    issues: list[StandardIssue] = []
+    release_date = normalize_release_date(document.release_date)
+    if release_date == "":
+        issues.append(StandardIssue("release_date", "errors.standards.releaseDateRequired"))
+    elif not is_valid_release_date(release_date):
+        issues.append(StandardIssue("release_date", "errors.standards.releaseDateInvalid"))
+    if normalize_single_line(document.doc_moda_no) == "":
+        issues.append(StandardIssue("doc_moda_no", "errors.standards.docModaNoRequired"))
+    if normalize_single_line(document.doc_motc_no) == "":
+        issues.append(StandardIssue("doc_motc_no", "errors.standards.docMotcNoRequired"))
     return issues
 
 

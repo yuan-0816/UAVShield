@@ -5,7 +5,11 @@ from datetime import datetime
 from typing import Protocol
 
 from uavshield.standards.models import Chapter, StandardDocument, StandardErrata, TestItem
-from uavshield.standards.validation import normalize_single_line
+from uavshield.standards.validation import (
+    is_valid_release_date,
+    normalize_release_date,
+    normalize_single_line,
+)
 
 
 class TextChange(Protocol):
@@ -44,6 +48,34 @@ def apply_errata(
         )
         if corrected_name is not None:
             name = corrected_name
+
+    release_date = document.release_date
+    if errata.release_date is not None:
+        corrected_release_date = _changed_metadata_text(
+            errata.release_date,
+            document.release_date,
+            "release_date",
+            kind="release_date",
+            issues=issues,
+        )
+        if corrected_release_date is not None:
+            release_date = corrected_release_date
+
+    doc_moda_no = document.doc_moda_no
+    if errata.doc_moda_no is not None:
+        corrected_moda = _changed_metadata_text(
+            errata.doc_moda_no, document.doc_moda_no, "doc_moda_no", kind="doc_no", issues=issues
+        )
+        if corrected_moda is not None:
+            doc_moda_no = corrected_moda
+
+    doc_motc_no = document.doc_motc_no
+    if errata.doc_motc_no is not None:
+        corrected_motc = _changed_metadata_text(
+            errata.doc_motc_no, document.doc_motc_no, "doc_motc_no", kind="doc_no", issues=issues
+        )
+        if corrected_motc is not None:
+            doc_motc_no = corrected_motc
 
     chapter_indexes = {chapter.chapter_id: index for index, chapter in enumerate(document.chapters)}
     chapter_names: dict[int, str] = {}
@@ -135,12 +167,23 @@ def apply_errata(
     if issues:
         raise StandardErrataValidationError(issues)
 
-    if name == document.name and not chapter_names and not item_texts and not criterion_texts:
+    if (
+        name == document.name
+        and release_date == document.release_date
+        and doc_moda_no == document.doc_moda_no
+        and doc_motc_no == document.doc_motc_no
+        and not chapter_names
+        and not item_texts
+        and not criterion_texts
+    ):
         raise StandardErrataEmptyError
 
     return document.model_copy(
         update={
             "name": name,
+            "release_date": release_date,
+            "doc_moda_no": doc_moda_no,
+            "doc_motc_no": doc_motc_no,
             "chapters": _corrected_chapters(
                 document.chapters, chapter_names, item_texts, criterion_texts
             ),
@@ -165,6 +208,33 @@ def _changed_text(
     normalized = new.strip() if multiline else normalize_single_line(new)
     if normalized == "":
         issues.append(ErrataIssue(field_path, "errors.standards.errataValueRequired"))
+        return None
+    if normalized == current:
+        return None
+    return normalized
+
+
+def _changed_metadata_text(
+    change: TextChange,
+    current: str,
+    field_path: str,
+    *,
+    kind: str,
+    issues: list[ErrataIssue],
+) -> str | None:
+    if change.old != current:
+        issues.append(ErrataIssue(field_path, "errors.standards.errataOutdated"))
+        return None
+    normalized = (
+        normalize_release_date(change.new)
+        if kind == "release_date"
+        else normalize_single_line(change.new)
+    )
+    if normalized == "":
+        issues.append(ErrataIssue(field_path, "errors.standards.errataValueRequired"))
+        return None
+    if kind == "release_date" and not is_valid_release_date(normalized):
+        issues.append(ErrataIssue(field_path, "errors.standards.releaseDateInvalid"))
         return None
     if normalized == current:
         return None
