@@ -21,6 +21,7 @@ import {
   type StandardTestItem,
 } from "../api/standards";
 import { WorkspaceShell } from "../components/WorkspaceShell";
+import { errataDraftOf } from "../errata";
 import { formatTaipeiDateTime } from "../format";
 import {
   inspectionTargets,
@@ -59,26 +60,6 @@ const saveColors: Record<SaveState, string> = {
   saved: "success",
   failed: "error",
 };
-
-function draftOf(document: StandardDocument): Draft {
-  return {
-    name: document.name,
-    standard_id: document.standard_id,
-    version: document.version,
-    release_date: document.release_date ?? "",
-    doc_moda_no: document.doc_moda_no ?? "",
-    doc_motc_no: document.doc_motc_no ?? "",
-    chapters: document.chapters.map((chapter) => ({
-      chapter_id: chapter.chapter_id,
-      name: chapter.name,
-      test_items: chapter.test_items.map((item) => ({
-        ...item,
-        targets: [...item.targets],
-        criteria: [...item.criteria],
-      })),
-    })),
-  };
-}
 
 function sameDraft(left: Draft, right: Draft): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
@@ -151,7 +132,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(document));
+  const [draft, setDraft] = useState<Draft>(() => errataDraftOf(document));
   const draftRef = useRef<Draft>(draft);
   const savedRef = useRef<Draft>(draft);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -216,7 +197,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
 
   function applyDocument(next: StandardDocument): void {
     queryClient.setQueryData(["standard", standardVersionId], next);
-    const nextDraft = draftOf(next);
+    const nextDraft = errataDraftOf(next);
     savedRef.current = nextDraft;
     failedSaveRef.current = null;
     draftRef.current = nextDraft;
@@ -243,7 +224,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
       setFailureMessage(null);
       try {
         const saved = await updateStandardDraft(standardVersionId, values);
-        const savedDraft = draftOf(saved);
+        const savedDraft = errataDraftOf(saved);
         savedRef.current = savedDraft;
         failedSaveRef.current = null;
         queryClient.setQueryData(["standard", standardVersionId], saved);
