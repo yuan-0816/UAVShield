@@ -17,6 +17,7 @@ type EditorFieldProps = {
   invalid?: boolean;
   disabled?: boolean;
   multiline?: boolean;
+  hint?: string | null;
   onChange: (value: string) => void;
   onBlur?: () => void;
 };
@@ -31,11 +32,16 @@ export function EditorField({
   invalid = false,
   disabled = false,
   multiline = false,
+  hint = null,
   onChange,
   onBlur,
 }: EditorFieldProps) {
   const errorId = `${id}-error`;
+  const hintId = `${id}-hint`;
   const marked = error !== null || invalid;
+  const describedBy = [error ? errorId : null, hint ? hintId : null]
+    .filter((entry) => entry !== null)
+    .join(" ");
   const shared = {
     id,
     value,
@@ -44,7 +50,7 @@ export function EditorField({
     onBlur,
     status: marked ? ("error" as const) : undefined,
     "aria-invalid": marked ? true : undefined,
-    "aria-describedby": error ? errorId : undefined,
+    "aria-describedby": describedBy === "" ? undefined : describedBy,
   };
   return (
     <div className="editor-field">
@@ -54,6 +60,7 @@ export function EditorField({
       ) : (
         <Input {...shared} />
       )}
+      {hint && <p className="editor-field-hint" id={hintId}>{hint}</p>}
       {error && (
         <p className="editor-field-error" id={errorId} role="alert">
           {error}

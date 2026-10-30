@@ -784,6 +784,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
               <EditorField
                 id="standard-release-date"
                 label={t("standards.editor.releaseDate")}
+                hint={t("standards.editor.releaseDateHint")}
                 value={draft.release_date ?? ""}
                 disabled={!editable}
                 error={fieldError("release_date")}
@@ -794,6 +795,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
               <EditorField
                 id="standard-doc-moda-no"
                 label={t("standards.editor.docModaNo")}
+                hint={t("standards.editor.docModaNoHint")}
                 value={draft.doc_moda_no ?? ""}
                 disabled={!editable}
                 error={fieldError("doc_moda_no")}
@@ -804,6 +806,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
               <EditorField
                 id="standard-doc-motc-no"
                 label={t("standards.editor.docMotcNo")}
+                hint={t("standards.editor.docMotcNoHint")}
                 value={draft.doc_motc_no ?? ""}
                 disabled={!editable}
                 error={fieldError("doc_motc_no")}

@@ -349,6 +349,7 @@ export function StandardErrataEditor({
               <EditorField
                 id="standard-release-date"
                 label={t("standards.editor.releaseDate")}
+                hint={t("standards.editor.releaseDateHint")}
                 value={draft.release_date ?? ""}
                 error={fieldError("release_date")}
                 invalid={fieldInvalid("release_date")}
@@ -357,6 +358,7 @@ export function StandardErrataEditor({
               <EditorField
                 id="standard-doc-moda-no"
                 label={t("standards.editor.docModaNo")}
+                hint={t("standards.editor.docModaNoHint")}
                 value={draft.doc_moda_no ?? ""}
                 error={fieldError("doc_moda_no")}
                 invalid={fieldInvalid("doc_moda_no")}
@@ -365,6 +367,7 @@ export function StandardErrataEditor({
               <EditorField
                 id="standard-doc-motc-no"
                 label={t("standards.editor.docMotcNo")}
+                hint={t("standards.editor.docMotcNoHint")}
                 value={draft.doc_motc_no ?? ""}
                 error={fieldError("doc_motc_no")}
                 invalid={fieldInvalid("doc_motc_no")}
