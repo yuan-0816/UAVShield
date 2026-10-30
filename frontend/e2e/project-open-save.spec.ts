@@ -98,6 +98,9 @@ async function seedActiveStandard(
       name: "E2E 開啟儲存規範",
       standard_id: `e2e-open-save-${suffix}`,
       version: "1.0",
+      release_date: "2026-01-15",
+      doc_moda_no: "數位韌性字第1155000517號",
+      doc_motc_no: "交航字第11500099111號",
       chapters: [
         {
           chapter_id: "8.1",

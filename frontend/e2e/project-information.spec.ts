@@ -38,7 +38,8 @@ test("一般欄位型別、必填與停用流程可儲存並重開保留", async
   await combosAfter.nth((await combosAfter.count()) - 2).click();
   await page.getByText("日期", { exact: true }).click();
 
-  await expect(page.getByLabel("自我宣告表 Tag", { exact: true }).nth(1)).toBeDisabled();
+  await expect(page.getByLabel("自我宣告表 Tag", { exact: true }).nth(1)).toBeEnabled();
+  await page.getByLabel("自我宣告表 Tag", { exact: true }).nth(1).fill("TAG-E2E-DATE");
 
   await page.getByRole("button", { name: "儲存設定" }).click();
   await expect(page.getByText("已儲存")).toBeVisible();

@@ -54,6 +54,27 @@ def valued_sdt(sdt_id: int, tag: str, value: str) -> str:
     )
 
 
+def date_sdt(sdt_id: int, tag: str, value: str = "", placeholder: bool = False) -> str:
+    if placeholder or value == "":
+        content = (
+            "<w:sdtContent><w:showingPlcHdr/>"
+            '<w:p><w:r><w:t xml:space="preserve">請選擇日期</w:t></w:r></w:p>'
+            "</w:sdtContent>"
+        )
+    else:
+        content = (
+            "<w:sdtContent>"
+            f'<w:p><w:r><w:t xml:space="preserve">{value}</w:t></w:r></w:p>'
+            "</w:sdtContent>"
+        )
+    return (
+        "<w:sdt><w:sdtPr>"
+        f'<w:id w:val="{sdt_id}"/><w:tag w:val="{tag}"/><w:alias w:val="display"/>'
+        "<w:date/></w:sdtPr>"
+        f"{content}</w:sdt>"
+    )
+
+
 def para(inner: str, before: str = "") -> str:
     before_xml = f'<w:r><w:t xml:space="preserve">{before}</w:t></w:r>' if before else ""
     return f"<w:p>{before_xml}{inner}</w:p>"
@@ -115,6 +136,15 @@ def main() -> None:
         "atomic-customer-b.docx",
         para(valued_sdt(1, "TAG-E2E-ATOMIC", "原子乙公司"))
         + para(valued_sdt(2, "UNKNOWN-ATOMIC", "未知值")),
+    )
+
+    # Ticket 05 date import fixtures: one valid date, one invalid date and
+    # one plain-text value sharing the declaration catalog below.
+    write(
+        "date-customer.docx",
+        para(date_sdt(1, "TAG-E2E-DATE", "2026-03-01"))
+        + para(date_sdt(2, "TAG-E2E-BAD", "not-a-date"))
+        + para(valued_sdt(3, "TAG-E2E-NAME", "日期客戶")),
     )
 
 

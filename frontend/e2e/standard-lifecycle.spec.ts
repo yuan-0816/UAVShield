@@ -28,6 +28,9 @@ async function createCompleteDraft(page: Page) {
   await fillAndSave(page, "規範名稱", "E2E 生命週期規範");
   await fillAndSave(page, "規範識別碼", "e2e-lifecycle");
   await fillAndSave(page, "版本", "1.0");
+  await fillAndSave(page, "發布日期", "2026-01-15");
+  await fillAndSave(page, "數位韌性字號", "數位韌性字第1155000517號");
+  await fillAndSave(page, "交航字號", "交航字第11500099111號");
 
   const chapterSaved = nextDraftSave(page);
   await page.getByRole("button", { name: "新增章節" }).click();
@@ -81,6 +84,7 @@ test("啟用完整規範、退回草稿、建立新版本並刪除", async ({ pa
   await expect(page.getByLabel("版本")).toHaveValue("2.0");
   await expect(page.getByLabel("規範識別碼")).toBeDisabled();
   await expect(page.getByLabel("規範名稱")).toHaveValue("E2E 生命週期規範");
+  await expect(page.getByLabel("發布日期")).toHaveValue("2026-01-15");
 
   await page.getByRole("button", { name: "刪除版本" }).click();
   const deleteDialog = page.getByRole("dialog");

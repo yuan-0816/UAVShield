@@ -472,6 +472,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                       {isEditing && row.actual_count > 1 && value === "synced" && (
                         <Button
                           size="small"
+                          autoInsertSpace={false}
                           loading={disconnectingTag === row.tag}
                           disabled={disconnectingTag !== null || reconnectingTag !== null}
                           onClick={() => void handleDisconnect(row.tag)}
@@ -482,6 +483,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                       {isEditing && row.actual_count > 1 && value === "unsynced" && (
                         <Button
                           size="small"
+                          autoInsertSpace={false}
                           loading={reconnectingTag === row.tag}
                           disabled={disconnectingTag !== null || reconnectingTag !== null}
                           onClick={() => void handleReconnect(row.tag)}
