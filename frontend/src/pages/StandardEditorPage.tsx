@@ -785,6 +785,7 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
                 id="standard-release-date"
                 label={t("standards.editor.releaseDate")}
                 hint={t("standards.editor.releaseDateHint")}
+                inputType="date"
                 value={draft.release_date ?? ""}
                 disabled={!editable}
                 error={fieldError("release_date")}

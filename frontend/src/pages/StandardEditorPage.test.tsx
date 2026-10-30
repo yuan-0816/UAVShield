@@ -186,6 +186,7 @@ describe("規範草稿身分編輯", () => {
       screen.getByText("完整單行文字，例如 數位韌性字第1155000517號"),
     ).toBeInTheDocument();
     expect(screen.getByText("完整單行文字，例如 交航字第11500099111號")).toBeInTheDocument();
+    expect(screen.getByLabelText("發布日期")).toHaveAttribute("type", "date");
   });
 
   it("規範資訊面板顯示唯讀的生命週期資訊", async () => {

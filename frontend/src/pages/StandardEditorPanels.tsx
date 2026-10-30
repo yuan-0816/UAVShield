@@ -18,6 +18,7 @@ type EditorFieldProps = {
   disabled?: boolean;
   multiline?: boolean;
   hint?: string | null;
+  inputType?: string;
   onChange: (value: string) => void;
   onBlur?: () => void;
 };
@@ -33,6 +34,7 @@ export function EditorField({
   disabled = false,
   multiline = false,
   hint = null,
+  inputType = "text",
   onChange,
   onBlur,
 }: EditorFieldProps) {
@@ -58,7 +60,7 @@ export function EditorField({
       {multiline ? (
         <Input.TextArea {...shared} autoSize={{ minRows: 3, maxRows: 8 }} />
       ) : (
-        <Input {...shared} />
+        <Input {...shared} type={inputType} />
       )}
       {hint && <p className="editor-field-hint" id={hintId}>{hint}</p>}
       {error && (

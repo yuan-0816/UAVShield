@@ -350,6 +350,7 @@ export function StandardErrataEditor({
                 id="standard-release-date"
                 label={t("standards.editor.releaseDate")}
                 hint={t("standards.editor.releaseDateHint")}
+                inputType="date"
                 value={draft.release_date ?? ""}
                 error={fieldError("release_date")}
                 invalid={fieldInvalid("release_date")}
