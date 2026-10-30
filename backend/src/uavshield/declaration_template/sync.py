@@ -115,6 +115,12 @@ class UnlockResult:
     unlocked_count: int
 
 
+@dataclass(frozen=True, slots=True)
+class SyncDisconnectResult:
+    tag: str
+    disconnected_count: int
+
+
 @dataclass(slots=True)
 class _Target:
     element: Any
@@ -522,6 +528,49 @@ def apply_sync_plan(path: Path, fields: list[CatalogFieldView]) -> SyncApplyResu
     )
 
 
+def disconnect_sync_tag(
+    path: Path, fields: list[CatalogFieldView], tag: str
+) -> SyncDisconnectResult:
+    """Remove system-owned data bindings for one Tag, keeping Tag and text.
+
+    Only ``w:dataBinding`` elements whose ``storeItemID`` equals the system
+    Custom XML part ID are removed. Foreign bindings, unknown Tags, and
+    non-system parts are preserved. Unknown Tags or Tags without system
+    bindings succeed idempotently with ``disconnected_count=0``.
+    """
+    parts, infos, order = _read_package(path)
+    root = _parse_xml(parts[DOCUMENT_PART], what=DOCUMENT_PART)
+    by_tag = _active_text_fields(fields)
+    if tag not in by_tag:
+        return SyncDisconnectResult(tag=tag, disconnected_count=0)
+    grouped = _collect_targets(root, by_tag)
+    targets = grouped.get(tag, [])
+    if not targets:
+        return SyncDisconnectResult(tag=tag, disconnected_count=0)
+    system = _locate_system_part(parts)
+    if system is None:
+        return SyncDisconnectResult(tag=tag, disconnected_count=0)
+    _, store_item_id = system
+    disconnected = 0
+    for target in targets:
+        if target.sdt_pr is None:
+            continue
+        binding = target.sdt_pr.find("w:dataBinding", namespaces=_NS)
+        if binding is None:
+            continue
+        store_value: Any = binding.get(f"{_W}storeItemID")
+        if store_value != store_item_id:
+            continue
+        target.sdt_pr.remove(binding)
+        disconnected += 1
+    if disconnected == 0:
+        return SyncDisconnectResult(tag=tag, disconnected_count=0)
+    parts[DOCUMENT_PART] = _xml_bytes(root)
+    _parse_xml(parts[DOCUMENT_PART], what=DOCUMENT_PART)
+    _write_package_atomically(path, parts, infos, order)
+    return SyncDisconnectResult(tag=tag, disconnected_count=disconnected)
+
+
 def unlock_template_for_edit(path: Path, fields: list[CatalogFieldView]) -> UnlockResult:
     """Remove deletion locks from system-owned controls (explicit edit mode)."""
     parts, infos, order = _read_package(path)
@@ -604,6 +653,7 @@ __all__ = [
     "SYSTEM_PREFIX",
     "SyncApplyResult",
     "SyncConflictError",
+    "SyncDisconnectResult",
     "SyncPackageError",
     "SyncPlanEntry",
     "SyncPlanResult",
@@ -612,6 +662,7 @@ __all__ = [
     "build_sync_plan",
     "controls_have_deletion_lock",
     "default_store_item_id",
+    "disconnect_sync_tag",
     "unlock_template_for_edit",
     "xpath_for_field",
 ]

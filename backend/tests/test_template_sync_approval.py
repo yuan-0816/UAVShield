@@ -577,6 +577,246 @@ def test_unlock_enters_edit_mode_through_api(tmp_path: Path) -> None:
     assert controls_have_deletion_lock(docx, [text_field()]) is False
 
 
+def test_disconnect_removes_system_binding_but_keeps_tag_and_text(tmp_path: Path) -> None:
+    from uavshield.declaration_template.sync import apply_sync_plan, disconnect_sync_tag
+
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱", sdt_id=1, placeholder=False, value="同值"))
+        + _para(_sdt("客戶名稱", sdt_id=2, placeholder=False, value="同值")),
+    )
+    apply_sync_plan(docx, [text_field()])
+
+    result = disconnect_sync_tag(docx, [text_field()], "客戶名稱")
+
+    assert result.disconnected_count == 2
+    root: Any = etree.fromstring(read_part(docx, "word/document.xml"))
+    ns = {"w": W_NS}
+    bindings: Any = root.xpath("//w:sdt/w:sdtPr/w:dataBinding", namespaces=ns)
+    assert len(bindings) == 0
+    tags: Any = root.xpath("//w:sdt/w:sdtPr/w:tag[@w:val='客戶名稱']", namespaces=ns)
+    assert len(tags) == 2
+    document_text = read_part(docx, "word/document.xml").decode("utf-8")
+    assert document_text.count("同值") == 2
+
+
+def test_disconnect_preserves_foreign_binding_and_unknown_parts(tmp_path: Path) -> None:
+    from uavshield.declaration_template.sync import apply_sync_plan, disconnect_sync_tag
+
+    foreign_binding = (
+        "w:prefixMappings=\"xmlns:ext='urn:external:v1'\" "
+        'w:xpath="/ext:root[1]" '
+        'w:storeItemID="{AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}"'
+    )
+    unmanaged = "<unmanaged><value>1</value></unmanaged>"
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱", sdt_id=1))
+        + _para(_sdt("客戶名稱", sdt_id=2))
+        + _para(_sdt("UNKNOWN", sdt_id=3, binding=foreign_binding)),
+        extra_parts={
+            "word/header1.xml": "header",
+            "customXml/item9.xml": unmanaged,
+        },
+    )
+    apply_sync_plan(docx, [text_field()])
+
+    result = disconnect_sync_tag(docx, [text_field()], "客戶名稱")
+
+    assert result.disconnected_count == 2
+    root: Any = etree.fromstring(read_part(docx, "word/document.xml"))
+    unknown: Any = root.xpath(
+        ".//w:sdt[w:sdtPr/w:tag[@w:val='UNKNOWN']]/w:sdtPr/w:dataBinding",
+        namespaces={"w": W_NS},
+    )
+    assert len(unknown) == 1
+    assert unknown[0].get(f"{{{W_NS}}}storeItemID") == "{AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}"
+    assert read_part(docx, "word/header1.xml") == b"header"
+    assert read_part(docx, "customXml/item9.xml") == unmanaged.encode("utf-8")
+
+
+def test_disconnect_keeps_same_tag_foreign_binding(tmp_path: Path) -> None:
+    from lxml import etree as _etree
+
+    from uavshield.declaration_template.sync import apply_sync_plan, disconnect_sync_tag
+
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱", sdt_id=1)) + _para(_sdt("客戶名稱", sdt_id=2)),
+    )
+    applied = apply_sync_plan(docx, [text_field()])
+    # Rewrite one control binding to a foreign storeItemID.
+    with zipfile.ZipFile(docx) as archive:
+        parts = {info.filename: archive.read(info.filename) for info in archive.infolist()}
+    root: Any = _etree.fromstring(parts["word/document.xml"])
+    first_binding: Any = root.xpath("(.//w:sdt/w:sdtPr/w:dataBinding)[1]", namespaces={"w": W_NS})[
+        0
+    ]
+    first_binding.set(f"{{{W_NS}}}storeItemID", "{BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB}")
+    parts["word/document.xml"] = _etree.tostring(
+        root, xml_declaration=True, encoding="UTF-8", standalone=True
+    )
+    with zipfile.ZipFile(docx, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, payload in parts.items():
+            archive.writestr(name, payload)
+    before_system = applied.store_item_id
+
+    result = disconnect_sync_tag(docx, [text_field()], "客戶名稱")
+
+    assert result.disconnected_count == 1
+    after: Any = _etree.fromstring(read_part(docx, "word/document.xml"))
+    remaining: Any = after.xpath("//w:sdt/w:sdtPr/w:dataBinding", namespaces={"w": W_NS})
+    assert len(remaining) == 1
+    assert remaining[0].get(f"{{{W_NS}}}storeItemID") == "{BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB}"
+    assert before_system != "{BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB}"
+
+
+def test_disconnect_unknown_tag_is_idempotent_success(tmp_path: Path) -> None:
+    from uavshield.declaration_template.sync import apply_sync_plan, disconnect_sync_tag
+
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱", sdt_id=1)) + _para(_sdt("客戶名稱", sdt_id=2)),
+    )
+    apply_sync_plan(docx, [text_field()])
+    before = sha256_of(docx)
+
+    result = disconnect_sync_tag(docx, [text_field()], "不存在TAG")
+
+    assert result.disconnected_count == 0
+    assert sha256_of(docx) == before
+
+
+def test_disconnect_is_idempotent(tmp_path: Path) -> None:
+    from uavshield.declaration_template.sync import apply_sync_plan, disconnect_sync_tag
+
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱", sdt_id=1)) + _para(_sdt("客戶名稱", sdt_id=2)),
+    )
+    apply_sync_plan(docx, [text_field()])
+
+    first = disconnect_sync_tag(docx, [text_field()], "客戶名稱")
+    after_first = sha256_of(docx)
+    second = disconnect_sync_tag(docx, [text_field()], "客戶名稱")
+
+    assert first.disconnected_count == 2
+    assert second.disconnected_count == 0
+    assert sha256_of(docx) == after_first
+
+
+def test_disconnect_then_rescan_is_unsynced_and_blocks_approve(tmp_path: Path) -> None:
+    from uavshield.declaration_template.scanner import scan_declaration_template
+    from uavshield.declaration_template.sync import apply_sync_plan, disconnect_sync_tag
+
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱", sdt_id=1)) + _para(_sdt("客戶名稱", sdt_id=2)),
+    )
+    apply_sync_plan(docx, [text_field()])
+    assert scan_declaration_template(docx, [text_field()]).valid is True
+
+    disconnect_sync_tag(docx, [text_field()], "客戶名稱")
+
+    result = scan_declaration_template(docx, [text_field()])
+    assert result.valid is False
+    assert result.rows[0].sync_status == "unsynced"
+    assert result.rows[0].status == "error"
+    assert any(
+        issue.kind == "count_mismatch" and issue.tag == "客戶名稱" for issue in result.issues
+    )
+
+
+def test_disconnect_write_failure_leaves_file_untouched(tmp_path: Path, monkeypatch: Any) -> None:
+    from uavshield.declaration_template import sync as sync_module
+    from uavshield.declaration_template.sync import apply_sync_plan, disconnect_sync_tag
+
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱", sdt_id=1)) + _para(_sdt("客戶名稱", sdt_id=2)),
+    )
+    apply_sync_plan(docx, [text_field()])
+    before = sha256_of(docx)
+
+    def _boom(*args: Any, **kwargs: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(sync_module.os, "replace", _boom)
+    try:
+        disconnect_sync_tag(docx, [text_field()], "客戶名稱")
+    except OSError:
+        pass
+    else:
+        raise AssertionError("expected OSError")
+
+    assert sha256_of(docx) == before
+    leftovers = [p for p in tmp_path.iterdir() if p.suffix == ".tmp"]
+    assert leftovers == []
+
+
+def test_disconnected_duplicate_preview_conflict_requires_choice(tmp_path: Path) -> None:
+    from uavshield.declaration_template.sync import apply_sync_plan, disconnect_sync_tag
+    from uavshield.projects.declarations import preview_customer_declaration
+
+    template = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱", sdt_id=1)) + _para(_sdt("客戶名稱", sdt_id=2)),
+    )
+    apply_sync_plan(template, [text_field()])
+    disconnect_sync_tag(template, [text_field()], "客戶名稱")
+
+    # Customer edits the two controls independently after disconnect.
+    customer = write_docx(
+        tmp_path / "customer.docx",
+        _para(_sdt("客戶名稱", sdt_id=1, placeholder=False, value="甲公司"))
+        + _para(_sdt("客戶名稱", sdt_id=2, placeholder=False, value="乙公司")),
+    )
+
+    result = preview_customer_declaration(customer, [text_field()], {})
+
+    assert len(result.changes) == 1
+    change = result.changes[0]
+    assert change.has_conflict is True
+    assert sorted(change.conflict_values) == ["乙公司", "甲公司"]
+    assert change.document_value is None
+
+    # Blank controls are still ignored and never clear values.
+    blank = write_docx(
+        tmp_path / "blank.docx",
+        _para(_sdt("客戶名稱", sdt_id=1, placeholder=True))
+        + _para(_sdt("客戶名稱", sdt_id=2, placeholder=True)),
+    )
+    blank_result = preview_customer_declaration(blank, [text_field()], {"client.name": "甲公司"})
+    assert blank_result.changes == []
+
+
+def test_sync_disconnect_through_api(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    assert (
+        client.put("/api/project-information/catalog", json=_catalog_payload()).status_code == 200
+    )
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱", sdt_id=1)) + _para(_sdt("客戶名稱", sdt_id=2)),
+    )
+    _select(client, docx)
+    assert client.post("/api/declaration-template/sync-apply").status_code == 200
+    assert client.post("/api/declaration-template/scan").json()["valid"] is True
+
+    response = client.post("/api/declaration-template/sync-disconnect", json={"tag": "客戶名稱"})
+
+    assert response.status_code == 200
+    assert response.json()["disconnected_count"] == 2
+    scan = client.post("/api/declaration-template/scan")
+    assert scan.json()["valid"] is False
+    assert scan.json()["rows"][0]["sync_status"] == "unsynced"
+
+    # Unknown tag is idempotent success.
+    unknown = client.post("/api/declaration-template/sync-disconnect", json={"tag": "不存在"})
+    assert unknown.status_code == 200
+    assert unknown.json()["disconnected_count"] == 0
+
+
 def _raise_locked(path: Path, fields: list[Any]) -> None:
     raise PermissionError(13, "Permission denied")
 

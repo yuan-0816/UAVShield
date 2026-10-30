@@ -387,4 +387,257 @@ describe("自我宣告表範本頁籤", () => {
 
     expect(await screen.findByText("目錄已變更，需重新確認")).toBeInTheDocument();
   });
+
+  it("重複 Tag 在編輯模式才顯示斷開按鈕且單一不顯示", async () => {
+    const repeatedSynced = {
+      path: "C:/docs/template.docx",
+      valid: true,
+      nested_detected: false,
+      rows: [
+        {
+          field_id: "client.name",
+          display_name: "客戶名稱",
+          tag: "TAG-CLIENT-NAME",
+          expected_count: 1,
+          actual_count: 2,
+          control_type: "plain_text",
+          sync_status: "synced",
+          text_status: "placeholder",
+          status: "valid",
+          nearby_text: null,
+        },
+        {
+          field_id: "client.other",
+          display_name: "其他",
+          tag: "TAG-SINGLE",
+          expected_count: 1,
+          actual_count: 1,
+          control_type: "plain_text",
+          sync_status: "single",
+          text_status: "placeholder",
+          status: "valid",
+          nearby_text: null,
+        },
+      ],
+      issues: [],
+    };
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved, unapproved, unapproved],
+      "/api/declaration-template/scan": [repeatedSynced],
+      "/api/declaration-template/unlock": [
+        { path: "C:/docs/template.docx", unlocked_count: 2 },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    const repeatedRow = await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
+    expect(within(repeatedRow).queryByRole("button", { name: /斷\s*開/ })).not.toBeInTheDocument();
+
+    const unlockButton = await screen.findByRole("button", { name: "進入範本編輯模式" });
+    await waitFor(() => expect(unlockButton).toBeEnabled());
+    await user.click(unlockButton);
+    const dialog = await screen.findByRole("dialog");
+    const dialogButtons = within(dialog).getAllByRole("button");
+    const okButton = dialogButtons[dialogButtons.length - 1];
+    if (okButton === undefined) {
+      throw new Error("找不到確認按鈕");
+    }
+    await user.click(okButton);
+
+    const editedRow = await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
+    expect(
+      await within(editedRow).findByRole("button", { name: /斷\s*開/ }),
+    ).toBeInTheDocument();
+    const singleRow = await screen.findByRole("row", { name: /TAG-SINGLE/ });
+    expect(within(singleRow).queryByRole("button", { name: /斷\s*開/ })).not.toBeInTheDocument();
+    expect(within(singleRow).queryByRole("button", { name: /重\s*連/ })).not.toBeInTheDocument();
+  });
+
+  it("未同步重複 Tag 在編輯模式顯示重連按鈕", async () => {
+    const repeatedUnsynced = {
+      path: "C:/docs/template.docx",
+      valid: false,
+      nested_detected: false,
+      rows: [
+        {
+          field_id: "client.name",
+          display_name: "客戶名稱",
+          tag: "TAG-CLIENT-NAME",
+          expected_count: 1,
+          actual_count: 2,
+          control_type: "plain_text",
+          sync_status: "unsynced",
+          text_status: "placeholder",
+          status: "error",
+          nearby_text: null,
+        },
+      ],
+      issues: [{ kind: "count_mismatch", tag: "TAG-CLIENT-NAME", detail: { actual: "2" } }],
+    };
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved, unapproved],
+      "/api/declaration-template/scan": [repeatedUnsynced],
+      "/api/declaration-template/unlock": [
+        { path: "C:/docs/template.docx", unlocked_count: 2 },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
+    const unlockButton = await screen.findByRole("button", { name: "進入範本編輯模式" });
+    await waitFor(() => expect(unlockButton).toBeEnabled());
+    await user.click(unlockButton);
+    const dialog = await screen.findByRole("dialog");
+    const dialogButtons = within(dialog).getAllByRole("button");
+    const okButton = dialogButtons[dialogButtons.length - 1];
+    if (okButton === undefined) {
+      throw new Error("找不到確認按鈕");
+    }
+    await user.click(okButton);
+
+    const editedRow = await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
+    expect(
+      await within(editedRow).findByRole("button", { name: /重\s*連/ }),
+    ).toBeInTheDocument();
+    expect(within(editedRow).queryByRole("button", { name: /斷\s*開/ })).not.toBeInTheDocument();
+  });
+
+  it("斷開後重掃並顯示未同步", async () => {
+    const syncedBody = {
+      path: "C:/docs/template.docx",
+      valid: true,
+      nested_detected: false,
+      rows: [
+        {
+          field_id: "client.name",
+          display_name: "客戶名稱",
+          tag: "TAG-CLIENT-NAME",
+          expected_count: 1,
+          actual_count: 2,
+          control_type: "plain_text",
+          sync_status: "synced",
+          text_status: "placeholder",
+          status: "valid",
+          nearby_text: null,
+        },
+      ],
+      issues: [],
+    };
+    const unsyncedBody = {
+      path: "C:/docs/template.docx",
+      valid: false,
+      nested_detected: false,
+      rows: [
+        {
+          field_id: "client.name",
+          display_name: "客戶名稱",
+          tag: "TAG-CLIENT-NAME",
+          expected_count: 1,
+          actual_count: 2,
+          control_type: "plain_text",
+          sync_status: "unsynced",
+          text_status: "placeholder",
+          status: "error",
+          nearby_text: null,
+        },
+      ],
+      issues: [{ kind: "count_mismatch", tag: "TAG-CLIENT-NAME", detail: { actual: "2" } }],
+    };
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved, unapproved, unapproved],
+      "/api/declaration-template/scan": [syncedBody, unsyncedBody],
+      "/api/declaration-template/unlock": [
+        { path: "C:/docs/template.docx", unlocked_count: 2 },
+      ],
+      "/api/declaration-template/sync-disconnect": [
+        { path: "C:/docs/template.docx", tag: "TAG-CLIENT-NAME", disconnected_count: 2 },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
+    const unlockButton = await screen.findByRole("button", { name: "進入範本編輯模式" });
+    await waitFor(() => expect(unlockButton).toBeEnabled());
+    await user.click(unlockButton);
+    const dialog = await screen.findByRole("dialog");
+    const dialogButtons = within(dialog).getAllByRole("button");
+    const okButton = dialogButtons[dialogButtons.length - 1];
+    if (okButton === undefined) {
+      throw new Error("找不到確認按鈕");
+    }
+    await user.click(okButton);
+
+    const syncedRow = await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
+    const disconnectButton = await within(syncedRow).findByRole("button", { name: /斷\s*開/ });
+    await user.click(disconnectButton);
+
+    const rescannedRow = await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
+    expect(await within(rescannedRow).findByText("未同步")).toBeInTheDocument();
+    expect(await within(rescannedRow).findByRole("button", { name: /重\s*連/ })).toBeInTheDocument();
+  });
+
+  it("斷開失敗時在同一視窗內顯示錯誤", async () => {
+    const syncedBody = {
+      path: "C:/docs/template.docx",
+      valid: true,
+      nested_detected: false,
+      rows: [
+        {
+          field_id: "client.name",
+          display_name: "客戶名稱",
+          tag: "TAG-CLIENT-NAME",
+          expected_count: 1,
+          actual_count: 2,
+          control_type: "plain_text",
+          sync_status: "synced",
+          text_status: "placeholder",
+          status: "valid",
+          nearby_text: null,
+        },
+      ],
+      issues: [],
+    };
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved, unapproved],
+      "/api/declaration-template/scan": [syncedBody],
+      "/api/declaration-template/unlock": [
+        { path: "C:/docs/template.docx", unlocked_count: 2 },
+      ],
+      "/api/declaration-template/sync-disconnect": [
+        errorResponse(422, {
+          code: "template_unreadable",
+          message_key: "errors.declarationTemplate.unreadable",
+          field_path: null,
+          params: {},
+        }),
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
+    const unlockButton = await screen.findByRole("button", { name: "進入範本編輯模式" });
+    await waitFor(() => expect(unlockButton).toBeEnabled());
+    await user.click(unlockButton);
+    const dialog = await screen.findByRole("dialog");
+    const dialogButtons = within(dialog).getAllByRole("button");
+    const okButton = dialogButtons[dialogButtons.length - 1];
+    if (okButton === undefined) {
+      throw new Error("找不到確認按鈕");
+    }
+    await user.click(okButton);
+
+    const syncedRow = await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
+    const disconnectButton = await within(syncedRow).findByRole("button", { name: /斷\s*開/ });
+    await user.click(disconnectButton);
+
+    expect(await screen.findByText("範本文件無法讀取，請確認檔案未損壞")).toBeInTheDocument();
+  });
 });

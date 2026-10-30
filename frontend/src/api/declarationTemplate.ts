@@ -7,6 +7,8 @@ export type TemplateScanRow = components["schemas"]["TemplateScanRow"];
 export type TemplateScanIssue = components["schemas"]["TemplateScanIssue"];
 export type TemplateSyncPlanResponse = components["schemas"]["TemplateSyncPlanResponse"];
 export type TemplateSyncApplyResponse = components["schemas"]["TemplateSyncApplyResponse"];
+export type TemplateSyncDisconnectResponse =
+  components["schemas"]["TemplateSyncDisconnectResponse"];
 export type TemplateUnlockResponse = components["schemas"]["TemplateUnlockResponse"];
 export type TemplateApprovalStatus = components["schemas"]["TemplateApprovalStatus"];
 
@@ -37,6 +39,14 @@ export function fetchSyncPlan(): Promise<TemplateSyncPlanResponse> {
 export function applySyncPlan(): Promise<TemplateSyncApplyResponse> {
   return apiRequest<TemplateSyncApplyResponse>("/api/declaration-template/sync-apply", {
     method: "POST",
+  });
+}
+
+export function disconnectSyncTag(tag: string): Promise<TemplateSyncDisconnectResponse> {
+  return apiRequest<TemplateSyncDisconnectResponse>("/api/declaration-template/sync-disconnect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tag }),
   });
 }
 

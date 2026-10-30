@@ -264,6 +264,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/declaration-template/sync-disconnect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Disconnect */
+        post: operations["sync_disconnect_api_declaration_template_sync_disconnect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/declaration-template/unlock": {
         parameters: {
             query?: never;
@@ -1255,6 +1272,20 @@ export interface components {
              * @default []
              */
             created_parts: string[];
+        };
+        /** TemplateSyncDisconnectRequest */
+        TemplateSyncDisconnectRequest: {
+            /** Tag */
+            tag: string;
+        };
+        /** TemplateSyncDisconnectResponse */
+        TemplateSyncDisconnectResponse: {
+            /** Path */
+            path: string;
+            /** Tag */
+            tag: string;
+            /** Disconnected Count */
+            disconnected_count: number;
         };
         /** TemplateSyncPlanEntry */
         TemplateSyncPlanEntry: {
@@ -2415,6 +2446,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TemplateSyncApplyResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    sync_disconnect_api_declaration_template_sync_disconnect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateSyncDisconnectRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateSyncDisconnectResponse"];
                 };
             };
             /** @description Not Found */

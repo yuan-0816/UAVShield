@@ -30,12 +30,14 @@ from uavshield.declaration_template.scanner import (
 from uavshield.declaration_template.sync import (
     SyncApplyResult,
     SyncConflictError,
+    SyncDisconnectResult,
     SyncPackageError,
     SyncPlanResult,
     UnlockResult,
     apply_sync_plan,
     build_sync_plan,
     controls_have_deletion_lock,
+    disconnect_sync_tag,
     unlock_template_for_edit,
 )
 from uavshield.project_information.repository import (
@@ -210,6 +212,19 @@ class DeclarationTemplateService:
         except OSError as error:
             raise TemplateUnreadableError from error
         return resolved, unlocked
+
+    def disconnect_saved(self, tag: str) -> tuple[Path, SyncDisconnectResult]:
+        resolved = self._saved_path()
+        fields = self._catalog_fields()
+        try:
+            disconnected = disconnect_sync_tag(resolved, fields, tag)
+        except PermissionError as error:
+            raise TemplateLockedError from error
+        except SyncPackageError as error:
+            raise TemplateUnreadableError from error
+        except OSError as error:
+            raise TemplateUnreadableError from error
+        return resolved, disconnected
 
     def approval_status(self) -> ApprovalStatusView:
         saved_path, saved_exists = self.get_selection()

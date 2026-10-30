@@ -69,6 +69,16 @@ class TemplateUnlockResponse(BaseModel):
     unlocked_count: int
 
 
+class TemplateSyncDisconnectRequest(BaseModel):
+    tag: str
+
+
+class TemplateSyncDisconnectResponse(BaseModel):
+    path: str
+    tag: str
+    disconnected_count: int
+
+
 class TemplateApprovalBaselineField(BaseModel):
     field_id: str
     tag: str

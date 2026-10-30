@@ -13,6 +13,8 @@ from uavshield.declaration_template.models import (
     TemplateSelection,
     TemplateSelectionUpdate,
     TemplateSyncApplyResponse,
+    TemplateSyncDisconnectRequest,
+    TemplateSyncDisconnectResponse,
     TemplateSyncPlanEntry,
     TemplateSyncPlanResponse,
     TemplateUnlockResponse,
@@ -158,6 +160,33 @@ def build_declaration_template_router(
             bound_tags=list(applied.bound_tags),
             store_item_id=applied.store_item_id,
             created_parts=list(applied.created_parts),
+        )
+
+    @router.post(
+        "/declaration-template/sync-disconnect",
+        response_model=TemplateSyncDisconnectResponse,
+    )
+    def sync_disconnect(
+        request: TemplateSyncDisconnectRequest,
+    ) -> TemplateSyncDisconnectResponse | JSONResponse:
+        try:
+            path, disconnected = service.disconnect_saved(request.tag)
+        except TemplateNotSelectedError:
+            return error_response(
+                404, "template_not_selected", "errors.declarationTemplate.notSelected"
+            )
+        except TemplateMissingError:
+            return error_response(404, "template_not_found", "errors.declarationTemplate.notFound")
+        except TemplateLockedError:
+            return error_response(409, "template_locked", "errors.declarationTemplate.locked")
+        except TemplateUnreadableError:
+            return error_response(
+                422, "template_unreadable", "errors.declarationTemplate.unreadable"
+            )
+        return TemplateSyncDisconnectResponse(
+            path=str(path),
+            tag=disconnected.tag,
+            disconnected_count=disconnected.disconnected_count,
         )
 
     @router.post("/declaration-template/unlock", response_model=TemplateUnlockResponse)

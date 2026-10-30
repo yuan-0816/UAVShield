@@ -300,6 +300,10 @@ export const zhTW = {
       applying: "套用中",
       syncApplied: "同步已套用，共綁定 {{count}} 組重複控制項",
       syncConflictHint: "以下 Tag 存在不同實際值，已停止同步，請在 Word 中統一後再試：{{tags}}",
+      disconnect: "斷開",
+      reconnect: "重連",
+      disconnecting: "斷開中",
+      reconnecting: "重連中",
       unlockTitle: "範本編輯模式",
       unlockHint:
         "核准控制項可編輯但不可刪除。如需在 Word 變更結構，請先進入編輯模式解除刪除鎖定。",

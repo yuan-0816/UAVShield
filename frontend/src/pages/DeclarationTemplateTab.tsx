@@ -7,6 +7,7 @@ import { ApiRequestError } from "../api/client";
 import {
   applySyncPlan,
   approveTemplate,
+  disconnectSyncTag,
   fetchSyncPlan,
   fetchTemplateApproval,
   fetchTemplateSelection,
@@ -14,6 +15,7 @@ import {
   scanDeclarationTemplate,
   unlockTemplateForEdit,
   type TemplateScanResponse,
+  type TemplateScanRow,
   type TemplateSyncPlanResponse,
 } from "../api/declarationTemplate";
 import { translateApiError } from "../api/messages";
@@ -57,6 +59,10 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [disconnectingTag, setDisconnectingTag] = useState<string | null>(null);
+  const [reconnectingTag, setReconnectingTag] = useState<string | null>(null);
+  const [rowActionError, setRowActionError] = useState<string | null>(null);
   const autoScannedFor = useRef<string | null>(null);
   const firstCatalogFingerprint = useRef(true);
 
@@ -174,6 +180,8 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
       queryClient.setQueryData(["declaration-template", "selection"], saved);
       autoScannedFor.current = saved.path;
       setPathOverride(path);
+      setIsEditing(false);
+      setRowActionError(null);
       setNotice(t("declarationTemplate.selectionSaved"));
       await runScan();
       await queryClient.invalidateQueries({ queryKey: ["declaration-template", "approval"] });
@@ -247,6 +255,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
     try {
       const applied = await applySyncPlan();
       setNotice(t("declarationTemplate.syncApplied", { count: applied.bound_tags.length }));
+      setIsEditing(false);
       await handleFetchPlan();
       await runScan();
       await queryClient.invalidateQueries({ queryKey: ["declaration-template", "approval"] });
@@ -266,6 +275,8 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
     try {
       const result = await unlockTemplateForEdit();
       setUnlockOpen(false);
+      setIsEditing(true);
+      setRowActionError(null);
       setNotice(t("declarationTemplate.unlocked", { count: result.unlocked_count }));
     } catch (error) {
       const message = translateApiError(t, error);
@@ -273,6 +284,42 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
       setNotice(message);
     } finally {
       setUnlocking(false);
+    }
+  }
+
+  async function handleDisconnect(tag: string): Promise<void> {
+    if (disconnectingTag !== null) {
+      return;
+    }
+    setDisconnectingTag(tag);
+    setRowActionError(null);
+    try {
+      await disconnectSyncTag(tag);
+      await runScan();
+      await queryClient.invalidateQueries({ queryKey: ["declaration-template", "approval"] });
+    } catch (error) {
+      setRowActionError(translateApiError(t, error));
+    } finally {
+      setDisconnectingTag(null);
+    }
+  }
+
+  async function handleReconnect(tag: string): Promise<void> {
+    if (reconnectingTag !== null || applying) {
+      return;
+    }
+    setReconnectingTag(tag);
+    setRowActionError(null);
+    try {
+      await applySyncPlan();
+      setIsEditing(false);
+      await handleFetchPlan();
+      await runScan();
+      await queryClient.invalidateQueries({ queryKey: ["declaration-template", "approval"] });
+    } catch (error) {
+      setRowActionError(translateApiError(t, error));
+    } finally {
+      setReconnectingTag(null);
     }
   }
 
@@ -379,6 +426,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
           </Button>
         </div>
         {scanError !== null && <p role="alert">{scanError}</p>}
+        {rowActionError !== null && <p role="alert">{rowActionError}</p>}
         {scanResult !== null && (
           <>
             <Table
@@ -412,12 +460,37 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                   title: t("declarationTemplate.syncStatus"),
                   dataIndex: "sync_status",
                   key: "sync",
-                  render: (value: string) =>
-                    value === "single"
-                      ? t("declarationTemplate.syncSingle")
-                      : value === "synced"
-                        ? t("declarationTemplate.syncSynced")
-                        : t("declarationTemplate.syncUnsynced"),
+                  render: (value: string, row: TemplateScanRow) => (
+                    <span>
+                      <span>
+                        {value === "single"
+                          ? t("declarationTemplate.syncSingle")
+                          : value === "synced"
+                            ? t("declarationTemplate.syncSynced")
+                            : t("declarationTemplate.syncUnsynced")}
+                      </span>
+                      {isEditing && row.actual_count > 1 && value === "synced" && (
+                        <Button
+                          size="small"
+                          loading={disconnectingTag === row.tag}
+                          disabled={disconnectingTag !== null || reconnectingTag !== null}
+                          onClick={() => void handleDisconnect(row.tag)}
+                        >
+                          {t("declarationTemplate.disconnect")}
+                        </Button>
+                      )}
+                      {isEditing && row.actual_count > 1 && value === "unsynced" && (
+                        <Button
+                          size="small"
+                          loading={reconnectingTag === row.tag}
+                          disabled={disconnectingTag !== null || reconnectingTag !== null}
+                          onClick={() => void handleReconnect(row.tag)}
+                        >
+                          {t("declarationTemplate.reconnect")}
+                        </Button>
+                      )}
+                    </span>
+                  ),
                 },
                 {
                   title: t("declarationTemplate.textStatus"),
