@@ -355,8 +355,15 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                 )
             )
         else:
+            control_type = (
+                group[0].control_type if len({c.control_type for c in group}) == 1 else "mixed"
+            )
             issues.append(
-                TemplateScanIssue(kind="unknown_tag", tag=tag, detail={"count": count_detail})
+                TemplateScanIssue(
+                    kind="unknown_tag",
+                    tag=tag,
+                    detail={"count": count_detail, "control_type": control_type or "unknown"},
+                )
             )
 
     for view in fields:

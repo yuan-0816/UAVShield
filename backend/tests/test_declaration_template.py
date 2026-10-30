@@ -357,7 +357,32 @@ def test_repeated_unknown_tag_reports_count(tmp_path: Path) -> None:
     unknown = [issue for issue in result.issues if issue.kind == "unknown_tag"]
     assert len(unknown) == 1
     assert unknown[0].tag == "UNKNOWN-X"
-    assert unknown[0].detail == {"count": "2"}
+    assert unknown[0].detail == {"count": "2", "control_type": "plain_text"}
+
+
+def test_unknown_tag_reports_date_control_type_for_candidates(tmp_path: Path) -> None:
+    docx = write_docx(tmp_path / "template.docx", _para(_sdt("UNKNOWN-D", control="date")))
+
+    result = scan_declaration_template(docx, [])
+
+    unknown = [issue for issue in result.issues if issue.kind == "unknown_tag"]
+    assert len(unknown) == 1
+    assert unknown[0].detail == {"count": "1", "control_type": "date"}
+
+
+def test_unknown_tag_with_mixed_controls_reports_mixed_for_candidates(
+    tmp_path: Path,
+) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("UNKNOWN-M", sdt_id=1)) + _para(_sdt("UNKNOWN-M", sdt_id=2, control="date")),
+    )
+
+    result = scan_declaration_template(docx, [])
+
+    unknown = [issue for issue in result.issues if issue.kind == "unknown_tag"]
+    assert len(unknown) == 1
+    assert unknown[0].detail == {"count": "2", "control_type": "mixed"}
 
 
 def test_deactivated_field_tag_is_an_issue(tmp_path: Path) -> None:

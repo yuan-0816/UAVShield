@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -274,6 +274,140 @@ describe("一般欄位型別與生命週期", () => {
     await user.click(screen.getByRole("button", { name: "儲存設定" }));
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("欄位 Tag 從範本選取", () => {
+  const catalogWithUntaggedTextField = {
+    groups: [
+      {
+        id: "general",
+        display_name: "一般",
+        fields: [
+          {
+            id: "client.name",
+            display_name: "客戶名稱",
+            field_type: "single_line_text",
+            requirement: "optional",
+            declaration_tag: null,
+            declaration_tag_history: ["TAG-OLD"],
+            is_active: true,
+          },
+          {
+            id: "client.other",
+            display_name: "其他",
+            field_type: "single_line_text",
+            requirement: "optional",
+            declaration_tag: "TAG-USED",
+            declaration_tag_history: [],
+            is_active: true,
+          },
+        ],
+      },
+    ],
+  };
+
+  function scanBody() {
+    const issue = (kind: string, tag: string, control_type: string) => ({
+      kind,
+      tag,
+      detail: { count: "1", control_type },
+    });
+    return {
+      path: "C:/docs/template.docx",
+      valid: false,
+      nested_detected: false,
+      rows: [],
+      issues: [
+        issue("unknown_tag", "TAG-NEW", "plain_text"),
+        issue("unknown_tag", "TAG-DATE", "date"),
+        issue("unknown_tag", "TAG-MIX", "mixed"),
+        issue("unknown_tag", "TAG-USED", "plain_text"),
+        issue("unknown_tag", "TAG-OLD", "plain_text"),
+      ],
+    };
+  }
+
+  it("只列出同型別未佔用的未知 Tag，選用後寫入並可整份儲存", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(catalogWithUntaggedTextField))
+      .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
+      .mockResolvedValueOnce(jsonResponse(scanBody()))
+      .mockResolvedValueOnce(jsonResponse(catalogWithUntaggedTextField));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click((await screen.findAllByRole("button", { name: "從範本選取" }))[0]!);
+
+    expect(await screen.findByText("從範本選取 Tag")).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("TAG-NEW")).toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-DATE")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-MIX")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-USED")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-OLD")).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByText("TAG-NEW"));
+    await user.click(screen.getByRole("button", { name: "選用" }));
+
+    expect(screen.getAllByLabelText("自我宣告表 Tag")[0]).toHaveValue("TAG-NEW");
+
+    await user.click(screen.getByRole("button", { name: "儲存設定" }));
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    const lastBody = JSON.parse(
+      (fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string,
+    ) as { groups: Array<{ fields: Array<Record<string, unknown>> }> };
+    expect(lastBody.groups[0]?.fields[0]?.["declaration_tag"]).toBe("TAG-NEW");
+  });
+
+  it("日期欄位只列出日期選擇控制項的未知 Tag", async () => {
+    const dateCatalog = {
+      groups: [
+        {
+          id: "general",
+          display_name: "一般",
+          fields: [
+            {
+              id: "inspect.date",
+              display_name: "檢測日期",
+              field_type: "date",
+              requirement: "optional",
+              declaration_tag: null,
+              declaration_tag_history: [],
+              is_active: true,
+            },
+          ],
+        },
+      ],
+    };
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(dateCatalog))
+      .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
+      .mockResolvedValueOnce(jsonResponse(scanBody()));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "從範本選取" }));
+
+    expect(await screen.findByText("從範本選取 Tag")).toBeInTheDocument();
+    expect(screen.getByText("TAG-DATE")).toBeInTheDocument();
+    expect(screen.queryByText("TAG-NEW")).not.toBeInTheDocument();
+    expect(screen.queryByText("TAG-MIX")).not.toBeInTheDocument();
+  });
+
+  it("尚未選擇範本時顯示提示且維持手動輸入", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(catalogWithUntaggedTextField))
+      .mockResolvedValueOnce(jsonResponse({ path: null, exists: false }));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click((await screen.findAllByRole("button", { name: "從範本選取" }))[0]!);
+
+    expect(await screen.findByText("尚未選擇範本，請先到自我宣告表範本頁籤選擇範本")).toBeInTheDocument();
+    await user.type(screen.getAllByLabelText("自我宣告表 Tag")[0]!, "TAG-HAND");
+    expect(screen.getAllByLabelText("自我宣告表 Tag")[0]).toHaveValue("TAG-HAND");
   });
 });
 

@@ -1,10 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Modal, Select, Spin, Tabs, Tag } from "antd";
+import { Alert, Button, Input, Modal, Radio, Select, Spin, Tabs, Tag } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiRequestError, type ApiIssue } from "../api/client";
 import { translateApiError } from "../api/messages";
+import {
+  fetchTemplateSelection,
+  scanDeclarationTemplate,
+} from "../api/declarationTemplate";
 import {
   fetchProjectInfoCatalog,
   saveProjectInfoCatalog,
@@ -162,6 +166,82 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
   const [issues, setIssues] = useState<FieldIssue[]>([]);
   const [failureMessage, setFailureMessage] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [pickerTarget, setPickerTarget] = useState<{ group: number; field: number } | null>(null);
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [pickerError, setPickerError] = useState<string | null>(null);
+  const [pickerCandidates, setPickerCandidates] = useState<string[]>([]);
+  const [pickerSelected, setPickerSelected] = useState<string | null>(null);
+
+  const occupiedTags = useMemo(() => {
+    const tags = new Set<string>();
+    for (const group of draft.groups) {
+      for (const field of group.fields) {
+        if (field.declaration_tag !== null && field.declaration_tag !== undefined) {
+          tags.add(field.declaration_tag);
+        }
+        for (const history of field.declaration_tag_history ?? []) {
+          tags.add(history);
+        }
+      }
+    }
+    return tags;
+  }, [draft]);
+
+  async function openTagPicker(groupIndex: number, fieldIndex: number): Promise<void> {
+    setPickerTarget({ group: groupIndex, field: fieldIndex });
+    setPickerLoading(true);
+    setPickerError(null);
+    setPickerCandidates([]);
+    setPickerSelected(null);
+    try {
+      const selection = await fetchTemplateSelection();
+      if (selection.path === null || selection.path === undefined || selection.path === "") {
+        setPickerError(t("projectInformation.tagPickerNoSelection"));
+        return;
+      }
+      const scan = await scanDeclarationTemplate();
+      const field = draft.groups[groupIndex]?.fields[fieldIndex];
+      if (field === undefined) {
+        return;
+      }
+      const expected = field.field_type === "date" ? "date" : "plain_text";
+      const candidates = scan.issues
+        .filter(
+          (issue) =>
+            issue.kind === "unknown_tag" &&
+            issue.tag !== null &&
+            issue.tag !== "" &&
+            (issue.detail["control_type"] ?? "") === expected &&
+            !occupiedTags.has(issue.tag),
+        )
+        .map((issue) => issue.tag as string);
+      setPickerCandidates([...new Set(candidates)].sort());
+    } catch {
+      setPickerError(t("projectInformation.tagPickerLoadFailed"));
+    } finally {
+      setPickerLoading(false);
+    }
+  }
+
+  function confirmTagPicker(): void {
+    if (pickerTarget === null || pickerSelected === null) {
+      return;
+    }
+    const { group: groupIndex, field: fieldIndex } = pickerTarget;
+    markDirty({
+      groups: draft.groups.map((item, i) =>
+        i === groupIndex
+          ? {
+              ...item,
+              fields: item.fields.map((entry, j) =>
+                j === fieldIndex ? { ...entry, declaration_tag: pickerSelected } : entry,
+              ),
+            }
+          : item,
+      ),
+    });
+    setPickerTarget(null);
+  }
 
   const savedGroupIds = useMemo(
     () => new Set(savedSnapshot?.groups.map((group) => group.id) ?? []),
@@ -1129,6 +1209,14 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                             }
                           />
                         </label>
+                        {isTextType && (
+                          <Button
+                            size="small"
+                            onClick={() => void openTagPicker(groupIndex, fieldIndex)}
+                          >
+                            {t("projectInformation.tagPickerButton")}
+                          </Button>
+                        )}
                         {issueByPath.get(`${fieldPath}.declaration_tag`) && (
                           <p role="alert">{issueByPath.get(`${fieldPath}.declaration_tag`)}</p>
                         )}
@@ -1222,6 +1310,37 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         onCancel={() => setDeleteTarget(null)}
       >
         <p>{t("projectInformation.deleteGroupPrompt")}</p>
+      </Modal>
+
+      <Modal
+        open={pickerTarget !== null}
+        title={t("projectInformation.tagPickerTitle")}
+        okText={t("projectInformation.tagPickerConfirm")}
+        cancelText={t("projectInformation.cancel")}
+        okButtonProps={{ disabled: pickerSelected === null, autoInsertSpace: false }}
+        cancelButtonProps={{ autoInsertSpace: false }}
+        onOk={confirmTagPicker}
+        onCancel={() => setPickerTarget(null)}
+      >
+        {pickerLoading && <Spin tip={t("projectInformation.tagPickerLoading")} />}
+        {!pickerLoading && pickerError !== null && (
+          <Alert type="error" showIcon title={pickerError} />
+        )}
+        {!pickerLoading && pickerError === null && pickerCandidates.length === 0 && (
+          <p>{t("projectInformation.tagPickerEmpty")}</p>
+        )}
+        {!pickerLoading && pickerCandidates.length > 0 && (
+          <Radio.Group
+            value={pickerSelected}
+            onChange={(event) => setPickerSelected(event.target.value as string)}
+          >
+            {pickerCandidates.map((tag) => (
+              <Radio key={tag} value={tag}>
+                {tag}
+              </Radio>
+            ))}
+          </Radio.Group>
+        )}
       </Modal>
     </>
   );
