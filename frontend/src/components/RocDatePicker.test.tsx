@@ -6,6 +6,19 @@ import "../i18n";
 import { RocDatePicker } from "./RocDatePicker";
 
 describe("民國日期選擇器", () => {
+  it("選擇日期按鈕可開啟月曆並保持開啟", async () => {
+    const user = userEvent.setup();
+    render(<RocDatePicker value="" onChange={() => undefined} />);
+
+    const toggle = screen.getByRole("button", { name: "選擇日期" });
+    await user.click(toggle);
+    const dialog = await screen.findByRole("dialog");
+    const thisRoc = new Date().getFullYear() - 1911;
+    expect(within(dialog).getByText(`民國${thisRoc}年`)).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
   it("開啟月曆顯示民國年，選日後以 YYYY-MM-DD 回傳", async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();

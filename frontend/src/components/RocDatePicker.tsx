@@ -212,11 +212,7 @@ export function RocDatePicker({
           </div>
         }
       >
-        <Button
-          size="small"
-          disabled={disabled}
-          onClick={() => setOpen((current) => !current)}
-        >
+        <Button size="small" disabled={disabled}>
           {t("standards.editor.releaseDatePickerOpen")}
         </Button>
       </Popover>
