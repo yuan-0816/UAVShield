@@ -85,9 +85,7 @@ def test_activation_rejects_malformed_release_date(tmp_path: Path) -> None:
     response = client.post(f"/api/standards/{created['standard_version_id']}/activate")
 
     assert response.status_code == 422
-    assert any(
-        issue["field_path"] == "release_date" for issue in response.json()["issues"]
-    )
+    assert any(issue["field_path"] == "release_date" for issue in response.json()["issues"])
 
 
 def test_old_document_without_metadata_shows_blank_and_blocks_activation(

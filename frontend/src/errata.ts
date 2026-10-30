@@ -7,7 +7,8 @@ import type {
   StandardErrata,
 } from "./api/standards";
 
-export type ErrataField = "name" | "release_date" | "doc_moda_no" | "doc_motc_no" | "purpose" | "method" | "criterion";
+export type ErrataField =
+  "name" | "release_date" | "doc_moda_no" | "doc_motc_no" | "purpose" | "method" | "criterion";
 
 export type ErrataChange = {
   path: string;
@@ -76,9 +77,21 @@ export function buildErrata(document: StandardDocument, draft: StandardDraftUpda
   }
 
   const metadataFields = [
-    { field: "release_date" as const, oldValue: document.release_date ?? "", value: draft.release_date ?? "" },
-    { field: "doc_moda_no" as const, oldValue: document.doc_moda_no ?? "", value: draft.doc_moda_no ?? "" },
-    { field: "doc_motc_no" as const, oldValue: document.doc_motc_no ?? "", value: draft.doc_motc_no ?? "" },
+    {
+      field: "release_date" as const,
+      oldValue: document.release_date ?? "",
+      value: draft.release_date ?? "",
+    },
+    {
+      field: "doc_moda_no" as const,
+      oldValue: document.doc_moda_no ?? "",
+      value: draft.doc_moda_no ?? "",
+    },
+    {
+      field: "doc_motc_no" as const,
+      oldValue: document.doc_motc_no ?? "",
+      value: draft.doc_motc_no ?? "",
+    },
   ];
   const metadataChanges: Record<string, ErrataTextChange> = {};
   for (const entry of metadataFields) {

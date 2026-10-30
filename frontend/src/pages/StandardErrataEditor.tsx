@@ -68,7 +68,10 @@ export function StandardErrataEditor({
     clearFeedback();
   }
 
-  function updateInfoField(field: "release_date" | "doc_moda_no" | "doc_motc_no", value: string): void {
+  function updateInfoField(
+    field: "release_date" | "doc_moda_no" | "doc_motc_no",
+    value: string,
+  ): void {
     setDraft((current) => ({ ...current, [field]: value }));
     clearFeedback();
   }

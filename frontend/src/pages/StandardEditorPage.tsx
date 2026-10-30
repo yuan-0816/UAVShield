@@ -50,7 +50,8 @@ type DeleteTarget =
   | { kind: "chapter"; index: number }
   | { kind: "testItem"; chapterIndex: number; itemIndex: number };
 type FieldIssue = { path: string; message: string };
-type InfoField = "name" | "standard_id" | "version" | "release_date" | "doc_moda_no" | "doc_motc_no";
+type InfoField =
+  "name" | "standard_id" | "version" | "release_date" | "doc_moda_no" | "doc_motc_no";
 
 const saveColors: Record<SaveState, string> = {
   unsaved: "warning",

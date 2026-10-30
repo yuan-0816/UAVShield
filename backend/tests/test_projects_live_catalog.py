@@ -73,6 +73,9 @@ def seed_active_standard(client: TestClient) -> dict[str, Any]:
             "name": "無人機資安規範",
             "standard_id": "uav-security",
             "version": "1.0",
+            "release_date": "2026-01-15",
+            "doc_moda_no": "數位韌性字第1155000517號",
+            "doc_motc_no": "交航字第11500099111號",
             "chapters": [
                 {
                     "chapter_id": "6",

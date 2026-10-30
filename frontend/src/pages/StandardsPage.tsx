@@ -91,19 +91,25 @@ export function StandardsPage() {
                   dataIndex: "release_date",
                   width: 130,
                   render: (_, version) =>
-                    (version.release_date || "") === "" ? t("standards.notSet") : version.release_date,
+                    (version.release_date || "") === ""
+                      ? t("standards.notSet")
+                      : version.release_date,
                 },
                 {
                   title: t("standards.columns.docModaNo"),
                   dataIndex: "doc_moda_no",
                   render: (_, version) =>
-                    (version.doc_moda_no || "") === "" ? t("standards.notSet") : version.doc_moda_no,
+                    (version.doc_moda_no || "") === ""
+                      ? t("standards.notSet")
+                      : version.doc_moda_no,
                 },
                 {
                   title: t("standards.columns.docMotcNo"),
                   dataIndex: "doc_motc_no",
                   render: (_, version) =>
-                    (version.doc_motc_no || "") === "" ? t("standards.notSet") : version.doc_motc_no,
+                    (version.doc_motc_no || "") === ""
+                      ? t("standards.notSet")
+                      : version.doc_motc_no,
                 },
                 {
                   title: t("standards.columns.status"),
