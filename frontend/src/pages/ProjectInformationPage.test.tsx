@@ -65,7 +65,7 @@ describe("專案資訊分組與文字欄位", () => {
     await user.type(screen.getByLabelText("分組顯示名稱"), "委託方");
     await user.click(screen.getByRole("button", { name: "新增欄位" }));
 
-    await user.type(screen.getByLabelText("欄位 ID"), "client.name");
+    expect(screen.queryByLabelText("欄位 ID")).not.toBeInTheDocument();
     await user.type(screen.getByLabelText("欄位顯示名稱"), "委託單位");
     await user.click(screen.getByRole("button", { name: "儲存設定" }));
 
@@ -79,6 +79,7 @@ describe("專案資訊分組與文字欄位", () => {
       groups: Array<{ id: string; fields: Array<Record<string, unknown>> }>;
     };
     expect(lastBody.groups[0]?.id).toBe("");
+    expect(lastBody.groups[0]?.fields[0]?.["id"]).toBe("");
     expect(lastBody.groups[0]?.fields[0]?.["requirement"]).toBe("optional");
     expect(lastBody.groups[0]?.fields[0]?.["is_active"]).toBe(true);
   });
@@ -140,7 +141,7 @@ describe("專案資訊分組與文字欄位", () => {
     expect(screen.getByText("儲存失敗")).toBeInTheDocument();
   });
 
-  it("輸入分組顯示名稱與欄位 ID 時焦點不跳走", async () => {
+  it("輸入分組顯示名稱與欄位顯示名稱時焦點不跳走", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ groups: [] }));
     const user = userEvent.setup();
     renderPage();
@@ -151,9 +152,9 @@ describe("專案資訊分組與文字欄位", () => {
     expect((screen.getByLabelText("分組顯示名稱") as HTMLInputElement).value).toBe("基本");
 
     await user.click(screen.getByRole("button", { name: "新增欄位" }));
-    await user.type(screen.getByLabelText("欄位 ID"), "abc.def");
-    expect(screen.getByLabelText("欄位 ID")).toHaveFocus();
-    expect((screen.getByLabelText("欄位 ID") as HTMLInputElement).value).toBe("abc.def");
+    await user.type(screen.getByLabelText("欄位顯示名稱"), "單行");
+    expect(screen.getByLabelText("欄位顯示名稱")).toHaveFocus();
+    expect((screen.getByLabelText("欄位顯示名稱") as HTMLInputElement).value).toBe("單行");
   });
 });
 
@@ -189,7 +190,6 @@ describe("一般欄位型別與生命週期", () => {
     await user.type(screen.getByLabelText("分組顯示名稱"), "一般");
     await user.click(screen.getByRole("button", { name: "新增欄位" }));
 
-    await user.type(screen.getByLabelText("欄位 ID"), "general.date");
     await user.type(screen.getByLabelText("欄位顯示名稱"), "日期");
 
     const combos = screen.getAllByRole("combobox");
@@ -249,7 +249,7 @@ describe("一般欄位型別與生命週期", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await screen.findByLabelText("欄位 ID");
+    await screen.findByDisplayValue("時刻");
     await user.click(screen.getByRole("button", { name: "儲存設定" }));
 
     expect(
@@ -404,6 +404,28 @@ describe("欄位 Tag 從範本選取", () => {
       (fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string,
     ) as { groups: Array<{ fields: Array<Record<string, unknown>> }> };
     expect(lastBody.groups[0]?.fields[0]?.["declaration_tag"]).toBe("TAG-NEW");
+  });
+
+  it("Tag 候選可用關鍵字即時過濾", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(catalogWithUntaggedTextField))
+      .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
+      .mockResolvedValueOnce(jsonResponse(scanBody()));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click((await screen.findAllByRole("button", { name: "從範本選取" }))[0]!);
+
+    const dialog = await screen.findByRole("dialog");
+    const search = within(dialog).getByPlaceholderText("搜尋 Tag");
+    await user.type(search, "NEW");
+    expect(within(dialog).getByText("TAG-NEW")).toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-USED")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-OLD")).not.toBeInTheDocument();
+
+    await user.clear(search);
+    expect(within(dialog).getByText("TAG-USED")).toBeInTheDocument();
+    expect(within(dialog).getByText("TAG-OLD")).toBeInTheDocument();
   });
 
   it("歷程 Tag 控制項列為已佔用候選，選用後儲存時被整體驗證擋下並標示欄位", async () => {
@@ -648,6 +670,47 @@ describe("欄位顯示名稱從標題選取", () => {
     expect(screen.getByLabelText("自我宣告表 Tag")).toHaveValue("TAG-A");
   });
 
+  it("標題候選可用關鍵字依標題或 Tag 即時過濾", async () => {
+    mockCatalogAndScan();
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "從標題選取" }));
+    const dialog = await screen.findByRole("dialog");
+
+    const search = within(dialog).getByPlaceholderText("搜尋標題或 Tag");
+    await user.type(search, "備註");
+    expect(within(dialog).getByText("備註")).toBeInTheDocument();
+    expect(within(dialog).queryByText("客戶名稱")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("空白標題")).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "TAG-A");
+    expect(within(dialog).getByText("客戶名稱")).toBeInTheDocument();
+    expect(within(dialog).queryByText("備註")).not.toBeInTheDocument();
+  });
+
+  it("同標題多 Tag 第二步可用關鍵字過濾 Tag", async () => {
+    mockCatalogAndScan();
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "從標題選取" }));
+    const dialog = await screen.findByRole("dialog");
+
+    await user.click(within(dialog).getByText("客戶名稱"));
+    await user.click(within(dialog).getByRole("button", { name: "選用" }));
+
+    expect(await within(dialog).findByText(/對應多個 Tag/)).toBeInTheDocument();
+    const search = within(dialog).getByPlaceholderText("搜尋 Tag");
+    await user.type(search, "TAG-B");
+    expect(within(dialog).queryByText("客戶名稱 — TAG-A")).not.toBeInTheDocument();
+    expect(within(dialog).getByText("客戶名稱 — TAG-B")).toBeInTheDocument();
+
+    await user.clear(search);
+    expect(within(dialog).getByText("客戶名稱 — TAG-A")).toBeInTheDocument();
+  });
+
   it("標題與 Tag 二選選項經由 i18n 组合", () => {
     expect(zhTW.translation.projectInformation.titlePickerTagOption).toBe(
       "{{title}} — {{tag}}",
@@ -765,7 +828,7 @@ describe("固定照片組與照片槽位", () => {
     await user.type(screen.getByLabelText("分組顯示名稱"), "基本");
 
     expect(await screen.findByText("尚未分組")).toBeInTheDocument();
-    expect(screen.getByText("UAV 照片 (uav.photos)")).toBeInTheDocument();
+    expect(screen.getByText("UAV 照片")).toBeInTheDocument();
   });
 
   it("照片組槽位可編輯並以整份儲存送出", async () => {

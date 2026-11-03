@@ -98,13 +98,12 @@ test("標題辨認與未知 Tag 里程碑：掃描見標題與未定列，建欄
 
   await page.getByRole("tab", { name: "欄位與分組" }).click();
   const titlesGroup = page
-    .getByRole("heading", { name: "自述欄 (e2e.titles)" })
+    .getByRole("heading", { name: "自述欄" })
     .locator("xpath=ancestor::section[1]");
   await titlesGroup.getByRole("button", { name: /新\s*增\s*欄\s*位/ }).click();
   await titlesGroup.getByRole("button", { name: /新\s*增\s*欄\s*位/ }).click();
 
-  await titlesGroup.getByLabel("欄位 ID", { exact: true }).nth(1).fill("e2e.titles.new");
-  await titlesGroup.getByLabel("欄位 ID", { exact: true }).nth(2).fill("e2e.titles.memo");
+  await expect(titlesGroup.getByLabel("欄位 ID", { exact: true })).toHaveCount(0);
 
   await titlesGroup.getByRole("button", { name: "從標題選取" }).nth(1).click();
   const titleDialog = page.getByRole("dialog");

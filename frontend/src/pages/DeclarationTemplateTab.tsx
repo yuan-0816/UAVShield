@@ -409,7 +409,10 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
         </div>
       </section>
 
-      <section aria-label={t("declarationTemplate.resultTitle")}>
+      <section
+        aria-label={t("declarationTemplate.resultTitle")}
+        className="declaration-scan-wide"
+      >
         <h2>{t("declarationTemplate.resultTitle")}</h2>
         <div>
           <Tag color={scanColors[scanState]}>{t(`declarationTemplate.${scanState}`)}</Tag>

@@ -370,6 +370,45 @@ body {
   font-weight: 700;
 }
 
+.picker-search {
+  margin-bottom: 12px;
+}
+
+.picker-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.picker-options .picker-option {
+  display: flex;
+  align-items: flex-start;
+  margin-inline: 0;
+}
+
+.picker-option-title {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.picker-option-tags {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.declaration-scan-wide {
+  width: calc(100vw - 48px);
+  max-width: 1280px;
+  margin-left: 50%;
+  transform: translateX(-50%);
+}
+
+.declaration-scan-wide .ant-table-wrapper {
+  overflow-x: auto;
+}
+
 .errata-changes {
   display: flex;
   flex-direction: column;

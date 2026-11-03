@@ -253,11 +253,13 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [pickerCandidates, setPickerCandidates] = useState<TagCandidate[]>([]);
   const [pickerSelected, setPickerSelected] = useState<string | null>(null);
+  const [pickerSearch, setPickerSearch] = useState("");
   const [titleTarget, setTitleTarget] = useState<{ group: number; field: number } | null>(null);
   const [titleLoading, setTitleLoading] = useState(false);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [titleCandidates, setTitleCandidates] = useState<TitleCandidate[]>([]);
   const [titleSelected, setTitleSelected] = useState<string | null>(null);
+  const [titleSearch, setTitleSearch] = useState("");
   const [pendingTags, setPendingTags] = useState<string[] | null>(null);
   const [pendingTagSelected, setPendingTagSelected] = useState<string | null>(null);
 
@@ -276,12 +278,46 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     return tags;
   }, [draft]);
 
+  const filteredTagCandidates = useMemo(() => {
+    const keyword = pickerSearch.trim().toLowerCase();
+    if (keyword === "") {
+      return pickerCandidates;
+    }
+    return pickerCandidates.filter((candidate) =>
+      candidate.tag.toLowerCase().includes(keyword),
+    );
+  }, [pickerCandidates, pickerSearch]);
+
+  const filteredTitleCandidates = useMemo(() => {
+    const keyword = titleSearch.trim().toLowerCase();
+    if (keyword === "") {
+      return titleCandidates;
+    }
+    return titleCandidates.filter(
+      (candidate) =>
+        candidate.title.toLowerCase().includes(keyword) ||
+        candidate.tags.some((tag) => tag.toLowerCase().includes(keyword)),
+    );
+  }, [titleCandidates, titleSearch]);
+
+  const filteredPendingTags = useMemo(() => {
+    if (pendingTags === null) {
+      return null;
+    }
+    const keyword = titleSearch.trim().toLowerCase();
+    if (keyword === "") {
+      return pendingTags;
+    }
+    return pendingTags.filter((tag) => tag.toLowerCase().includes(keyword));
+  }, [pendingTags, titleSearch]);
+
   async function openTagPicker(groupIndex: number, fieldIndex: number): Promise<void> {
     setPickerTarget({ group: groupIndex, field: fieldIndex });
     setPickerLoading(true);
     setPickerError(null);
     setPickerCandidates([]);
     setPickerSelected(null);
+    setPickerSearch("");
     try {
       const selection = await fetchTemplateSelection();
       if (selection.path === null || selection.path === undefined || selection.path === "") {
@@ -319,11 +355,13 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       ),
     });
     setPickerTarget(null);
+    setPickerSearch("");
   }
 
   function closeTitlePicker(): void {
     setTitleTarget(null);
     setTitleSelected(null);
+    setTitleSearch("");
     setPendingTags(null);
     setPendingTagSelected(null);
   }
@@ -359,6 +397,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     setTitleError(null);
     setTitleCandidates([]);
     setTitleSelected(null);
+    setTitleSearch("");
     setPendingTags(null);
     setPendingTagSelected(null);
     try {
@@ -387,6 +426,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     if (chosen.tags.length > 1) {
       setPendingTags(chosen.tags);
       setPendingTagSelected(null);
+      setTitleSearch("");
       return;
     }
     applyTitleChoice(titleSelected, chosen.tags[0] ?? null);
@@ -884,15 +924,6 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                         <div>
                           <Tag color="processing">{t("projectInformation.photoGroup")}</Tag>
                         </div>
-                        <div data-field-path={`${fieldPath}.id`}>
-                          <label>
-                            {t("projectInformation.fieldId")}
-                            <Input value={field.id} disabled />
-                          </label>
-                          {issueByPath.get(`${fieldPath}.id`) && (
-                            <p role="alert">{issueByPath.get(`${fieldPath}.id`)}</p>
-                          )}
-                        </div>
                         <div data-field-path={`${fieldPath}.display_name`}>
                           <label>
                             {t("projectInformation.fieldName")}
@@ -1169,35 +1200,6 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                           )}
                         </Tag>
                       </div>
-                      <div data-field-path={`${fieldPath}.id`}>
-                        <label>
-                          {t("projectInformation.fieldId")}
-                          <Input
-                            value={field.id}
-                            disabled={fieldLocked}
-                            onChange={(event) =>
-                              markDirty({
-                                groups: draft.groups.map((item, i) =>
-                                  i === groupIndex
-                                    ? {
-                                        ...item,
-                                        fields: item.fields.map((entry, j) =>
-                                          j === fieldIndex
-                                            ? { ...entry, id: event.target.value }
-                                            : entry,
-                                        ),
-                                      }
-                                    : item,
-                                ),
-                              })
-                            }
-                            status={issueByPath.has(`${fieldPath}.id`) ? "error" : undefined}
-                          />
-                        </label>
-                        {issueByPath.get(`${fieldPath}.id`) && (
-                          <p role="alert">{issueByPath.get(`${fieldPath}.id`)}</p>
-                        )}
-                      </div>
                       <div data-field-path={`${fieldPath}.display_name`}>
                         <label>
                           {t("projectInformation.fieldName")}
@@ -1419,7 +1421,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
           {missingPhotoGroups.map((fixedId) => (
             <div key={fixedId}>
               <Tag color="warning">{t("projectInformation.photoGroup")}</Tag>
-              <span>{`${PHOTO_GROUP_DISPLAY_NAMES[fixedId as FixedPhotoGroupId]} (${fixedId})`}</span>
+              <span>{`${PHOTO_GROUP_DISPLAY_NAMES[fixedId as FixedPhotoGroupId]}`}</span>
               {draft.groups.length === 0 ? null : (
                 <Select
                   placeholder={t("projectInformation.placeIntoGroup")}
@@ -1462,7 +1464,10 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         okButtonProps={{ disabled: pickerSelected === null, autoInsertSpace: false }}
         cancelButtonProps={{ autoInsertSpace: false }}
         onOk={confirmTagPicker}
-        onCancel={() => setPickerTarget(null)}
+        onCancel={() => {
+          setPickerTarget(null);
+          setPickerSearch("");
+        }}
       >
         {pickerLoading && <Spin tip={t("projectInformation.tagPickerLoading")} />}
         {!pickerLoading && pickerError !== null && (
@@ -1471,20 +1476,40 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         {!pickerLoading && pickerError === null && pickerCandidates.length === 0 && (
           <p>{t("projectInformation.tagPickerEmpty")}</p>
         )}
-        {!pickerLoading && pickerCandidates.length > 0 && (
-          <Radio.Group
-            value={pickerSelected}
-            onChange={(event) => setPickerSelected(event.target.value as string)}
-          >
-            {pickerCandidates.map((candidate) => (
-              <Radio key={candidate.tag} value={candidate.tag}>
-                <span>{candidate.tag}</span>
-                {candidate.occupied && (
-                  <Tag color="warning">{t("projectInformation.tagPickerOccupied")}</Tag>
-                )}
-              </Radio>
-            ))}
-          </Radio.Group>
+        {!pickerLoading && pickerError === null && pickerCandidates.length > 0 && (
+          <>
+            <Input
+              className="picker-search"
+              placeholder={t("projectInformation.tagPickerSearchPlaceholder")}
+              value={pickerSearch}
+              onChange={(event) => setPickerSearch(event.target.value)}
+              allowClear
+            />
+            {filteredTagCandidates.length === 0 ? (
+              <p>{t("projectInformation.tagPickerEmpty")}</p>
+            ) : (
+              <Radio.Group
+                className="picker-options"
+                value={pickerSelected}
+                onChange={(event) => setPickerSelected(event.target.value as string)}
+              >
+                {filteredTagCandidates.map((candidate) => (
+                  <Radio
+                    key={candidate.tag}
+                    value={candidate.tag}
+                    className="picker-option"
+                  >
+                    <span className="picker-option-title">{candidate.tag}</span>
+                    {candidate.occupied && (
+                      <span className="picker-option-tags">
+                        <Tag color="warning">{t("projectInformation.tagPickerOccupied")}</Tag>
+                      </span>
+                    )}
+                  </Radio>
+                ))}
+              </Radio.Group>
+            )}
+          </>
         )}
       </Modal>
       )}
@@ -1524,33 +1549,61 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
             {titleCandidates.length === 0 ? (
               <p>{t("projectInformation.titlePickerEmpty")}</p>
             ) : (
-              <Radio.Group
-                value={titleSelected}
-                onChange={(event) => setTitleSelected(event.target.value as string)}
-              >
-                {titleCandidates.map((candidate) => (
-                  <Radio key={candidate.title} value={candidate.title}>
-                    <span>{candidate.title}</span>{" "}
-                    {candidate.tags.length === 0 ? (
-                      <Tag>{t("projectInformation.titlePickerUntagged")}</Tag>
-                    ) : (
-                      candidate.tags.map((tag) => <Tag key={tag}>{tag}</Tag>)
-                    )}
-                  </Radio>
-                ))}
-              </Radio.Group>
+              <>
+                <Input
+                  className="picker-search"
+                  placeholder={t("projectInformation.titlePickerSearchPlaceholder")}
+                  value={titleSearch}
+                  onChange={(event) => setTitleSearch(event.target.value)}
+                  allowClear
+                />
+                {filteredTitleCandidates.length === 0 ? (
+                  <p>{t("projectInformation.titlePickerEmpty")}</p>
+                ) : (
+                  <Radio.Group
+                    className="picker-options"
+                    value={titleSelected}
+                    onChange={(event) => setTitleSelected(event.target.value as string)}
+                  >
+                    {filteredTitleCandidates.map((candidate) => (
+                      <Radio
+                        key={candidate.title}
+                        value={candidate.title}
+                        className="picker-option"
+                      >
+                        <span className="picker-option-title">{candidate.title}</span>
+                        <span className="picker-option-tags">
+                          {candidate.tags.length === 0 ? (
+                            <Tag>{t("projectInformation.titlePickerUntagged")}</Tag>
+                          ) : (
+                            candidate.tags.map((tag) => <Tag key={tag}>{tag}</Tag>)
+                          )}
+                        </span>
+                      </Radio>
+                    ))}
+                  </Radio.Group>
+                )}
+              </>
             )}
           </>
         )}
         {!titleLoading && titleError === null && pendingTags !== null && (
           <>
             <p>{t("projectInformation.titlePickerChooseTag", { title: titleSelected ?? "" })}</p>
+            <Input
+              className="picker-search"
+              placeholder={t("projectInformation.tagPickerSearchPlaceholder")}
+              value={titleSearch}
+              onChange={(event) => setTitleSearch(event.target.value)}
+              allowClear
+            />
             <Radio.Group
+              className="picker-options"
               value={pendingTagSelected}
               onChange={(event) => setPendingTagSelected(event.target.value as string)}
             >
-              {pendingTags.map((tag) => (
-                <Radio key={tag} value={tag}>
+              {(filteredPendingTags ?? []).map((tag) => (
+                <Radio key={tag} value={tag} className="picker-option">
                   {t("projectInformation.titlePickerTagOption", {
                     title: titleSelected ?? "",
                     tag,

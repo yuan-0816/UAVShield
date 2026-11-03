@@ -70,7 +70,7 @@ Status: ready-for-agent
 46. As a 維護者, I want each group to have a system-generated stable ID and editable display name, so that presentation can change without changing identity.
 47. As a 維護者, I want only one level of groups, fields, and photo slots, so that the catalog remains understandable and projects can store values flatly.
 48. As a 維護者, I want to add and edit general project information fields, so that customer and inspection data can evolve without code changes.
-49. As a 維護者, I want each field to have a stable ID that becomes immutable after its first save, so that renamed fields continue to address the same project values.
+49. As a 維護者, I want each field to have a system-generated stable ID that becomes immutable after its first save, so that renamed fields continue to address the same project values without manual ID entry.
 50. As a 維護者, I want field display names unique only within their group, so that different groups may use natural labels without creating unstable global keys.
 51. As a 維護者, I want field types for single-line text, multiline text, date, hourly Taipei date-time, name／text list, and photo group, so that the confirmed project information formats are represented explicitly.
 52. As a 維護者, I want non-photo field types to remain editable without scanning all projects, so that the global catalog can evolve while each project reports incompatible existing values locally.
@@ -207,7 +207,7 @@ Status: ready-for-agent
 
 - The catalog is one live, unversioned global definition shared by every project. Projects never store a catalog snapshot.
 - The catalog tree has exactly group → field → photo slot. Groups cannot contain subgroups. Only photo-group fields contain slots.
-- Groups use system-generated stable IDs assigned by the backend on first save and never shown in the frontend. General fields and photo slots use stable readable IDs that become immutable after first save. Presentation names and order remain editable.
+- Groups use system-generated stable IDs assigned by the backend on first save and never shown in the frontend. General fields use system-generated stable IDs assigned by the backend on first save and never shown in the frontend; existing handwritten IDs (including fixed photo groups and seed data) are kept as-is. Photo slots use stable readable IDs that become immutable after first save. Presentation names and order remain editable.
 - Project values are flat by field ID. Photo-group values alone map stable slot IDs to project-relative photo information.
 - General field types are single-line text, multiline text, date, hourly Taipei date-time, and name／text list. Photo groups are system-required special fields and cannot convert to or from other types.
 - Filling requirement is one of required on creation, required before formal report, or optional. Rules remain in the live catalog; projects store values rather than a copied rule.

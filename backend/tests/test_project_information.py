@@ -100,6 +100,69 @@ def test_generated_group_ids_are_unique_and_handwritten_ids_kept(
     assert ids[0] != "" and ids[1] != "" and ids[0] != ids[1]
 
 
+def test_empty_field_id_is_generated_on_save(client: TestClient) -> None:
+    payload: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {
+                        "id": "",
+                        "display_name": "單行",
+                        "field_type": "single_line_text",
+                    }
+                ],
+            },
+            photo_group_payload(),
+        ]
+    }
+
+    response = client.put("/api/project-information/catalog", json=payload)
+
+    assert response.status_code == 200
+    generated = response.json()["groups"][0]["fields"][0]["id"]
+    assert generated != ""
+    assert re.fullmatch(r"[a-z0-9._]+", generated) is not None
+    assert (
+        client.get("/api/project-information/catalog").json()["groups"][0]["fields"][0]["id"]
+        == generated
+    )
+
+
+def test_generated_field_ids_are_unique_and_handwritten_ids_kept(
+    client: TestClient,
+) -> None:
+    payload: dict[str, Any] = {
+        "groups": [
+            {
+                "id": "general",
+                "display_name": "一般",
+                "fields": [
+                    {"id": "", "display_name": "甲", "field_type": "single_line_text"},
+                    {"id": "", "display_name": "乙", "field_type": "multi_line_text"},
+                    {
+                        "id": "client.name",
+                        "display_name": "手寫",
+                        "field_type": "single_line_text",
+                    },
+                ],
+            },
+            photo_group_payload(),
+        ]
+    }
+
+    response = client.put("/api/project-information/catalog", json=payload)
+
+    assert response.status_code == 200
+    fields = response.json()["groups"][0]["fields"]
+    ids = [field["id"] for field in fields]
+    assert ids[2] == "client.name"
+    assert ids[0] != "" and ids[1] != "" and ids[0] != ids[1]
+    photo_ids = [field["id"] for field in response.json()["groups"][1]["fields"]]
+    assert photo_ids == ["uav.photos", "gcs.photos", "environment.photos"]
+
+
 def test_empty_catalog_returns_no_groups(client: TestClient) -> None:
     response = client.get("/api/project-information/catalog")
 
@@ -190,7 +253,7 @@ def test_invalid_ids_and_names_report_field_paths(client: TestClient) -> None:
                 "display_name": "  前後空白  ",
                 "fields": [
                     {
-                        "id": "",
+                        "id": "Bad!",
                         "display_name": "",
                         "field_type": "unknown_type",
                     }
@@ -206,7 +269,7 @@ def test_invalid_ids_and_names_report_field_paths(client: TestClient) -> None:
     paths = {issue["field_path"]: issue["message_key"] for issue in response.json()["issues"]}
     assert paths["groups.0.id"] == "errors.projectInformation.groupIdInvalid"
     assert paths["groups.0.display_name"] == "errors.projectInformation.groupNameInvalid"
-    assert paths["groups.0.fields.0.id"] == "errors.projectInformation.fieldIdRequired"
+    assert paths["groups.0.fields.0.id"] == "errors.projectInformation.fieldIdInvalid"
     assert paths["groups.0.fields.0.display_name"] == "errors.projectInformation.fieldNameRequired"
     assert paths["groups.0.fields.0.field_type"] == "errors.projectInformation.fieldTypeInvalid"
 
