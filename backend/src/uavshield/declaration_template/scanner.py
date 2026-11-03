@@ -1,8 +1,9 @@
 """Read-only scan of self-declaration template DOCX content controls.
 
 Only plain-text and date-picker content controls in ordinary body paragraphs
-and table cells belong to the template contract. Title (``w:alias``) never
-participates in mapping; only the exact Tag (``w:tag``) is compared.
+and table cells belong to the template contract. Title (``w:alias``) is read
+for display only and never participates in mapping; only the exact Tag
+(``w:tag``) is compared.
 Placeholder state comes from ``w:showingPlcHdr``, never from comparing the
 visible prompt wording. Headers, footers, text boxes, footnotes, rich text,
 checkboxes, drop-downs and other control types are outside the contract and
@@ -81,6 +82,7 @@ class TemplateScanRow:
     text_status: str
     status: str
     nearby_text: str | None
+    titles: list[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +108,7 @@ class _Control:
     has_value: bool
     binding: tuple[str | None, str | None] | None
     nearby_text: str | None
+    title: str | None
 
 
 def _local(element: Any) -> str:
@@ -171,6 +174,23 @@ def _content_text(sdt: Any) -> tuple[bool, bool]:
         if not inside_nested:
             parts.append(text_node.text or "")
     return False, "".join(parts).strip() != ""
+
+
+def _title(sdt_pr: Any | None) -> str | None:
+    if sdt_pr is None:
+        return None
+    alias = sdt_pr.find("w:alias", namespaces=NS)
+    if alias is None:
+        return None
+    value: str | None = alias.get(f"{{{W_NS}}}val")
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped if stripped != "" else None
+
+
+def _row_titles(group: list[_Control]) -> list[str]:
+    return list(dict.fromkeys(control.title for control in group if control.title))
 
 
 def _binding(sdt_pr: Any | None) -> tuple[str | None, str | None] | None:
@@ -283,6 +303,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                 has_value=has_value,
                 binding=_binding(sdt_pr),
                 nearby_text=_nearby_text(sdt),
+                title=_title(sdt_pr),
             )
         )
 
@@ -386,6 +407,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                     text_status="placeholder",
                     status="error",
                     nearby_text=None,
+                    titles=[],
                 )
             )
             issues.append(TemplateScanIssue(kind="missing", tag=view.current_tag, detail={}))
@@ -463,6 +485,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                 text_status=text_status,
                 status=status,
                 nearby_text=nearby,
+                titles=_row_titles(group),
             )
         )
 

@@ -1243,6 +1243,8 @@ export interface components {
             status: string;
             /** Nearby Text */
             nearby_text: string | null;
+            /** Titles */
+            titles: string[];
         };
         /** TemplateSelection */
         TemplateSelection: {

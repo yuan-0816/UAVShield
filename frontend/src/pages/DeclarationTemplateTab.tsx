@@ -439,7 +439,14 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                   dataIndex: "display_name",
                   key: "name",
                 },
-                { title: t("declarationTemplate.tag"), dataIndex: "tag", key: "tag" },
+                {
+                  title: t("declarationTemplate.tag"), dataIndex: "tag", key: "tag" },
+                {
+                  title: t("declarationTemplate.title"),
+                  dataIndex: "titles",
+                  key: "title",
+                  render: (value: Array<string>) => value.join("、"),
+                },
                 {
                   title: t("declarationTemplate.expectedCount"),
                   dataIndex: "expected_count",

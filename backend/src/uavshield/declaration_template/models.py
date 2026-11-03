@@ -23,6 +23,7 @@ class TemplateScanRow(BaseModel):
     text_status: str
     status: str
     nearby_text: str | None
+    titles: list[str]
 
 
 class TemplateScanIssue(BaseModel):

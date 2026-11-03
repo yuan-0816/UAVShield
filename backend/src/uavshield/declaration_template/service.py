@@ -323,6 +323,7 @@ def to_scan_response(path: Path, result: TemplateScanResult) -> TemplateScanResp
                 text_status=row.text_status,
                 status=row.status,
                 nearby_text=row.nearby_text,
+                titles=list(row.titles),
             )
             for row in result.rows
         ],

@@ -75,6 +75,7 @@ function validScanBody() {
         text_status: "placeholder",
         status: "valid",
         nearby_text: "委託單位-",
+        titles: ["委託單位名稱"],
       },
     ],
     issues: [],
@@ -153,10 +154,64 @@ describe("自我宣告表範本頁籤", () => {
     expect(within(row).getByText("空白")).toBeInTheDocument();
     expect(within(row).getByText("正確")).toBeInTheDocument();
     expect(within(row).getByText("委託單位-")).toBeInTheDocument();
+    expect(within(row).getByText("委託單位名稱")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "標題" })).toBeInTheDocument();
     expect(await screen.findByText("掃描通過")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "重新掃描" }));
     expect(await screen.findByText("掃描通過")).toBeInTheDocument();
+  });
+
+  it("同 Tag 多標題全部列出，沒有標題時標題欄留空", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [
+        {
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [
+            {
+              field_id: "client.name",
+              display_name: "客戶名稱",
+              tag: "TAG-TITLE-MULTI",
+              expected_count: 1,
+              actual_count: 2,
+              control_type: "plain_text",
+              sync_status: "synced",
+              text_status: "placeholder",
+              status: "valid",
+              nearby_text: null,
+              titles: ["委託單位", "公司名稱"],
+            },
+            {
+              field_id: "client.blank",
+              display_name: "備註",
+              tag: "TAG-TITLE-BLANK",
+              expected_count: 1,
+              actual_count: 0,
+              control_type: null,
+              sync_status: "single",
+              text_status: "placeholder",
+              status: "error",
+              nearby_text: null,
+              titles: [],
+            },
+          ],
+          issues: [],
+        },
+      ],
+    });
+    renderTab();
+
+    const multiple = await screen.findByRole("row", { name: /TAG-TITLE-MULTI/ });
+    expect(within(multiple).getByText("委託單位、公司名稱")).toBeInTheDocument();
+    const headers = screen.getAllByRole("columnheader").map((header) => header.textContent);
+    const titleIndex = headers.indexOf("標題");
+    expect(titleIndex).toBeGreaterThan(-1);
+    const blank = screen.getByRole("row", { name: /TAG-TITLE-BLANK/ });
+    expect(within(blank).getAllByRole("cell")[titleIndex]?.textContent).toBe("");
   });
 
   it("選擇 DOCX 後儲存路徑並顯示未知 Tag 問題", async () => {
@@ -184,6 +239,7 @@ describe("自我宣告表範本頁籤", () => {
               text_status: "placeholder",
               status: "error",
               nearby_text: null,
+              titles: [],
             },
           ],
           issues: [
@@ -405,6 +461,7 @@ describe("自我宣告表範本頁籤", () => {
           text_status: "placeholder",
           status: "valid",
           nearby_text: null,
+          titles: [],
         },
         {
           field_id: "client.other",
@@ -417,6 +474,7 @@ describe("自我宣告表範本頁籤", () => {
           text_status: "placeholder",
           status: "valid",
           nearby_text: null,
+          titles: [],
         },
       ],
       issues: [],
@@ -472,6 +530,7 @@ describe("自我宣告表範本頁籤", () => {
           text_status: "placeholder",
           status: "error",
           nearby_text: null,
+          titles: [],
         },
       ],
       issues: [{ kind: "count_mismatch", tag: "TAG-CLIENT-NAME", detail: { actual: "2" } }],
@@ -523,6 +582,7 @@ describe("自我宣告表範本頁籤", () => {
           text_status: "placeholder",
           status: "valid",
           nearby_text: null,
+          titles: [],
         },
       ],
       issues: [],
@@ -543,6 +603,7 @@ describe("自我宣告表範本頁籤", () => {
           text_status: "placeholder",
           status: "error",
           nearby_text: null,
+          titles: [],
         },
       ],
       issues: [{ kind: "count_mismatch", tag: "TAG-CLIENT-NAME", detail: { actual: "2" } }],
@@ -599,6 +660,7 @@ describe("自我宣告表範本頁籤", () => {
           text_status: "placeholder",
           status: "valid",
           nearby_text: null,
+          titles: [],
         },
       ],
       issues: [],

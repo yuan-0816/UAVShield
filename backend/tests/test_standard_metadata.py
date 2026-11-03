@@ -92,7 +92,7 @@ def test_old_document_without_metadata_shows_blank_and_blocks_activation(
     tmp_path: Path,
 ) -> None:
     client = _client(tmp_path)
-    legacy = {
+    legacy: dict[str, Any] = {
         "standard_version_id": "00000000-0000-0000-0000-000000000001",
         "standard_id": "uav-security",
         "name": "規範 1.0",
@@ -120,7 +120,7 @@ def test_old_document_without_metadata_shows_blank_and_blocks_activation(
 
 def test_errata_corrects_metadata_and_displays_immediately(tmp_path: Path) -> None:
     client = _client(tmp_path)
-    locked = {
+    locked: dict[str, Any] = {
         "standard_version_id": "00000000-0000-0000-0000-000000000001",
         "standard_id": "uav-security",
         "name": "規範 2.0",
