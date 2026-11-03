@@ -702,4 +702,111 @@ describe("自我宣告表範本頁籤", () => {
 
     expect(await screen.findByText("範本文件無法讀取，請確認檔案未損壞")).toBeInTheDocument();
   });
+
+  it("未知 Tag 列顯示未定且阻擋確認", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [
+        {
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [
+            {
+              field_id: "client.name",
+              display_name: "客戶名稱",
+              tag: "TAG-CLIENT-NAME",
+              expected_count: 1,
+              actual_count: 1,
+              control_type: "plain_text",
+              sync_status: "single",
+              text_status: "placeholder",
+              status: "valid",
+              nearby_text: "委託單位-",
+              titles: ["委託單位名稱"],
+            },
+            {
+              field_id: null,
+              display_name: null,
+              tag: "UNKNOWN-TAG",
+              expected_count: 0,
+              actual_count: 1,
+              control_type: "plain_text",
+              sync_status: "single",
+              text_status: "placeholder",
+              status: "error",
+              nearby_text: "備註-",
+              titles: ["未知標題"],
+            },
+          ],
+          issues: [{ kind: "unknown_tag", tag: "UNKNOWN-TAG", detail: { count: "1" } }],
+        },
+      ],
+    });
+    renderTab();
+
+    const unknownRow = await screen.findByRole("row", { name: /UNKNOWN-TAG/ });
+    expect(within(unknownRow).getByText("未定")).toBeInTheDocument();
+    expect(within(unknownRow).getByText("未知標題")).toBeInTheDocument();
+    expect(within(unknownRow).getByText("純文字")).toBeInTheDocument();
+    expect(within(unknownRow).getByText("單一")).toBeInTheDocument();
+    expect(within(unknownRow).getByText("空白")).toBeInTheDocument();
+    expect(within(unknownRow).getByText("備註-")).toBeInTheDocument();
+    expect(within(unknownRow).getByText("錯誤")).toBeInTheDocument();
+    expect(await screen.findByText("掃描尚未完全通過，無法確認")).toBeInTheDocument();
+  });
+
+  it("未知重複 Tag 在編輯模式不提供同步動作", async () => {
+    const unknownRepeated = {
+      path: "C:/docs/template.docx",
+      valid: false,
+      nested_detected: false,
+      rows: [
+        {
+          field_id: null,
+          display_name: null,
+          tag: "UNKNOWN-X",
+          expected_count: 0,
+          actual_count: 2,
+          control_type: "plain_text",
+          sync_status: "unsynced",
+          text_status: "placeholder",
+          status: "error",
+          nearby_text: null,
+          titles: ["甲", "乙"],
+        },
+      ],
+      issues: [{ kind: "unknown_tag", tag: "UNKNOWN-X", detail: { count: "2" } }],
+    };
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved, unapproved],
+      "/api/declaration-template/scan": [unknownRepeated],
+      "/api/declaration-template/unlock": [
+        { path: "C:/docs/template.docx", unlocked_count: 2 },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    const unknownRow = await screen.findByRole("row", { name: /UNKNOWN-X/ });
+    expect(within(unknownRow).getByText("未定")).toBeInTheDocument();
+    expect(within(unknownRow).getByText("甲、乙")).toBeInTheDocument();
+
+    const unlockButton = await screen.findByRole("button", { name: "進入範本編輯模式" });
+    await waitFor(() => expect(unlockButton).toBeEnabled());
+    await user.click(unlockButton);
+    const dialog = await screen.findByRole("dialog");
+    const dialogButtons = within(dialog).getAllByRole("button");
+    const okButton = dialogButtons[dialogButtons.length - 1];
+    if (okButton === undefined) {
+      throw new Error("找不到確認按鈕");
+    }
+    await user.click(okButton);
+
+    const editedRow = await screen.findByRole("row", { name: /UNKNOWN-X/ });
+    expect(within(editedRow).queryByRole("button", { name: /斷\s*開/ })).not.toBeInTheDocument();
+    expect(within(editedRow).queryByRole("button", { name: /重\s*連/ })).not.toBeInTheDocument();
+  });
 });

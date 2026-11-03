@@ -345,6 +345,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
     if nested_count > 0:
         issues.append(TemplateScanIssue(kind="nested_control", tag=None, detail={}))
 
+    unknown_groups: list[tuple[str, list[_Control]]] = []
     for tag, group in by_tag.items():
         if tag is None:
             issues.append(
@@ -386,6 +387,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                     detail={"count": count_detail, "control_type": control_type or "unknown"},
                 )
             )
+            unknown_groups.append((tag, group))
 
     for view in fields:
         if view.current_tag in (None, ""):
@@ -485,6 +487,45 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                 text_status=text_status,
                 status=status,
                 nearby_text=nearby,
+                titles=_row_titles(group),
+            )
+        )
+
+    for tag, group in unknown_groups:
+        actual = len(group)
+        unknown_control_type: str | None = (
+            group[0].control_type if len({c.control_type for c in group}) == 1 else "mixed"
+        )
+        if actual == 1:
+            unknown_sync_status = "single"
+        else:
+            bindings = {c.binding for c in group}
+            if len(bindings) == 1 and next(iter(bindings)) is not None:
+                unknown_sync_status = "synced"
+            else:
+                unknown_sync_status = "unsynced"
+        unknown_text_status = "placeholder"
+        for control in group:
+            if control.has_value:
+                unknown_text_status = "actual_value"
+                break
+        unknown_nearby: str | None = None
+        for control in group:
+            if control.nearby_text:
+                unknown_nearby = control.nearby_text
+                break
+        rows.append(
+            TemplateScanRow(
+                field_id=None,
+                display_name=None,
+                tag=tag,
+                expected_count=0,
+                actual_count=actual,
+                control_type=unknown_control_type,
+                sync_status=unknown_sync_status,
+                text_status=unknown_text_status,
+                status="error",
+                nearby_text=unknown_nearby,
                 titles=_row_titles(group),
             )
         )
