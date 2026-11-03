@@ -462,11 +462,82 @@ def test_repeated_unknown_tag_reports_count(tmp_path: Path) -> None:
     result = scan_declaration_template(docx, [])
 
     assert result.valid is False
-    assert result.rows == []
     unknown = [issue for issue in result.issues if issue.kind == "unknown_tag"]
     assert len(unknown) == 1
     assert unknown[0].tag == "UNKNOWN-X"
     assert unknown[0].detail == {"count": "2", "control_type": "plain_text"}
+    assert len(result.rows) == 1
+    row = result.rows[0]
+    assert row.tag == "UNKNOWN-X"
+    assert row.field_id is None
+    assert row.display_name is None
+    assert (row.expected_count, row.actual_count) == (0, 2)
+    assert row.status == "error"
+
+
+def test_unknown_tag_produces_main_table_row_with_undecided_name(tmp_path: Path) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱", title="已知標題"), before="委託單位-")
+        + _para(_sdt("UNKNOWN-TAG", sdt_id=2, title="未知標題"), before="備註-"),
+    )
+
+    result = scan_declaration_template(docx, [text_field()])
+
+    assert result.valid is False
+    assert [issue.kind for issue in result.issues].count("unknown_tag") == 1
+    by_tag = {row.tag: row for row in result.rows}
+    assert set(by_tag) == {"客戶名稱", "UNKNOWN-TAG"}
+    unknown_row = by_tag["UNKNOWN-TAG"]
+    assert unknown_row.field_id is None
+    assert unknown_row.display_name is None
+    assert (unknown_row.expected_count, unknown_row.actual_count) == (0, 1)
+    assert unknown_row.control_type == "plain_text"
+    assert unknown_row.sync_status == "single"
+    assert unknown_row.text_status == "placeholder"
+    assert unknown_row.status == "error"
+    assert unknown_row.nearby_text is not None and "備註" in unknown_row.nearby_text
+    assert unknown_row.titles == ["未知標題"]
+
+
+def test_unknown_duplicate_tag_keeps_repeat_rule_but_stays_error(tmp_path: Path) -> None:
+    synced = write_docx(
+        tmp_path / "synced.docx",
+        _para(_sdt("UNKNOWN-X", sdt_id=1, title="甲", binding=SHARED_BINDING))
+        + _para(_sdt("UNKNOWN-X", sdt_id=2, title="乙", binding=SHARED_BINDING)),
+    )
+    synced_result = scan_declaration_template(synced, [])
+
+    assert synced_result.valid is False
+    assert len(synced_result.rows) == 1
+    assert synced_result.rows[0].sync_status == "synced"
+    assert synced_result.rows[0].status == "error"
+    assert synced_result.rows[0].titles == ["甲", "乙"]
+
+    unsynced = write_docx(
+        tmp_path / "unsynced.docx",
+        _para(_sdt("UNKNOWN-Y", sdt_id=3, title="丙"))
+        + _para(_sdt("UNKNOWN-Y", sdt_id=4, title="丁")),
+    )
+    unsynced_result = scan_declaration_template(unsynced, [])
+
+    assert unsynced_result.valid is False
+    assert len(unsynced_result.rows) == 1
+    assert unsynced_result.rows[0].sync_status == "unsynced"
+    assert unsynced_result.rows[0].status == "error"
+
+
+def test_blank_tag_produces_no_main_table_row(tmp_path: Path) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱")) + _para(_sdt(None, sdt_id=2, title="空白標題")),
+    )
+
+    result = scan_declaration_template(docx, [text_field()])
+
+    assert result.valid is False
+    assert [row.tag for row in result.rows] == ["客戶名稱"]
+    assert [issue.kind for issue in result.issues] == ["blank_tag"]
 
 
 def test_unknown_tag_reports_date_control_type_for_candidates(tmp_path: Path) -> None:

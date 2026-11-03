@@ -438,6 +438,10 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                   title: t("declarationTemplate.fieldName"),
                   dataIndex: "display_name",
                   key: "name",
+                  render: (value: string | null, row: TemplateScanRow) =>
+                    row.field_id === null
+                      ? t("declarationTemplate.undecidedFieldName")
+                      : (value ?? ""),
                 },
                 {
                   title: t("declarationTemplate.tag"), dataIndex: "tag", key: "tag" },
@@ -476,28 +480,34 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                             ? t("declarationTemplate.syncSynced")
                             : t("declarationTemplate.syncUnsynced")}
                       </span>
-                      {isEditing && row.actual_count > 1 && value === "synced" && (
-                        <Button
-                          size="small"
-                          autoInsertSpace={false}
-                          loading={disconnectingTag === row.tag}
-                          disabled={disconnectingTag !== null || reconnectingTag !== null}
-                          onClick={() => void handleDisconnect(row.tag)}
-                        >
-                          {t("declarationTemplate.disconnect")}
-                        </Button>
-                      )}
-                      {isEditing && row.actual_count > 1 && value === "unsynced" && (
-                        <Button
-                          size="small"
-                          autoInsertSpace={false}
-                          loading={reconnectingTag === row.tag}
-                          disabled={disconnectingTag !== null || reconnectingTag !== null}
-                          onClick={() => void handleReconnect(row.tag)}
-                        >
-                          {t("declarationTemplate.reconnect")}
-                        </Button>
-                      )}
+                      {isEditing &&
+                        row.field_id !== null &&
+                        row.actual_count > 1 &&
+                        value === "synced" && (
+                          <Button
+                            size="small"
+                            autoInsertSpace={false}
+                            loading={disconnectingTag === row.tag}
+                            disabled={disconnectingTag !== null || reconnectingTag !== null}
+                            onClick={() => void handleDisconnect(row.tag)}
+                          >
+                            {t("declarationTemplate.disconnect")}
+                          </Button>
+                        )}
+                      {isEditing &&
+                        row.field_id !== null &&
+                        row.actual_count > 1 &&
+                        value === "unsynced" && (
+                          <Button
+                            size="small"
+                            autoInsertSpace={false}
+                            loading={reconnectingTag === row.tag}
+                            disabled={disconnectingTag !== null || reconnectingTag !== null}
+                            onClick={() => void handleReconnect(row.tag)}
+                          >
+                            {t("declarationTemplate.reconnect")}
+                          </Button>
+                        )}
                     </span>
                   ),
                 },
