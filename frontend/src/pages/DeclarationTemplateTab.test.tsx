@@ -162,6 +162,20 @@ describe("自我宣告表範本頁籤", () => {
     expect(await screen.findByText("掃描通過")).toBeInTheDocument();
   });
 
+  it("掃描結果區塊使用寬版樣式突破全站寬度限制", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [validScanBody()],
+    });
+    renderTab();
+
+    await screen.findByRole("row", { name: /客戶名稱/ });
+    const resultSection = document.querySelector('section[aria-label="掃描結果"]');
+    expect(resultSection).not.toBeNull();
+    expect(resultSection).toHaveClass("declaration-scan-wide");
+  });
+
   it("同 Tag 多標題全部列出，沒有標題時標題欄留空", async () => {
     mockFetch({
       "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
