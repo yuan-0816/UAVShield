@@ -1286,3 +1286,136 @@ describe("分組側邊導覽", () => {
     expect(screen.getByDisplayValue("單行")).toBeInTheDocument();
   });
 });
+
+describe("從範本匯入欄位", () => {
+  const importCatalog = {
+    groups: [
+      {
+        id: "general",
+        display_name: "一般",
+        fields: [
+          {
+            id: "client.name",
+            display_name: "舊名稱",
+            field_type: "single_line_text",
+            requirement: "optional",
+            declaration_tag: "client.name",
+            declaration_tag_history: [],
+            is_active: true,
+          },
+        ],
+      },
+    ],
+  };
+
+  function importScan() {
+    const row = (tag: string, control_type: string, titles: string[]) => ({
+      field_id: null,
+      display_name: null,
+      tag,
+      expected_count: 0,
+      actual_count: 1,
+      control_type,
+      sync_status: "single",
+      text_status: "placeholder",
+      status: "error",
+      nearby_text: null,
+      titles,
+    });
+    return {
+      path: "C:/docs/template.docx",
+      valid: false,
+      nested_detected: false,
+      rows: [
+        row("client.name", "plain_text", ["客戶名稱"]),
+        row("client.addr", "plain_text", ["客戶地址"]),
+        row("gcs.model", "plain_text", []),
+        row("NOTE", "plain_text", ["備註"]),
+        row("inspect.date", "date", ["檢測日期"]),
+        row("TAG-MIX", "mixed", ["混合"]),
+      ],
+      issues: [],
+    };
+  }
+
+  it("預覽按前綴分組並標示新建與覆寫，確認後整包儲存", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(importCatalog))
+      .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
+      .mockResolvedValueOnce(jsonResponse(importScan()))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          groups: [
+            {
+              id: "general",
+              display_name: "一般",
+              fields: [
+                {
+                  id: "client.name",
+                  display_name: "客戶名稱",
+                  field_type: "single_line_text",
+                  requirement: "optional",
+                  declaration_tag: "client.name",
+                  declaration_tag_history: [],
+                  is_active: true,
+                },
+              ],
+            },
+          ],
+        }),
+      );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /從範本匯入/ }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("客戶地址")).toBeInTheDocument();
+    expect(within(dialog).getByText("client.addr")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("gcs.model").length).toBeGreaterThan(0);
+    expect(within(dialog).getByText("檢測日期")).toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-MIX")).not.toBeInTheDocument();
+    expect(within(dialog).getAllByText(/新建/).length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText(/覆寫/).length).toBeGreaterThan(0);
+    expect(within(dialog).getByText("客戶名稱")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    await user.click(within(dialog).getByRole("button", { name: /確認匯入/ }));
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const lastBody = JSON.parse((fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string) as {
+      groups: Array<{ display_name: string; fields: Array<Record<string, unknown>> }>;
+    };
+    const allTags = lastBody.groups.flatMap((group) =>
+      (group.fields as Array<Record<string, unknown>>).map((field) => field["declaration_tag"]),
+    );
+    expect(allTags).toContain("client.addr");
+    expect(allTags).toContain("gcs.model");
+    expect(allTags).toContain("NOTE");
+    expect(allTags).toContain("inspect.date");
+    const overwritten = lastBody.groups
+      .flatMap((group) => group.fields as Array<Record<string, unknown>>)
+      .find((field) => field["declaration_tag"] === "client.name");
+    expect(overwritten?.["display_name"]).toBe("客戶名稱");
+  });
+
+  it("取消預覽不寫入任何資料", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(importCatalog))
+      .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
+      .mockResolvedValueOnce(jsonResponse(importScan()));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /從範本匯入/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    await user.click(within(dialog).getByRole("button", { name: /取消/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
