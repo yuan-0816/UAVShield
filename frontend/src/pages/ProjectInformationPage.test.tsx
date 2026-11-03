@@ -61,8 +61,7 @@ describe("專案資訊分組與文字欄位", () => {
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: "新增分組" }));
-    const groupIdInputs = await screen.findAllByLabelText("分組 ID");
-    await user.type(groupIdInputs[0]!, "client");
+    expect(screen.queryByLabelText("分組 ID")).not.toBeInTheDocument();
     await user.type(screen.getByLabelText("分組顯示名稱"), "委託方");
     await user.click(screen.getByRole("button", { name: "新增欄位" }));
 
@@ -71,15 +70,44 @@ describe("專案資訊分組與文字欄位", () => {
     await user.click(screen.getByRole("button", { name: "儲存設定" }));
 
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(screen.queryByText(/委託方 \(.*\)/)).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/project-information/catalog",
       expect.objectContaining({ method: "PUT" }),
     );
     const lastBody = JSON.parse((fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string) as {
-      groups: Array<{ fields: Array<Record<string, unknown>> }>;
+      groups: Array<{ id: string; fields: Array<Record<string, unknown>> }>;
     };
+    expect(lastBody.groups[0]?.id).toBe("");
     expect(lastBody.groups[0]?.fields[0]?.["requirement"]).toBe("optional");
     expect(lastBody.groups[0]?.fields[0]?.["is_active"]).toBe(true);
+  });
+
+  it("儲存後沿用後端回傳的分組 ID", async () => {
+    const savedCatalog = {
+      groups: [{ id: "g1a2b3c4d", display_name: "一般", fields: [] }],
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(savedCatalog))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          groups: [{ id: "g1a2b3c4d", display_name: "一般二", fields: [] }],
+        }),
+      );
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByDisplayValue("一般");
+    await user.type(screen.getByLabelText("分組顯示名稱"), "二");
+    await user.click(screen.getByRole("button", { name: "儲存設定" }));
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    const lastBody = JSON.parse(
+      (fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string,
+    ) as { groups: Array<{ id: string; display_name: string }> };
+    expect(lastBody.groups[0]?.id).toBe("g1a2b3c4d");
+    expect(lastBody.groups[0]?.display_name).toBe("一般二");
   });
 
   it("後端驗證錯誤會顯示並連結到欄位", async () => {
@@ -112,17 +140,15 @@ describe("專案資訊分組與文字欄位", () => {
     expect(screen.getByText("儲存失敗")).toBeInTheDocument();
   });
 
-  it("輸入分組 ID 與欄位 ID 時焦點不跳走", async () => {
+  it("輸入分組顯示名稱與欄位 ID 時焦點不跳走", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ groups: [] }));
     const user = userEvent.setup();
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: "新增分組" }));
-    await user.type((await screen.findAllByLabelText("分組 ID"))[0]!, "abc");
-    expect((await screen.findAllByLabelText("分組 ID"))[0]).toHaveFocus();
-    expect(((await screen.findAllByLabelText("分組 ID"))[0] as HTMLInputElement).value).toBe(
-      "abc",
-    );
+    await user.type(screen.getByLabelText("分組顯示名稱"), "基本");
+    expect(screen.getByLabelText("分組顯示名稱")).toHaveFocus();
+    expect((screen.getByLabelText("分組顯示名稱") as HTMLInputElement).value).toBe("基本");
 
     await user.click(screen.getByRole("button", { name: "新增欄位" }));
     await user.type(screen.getByLabelText("欄位 ID"), "abc.def");
@@ -160,8 +186,6 @@ describe("一般欄位型別與生命週期", () => {
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: "新增分組" }));
-    const groupIdInputs = await screen.findAllByLabelText("分組 ID");
-    await user.type(groupIdInputs[0]!, "general");
     await user.type(screen.getByLabelText("分組顯示名稱"), "一般");
     await user.click(screen.getByRole("button", { name: "新增欄位" }));
 
@@ -738,8 +762,6 @@ describe("固定照片組與照片槽位", () => {
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: "新增分組" }));
-    const groupIdInputs = await screen.findAllByLabelText("分組 ID");
-    await user.type(groupIdInputs[0]!, "basic");
     await user.type(screen.getByLabelText("分組顯示名稱"), "基本");
 
     expect(await screen.findByText("尚未分組")).toBeInTheDocument();

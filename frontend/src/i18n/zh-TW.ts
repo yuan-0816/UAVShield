@@ -163,7 +163,6 @@ export const zhTW = {
       loadFailed: "無法載入專案資訊設定",
       saveSettings: "儲存設定",
       addGroup: "新增分組",
-      groupId: "分組 ID",
       groupName: "分組顯示名稱",
       moveUp: "上移",
       moveDown: "下移",
