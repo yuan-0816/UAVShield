@@ -1576,7 +1576,10 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
             >
               {pendingTags.map((tag) => (
                 <Radio key={tag} value={tag}>
-                  {`${titleSelected ?? ""} — ${tag}`}
+                  {t("projectInformation.titlePickerTagOption", {
+                    title: titleSelected ?? "",
+                    tag,
+                  })}
                 </Radio>
               ))}
             </Radio.Group>
