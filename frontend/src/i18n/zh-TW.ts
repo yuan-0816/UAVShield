@@ -281,6 +281,8 @@ export const zhTW = {
       issueMissing: "缺少控制項",
       issueCountMismatch: "數量不符，實際 {{actual}} 個",
       issueBlankTag: "空白 Tag，控制項 {{count}} 個",
+      issueBlankNearby: "附近文字：{{text}}",
+      issueBlankTitle: "標題：{{title}}",
       issueUnknownTag: "未知 Tag，出現 {{count}} 次",
       issueHistoricalTag: "歷史 Tag，應改用 {{currentTag}}，出現 {{count}} 次",
       issueHistoricalTagUnknown: "歷史 Tag，目前欄位已無 Tag，出現 {{count}} 次",
