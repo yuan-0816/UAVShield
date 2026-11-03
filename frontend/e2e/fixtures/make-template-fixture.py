@@ -80,6 +80,41 @@ def para(inner: str, before: str = "") -> str:
     return f"<w:p>{before_xml}{inner}</w:p>"
 
 
+def titled_sdt(sdt_id: int, tag: str | None, alias: str, before: str = "") -> str:
+    """Content control with an explicit title (``w:alias``).
+
+    Word writes the title in ``w:alias`` inside ``w:sdtPr``; the scanner reads
+    it for display only. ``tag=None`` omits ``w:tag`` to model a blank-Tag
+    control as Word leaves it after insertion before the maintainer types one.
+    """
+    tag_xml = f'<w:tag w:val="{tag}"/>' if tag is not None else ""
+    return (
+        "<w:sdt><w:sdtPr>"
+        f'<w:id w:val="{sdt_id}"/>{tag_xml}<w:alias w:val="{alias}"/>'
+        '<w:text w:multiLine="0"/></w:sdtPr>'
+        "<w:sdtContent><w:showingPlcHdr/>"
+        '<w:p><w:r><w:t xml:space="preserve">please fill in</w:t></w:r></w:p>'
+        "</w:sdtContent></w:sdt>"
+    )
+
+
+def picture_sdt(sdt_id: int, tag: str, alias: str) -> str:
+    """Picture content control; outside the template contract.
+
+    Real Word picture controls carry drawing markup in ``w:sdtContent``; only
+    the ``w:picture`` marker in ``w:sdtPr`` matters to the scanner, which must
+    ignore the whole control. Content is a minimal placeholder on purpose.
+    """
+    return (
+        "<w:sdt><w:sdtPr>"
+        f'<w:id w:val="{sdt_id}"/><w:tag w:val="{tag}"/><w:alias w:val="{alias}"/>'
+        "<w:picture/></w:sdtPr>"
+        "<w:sdtContent><w:showingPlcHdr/>"
+        '<w:p><w:r><w:t xml:space="preserve">picture</w:t></w:r></w:p>'
+        "</w:sdtContent></w:sdt>"
+    )
+
+
 def main() -> None:
     out = Path(__file__).resolve().parent / "blank-template.docx"
     body = para(sdt(1, "TAG-E2E-001"), before="unit-") + para(sdt(2, "UNKNOWN-E2E"))
@@ -146,6 +181,27 @@ def main() -> None:
         + para(date_sdt(2, "TAG-E2E-BAD", "not-a-date"))
         + para(valued_sdt(3, "TAG-E2E-NAME", "日期客戶")),
     )
+
+    # Milestone 05 fixtures: a template with titles, one unknown Tag, one
+    # blank-Tag control and one unsupported picture control, plus the fixed
+    # variant where the maintainer has filled in the blank Tag in Word.
+    # Deviation note: like the older fixtures above, the blank placeholder
+    # flag is written as ``w:showingPlcHdr`` inside ``w:sdtContent``; real
+    # Word writes it inside ``w:sdtPr``. The scanner accepts both locations.
+    milestone_body = (
+        para(titled_sdt(21, "TAG-E2E-T-KNOWN", "公司全稱標題"), before="公司全稱：")
+        + para(titled_sdt(22, "TAG-E2E-T-NEW", "新增聯絡窗口標題"), before="聯絡窗口：")
+        + para(titled_sdt(23, None, "待補標題"), before="備註說明：")
+        + para(picture_sdt(24, "TAG-E2E-T-PIC", "裝飾圖片"))
+    )
+    write("titles-milestone-template.docx", milestone_body)
+    milestone_fixed_body = (
+        para(titled_sdt(21, "TAG-E2E-T-KNOWN", "公司全稱標題"), before="公司全稱：")
+        + para(titled_sdt(22, "TAG-E2E-T-NEW", "新增聯絡窗口標題"), before="聯絡窗口：")
+        + para(titled_sdt(23, "TAG-E2E-T-MEMO", "待補標題"), before="備註說明：")
+        + para(picture_sdt(24, "TAG-E2E-T-PIC", "裝飾圖片"))
+    )
+    write("titles-milestone-fixed.docx", milestone_fixed_body)
 
 
 if __name__ == "__main__":
