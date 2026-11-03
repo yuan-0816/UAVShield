@@ -24,7 +24,7 @@ type SaveState = "unsaved" | "saving" | "saved" | "failed";
 type FieldIssue = { path: string; message: string };
 type DeleteTarget = { kind: "group"; index: number };
 
-type TagCandidate = { tag: string; occupied: boolean };
+type TagCandidate = { tag: string };
 type TitleCandidate = { title: string; tags: string[] };
 
 const TAG_CANDIDATE_EXTRA_ISSUE_KINDS = new Set([
@@ -45,12 +45,13 @@ function buildTagCandidates(
   scan: { rows: TemplateScanRow[]; issues: TemplateScanIssue[] },
   fieldType: string,
   occupiedTags: Set<string>,
+  currentTag: string | null,
 ): TagCandidate[] {
   const expected = expectedControlType(fieldType);
-  const found = new Map<string, boolean>();
+  const found = new Set<string>();
   for (const row of scan.rows ?? []) {
     if (row.tag !== null && row.tag !== "" && (row.control_type ?? "") === expected) {
-      found.set(row.tag, occupiedTags.has(row.tag));
+      found.add(row.tag);
     }
   }
   for (const issue of scan.issues ?? []) {
@@ -60,19 +61,22 @@ function buildTagCandidates(
       TAG_CANDIDATE_EXTRA_ISSUE_KINDS.has(issue.kind) &&
       (issue.detail?.["control_type"] ?? "") === expected
     ) {
-      found.set(issue.tag, occupiedTags.has(issue.tag));
+      found.add(issue.tag);
     }
   }
-  return sortStrings([...found.keys()]).map((tag) => ({
-    tag,
-    occupied: found.get(tag) ?? false,
-  }));
+  return sortStrings([...found])
+    .filter((tag) => tag === currentTag || !occupiedTags.has(tag))
+    .map((tag) => ({ tag }));
 }
 
-function buildTitleCandidates(scan: {
-  rows: TemplateScanRow[];
-  issues: TemplateScanIssue[];
-}): TitleCandidate[] {
+function buildTitleCandidates(
+  scan: {
+    rows: TemplateScanRow[];
+    issues: TemplateScanIssue[];
+  },
+  occupiedTags: Set<string>,
+  currentTag: string | null,
+): TitleCandidate[] {
   const tagsByTitle = new Map<string, Set<string>>();
   for (const row of scan.rows ?? []) {
     for (const title of row.titles ?? []) {
@@ -98,10 +102,20 @@ function buildTitleCandidates(scan: {
       }
     }
   }
-  return sortStrings([...tagsByTitle.keys()]).map((title) => ({
-    title,
-    tags: sortStrings([...(tagsByTitle.get(title) ?? [])]),
-  }));
+  const result: TitleCandidate[] = [];
+  for (const title of sortStrings([...tagsByTitle.keys()])) {
+    const tags = sortStrings([...(tagsByTitle.get(title) ?? [])]);
+    if (tags.length === 0) {
+      result.push({ title, tags });
+      continue;
+    }
+    const available = tags.filter((tag) => tag === currentTag || !occupiedTags.has(tag));
+    if (available.length === 0) {
+      continue;
+    }
+    result.push({ title, tags: available });
+  }
+  return result;
 }
 
 const saveColors: Record<SaveState, string> = {
@@ -262,6 +276,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
   const [titleSearch, setTitleSearch] = useState("");
   const [pendingTags, setPendingTags] = useState<string[] | null>(null);
   const [pendingTagSelected, setPendingTagSelected] = useState<string | null>(null);
+  const [activeGroup, setActiveGroup] = useState<number | "ungrouped">(0);
 
   const occupiedTags = useMemo(() => {
     const tags = new Set<string>();
@@ -327,7 +342,9 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       if (field === undefined) {
         return;
       }
-      setPickerCandidates(buildTagCandidates(scan, field.field_type, occupiedTags));
+      setPickerCandidates(
+        buildTagCandidates(scan, field.field_type, occupiedTags, field.declaration_tag ?? null),
+      );
     } catch {
       setPickerError(t("projectInformation.tagPickerLoadFailed"));
     } finally {
@@ -405,7 +422,11 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         return;
       }
       const scan = await scanDeclarationTemplate();
-      setTitleCandidates(buildTitleCandidates(scan));
+      const field = draft.groups[groupIndex]?.fields[fieldIndex];
+      if (field === undefined) {
+        return;
+      }
+      setTitleCandidates(buildTitleCandidates(scan, occupiedTags, field.declaration_tag ?? null));
     } catch {
       setTitleError(t("projectInformation.titlePickerLoadFailed"));
     } finally {
@@ -473,6 +494,12 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
   const missingPhotoGroups = (FIXED_PHOTO_GROUPS as readonly string[]).filter(
     (id) => !presentPhotoGroupIds.has(id),
   );
+  const effectiveActive: number | "ungrouped" | null =
+    draft.groups.length === 0
+      ? (missingPhotoGroups.length > 0 ? "ungrouped" : null)
+      : activeGroup === "ungrouped"
+        ? (missingPhotoGroups.length > 0 ? "ungrouped" : 0)
+        : Math.min(activeGroup, draft.groups.length - 1);
 
   useEffect(() => {
     if (saveState === "saved") {
@@ -546,18 +573,22 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
   }
 
   function handleAddGroup(): void {
+    setActiveGroup(draft.groups.length);
     markDirty({
       groups: [...draft.groups, { id: "", display_name: "", fields: [] }],
     });
   }
 
-  function scrollToGroup(index: number): void {
-    document.getElementById(`project-info-group-${index}`)?.scrollIntoView({ behavior: "smooth" });
+  function selectGroup(index: number | "ungrouped"): void {
+    setActiveGroup(index);
   }
 
   function handleMoveGroup(index: number, offset: -1 | 1): void {
     const next = swapped(draft.groups, index, offset);
     if (next !== null) {
+      if (activeGroup === index) {
+        setActiveGroup(index + offset);
+      }
       markDirty({ groups: next });
     }
   }
@@ -597,6 +628,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     if (!target) {
       return;
     }
+    setActiveGroup(groupIndex);
     const slots = INITIAL_PHOTO_SLOTS[fixedId].map((slot) => ({
       ...slot,
       is_active: true,
@@ -870,8 +902,13 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                 <li key={`nav-groups.${groupIndex}`}>
                   <button
                     type="button"
-                    className="catalog-sidebar-item"
-                    onClick={() => scrollToGroup(groupIndex)}
+                    className={
+                      effectiveActive === groupIndex
+                        ? "catalog-sidebar-item active"
+                        : "catalog-sidebar-item"
+                    }
+                    aria-current={effectiveActive === groupIndex ? "true" : undefined}
+                    onClick={() => selectGroup(groupIndex)}
                   >
                     <span>{group.display_name || t("projectInformation.groupName")}</span>
                     <span className="catalog-sidebar-count">
@@ -880,21 +917,51 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                       })}
                     </span>
                   </button>
-                  <Button size="small" onClick={() => handleAddField(groupIndex)}>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      selectGroup(groupIndex);
+                      handleAddField(groupIndex);
+                    }}
+                  >
                     {t("projectInformation.addField")}
                   </Button>
                 </li>
               ))}
+              {missingPhotoGroups.length > 0 && (
+                <li key="nav-groups.ungrouped">
+                  <button
+                    type="button"
+                    className={
+                      effectiveActive === "ungrouped"
+                        ? "catalog-sidebar-item active"
+                        : "catalog-sidebar-item"
+                    }
+                    aria-current={effectiveActive === "ungrouped" ? "true" : undefined}
+                    onClick={() => selectGroup("ungrouped")}
+                  >
+                    <span>{t("projectInformation.ungroupedPhotoGroups")}</span>
+                    <span className="catalog-sidebar-count">
+                      {t("projectInformation.groupFieldCount", {
+                        count: missingPhotoGroups.length,
+                      })}
+                    </span>
+                  </button>
+                </li>
+              )}
             </ul>
             <Button onClick={handleAddGroup}>{t("projectInformation.addGroup")}</Button>
           </nav>
         </aside>
 
         <div className="catalog-main">
-          {draft.groups.length === 0 ? (
+          {effectiveActive === null ? (
             <p>{t("projectInformation.emptyGroups")}</p>
           ) : (
             draft.groups.map((group, groupIndex) => {
+              if (groupIndex !== effectiveActive) {
+                return null;
+              }
               const groupPath = `groups.${groupIndex}`;
               return (
                 <section
@@ -1479,7 +1546,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
             })
           )}
 
-          {missingPhotoGroups.length > 0 && (
+          {effectiveActive === "ungrouped" && missingPhotoGroups.length > 0 && (
             <section aria-label={t("projectInformation.ungroupedPhotoGroups")}>
               <h2>{t("projectInformation.ungroupedPhotoGroups")}</h2>
               <p>{t("projectInformation.ungroupedPhotoGroupsHint")}</p>
@@ -1526,6 +1593,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         <Modal
           open
           title={t("projectInformation.tagPickerTitle")}
+          styles={{ body: { maxHeight: "60vh", overflowY: "auto" } }}
           okText={t("projectInformation.tagPickerConfirm")}
           cancelText={t("projectInformation.cancel")}
           okButtonProps={{ disabled: pickerSelected === null, autoInsertSpace: false }}
@@ -1563,11 +1631,6 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                   {filteredTagCandidates.map((candidate) => (
                     <Radio key={candidate.tag} value={candidate.tag} className="picker-option">
                       <span className="picker-option-title">{candidate.tag}</span>
-                      {candidate.occupied && (
-                        <span className="picker-option-tags">
-                          <Tag color="warning">{t("projectInformation.tagPickerOccupied")}</Tag>
-                        </span>
-                      )}
                     </Radio>
                   ))}
                 </Radio.Group>
@@ -1581,6 +1644,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         <Modal
           open
           title={t("projectInformation.titlePickerTitle")}
+          styles={{ body: { maxHeight: "60vh", overflowY: "auto" } }}
           okText={t("projectInformation.titlePickerConfirm")}
           cancelText={
             pendingTags === null

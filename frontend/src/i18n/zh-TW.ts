@@ -196,7 +196,6 @@ export const zhTW = {
       tagPickerSearchPlaceholder: "搜尋 Tag",
       tagPickerNoSelection: "尚未選擇範本，請先到自我宣告表範本頁籤選擇範本",
       tagPickerLoadFailed: "無法讀取範本掃描結果，請重試，仍可手動輸入 Tag",
-      tagPickerOccupied: "已佔用",
       titlePickerButton: "從標題選取",
       titlePickerTitle: "從標題選取顯示名稱",
       titlePickerConfirm: "選用",
