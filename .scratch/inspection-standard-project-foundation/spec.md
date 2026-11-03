@@ -215,6 +215,7 @@ Status: ready-for-agent
 - Initial configuration contains fixed UAV, GCS, and ENV photo groups with nine initial report-required slots. The groups cannot be deleted or deactivated, but slots and their order, labels, active state, and requirements are configurable.
 - Catalog changes are staged in the frontend and saved only through one explicit, whole-catalog validation and write.
 - The fields-and-groups tab uses a left group-navigation sidebar with a right long form: the sidebar lists each group display name with field count, scrolls to the group on click, and holds the add-group button plus a per-group add-field shortcut; the save bar is sticky at the top; the page uses a page-scoped full-width layout breaking the 880px centered constraint.
+- The fields-and-groups tab offers import-from-template preview: scan the current template, group unknown Tags by first dotted segment (dotless Tags in one group), and preview per-group created versus overwritten fields without writing; display names come from Word titles (Tag when untitled), plain-text maps to single-line text and date maps to date, existing Tags are marked overwrite with display names rewritten from titles; confirming saves the whole catalog through existing validation, canceling writes nothing.
 
 ### Self-declaration template management and OOXML
 

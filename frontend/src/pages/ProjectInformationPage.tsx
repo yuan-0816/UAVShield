@@ -26,6 +26,149 @@ type DeleteTarget = { kind: "group"; index: number };
 
 type TagCandidate = { tag: string };
 type TitleCandidate = { title: string; tags: string[] };
+type ImportFieldPreview = {
+  tag: string;
+  displayName: string;
+  fieldType: string;
+  mode: "create" | "overwrite";
+  groupIndex: number;
+  fieldIndex: number;
+};
+type ImportGroupPreview = { prefix: string; fields: ImportFieldPreview[] };
+
+const IMPORT_MISC_PREFIX = "__misc__";
+
+function importPrefix(tag: string): string {
+  const dot = tag.indexOf(".");
+  if (dot <= 0 || dot === tag.length - 1) {
+    return IMPORT_MISC_PREFIX;
+  }
+  return tag.slice(0, dot);
+}
+
+function importDisplayName(row: TemplateScanRow, tag: string): string {
+  const titles = sortStrings((row.titles ?? []).filter((title) => title !== ""));
+  return titles[0] ?? tag;
+}
+
+function buildImportPreview(
+  scan: { rows: TemplateScanRow[] },
+  currentTagIndex: Map<string, { group: number; field: number }>,
+  occupiedTags: Set<string>,
+): ImportGroupPreview[] {
+  const byTag = new Map<string, TemplateScanRow>();
+  for (const row of scan.rows ?? []) {
+    if (row.tag === null || row.tag === undefined || row.tag === "") {
+      continue;
+    }
+    if (row.control_type !== "plain_text" && row.control_type !== "date") {
+      continue;
+    }
+    const prev = byTag.get(row.tag);
+    if (prev === undefined) {
+      byTag.set(row.tag, row);
+    } else {
+      byTag.set(row.tag, {
+        ...prev,
+        titles: [...new Set([...(prev.titles ?? []), ...(row.titles ?? [])])],
+        control_type: prev.control_type,
+      });
+    }
+  }
+  const grouped = new Map<string, ImportFieldPreview[]>();
+  for (const [tag, row] of byTag) {
+    const current = currentTagIndex.get(tag);
+    const displayName = importDisplayName(row, tag);
+    if (current !== undefined) {
+      const prefix = importPrefix(tag);
+      const list = grouped.get(prefix) ?? [];
+      list.push({
+        tag,
+        displayName,
+        fieldType: "",
+        mode: "overwrite",
+        groupIndex: current.group,
+        fieldIndex: current.field,
+      });
+      grouped.set(prefix, list);
+      continue;
+    }
+    if (occupiedTags.has(tag)) {
+      continue;
+    }
+    const prefix = importPrefix(tag);
+    const list = grouped.get(prefix) ?? [];
+    list.push({
+      tag,
+      displayName,
+      fieldType: row.control_type === "date" ? "date" : "single_line_text",
+      mode: "create",
+      groupIndex: -1,
+      fieldIndex: -1,
+    });
+    grouped.set(prefix, list);
+  }
+  return [...grouped.entries()]
+    .map(([prefix, fields]) => ({
+      prefix,
+      fields: fields.sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)),
+    }))
+    .sort((a, b) => {
+      if (a.prefix === IMPORT_MISC_PREFIX) {
+        return 1;
+      }
+      if (b.prefix === IMPORT_MISC_PREFIX) {
+        return -1;
+      }
+      return a.prefix < b.prefix ? -1 : a.prefix > b.prefix ? 1 : 0;
+    });
+}
+
+function applyImportPreview(
+  draft: ProjectInfoCatalogUpdate,
+  preview: ImportGroupPreview[],
+  miscLabel: string,
+): ProjectInfoCatalogUpdate {
+  const groups = draft.groups.map((group) => ({
+    ...group,
+    fields: group.fields.map((field) => ({ ...field })),
+  }));
+  for (const group of preview) {
+    for (const field of group.fields) {
+      if (field.mode === "overwrite") {
+        const target = groups[field.groupIndex]?.fields[field.fieldIndex];
+        if (target !== undefined) {
+          target.display_name = field.displayName;
+        }
+      }
+    }
+  }
+  for (const group of preview) {
+    const creates = group.fields.filter((field) => field.mode === "create");
+    if (creates.length === 0) {
+      continue;
+    }
+    const targetName = group.prefix === IMPORT_MISC_PREFIX ? miscLabel : group.prefix;
+    let targetIndex = groups.findIndex((item) => item.display_name === targetName);
+    if (targetIndex === -1) {
+      groups.push({ id: "", display_name: targetName, fields: [] });
+      targetIndex = groups.length - 1;
+    }
+    for (const field of creates) {
+      groups[targetIndex]?.fields.push({
+        id: "",
+        display_name: field.displayName,
+        field_type: field.fieldType,
+        requirement: "optional",
+        declaration_tag: field.tag,
+        declaration_tag_history: [],
+        is_active: true,
+        photo_slots: [],
+      });
+    }
+  }
+  return { groups };
+}
 
 const TAG_CANDIDATE_EXTRA_ISSUE_KINDS = new Set([
   "historical_tag",
@@ -277,6 +420,11 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
   const [pendingTags, setPendingTags] = useState<string[] | null>(null);
   const [pendingTagSelected, setPendingTagSelected] = useState<string | null>(null);
   const [activeGroup, setActiveGroup] = useState<number | "ungrouped">(0);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importGroups, setImportGroups] = useState<ImportGroupPreview[]>([]);
+  const [importConfirming, setImportConfirming] = useState(false);
 
   const occupiedTags = useMemo(() => {
     const tags = new Set<string>();
@@ -291,6 +439,18 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       }
     }
     return tags;
+  }, [draft]);
+
+  const currentTagIndex = useMemo(() => {
+    const index = new Map<string, { group: number; field: number }>();
+    draft.groups.forEach((group, groupIndex) => {
+      group.fields.forEach((field, fieldIndex) => {
+        if (field.declaration_tag !== null && field.declaration_tag !== undefined) {
+          index.set(field.declaration_tag, { group: groupIndex, field: fieldIndex });
+        }
+      });
+    });
+    return index;
   }, [draft]);
 
   const filteredTagCandidates = useMemo(() => {
@@ -544,7 +704,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     return [{ path: error.fieldPath, message: t(error.messageKey, error.params) }];
   }
 
-  async function handleSave(): Promise<void> {
+  async function saveDraft(next: ProjectInfoCatalogUpdate): Promise<void> {
     if (saveState === "saving") {
       return;
     }
@@ -552,7 +712,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     setIssues([]);
     setFailureMessage(null);
     try {
-      const saved = await saveProjectInfoCatalog(draft);
+      const saved = await saveProjectInfoCatalog(next);
       const update = toUpdate(saved);
       queryClient.setQueryData(["project-information-catalog"], saved);
       setDraft(update);
@@ -569,6 +729,48 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
           document.querySelector<HTMLElement>(`[data-field-path="${firstPath}"] input`)?.focus();
         });
       }
+    }
+  }
+
+  async function handleSave(): Promise<void> {
+    await saveDraft(draft);
+  }
+
+  async function openImportPreview(): Promise<void> {
+    setImportOpen(true);
+    setImportLoading(true);
+    setImportError(null);
+    setImportGroups([]);
+    try {
+      const selection = await fetchTemplateSelection();
+      if (selection.path === null || selection.path === undefined || selection.path === "") {
+        setImportError(t("projectInformation.importNoSelection"));
+        return;
+      }
+      const scan = await scanDeclarationTemplate();
+      setImportGroups(buildImportPreview(scan, currentTagIndex, occupiedTags));
+    } catch {
+      setImportError(t("projectInformation.importLoadFailed"));
+    } finally {
+      setImportLoading(false);
+    }
+  }
+
+  async function confirmImportPreview(): Promise<void> {
+    if (importConfirming) {
+      return;
+    }
+    setImportConfirming(true);
+    try {
+      const next = applyImportPreview(
+        draft,
+        importGroups,
+        t("projectInformation.importOtherGroup"),
+      );
+      setImportOpen(false);
+      await saveDraft(next);
+    } finally {
+      setImportConfirming(false);
     }
   }
 
@@ -873,6 +1075,9 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     <div className="project-info-wide">
       <div className="catalog-toolbar">
         <Tag color={saveColors[displayState]}>{t(`projectInformation.save.${displayState}`)}</Tag>
+        <Button onClick={() => void openImportPreview()}>
+          {t("projectInformation.importFieldsButton")}
+        </Button>
         <Button type="primary" onClick={() => void handleSave()} loading={saveState === "saving"}>
           {t("projectInformation.saveSettings")}
         </Button>
@@ -1739,6 +1944,76 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
               </Radio.Group>
             </>
           )}
+        </Modal>
+      )}
+
+      {importOpen && (
+        <Modal
+          open
+          title={t("projectInformation.importTitle")}
+          styles={{ body: { maxHeight: "60vh", overflowY: "auto" } }}
+          okText={t("projectInformation.importConfirm")}
+          cancelText={t("projectInformation.cancel")}
+          okButtonProps={{
+            disabled: importLoading || importError !== null || importGroups.length === 0,
+            loading: importConfirming,
+            autoInsertSpace: false,
+          }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          onOk={() => void confirmImportPreview()}
+          onCancel={() => setImportOpen(false)}
+        >
+          {importLoading && <Spin tip={t("projectInformation.importLoading")} />}
+          {!importLoading && importError !== null && (
+            <Alert type="error" showIcon title={importError} />
+          )}
+          {!importLoading && importError === null && importGroups.length === 0 && (
+            <p>{t("projectInformation.importEmpty")}</p>
+          )}
+          {!importLoading &&
+            importError === null &&
+            importGroups.map((group) => {
+              const creates = group.fields.filter((field) => field.mode === "create").length;
+              const overwrites = group.fields.length - creates;
+              return (
+                <section key={group.prefix}>
+                  <h3>
+                    {group.prefix === IMPORT_MISC_PREFIX
+                      ? t("projectInformation.importOtherGroup")
+                      : group.prefix}
+                  </h3>
+                  <p>
+                    {t("projectInformation.importGroupSummary", {
+                      create: creates,
+                      overwrite: overwrites,
+                    })}
+                  </p>
+                  <ul>
+                    {group.fields.map((field) => (
+                      <li key={field.tag}>
+                        <Tag color={field.mode === "create" ? "success" : "warning"}>
+                          {t(
+                            field.mode === "create"
+                              ? "projectInformation.importNew"
+                              : "projectInformation.importOverwrite",
+                          )}
+                        </Tag>
+                        <span>{field.displayName}</span> <Tag>{field.tag}</Tag>
+                        {field.mode === "create" && (
+                          <span>
+                            {t(
+                              field.fieldType === "date"
+                                ? "projectInformation.date"
+                                : "projectInformation.singleLineText",
+                            )}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
         </Modal>
       )}
     </div>
