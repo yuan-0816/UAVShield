@@ -450,7 +450,42 @@ def test_historical_tag_reports_current_tag(tmp_path: Path) -> None:
     historical = [issue for issue in result.issues if issue.kind == "historical_tag"]
     assert len(historical) == 1
     assert historical[0].tag == "舊名稱"
-    assert historical[0].detail == {"current_tag": "新名稱", "count": "1"}
+    assert historical[0].detail == {
+        "current_tag": "新名稱",
+        "count": "1",
+        "control_type": "plain_text",
+    }
+
+
+def test_historical_tag_reports_control_type_for_candidates(tmp_path: Path) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("舊日期", sdt_id=1, control="date", title="舊日期標題")),
+    )
+    fields = [text_field(tag="新名稱", history=["舊日期"], field_type="date")]
+
+    result = scan_declaration_template(docx, fields)
+
+    historical = [issue for issue in result.issues if issue.kind == "historical_tag"]
+    assert len(historical) == 1
+    assert historical[0].detail["control_type"] == "date"
+
+
+def test_historical_tag_with_mixed_controls_reports_mixed_for_candidates(
+    tmp_path: Path,
+) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("舊名稱", sdt_id=1, title="甲"))
+        + _para(_sdt("舊名稱", sdt_id=2, control="date", title="乙")),
+    )
+    fields = [text_field(tag="新名稱", history=["舊名稱"])]
+
+    result = scan_declaration_template(docx, fields)
+
+    historical = [issue for issue in result.issues if issue.kind == "historical_tag"]
+    assert len(historical) == 1
+    assert historical[0].detail["control_type"] == "mixed"
 
 
 def test_repeated_unknown_tag_reports_count(tmp_path: Path) -> None:
@@ -574,6 +609,25 @@ def test_deactivated_field_tag_is_an_issue(tmp_path: Path) -> None:
     assert result.valid is False
     assert result.rows == []
     assert [(issue.kind, issue.tag) for issue in result.issues] == [("deactivated_tag", "舊欄位")]
+    assert result.issues[0].detail["control_type"] == "plain_text"
+
+
+def test_deactivated_date_tag_reports_date_control_type_for_candidates(
+    tmp_path: Path,
+) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("舊日期", control="date", title="舊日期標題")),
+    )
+    fields = [
+        text_field(field_id="old.date", tag="舊日期", field_type="date", is_active=False)
+    ]
+
+    result = scan_declaration_template(docx, fields)
+
+    assert result.valid is False
+    assert [(issue.kind, issue.tag) for issue in result.issues] == [("deactivated_tag", "舊日期")]
+    assert result.issues[0].detail["control_type"] == "date"
 
 
 def test_tag_on_non_text_field_is_a_type_error(tmp_path: Path) -> None:
@@ -585,7 +639,35 @@ def test_tag_on_non_text_field_is_a_type_error(tmp_path: Path) -> None:
     assert result.valid is False
     assert result.rows == []
     assert [issue.kind for issue in result.issues] == ["unsupported_field_type"]
-    assert result.issues[0].detail == {"field_type": "datetime_hour", "count": "1"}
+    assert result.issues[0].detail == {
+        "field_type": "datetime_hour",
+        "count": "1",
+        "control_type": "plain_text",
+    }
+
+
+def test_single_scan_exposes_all_picker_candidate_sources(tmp_path: Path) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱", title="已知標題"), before="委託單位-")
+        + _para(_sdt("UNKNOWN-TAG", sdt_id=2, title="未知標題"), before="備註-")
+        + _para(_sdt(None, sdt_id=3, title="空白標題"))
+        + _para(_sdt("舊名稱", sdt_id=4, title="歷程標題")),
+    )
+    fields = [text_field(history=["舊名稱"])]
+
+    result = scan_declaration_template(docx, fields)
+
+    by_tag = {row.tag: row for row in result.rows}
+    assert by_tag["客戶名稱"].titles == ["已知標題"]
+    assert by_tag["客戶名稱"].control_type == "plain_text"
+    assert by_tag["UNKNOWN-TAG"].titles == ["未知標題"]
+    assert by_tag["UNKNOWN-TAG"].control_type == "plain_text"
+    blank = [issue for issue in result.issues if issue.kind == "blank_tag"]
+    assert [control.title for control in blank[0].controls] == ["空白標題"]
+    historical = [issue for issue in result.issues if issue.kind == "historical_tag"]
+    assert historical[0].tag == "舊名稱"
+    assert historical[0].detail["control_type"] == "plain_text"
 
 
 def test_tag_with_mismatched_control_type_is_a_type_error(tmp_path: Path) -> None:

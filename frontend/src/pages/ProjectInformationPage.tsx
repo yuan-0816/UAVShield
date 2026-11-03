@@ -8,6 +8,8 @@ import { translateApiError } from "../api/messages";
 import {
   fetchTemplateSelection,
   scanDeclarationTemplate,
+  type TemplateScanIssue,
+  type TemplateScanRow,
 } from "../api/declarationTemplate";
 import {
   fetchProjectInfoCatalog,
@@ -21,6 +23,86 @@ import { DeclarationTemplateTab } from "./DeclarationTemplateTab";
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 type FieldIssue = { path: string; message: string };
 type DeleteTarget = { kind: "group"; index: number };
+
+type TagCandidate = { tag: string; occupied: boolean };
+type TitleCandidate = { title: string; tags: string[] };
+
+const TAG_CANDIDATE_EXTRA_ISSUE_KINDS = new Set([
+  "historical_tag",
+  "deactivated_tag",
+  "unsupported_field_type",
+]);
+
+function expectedControlType(fieldType: string): string {
+  return fieldType === "date" ? "date" : "plain_text";
+}
+
+function sortStrings(values: string[]): string[] {
+  return [...values].sort();
+}
+
+function buildTagCandidates(
+  scan: { rows: TemplateScanRow[]; issues: TemplateScanIssue[] },
+  fieldType: string,
+  occupiedTags: Set<string>,
+): TagCandidate[] {
+  const expected = expectedControlType(fieldType);
+  const found = new Map<string, boolean>();
+  for (const row of scan.rows ?? []) {
+    if (row.tag !== null && row.tag !== "" && (row.control_type ?? "") === expected) {
+      found.set(row.tag, occupiedTags.has(row.tag));
+    }
+  }
+  for (const issue of scan.issues ?? []) {
+    if (
+      issue.tag !== null &&
+      issue.tag !== "" &&
+      TAG_CANDIDATE_EXTRA_ISSUE_KINDS.has(issue.kind) &&
+      (issue.detail?.["control_type"] ?? "") === expected
+    ) {
+      found.set(issue.tag, occupiedTags.has(issue.tag));
+    }
+  }
+  return sortStrings([...found.keys()]).map((tag) => ({
+    tag,
+    occupied: found.get(tag) ?? false,
+  }));
+}
+
+function buildTitleCandidates(scan: {
+  rows: TemplateScanRow[];
+  issues: TemplateScanIssue[];
+}): TitleCandidate[] {
+  const tagsByTitle = new Map<string, Set<string>>();
+  for (const row of scan.rows ?? []) {
+    for (const title of row.titles ?? []) {
+      if (title === "") {
+        continue;
+      }
+      const tags = tagsByTitle.get(title) ?? new Set<string>();
+      if (row.tag !== null && row.tag !== "") {
+        tags.add(row.tag);
+      }
+      tagsByTitle.set(title, tags);
+    }
+  }
+  for (const issue of scan.issues ?? []) {
+    if (issue.kind !== "blank_tag") {
+      continue;
+    }
+    for (const control of issue.controls ?? []) {
+      if (control.title !== null && control.title !== undefined && control.title !== "") {
+        if (!tagsByTitle.has(control.title)) {
+          tagsByTitle.set(control.title, new Set<string>());
+        }
+      }
+    }
+  }
+  return sortStrings([...tagsByTitle.keys()]).map((title) => ({
+    title,
+    tags: sortStrings([...(tagsByTitle.get(title) ?? [])]),
+  }));
+}
 
 const saveColors: Record<SaveState, string> = {
   unsaved: "warning",
@@ -169,8 +251,15 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
   const [pickerTarget, setPickerTarget] = useState<{ group: number; field: number } | null>(null);
   const [pickerLoading, setPickerLoading] = useState(false);
   const [pickerError, setPickerError] = useState<string | null>(null);
-  const [pickerCandidates, setPickerCandidates] = useState<string[]>([]);
+  const [pickerCandidates, setPickerCandidates] = useState<TagCandidate[]>([]);
   const [pickerSelected, setPickerSelected] = useState<string | null>(null);
+  const [titleTarget, setTitleTarget] = useState<{ group: number; field: number } | null>(null);
+  const [titleLoading, setTitleLoading] = useState(false);
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [titleCandidates, setTitleCandidates] = useState<TitleCandidate[]>([]);
+  const [titleSelected, setTitleSelected] = useState<string | null>(null);
+  const [pendingTags, setPendingTags] = useState<string[] | null>(null);
+  const [pendingTagSelected, setPendingTagSelected] = useState<string | null>(null);
 
   const occupiedTags = useMemo(() => {
     const tags = new Set<string>();
@@ -204,18 +293,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       if (field === undefined) {
         return;
       }
-      const expected = field.field_type === "date" ? "date" : "plain_text";
-      const candidates = scan.issues
-        .filter(
-          (issue) =>
-            issue.kind === "unknown_tag" &&
-            issue.tag !== null &&
-            issue.tag !== "" &&
-            (issue.detail["control_type"] ?? "") === expected &&
-            !occupiedTags.has(issue.tag),
-        )
-        .map((issue) => issue.tag as string);
-      setPickerCandidates([...new Set(candidates)].sort());
+      setPickerCandidates(buildTagCandidates(scan, field.field_type, occupiedTags));
     } catch {
       setPickerError(t("projectInformation.tagPickerLoadFailed"));
     } finally {
@@ -241,6 +319,86 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       ),
     });
     setPickerTarget(null);
+  }
+
+  function closeTitlePicker(): void {
+    setTitleTarget(null);
+    setTitleSelected(null);
+    setPendingTags(null);
+    setPendingTagSelected(null);
+  }
+
+  function applyTitleChoice(title: string, tag: string | null): void {
+    if (titleTarget === null) {
+      return;
+    }
+    const { group: groupIndex, field: fieldIndex } = titleTarget;
+    markDirty({
+      groups: draft.groups.map((item, i) =>
+        i === groupIndex
+          ? {
+              ...item,
+              fields: item.fields.map((entry, j) =>
+                j === fieldIndex
+                  ? {
+                      ...entry,
+                      display_name: title,
+                      ...(tag === null ? {} : { declaration_tag: tag }),
+                    }
+                  : entry,
+              ),
+            }
+          : item,
+      ),
+    });
+  }
+
+  async function openTitlePicker(groupIndex: number, fieldIndex: number): Promise<void> {
+    setTitleTarget({ group: groupIndex, field: fieldIndex });
+    setTitleLoading(true);
+    setTitleError(null);
+    setTitleCandidates([]);
+    setTitleSelected(null);
+    setPendingTags(null);
+    setPendingTagSelected(null);
+    try {
+      const selection = await fetchTemplateSelection();
+      if (selection.path === null || selection.path === undefined || selection.path === "") {
+        setTitleError(t("projectInformation.tagPickerNoSelection"));
+        return;
+      }
+      const scan = await scanDeclarationTemplate();
+      setTitleCandidates(buildTitleCandidates(scan));
+    } catch {
+      setTitleError(t("projectInformation.titlePickerLoadFailed"));
+    } finally {
+      setTitleLoading(false);
+    }
+  }
+
+  function confirmTitlePicker(): void {
+    if (titleTarget === null || titleSelected === null) {
+      return;
+    }
+    const chosen = titleCandidates.find((candidate) => candidate.title === titleSelected);
+    if (chosen === undefined) {
+      return;
+    }
+    if (chosen.tags.length > 1) {
+      setPendingTags(chosen.tags);
+      setPendingTagSelected(null);
+      return;
+    }
+    applyTitleChoice(titleSelected, chosen.tags[0] ?? null);
+    closeTitlePicker();
+  }
+
+  function confirmPendingTagPicker(): void {
+    if (titleSelected === null || pendingTagSelected === null) {
+      return;
+    }
+    applyTitleChoice(titleSelected, pendingTagSelected);
+    closeTitlePicker();
   }
 
   const savedGroupIds = useMemo(
@@ -1094,6 +1252,14 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                             }
                           />
                         </label>
+                        {isTextType && (
+                          <Button
+                            size="small"
+                            onClick={() => void openTitlePicker(groupIndex, fieldIndex)}
+                          >
+                            {t("projectInformation.titlePickerButton")}
+                          </Button>
+                        )}
                         {issueByPath.get(`${fieldPath}.display_name`) && (
                           <p role="alert">{issueByPath.get(`${fieldPath}.display_name`)}</p>
                         )}
@@ -1312,8 +1478,9 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         <p>{t("projectInformation.deleteGroupPrompt")}</p>
       </Modal>
 
+      {pickerTarget !== null && (
       <Modal
-        open={pickerTarget !== null}
+        open
         title={t("projectInformation.tagPickerTitle")}
         okText={t("projectInformation.tagPickerConfirm")}
         cancelText={t("projectInformation.cancel")}
@@ -1334,14 +1501,89 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
             value={pickerSelected}
             onChange={(event) => setPickerSelected(event.target.value as string)}
           >
-            {pickerCandidates.map((tag) => (
-              <Radio key={tag} value={tag}>
-                {tag}
+            {pickerCandidates.map((candidate) => (
+              <Radio key={candidate.tag} value={candidate.tag}>
+                <span>{candidate.tag}</span>
+                {candidate.occupied && (
+                  <Tag color="warning">{t("projectInformation.tagPickerOccupied")}</Tag>
+                )}
               </Radio>
             ))}
           </Radio.Group>
         )}
       </Modal>
+      )}
+
+      {titleTarget !== null && (
+      <Modal
+        open
+        title={t("projectInformation.titlePickerTitle")}
+        okText={t("projectInformation.titlePickerConfirm")}
+        cancelText={
+          pendingTags === null
+            ? t("projectInformation.cancel")
+            : t("projectInformation.titlePickerBack")
+        }
+        okButtonProps={{
+          disabled:
+            pendingTags === null ? titleSelected === null : pendingTagSelected === null,
+          autoInsertSpace: false,
+        }}
+        cancelButtonProps={{ autoInsertSpace: false }}
+        onOk={pendingTags === null ? confirmTitlePicker : confirmPendingTagPicker}
+        onCancel={() => {
+          if (pendingTags === null) {
+            closeTitlePicker();
+          } else {
+            setPendingTags(null);
+            setPendingTagSelected(null);
+          }
+        }}
+      >
+        {titleLoading && <Spin tip={t("projectInformation.titlePickerLoading")} />}
+        {!titleLoading && titleError !== null && (
+          <Alert type="error" showIcon title={titleError} />
+        )}
+        {!titleLoading && titleError === null && pendingTags === null && (
+          <>
+            {titleCandidates.length === 0 ? (
+              <p>{t("projectInformation.titlePickerEmpty")}</p>
+            ) : (
+              <Radio.Group
+                value={titleSelected}
+                onChange={(event) => setTitleSelected(event.target.value as string)}
+              >
+                {titleCandidates.map((candidate) => (
+                  <Radio key={candidate.title} value={candidate.title}>
+                    <span>{candidate.title}</span>{" "}
+                    {candidate.tags.length === 0 ? (
+                      <Tag>{t("projectInformation.titlePickerUntagged")}</Tag>
+                    ) : (
+                      candidate.tags.map((tag) => <Tag key={tag}>{tag}</Tag>)
+                    )}
+                  </Radio>
+                ))}
+              </Radio.Group>
+            )}
+          </>
+        )}
+        {!titleLoading && titleError === null && pendingTags !== null && (
+          <>
+            <p>{t("projectInformation.titlePickerChooseTag", { title: titleSelected ?? "" })}</p>
+            <Radio.Group
+              value={pendingTagSelected}
+              onChange={(event) => setPendingTagSelected(event.target.value as string)}
+            >
+              {pendingTags.map((tag) => (
+                <Radio key={tag} value={tag}>
+                  {`${titleSelected ?? ""} — ${tag}`}
+                </Radio>
+              ))}
+            </Radio.Group>
+          </>
+        )}
+      </Modal>
+      )}
     </>
   );
 }
