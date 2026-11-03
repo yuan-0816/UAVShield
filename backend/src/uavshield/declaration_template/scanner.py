@@ -86,10 +86,17 @@ class TemplateScanRow:
 
 
 @dataclass(frozen=True, slots=True)
+class BlankTagControl:
+    nearby_text: str | None
+    title: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class TemplateScanIssue:
     kind: str
     tag: str | None
     detail: dict[str, str] = field(default_factory=lambda: dict[str, str]())
+    controls: tuple[BlankTagControl, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,7 +356,15 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
     for tag, group in by_tag.items():
         if tag is None:
             issues.append(
-                TemplateScanIssue(kind="blank_tag", tag=None, detail={"count": str(len(group))})
+                TemplateScanIssue(
+                    kind="blank_tag",
+                    tag=None,
+                    detail={"count": str(len(group))},
+                    controls=tuple(
+                        BlankTagControl(nearby_text=control.nearby_text, title=control.title)
+                        for control in group
+                    ),
+                )
             )
             continue
         if tag in current_by_tag:

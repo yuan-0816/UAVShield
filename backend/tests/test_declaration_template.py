@@ -293,6 +293,57 @@ def test_blank_and_empty_tags_are_issues(tmp_path: Path) -> None:
     assert result.rows[0].status == "valid"
 
 
+def test_blank_tag_issue_carries_nearby_text_and_titles(tmp_path: Path) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt(None, sdt_id=1, title="漏填一"), before="委託單位-", after="-必填")
+        + _para(_sdt(None, sdt_id=2, title="漏填二"), before="聯絡電話"),
+    )
+
+    result = scan_declaration_template(docx, [])
+
+    assert result.valid is False
+    assert result.rows == []
+    assert [issue.kind for issue in result.issues] == ["blank_tag"]
+    blank = result.issues[0]
+    assert blank.detail == {"count": "2"}
+    assert len(blank.controls) == 2
+    assert blank.controls[0].title == "漏填一"
+    assert blank.controls[0].nearby_text is not None and "委託單位" in blank.controls[0].nearby_text
+    assert blank.controls[1].title == "漏填二"
+    assert blank.controls[1].nearby_text is not None and "聯絡電話" in blank.controls[1].nearby_text
+
+
+def test_blank_tag_issue_keeps_empty_nearby_and_title_as_missing(tmp_path: Path) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _table_cell(_sdt(None, sdt_id=1, title=None)),
+    )
+
+    result = scan_declaration_template(docx, [])
+
+    assert result.valid is False
+    assert result.rows == []
+    assert [issue.kind for issue in result.issues] == ["blank_tag"]
+    blank = result.issues[0]
+    assert len(blank.controls) == 1
+    assert blank.controls[0].nearby_text is None
+    assert blank.controls[0].title is None
+
+
+def test_other_issue_kinds_carry_no_blank_controls(tmp_path: Path) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("客戶名稱")) + _para(_sdt("UNKNOWN-TAG", sdt_id=2)),
+    )
+
+    result = scan_declaration_template(docx, [text_field()])
+
+    unknown = [issue for issue in result.issues if issue.kind == "unknown_tag"]
+    assert len(unknown) == 1
+    assert unknown[0].controls == ()
+
+
 def test_unknown_tag_is_an_issue(tmp_path: Path) -> None:
     docx = write_docx(
         tmp_path / "template.docx",
@@ -816,6 +867,35 @@ def test_scan_reports_template_issues_without_modifying_file(tmp_path: Path) -> 
     assert body["valid"] is False
     assert body["issues"][-1]["kind"] == "unknown_tag"
     assert sha256_of(docx) == before_hash
+
+
+def test_scan_api_reports_blank_tag_controls_without_main_rows(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt(None, sdt_id=1, title="漏填一"), before="委託單位-")
+        + _table_cell(_sdt(None, sdt_id=2, title=None)),
+    )
+    assert (
+        client.put("/api/declaration-template/selection", json={"path": str(docx)}).status_code
+        == 200
+    )
+
+    scan = client.post("/api/declaration-template/scan")
+
+    assert scan.status_code == 200
+    body = scan.json()
+    assert body["valid"] is False
+    assert body["rows"] == []
+    assert len(body["issues"]) == 1
+    blank = body["issues"][0]
+    assert blank["kind"] == "blank_tag"
+    assert blank["detail"] == {"count": "2"}
+    assert len(blank["controls"]) == 2
+    assert blank["controls"][0]["title"] == "漏填一"
+    assert blank["controls"][0]["nearby_text"] is not None
+    assert blank["controls"][1]["title"] is None
+    assert blank["controls"][1]["nearby_text"] is None
 
 
 def test_docx_picker_returns_selected_path(tmp_path: Path) -> None:

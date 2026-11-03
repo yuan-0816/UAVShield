@@ -1194,6 +1194,13 @@ export interface components {
              */
             baseline_fields: components["schemas"]["TemplateApprovalBaselineField"][];
         };
+        /** TemplateScanControlInfo */
+        TemplateScanControlInfo: {
+            /** Nearby Text */
+            nearby_text?: string | null;
+            /** Title */
+            title?: string | null;
+        };
         /** TemplateScanIssue */
         TemplateScanIssue: {
             /** Kind */
@@ -1207,6 +1214,11 @@ export interface components {
             detail: {
                 [key: string]: string;
             };
+            /**
+             * Controls
+             * @default []
+             */
+            controls: components["schemas"]["TemplateScanControlInfo"][];
         };
         /** TemplateScanResponse */
         TemplateScanResponse: {

@@ -10,6 +10,7 @@ from uavshield.declaration_template.approval import (
     baseline_of,
 )
 from uavshield.declaration_template.models import (
+    TemplateScanControlInfo,
     TemplateScanIssue,
     TemplateScanResponse,
     TemplateScanRow,
@@ -328,7 +329,18 @@ def to_scan_response(path: Path, result: TemplateScanResult) -> TemplateScanResp
             for row in result.rows
         ],
         issues=[
-            TemplateScanIssue(kind=issue.kind, tag=issue.tag, detail=dict(issue.detail))
+            TemplateScanIssue(
+                kind=issue.kind,
+                tag=issue.tag,
+                detail=dict(issue.detail),
+                controls=[
+                    TemplateScanControlInfo(
+                        nearby_text=control.nearby_text,
+                        title=control.title,
+                    )
+                    for control in issue.controls
+                ],
+            )
             for issue in result.issues
         ],
         nested_detected=result.nested_detected,
