@@ -204,6 +204,7 @@ export const zhTW = {
       titlePickerEmpty: "範本中沒有可用的控制項標題",
       titlePickerLoadFailed: "無法讀取範本掃描結果，請重試，仍可手動輸入顯示名稱",
       titlePickerChooseTag: "「{{title}}」對應多個 Tag，請選擇要帶入的 Tag",
+      titlePickerTagOption: "{{title}} — {{tag}}",
       titlePickerUntagged: "無 Tag",
       noHistoryTag: "無",
       fieldActive: "啟用",

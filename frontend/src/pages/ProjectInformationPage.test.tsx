@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../i18n";
+import { zhTW } from "../i18n/zh-TW";
 import { ProjectInformationPage } from "./ProjectInformationPage";
 
 function jsonResponse(body: unknown): Response {
@@ -621,6 +622,48 @@ describe("欄位顯示名稱從標題選取", () => {
     );
     expect(screen.getByLabelText("欄位顯示名稱")).toHaveValue("客戶名稱");
     expect(screen.getByLabelText("自我宣告表 Tag")).toHaveValue("TAG-A");
+  });
+
+  it("標題與 Tag 二選選項經由 i18n 组合", () => {
+    expect(zhTW.translation.projectInformation.titlePickerTagOption).toBe(
+      "{{title}} — {{tag}}",
+    );
+  });
+
+  it("日期欄位也有從標題選取按鈕並可開啟標題選取器", async () => {
+    const dateCatalog = {
+      groups: [
+        {
+          id: "general",
+          display_name: "一般",
+          fields: [
+            {
+              id: "inspect.date",
+              display_name: "",
+              field_type: "date",
+              requirement: "optional",
+              declaration_tag: null,
+              declaration_tag_history: [],
+              is_active: true,
+            },
+          ],
+        },
+      ],
+    };
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(dateCatalog))
+      .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
+      .mockResolvedValueOnce(jsonResponse(titledScan()));
+    const user = userEvent.setup();
+    renderPage();
+
+    const titleButton = await screen.findByRole("button", { name: "從標題選取" });
+    expect(titleButton).toBeInTheDocument();
+
+    await user.click(titleButton);
+    expect(await screen.findByText("從標題選取顯示名稱")).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("備註")).toBeInTheDocument();
   });
 
   it("無 Tag 標題只帶入顯示名稱，Tag 保持空白", async () => {
