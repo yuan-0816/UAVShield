@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 掃描結果的每個控制項資料帶有標題，來源為 Word 內容控制項標題屬性，未填標題時為空值；標題不參與欄位對應。
 - [ ] 主表格新增「標題」欄並以繁中語系文字顯示欄名；沒有標題的列顯示空白，不顯示替代文字。
