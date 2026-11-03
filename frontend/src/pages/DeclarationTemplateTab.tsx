@@ -433,44 +433,51 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
               dataSource={scanResult.rows}
               rowKey={(row) => `${row.field_id ?? "field"}-${row.tag}`}
               pagination={false}
+              scroll={{ x: 1280 }}
               columns={[
                 {
                   title: t("declarationTemplate.fieldName"),
                   dataIndex: "display_name",
                   key: "name",
+                  width: 130,
                   render: (value: string | null, row: TemplateScanRow) =>
                     row.field_id === null
                       ? t("declarationTemplate.undecidedFieldName")
                       : (value ?? ""),
                 },
                 {
-                  title: t("declarationTemplate.tag"), dataIndex: "tag", key: "tag" },
+                  title: t("declarationTemplate.tag"), dataIndex: "tag", key: "tag", width: 220 },
                 {
                   title: t("declarationTemplate.title"),
                   dataIndex: "titles",
                   key: "title",
+                  width: 200,
                   render: (value: Array<string>) => value.join("、"),
                 },
                 {
                   title: t("declarationTemplate.expectedCount"),
                   dataIndex: "expected_count",
                   key: "expected",
+                  width: 90,
                 },
                 {
                   title: t("declarationTemplate.actualCount"),
                   dataIndex: "actual_count",
                   key: "actual",
+                  width: 90,
                 },
                 {
                   title: t("declarationTemplate.controlType"),
                   dataIndex: "control_type",
                   key: "controlType",
+                  width: 110,
                   render: (value: string | null) => t(controlTypeKey(value)),
                 },
                 {
                   title: t("declarationTemplate.syncStatus"),
                   dataIndex: "sync_status",
                   key: "sync",
+                  width: 150,
                   render: (value: string, row: TemplateScanRow) => (
                     <span>
                       <span>
@@ -515,6 +522,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                   title: t("declarationTemplate.textStatus"),
                   dataIndex: "text_status",
                   key: "textStatus",
+                  width: 110,
                   render: (value: string) =>
                     value === "placeholder"
                       ? t("declarationTemplate.textPlaceholder")
@@ -524,6 +532,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                   title: t("declarationTemplate.status"),
                   dataIndex: "status",
                   key: "status",
+                  width: 90,
                   render: (value: string) =>
                     value === "valid" ? (
                       <Tag color="success">{t("declarationTemplate.statusValid")}</Tag>
@@ -535,6 +544,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                   title: t("declarationTemplate.nearbyText"),
                   dataIndex: "nearby_text",
                   key: "nearby",
+                  width: 220,
                   render: (value: string | null) => value ?? t("declarationTemplate.noNearbyText"),
                 },
               ]}
