@@ -5,7 +5,7 @@ test("一般欄位型別、必填與停用流程可儲存並重開保留", async
   await expect(page.getByRole("heading", { name: "專案資訊設定" })).toBeVisible();
 
   await page.getByRole("button", { name: "新增分組" }).click();
-  await page.getByLabel("分組 ID", { exact: true }).fill("e2e.general");
+  await expect(page.getByLabel("分組 ID", { exact: true })).toHaveCount(0);
   await page.getByLabel("分組顯示名稱", { exact: true }).fill("一般");
 
   await page.getByRole("button", { name: "新增欄位" }).click();
@@ -56,7 +56,8 @@ test("一般欄位型別、必填與停用流程可儲存並重開保留", async
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "專案資訊設定" })).toBeVisible();
-  await expect(page.getByLabel("分組 ID", { exact: true })).toHaveValue("e2e.general");
+  await expect(page.getByRole("heading", { name: "一般", exact: true })).toBeVisible();
+  await expect(page.getByLabel("分組 ID", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("欄位 ID", { exact: true }).first()).toHaveValue(
     "e2e.general.single",
   );

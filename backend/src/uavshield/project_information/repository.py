@@ -1,6 +1,7 @@
 """Filesystem-backed project information catalog."""
 
 import json
+import secrets
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -34,6 +35,15 @@ class ProjectInfoValidationError(Exception):
 
 class ProjectInfoWriteError(Exception):
     """Raised when the catalog cannot be written to disk."""
+
+
+def _generate_group_id(used: set[str]) -> str:
+    """Generate a short lowercase-alphanumeric group id not in ``used``."""
+    while True:
+        candidate = "g" + secrets.token_hex(4)
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
 
 
 def _merge_history(
@@ -77,6 +87,11 @@ class ProjectInfoRepository:
             for old_group in old.groups:
                 for old_field in old_group.fields:
                     old_by_id[old_field.id] = old_field
+
+        used_group_ids = {group.id for group in update.groups if group.id != ""}
+        for group in update.groups:
+            if group.id == "":
+                group.id = _generate_group_id(used_group_ids)
 
         for group in update.groups:
             for field in group.fields:

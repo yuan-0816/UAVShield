@@ -401,10 +401,6 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     closeTitlePicker();
   }
 
-  const savedGroupIds = useMemo(
-    () => new Set(savedSnapshot?.groups.map((group) => group.id) ?? []),
-    [savedSnapshot],
-  );
   const savedFieldIds = useMemo(() => {
     const ids = new Set<string>();
     for (const group of savedSnapshot?.groups ?? []) {
@@ -830,33 +826,12 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       ) : (
         draft.groups.map((group, groupIndex) => {
           const groupPath = `groups.${groupIndex}`;
-          const groupLocked = group.id !== "" && savedGroupIds.has(group.id);
           return (
             <section
               key={groupPath}
               aria-label={`${t("projectInformation.groupName")} ${groupIndex + 1}`}
             >
-              <h2>{`${group.display_name || t("projectInformation.groupName")} (${group.id || "-"})`}</h2>
-              <div data-field-path={`${groupPath}.id`}>
-                <label>
-                  {t("projectInformation.groupId")}
-                  <Input
-                    value={group.id}
-                    disabled={groupLocked}
-                    onChange={(event) =>
-                      markDirty({
-                        groups: draft.groups.map((item, i) =>
-                          i === groupIndex ? { ...item, id: event.target.value } : item,
-                        ),
-                      })
-                    }
-                    status={issueByPath.has(`${groupPath}.id`) ? "error" : undefined}
-                  />
-                </label>
-                {issueByPath.get(`${groupPath}.id`) && (
-                  <p role="alert">{issueByPath.get(`${groupPath}.id`)}</p>
-                )}
-              </div>
+              <h2>{`${group.display_name || t("projectInformation.groupName")}`}</h2>
               <div data-field-path={`${groupPath}.display_name`}>
                 <label>
                   {t("projectInformation.groupName")}
@@ -964,7 +939,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                               }
                               options={draft.groups.map((target, i) => ({
                                 value: String(i),
-                                label: `${target.display_name || t("projectInformation.groupName")} (${target.id || "-"})`,
+                                label: `${target.display_name || t("projectInformation.groupName")}`,
                               }))}
                             />
                           </label>
@@ -1454,7 +1429,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                   }
                   options={draft.groups.map((group, i) => ({
                     value: String(i),
-                    label: `${group.display_name || t("projectInformation.groupName")} (${group.id || "-"})`,
+                    label: `${group.display_name || t("projectInformation.groupName")}`,
                   }))}
                 />
               )}

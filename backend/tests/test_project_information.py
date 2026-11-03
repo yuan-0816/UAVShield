@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +61,43 @@ def photo_group_payload() -> dict[str, Any]:
             },
         ],
     }
+
+
+def test_empty_group_id_is_generated_on_save(client: TestClient) -> None:
+    payload: dict[str, Any] = {
+        "groups": [
+            {"id": "", "display_name": "一般", "fields": []},
+            photo_group_payload(),
+        ]
+    }
+
+    response = client.put("/api/project-information/catalog", json=payload)
+
+    assert response.status_code == 200
+    generated = response.json()["groups"][0]["id"]
+    assert generated != ""
+    assert re.fullmatch(r"[a-z0-9._]+", generated) is not None
+    assert client.get("/api/project-information/catalog").json()["groups"][0]["id"] == generated
+
+
+def test_generated_group_ids_are_unique_and_handwritten_ids_kept(
+    client: TestClient,
+) -> None:
+    payload: dict[str, Any] = {
+        "groups": [
+            {"id": "", "display_name": "甲", "fields": []},
+            {"id": "", "display_name": "乙", "fields": []},
+            {"id": "client", "display_name": "委託方", "fields": []},
+            photo_group_payload(),
+        ]
+    }
+
+    response = client.put("/api/project-information/catalog", json=payload)
+
+    assert response.status_code == 200
+    ids = [group["id"] for group in response.json()["groups"]]
+    assert ids[2] == "client"
+    assert ids[0] != "" and ids[1] != "" and ids[0] != ids[1]
 
 
 def test_empty_catalog_returns_no_groups(client: TestClient) -> None:
