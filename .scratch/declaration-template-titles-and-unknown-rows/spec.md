@@ -36,7 +36,7 @@ Status: ready-for-agent
 12. As a 維護者, I want choosing a title with no Tag to fill only the display name, so that the result is not a field bound to nothing.
 13. As a 維護者, I want to edit the display name after choosing a title, so that the final wording stays under my control.
 14. As a 維護者, I want the title picker available when editing an existing field as well as when adding one, so that renaming follows the same flow.
-15. As a 維護者, I want the Tag candidate list to include Tags already used by catalog fields, so that I can see what is taken before choosing.
+15. As a 維護者, I want the Tag candidate list to hide Tags already used by catalog fields (except my own current Tag while editing), so that I can only choose from available Tags.
 16. As a 維護者, I want the Tag candidate list to keep filtering by field type, so that date fields only offer date-picker Tags and text fields only offer plain-text Tags.
 17. As a 維護者, I want a fallback to manual typing when there is no template or scanning fails, so that field editing is never blocked by a broken template.
 18. As a 維護者, I want the scan to keep working when the template contains unsupported controls, so that one decorative image does not hide the whole result.
@@ -65,8 +65,8 @@ Status: ready-for-agent
 
 - Tag 候選與標題候選都改為由掃描結果推導，不再只讀 `unknown_tag` 問題。
 - Tag 候選依欄位型別過濾：單行文字與多行文字只列純文字控制項，日期只列日期選擇控制項；混用同一 Tag 的型別不列入。
-- 已存在於目錄中的 Tag（目前 Tag 與歷程 Tag）仍列為候選並標示已佔用，不從清單中消失；使用者選取已佔用 Tag 時，由現有整體驗證在任何寫入前擋下並標示欄位。
-- 標題候選列出目前範本所有可綁定控制項的標題（含已知與未知、含重複），去重後排序；沒有 Tag 的控制項標題也在其中。
+- 已存在於目錄中的 Tag（目前 Tag 與歷程 Tag）不再列為候選並從清單中隱藏；例外是正在編輯的欄位自己的目前 Tag 仍保留顯示；後端整體驗證保留作為寫入前的安全網。
+- 標題候選列出目前範本所有可綁定控制項的標題（含已知與未知、含重複），去重後排序；沒有 Tag 的控制項標題也在其中。標題的所有關聯 Tag 都被別的欄位佔用時隱藏該標題；無 Tag 標題永遠顯示；同標題多 Tag 剩下未被佔用的照常進入選擇；正在編輯的欄位自己的目前 Tag 視為可用而不觸發隱藏。
 - 選取標題後：該標題只對應一個 Tag 時自動帶入；對應多個相異 Tag 時跳出選擇，選項同時顯示標題與 Tag；對應的 Tag 為空時只帶入顯示名稱。
 - 顯示名稱在選取後仍可自由編輯，兩者非連動。
 - 沒有範本或掃描失敗時，標題候選與 Tag 候選皆不可用，輸入退回純手動，不影響其他驗證。
@@ -81,7 +81,7 @@ Status: ready-for-agent
 - 好測試只驗證外部行為：掃描輸出的資料、掃描畫面看得到的欄位與文字、欄位設定的候選內容與帶入結果，不驗證內部函式呼叫或 XML 走訪細節。
 - 後端以既有的範本掃描測試為先例，使用真實 Word 輸出形狀的 DOCX 夾具；若手工夾具與 Word 行為不同（例如標題屬性位置），須在夾具旁註明差異。
 - 覆蓋：標題讀取（含空標題）、同 Tag 多標題全部列出、未知 Tag 產生主表格列且仍擋確認、空白 Tag 不產生主表格列但問題帶附近文字與標題、圖片與其他不支援型別完全不產生列或問題、缺漏列標題為空。
-- 前端以既有範本頁與專案資訊頁測試為先例，覆蓋：表格標題欄顯示、未定欄位名稱、問題區顯示附近文字與標題、標題候選列出全部控制項、選標題自動帶 Tag、同標題多 Tag 跳出選擇、無 Tag 只帶名稱、已佔用 Tag 仍列出並在儲存時被驗證擋下、無範本時退回手動。
+- 前端以既有範本頁與專案資訊頁測試為先例，覆蓋：表格標題欄顯示、未定欄位名稱、問題區顯示附近文字與標題、標題候選列出全部控制項、選標題自動帶 Tag、同標題多 Tag 跳出選擇、無 Tag 只帶名稱、被佔用 Tag 直接隱藏且自己的目前 Tag 保留、全部關聯 Tag 被佔用的標題隱藏、無範本時退回手動。
 - 全系統流程以既有自我宣告表範本 E2E 為先例，覆蓋一次完整作業：在 Word 製作的範本上有標題與未知 Tag、掃描後於主表格看到未定列與標題、到專案資訊從標題選取建立欄位、回範本頁重掃不再有未知 Tag、確認標準成功。
 - E2E 若需寫入範本檔，須先複製夾具為工作複本再操作，不得直接改寫共用夾具。
 

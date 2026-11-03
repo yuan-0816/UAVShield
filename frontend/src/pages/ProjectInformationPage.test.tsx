@@ -196,7 +196,7 @@ describe("一般欄位型別與生命週期", () => {
     await user.type(screen.getByLabelText("欄位顯示名稱"), "日期");
 
     const combos = screen.getAllByRole("combobox");
-    expect(combos).toHaveLength(5);
+    expect(combos).toHaveLength(2);
 
     await user.click(combos[0]!);
     await user.click(await screen.findByText("日期"));
@@ -375,7 +375,7 @@ describe("欄位 Tag 從範本選取", () => {
     };
   }
 
-  it("列出同型別全部 Tag 並標示已佔用，選用未佔用後寫入並可整份儲存", async () => {
+  it("隱藏已被佔用的 Tag，只列出未佔用候選並可整份儲存", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(jsonResponse(catalogWithUntaggedTextField))
@@ -389,12 +389,17 @@ describe("欄位 Tag 從範本選取", () => {
 
     expect(await screen.findByText("從範本選取 Tag")).toBeInTheDocument();
     const dialog = await screen.findByRole("dialog");
+    const body = dialog.querySelector(".ant-modal-body") as HTMLElement | null;
+    expect(body).not.toBeNull();
+    expect(body!.style.maxHeight).toBe("60vh");
+    expect(body!.style.overflowY).toBe("auto");
+    expect(within(dialog).getByRole("button", { name: "選用" })).toBeInTheDocument();
     expect(within(dialog).getByText("TAG-NEW")).toBeInTheDocument();
     expect(within(dialog).queryByText("TAG-DATE")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("TAG-MIX")).not.toBeInTheDocument();
-    expect(within(dialog).getByText("TAG-USED")).toBeInTheDocument();
-    expect(within(dialog).getByText("TAG-OLD")).toBeInTheDocument();
-    expect(within(dialog).getAllByText("已佔用")).toHaveLength(2);
+    expect(within(dialog).queryByText("TAG-USED")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-OLD")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("已佔用")).not.toBeInTheDocument();
 
     await user.click(within(dialog).getByText("TAG-NEW"));
     await user.click(screen.getByRole("button", { name: "選用" }));
@@ -427,11 +432,12 @@ describe("欄位 Tag 從範本選取", () => {
     expect(within(dialog).queryByText("TAG-OLD")).not.toBeInTheDocument();
 
     await user.clear(search);
-    expect(within(dialog).getByText("TAG-USED")).toBeInTheDocument();
-    expect(within(dialog).getByText("TAG-OLD")).toBeInTheDocument();
+    expect(within(dialog).getByText("TAG-NEW")).toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-USED")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-OLD")).not.toBeInTheDocument();
   });
 
-  it("歷程 Tag 控制項列為已佔用候選，選用後儲存時被整體驗證擋下並標示欄位", async () => {
+  it("被佔用的歷程 Tag 不再列出，只顯示未佔用候選", async () => {
     const scanWithHistorical = {
       path: "C:/docs/template.docx",
       valid: false,
@@ -462,46 +468,82 @@ describe("欄位 Tag 從範本選取", () => {
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(jsonResponse(catalogWithUntaggedTextField))
       .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
-      .mockResolvedValueOnce(jsonResponse(scanWithHistorical))
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 422,
-        json: async () => ({
-          code: "project_information_invalid",
-          message_key: "errors.projectInformation.invalid",
-          field_path: "groups.0.fields.0.declaration_tag",
-          params: {},
-          issues: [
-            {
-              field_path: "groups.0.fields.0.declaration_tag",
-              message_key: "errors.projectInformation.declarationTagDuplicate",
-              params: { tag: "TAG-OLD" },
-            },
-          ],
-        }),
-      } as Response);
+      .mockResolvedValueOnce(jsonResponse(scanWithHistorical));
     const user = userEvent.setup();
     renderPage();
 
     await user.click((await screen.findAllByRole("button", { name: "從範本選取" }))[0]!);
 
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("TAG-OLD")).toBeInTheDocument();
-    expect(within(dialog).getByText("已佔用")).toBeInTheDocument();
+    expect(within(dialog).getByText("TAG-NEW")).toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-OLD")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-USED")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("已佔用")).not.toBeInTheDocument();
+  });
 
-    await user.click(within(dialog).getByText("TAG-OLD"));
-    await user.click(screen.getByRole("button", { name: "選用" }));
-    expect(screen.getAllByLabelText("自我宣告表 Tag")[0]).toHaveValue("TAG-OLD");
+  it("正在編輯的欄位自己的目前 Tag 仍保留顯示", async () => {
+    const catalogWithOwnedTag = {
+      groups: [
+        {
+          id: "general",
+          display_name: "一般",
+          fields: [
+            {
+              id: "client.other",
+              display_name: "其他",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: "TAG-OTHER",
+              declaration_tag_history: [],
+              is_active: true,
+            },
+            {
+              id: "client.name",
+              display_name: "客戶名稱",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: "TAG-USED",
+              declaration_tag_history: [],
+              is_active: true,
+            },
+          ],
+        },
+      ],
+    };
+    const row = (tag: string) => ({
+      field_id: null,
+      display_name: null,
+      tag,
+      expected_count: 0,
+      actual_count: 1,
+      control_type: "plain_text",
+      sync_status: "single",
+      text_status: "placeholder",
+      status: "error",
+      nearby_text: null,
+      titles: ["標題"],
+    });
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(catalogWithOwnedTag))
+      .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [row("TAG-USED"), row("TAG-NEW"), row("TAG-OTHER")],
+          issues: [],
+        }),
+      );
+    const user = userEvent.setup();
+    renderPage();
 
-    await user.click(screen.getByRole("button", { name: "儲存設定" }));
-    expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
-    const duplicateMessage = "Tag TAG-OLD 已被其他欄位使用，不得重複";
-    expect(await screen.findAllByText(duplicateMessage)).not.toHaveLength(0);
-    const inlineContainer = document.querySelector(
-      '[data-field-path="groups.0.fields.0.declaration_tag"]',
-    );
-    expect(inlineContainer).not.toBeNull();
-    expect(within(inlineContainer as HTMLElement).getByText(duplicateMessage)).toBeInTheDocument();
+    await user.click((await screen.findAllByRole("button", { name: "從範本選取" }))[1]!);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("TAG-USED")).toBeInTheDocument();
+    expect(within(dialog).getByText("TAG-NEW")).toBeInTheDocument();
+    expect(within(dialog).queryByText("TAG-OTHER")).not.toBeInTheDocument();
   });
 
   it("日期欄位只列出日期選擇控制項的未知 Tag", async () => {
@@ -769,6 +811,230 @@ describe("欄位顯示名稱從標題選取", () => {
     expect(screen.getByLabelText("自我宣告表 Tag")).toHaveValue("");
   });
 
+  it("全部關聯 Tag 被佔用的標題隱藏，無 Tag 標題永遠顯示", async () => {
+    const catalogWithTakenTitle = {
+      groups: [
+        {
+          id: "general",
+          display_name: "一般",
+          fields: [
+            {
+              id: "client.name",
+              display_name: "",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: null,
+              declaration_tag_history: [],
+              is_active: true,
+            },
+            {
+              id: "client.other",
+              display_name: "其他",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: "TAG-A",
+              declaration_tag_history: [],
+              is_active: true,
+            },
+          ],
+        },
+      ],
+    };
+    const row = (tag: string, titles: string[]) => ({
+      field_id: null,
+      display_name: null,
+      tag,
+      expected_count: 0,
+      actual_count: 1,
+      control_type: "plain_text",
+      sync_status: "single",
+      text_status: "placeholder",
+      status: "error",
+      nearby_text: null,
+      titles,
+    });
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(catalogWithTakenTitle))
+      .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [
+            row("TAG-A", ["客戶名稱", "獨佔標題"]),
+            row("TAG-B", ["客戶名稱", "備註"]),
+            row("TAG-C", ["備註"]),
+          ],
+          issues: [
+            {
+              kind: "blank_tag",
+              tag: null,
+              detail: { count: "1" },
+              controls: [{ nearby_text: "可見文字", title: "空白標題" }],
+            },
+          ],
+        }),
+      );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click((await screen.findAllByRole("button", { name: "從標題選取" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    const body = dialog.querySelector(".ant-modal-body") as HTMLElement | null;
+    expect(body).not.toBeNull();
+    expect(body!.style.maxHeight).toBe("60vh");
+    expect(body!.style.overflowY).toBe("auto");
+
+    expect(within(dialog).getByText("客戶名稱")).toBeInTheDocument();
+    expect(within(dialog).getByText("備註")).toBeInTheDocument();
+    expect(within(dialog).getByText("空白標題")).toBeInTheDocument();
+    expect(within(dialog).queryByText("獨佔標題")).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByText("客戶名稱"));
+    await user.click(within(dialog).getByRole("button", { name: "選用" }));
+
+    expect(screen.getAllByLabelText("欄位顯示名稱")[0]).toHaveValue("客戶名稱");
+    expect(screen.getAllByLabelText("自我宣告表 Tag")[0]).toHaveValue("TAG-B");
+  });
+
+  it("同標題多 Tag 剩下未被佔用的照常進第二步", async () => {
+    const catalogWithTakenTitle = {
+      groups: [
+        {
+          id: "general",
+          display_name: "一般",
+          fields: [
+            {
+              id: "client.name",
+              display_name: "",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: null,
+              declaration_tag_history: [],
+              is_active: true,
+            },
+            {
+              id: "client.other",
+              display_name: "其他",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: "TAG-A",
+              declaration_tag_history: [],
+              is_active: true,
+            },
+          ],
+        },
+      ],
+    };
+    const row = (tag: string, titles: string[]) => ({
+      field_id: null,
+      display_name: null,
+      tag,
+      expected_count: 0,
+      actual_count: 1,
+      control_type: "plain_text",
+      sync_status: "single",
+      text_status: "placeholder",
+      status: "error",
+      nearby_text: null,
+      titles,
+    });
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(catalogWithTakenTitle))
+      .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [
+            row("TAG-A", ["客戶名稱", "獨佔標題"]),
+            row("TAG-B", ["客戶名稱", "備註"]),
+            row("TAG-C", ["備註"]),
+          ],
+          issues: [],
+        }),
+      );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click((await screen.findAllByRole("button", { name: "從標題選取" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+
+    await user.click(within(dialog).getByText("備註"));
+    await user.click(within(dialog).getByRole("button", { name: "選用" }));
+
+    expect(await within(dialog).findByText(/對應多個 Tag/)).toBeInTheDocument();
+    const options = within(dialog).getAllByRole("radio");
+    expect(options).toHaveLength(2);
+    expect(within(dialog).getByText("備註 — TAG-B")).toBeInTheDocument();
+    expect(within(dialog).getByText("備註 — TAG-C")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/TAG-A/)).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByText("備註 — TAG-C"));
+    await user.click(within(dialog).getByRole("button", { name: "選用" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getAllByLabelText("欄位顯示名稱")[0]).toHaveValue("備註");
+    expect(screen.getAllByLabelText("自我宣告表 Tag")[0]).toHaveValue("TAG-C");
+  });
+
+  it("正在編輯的欄位自己的目前 Tag 在標題候選中保留", async () => {
+    const catalogWithOwnTag = {
+      groups: [
+        {
+          id: "general",
+          display_name: "一般",
+          fields: [
+            {
+              id: "client.name",
+              display_name: "客戶名稱",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: "TAG-A",
+              declaration_tag_history: [],
+              is_active: true,
+            },
+          ],
+        },
+      ],
+    };
+    const row = (tag: string, titles: string[]) => ({
+      field_id: null,
+      display_name: null,
+      tag,
+      expected_count: 0,
+      actual_count: 1,
+      control_type: "plain_text",
+      sync_status: "single",
+      text_status: "placeholder",
+      status: "error",
+      nearby_text: null,
+      titles,
+    });
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(catalogWithOwnTag))
+      .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [row("TAG-A", ["獨佔標題"]), row("TAG-B", ["備註"])],
+          issues: [],
+        }),
+      );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "從標題選取" }));
+    const dialog = await screen.findByRole("dialog");
+
+    expect(within(dialog).getByText("獨佔標題")).toBeInTheDocument();
+    expect(within(dialog).getByText("備註")).toBeInTheDocument();
+  });
+
   it("選取後顯示名稱仍可自由編輯且不連動 Tag", async () => {
     mockCatalogAndScan();
     const user = userEvent.setup();
@@ -828,8 +1094,10 @@ describe("固定照片組與照片槽位", () => {
     await user.click(await screen.findByRole("button", { name: /新增\s*分組/ }));
     await user.type(screen.getByLabelText("分組顯示名稱"), "基本");
 
-    expect(await screen.findByText("尚未分組")).toBeInTheDocument();
-    expect(screen.getByText("UAV 照片")).toBeInTheDocument();
+    const nav = await screen.findByRole("navigation", { name: /分組導覽/ });
+    expect(within(nav).getByText("尚未分組")).toBeInTheDocument();
+    await user.click(within(nav).getByText("尚未分組"));
+    expect(await screen.findByText("UAV 照片")).toBeInTheDocument();
   });
 
   it("照片組槽位可編輯並以整份儲存送出", async () => {
@@ -959,21 +1227,47 @@ describe("分組側邊導覽", () => {
     expect(wide).not.toBeNull();
   });
 
-  it("點選側欄分組會捲動到對應分組", async () => {
+  it("點選側欄分組只顯示該分組，不再捲動長頁", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(twoGroupCatalog));
-    const scrollIntoView = vi.fn();
-    const original = HTMLElement.prototype.scrollIntoView;
-    HTMLElement.prototype.scrollIntoView = scrollIntoView;
-    try {
-      const user = userEvent.setup();
-      renderPage();
+    const user = userEvent.setup();
+    renderPage();
 
-      const nav = await screen.findByRole("navigation", { name: /分組導覽/ });
-      await user.click(within(nav).getByText("其他"));
-      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    } finally {
-      HTMLElement.prototype.scrollIntoView = original;
-    }
+    const nav = await screen.findByRole("navigation", { name: /分組導覽/ });
+    expect(await screen.findByRole("heading", { name: "一般" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "其他" })).not.toBeInTheDocument();
+
+    await user.click(within(nav).getByText("其他"));
+    expect(await screen.findByRole("heading", { name: "其他" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "一般" })).not.toBeInTheDocument();
+  });
+
+  it("新增分組後自動切到新分組", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(twoGroupCatalog));
+    const user = userEvent.setup();
+    renderPage();
+
+    const nav = await screen.findByRole("navigation", { name: /分組導覽/ });
+    await user.click(within(nav).getByRole("button", { name: /新增\s*分組/ }));
+
+    expect(await screen.findByText("尚無欄位")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("單行")).not.toBeInTheDocument();
+    expect(within(nav).getAllByRole("button", { name: /新增\s*欄位/ })).toHaveLength(3);
+  });
+
+  it("未分組區視為特殊分組可切換顯示", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(twoGroupCatalog));
+    const user = userEvent.setup();
+    renderPage();
+
+    const nav = await screen.findByRole("navigation", { name: /分組導覽/ });
+    expect(within(nav).getByText("尚未分組")).toBeInTheDocument();
+    await user.click(within(nav).getByText("尚未分組"));
+
+    expect(await screen.findByRole("heading", { name: "尚未分組" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "一般" })).not.toBeInTheDocument();
+
+    await user.click(within(nav).getByText("一般"));
+    expect(await screen.findByRole("heading", { name: "一般" })).toBeInTheDocument();
   });
 
   it("側欄新增分組與每組新增欄位捷徑可用", async () => {
@@ -983,11 +1277,12 @@ describe("分組側邊導覽", () => {
 
     const nav = await screen.findByRole("navigation", { name: /分組導覽/ });
     await user.click(within(nav).getByRole("button", { name: /新增\s*分組/ }));
-    expect(await screen.findAllByLabelText("分組顯示名稱")).toHaveLength(3);
+    expect(within(nav).getAllByRole("button", { name: /新增\s*欄位/ })).toHaveLength(3);
+    expect(await screen.findAllByLabelText("分組顯示名稱")).toHaveLength(1);
 
     const addFieldButtons = within(nav).getAllByRole("button", { name: /新增\s*欄位/ });
-    expect(addFieldButtons).toHaveLength(3);
-    await user.click(addFieldButtons[2]!);
+    await user.click(addFieldButtons[0]!);
     expect(screen.getByText("未儲存")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("單行")).toBeInTheDocument();
   });
 });

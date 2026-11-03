@@ -378,6 +378,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .picker-options .picker-option {
@@ -472,6 +475,10 @@ body {
 
 .catalog-sidebar-item:hover {
   background: #eef3fd;
+}
+
+.catalog-sidebar-item.active {
+  background: #e6f0ff;
 }
 
 .catalog-sidebar-count {
