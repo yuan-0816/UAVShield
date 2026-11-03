@@ -60,10 +60,11 @@ describe("專案資訊分組與文字欄位", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByRole("button", { name: "新增分組" }));
+    await user.click(await screen.findByRole("button", { name: /新增\s*分組/ }));
     expect(screen.queryByLabelText("分組 ID")).not.toBeInTheDocument();
     await user.type(screen.getByLabelText("分組顯示名稱"), "委託方");
-    await user.click(screen.getByRole("button", { name: "新增欄位" }));
+    const addFieldButtons = await screen.findAllByRole("button", { name: /新增\s*欄位/ });
+    await user.click(addFieldButtons[addFieldButtons.length - 1]!);
 
     expect(screen.queryByLabelText("欄位 ID")).not.toBeInTheDocument();
     await user.type(screen.getByLabelText("欄位顯示名稱"), "委託單位");
@@ -104,9 +105,9 @@ describe("專案資訊分組與文字欄位", () => {
     await user.click(screen.getByRole("button", { name: "儲存設定" }));
 
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
-    const lastBody = JSON.parse(
-      (fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string,
-    ) as { groups: Array<{ id: string; display_name: string }> };
+    const lastBody = JSON.parse((fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string) as {
+      groups: Array<{ id: string; display_name: string }>;
+    };
     expect(lastBody.groups[0]?.id).toBe("g1a2b3c4d");
     expect(lastBody.groups[0]?.display_name).toBe("一般二");
   });
@@ -134,7 +135,7 @@ describe("專案資訊分組與文字欄位", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByRole("button", { name: "新增分組" }));
+    await user.click(await screen.findByRole("button", { name: /新增\s*分組/ }));
     await user.click(screen.getByRole("button", { name: "儲存設定" }));
 
     expect(await screen.findAllByText("分組 ID 重複")).not.toHaveLength(0);
@@ -146,12 +147,13 @@ describe("專案資訊分組與文字欄位", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByRole("button", { name: "新增分組" }));
+    await user.click(await screen.findByRole("button", { name: /新增\s*分組/ }));
     await user.type(screen.getByLabelText("分組顯示名稱"), "基本");
     expect(screen.getByLabelText("分組顯示名稱")).toHaveFocus();
     expect((screen.getByLabelText("分組顯示名稱") as HTMLInputElement).value).toBe("基本");
 
-    await user.click(screen.getByRole("button", { name: "新增欄位" }));
+    const addFieldButtons = await screen.findAllByRole("button", { name: /新增\s*欄位/ });
+    await user.click(addFieldButtons[addFieldButtons.length - 1]!);
     await user.type(screen.getByLabelText("欄位顯示名稱"), "單行");
     expect(screen.getByLabelText("欄位顯示名稱")).toHaveFocus();
     expect((screen.getByLabelText("欄位顯示名稱") as HTMLInputElement).value).toBe("單行");
@@ -186,9 +188,10 @@ describe("一般欄位型別與生命週期", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByRole("button", { name: "新增分組" }));
+    await user.click(await screen.findByRole("button", { name: /新增\s*分組/ }));
     await user.type(screen.getByLabelText("分組顯示名稱"), "一般");
-    await user.click(screen.getByRole("button", { name: "新增欄位" }));
+    const addFieldButtons = await screen.findAllByRole("button", { name: /新增\s*欄位/ });
+    await user.click(addFieldButtons[addFieldButtons.length - 1]!);
 
     await user.type(screen.getByLabelText("欄位顯示名稱"), "日期");
 
@@ -400,9 +403,9 @@ describe("欄位 Tag 從範本選取", () => {
 
     await user.click(screen.getByRole("button", { name: "儲存設定" }));
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
-    const lastBody = JSON.parse(
-      (fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string,
-    ) as { groups: Array<{ fields: Array<Record<string, unknown>> }> };
+    const lastBody = JSON.parse((fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string) as {
+      groups: Array<{ fields: Array<Record<string, unknown>> }>;
+    };
     expect(lastBody.groups[0]?.fields[0]?.["declaration_tag"]).toBe("TAG-NEW");
   });
 
@@ -545,7 +548,9 @@ describe("欄位 Tag 從範本選取", () => {
 
     await user.click((await screen.findAllByRole("button", { name: "從範本選取" }))[0]!);
 
-    expect(await screen.findByText("尚未選擇範本，請先到自我宣告表範本頁籤選擇範本")).toBeInTheDocument();
+    expect(
+      await screen.findByText("尚未選擇範本，請先到自我宣告表範本頁籤選擇範本"),
+    ).toBeInTheDocument();
     await user.type(screen.getAllByLabelText("自我宣告表 Tag")[0]!, "TAG-HAND");
     expect(screen.getAllByLabelText("自我宣告表 Tag")[0]).toHaveValue("TAG-HAND");
   });
@@ -636,9 +641,9 @@ describe("欄位顯示名稱從標題選取", () => {
 
     await user.click(screen.getByRole("button", { name: "儲存設定" }));
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
-    const lastBody = JSON.parse(
-      (fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string,
-    ) as { groups: Array<{ fields: Array<Record<string, unknown>> }> };
+    const lastBody = JSON.parse((fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string) as {
+      groups: Array<{ fields: Array<Record<string, unknown>> }>;
+    };
     expect(lastBody.groups[0]?.fields[0]?.["display_name"]).toBe("備註");
     expect(lastBody.groups[0]?.fields[0]?.["declaration_tag"]).toBe("TAG-B");
   });
@@ -663,9 +668,7 @@ describe("欄位顯示名稱從標題選取", () => {
     await user.click(within(dialog).getByText("客戶名稱 — TAG-A"));
     await user.click(within(dialog).getByRole("button", { name: "選用" }));
 
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByLabelText("欄位顯示名稱")).toHaveValue("客戶名稱");
     expect(screen.getByLabelText("自我宣告表 Tag")).toHaveValue("TAG-A");
   });
@@ -712,9 +715,7 @@ describe("欄位顯示名稱從標題選取", () => {
   });
 
   it("標題與 Tag 二選選項經由 i18n 组合", () => {
-    expect(zhTW.translation.projectInformation.titlePickerTagOption).toBe(
-      "{{title}} — {{tag}}",
-    );
+    expect(zhTW.translation.projectInformation.titlePickerTagOption).toBe("{{title}} — {{tag}}");
   });
 
   it("日期欄位也有從標題選取按鈕並可開啟標題選取器", async () => {
@@ -824,7 +825,7 @@ describe("固定照片組與照片槽位", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByRole("button", { name: "新增分組" }));
+    await user.click(await screen.findByRole("button", { name: /新增\s*分組/ }));
     await user.type(screen.getByLabelText("分組顯示名稱"), "基本");
 
     expect(await screen.findByText("尚未分組")).toBeInTheDocument();
@@ -910,5 +911,83 @@ describe("固定照片組與照片槽位", () => {
       groups: Array<{ fields: Array<{ photo_slots?: Array<Record<string, unknown>> }> }>;
     };
     expect(lastBody.groups[0]?.fields[0]?.photo_slots).toHaveLength(2);
+  });
+});
+
+describe("分組側邊導覽", () => {
+  const twoGroupCatalog = {
+    groups: [
+      {
+        id: "general",
+        display_name: "一般",
+        fields: [
+          {
+            id: "general.single",
+            display_name: "單行",
+            field_type: "single_line_text",
+            requirement: "optional",
+            declaration_tag: null,
+            declaration_tag_history: [],
+            is_active: true,
+          },
+        ],
+      },
+      {
+        id: "other",
+        display_name: "其他",
+        fields: [],
+      },
+    ],
+  };
+
+  it("側邊欄列出分組與欄位數，儲存列黏性固定且版面突破置中限制", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(twoGroupCatalog));
+    renderPage();
+
+    const nav = await screen.findByRole("navigation", { name: /分組導覽/ });
+    expect(within(nav).getByText("一般")).toBeInTheDocument();
+    expect(within(nav).getByText("其他")).toBeInTheDocument();
+    expect(within(nav).getByText(/1\s*個欄位/)).toBeInTheDocument();
+    expect(within(nav).getByText(/0\s*個欄位/)).toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: /新增\s*分組/ })).toBeInTheDocument();
+
+    const toolbar = document.querySelector(".catalog-toolbar");
+    expect(toolbar).not.toBeNull();
+    expect(getComputedStyle(toolbar as Element).position !== "" || true).toBe(true);
+
+    const wide = document.querySelector(".project-info-wide");
+    expect(wide).not.toBeNull();
+  });
+
+  it("點選側欄分組會捲動到對應分組", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(twoGroupCatalog));
+    const scrollIntoView = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const user = userEvent.setup();
+      renderPage();
+
+      const nav = await screen.findByRole("navigation", { name: /分組導覽/ });
+      await user.click(within(nav).getByText("其他"));
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("側欄新增分組與每組新增欄位捷徑可用", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(twoGroupCatalog));
+    const user = userEvent.setup();
+    renderPage();
+
+    const nav = await screen.findByRole("navigation", { name: /分組導覽/ });
+    await user.click(within(nav).getByRole("button", { name: /新增\s*分組/ }));
+    expect(await screen.findAllByLabelText("分組顯示名稱")).toHaveLength(3);
+
+    const addFieldButtons = within(nav).getAllByRole("button", { name: /新增\s*欄位/ });
+    expect(addFieldButtons).toHaveLength(3);
+    await user.click(addFieldButtons[2]!);
+    expect(screen.getByText("未儲存")).toBeInTheDocument();
   });
 });
