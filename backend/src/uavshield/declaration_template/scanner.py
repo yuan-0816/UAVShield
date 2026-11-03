@@ -370,15 +370,22 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
         if tag in current_by_tag:
             continue
         count_detail = str(len(group))
+        group_control_type = (
+            group[0].control_type if len({c.control_type for c in group}) == 1 else "mixed"
+        )
         if tag in history_owner:
             owner = history_owner[tag]
-            detail = {"count": count_detail}
+            detail = {"count": count_detail, "control_type": group_control_type}
             if owner.current_tag:
                 detail["current_tag"] = owner.current_tag
             issues.append(TemplateScanIssue(kind="historical_tag", tag=tag, detail=detail))
         elif tag in inactive_by_tag:
             issues.append(
-                TemplateScanIssue(kind="deactivated_tag", tag=tag, detail={"count": count_detail})
+                TemplateScanIssue(
+                    kind="deactivated_tag",
+                    tag=tag,
+                    detail={"count": count_detail, "control_type": group_control_type},
+                )
             )
         elif tag in nontext_by_tag:
             issues.append(
@@ -388,6 +395,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                     detail={
                         "field_type": nontext_by_tag[tag].field_type,
                         "count": count_detail,
+                        "control_type": group_control_type,
                     },
                 )
             )
