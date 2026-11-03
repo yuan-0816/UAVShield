@@ -619,9 +619,7 @@ def test_deactivated_date_tag_reports_date_control_type_for_candidates(
         tmp_path / "template.docx",
         _para(_sdt("舊日期", control="date", title="舊日期標題")),
     )
-    fields = [
-        text_field(field_id="old.date", tag="舊日期", field_type="date", is_active=False)
-    ]
+    fields = [text_field(field_id="old.date", tag="舊日期", field_type="date", is_active=False)]
 
     result = scan_declaration_template(docx, fields)
 
