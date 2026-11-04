@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** done (verified 2026-11-04)
+**Status:** ready-for-agent
 
 - [x] 每個欄位列新增「分組」下拉選單，選項為目前目錄中除欄位目前分組以外的所有分組，選項文字使用分組顯示名稱，欄位名稱走繁中語系資源。
 - [x] 選取目標分組後，從來源分組的 `fields` 陣列移除該欄位物件，附加到目標分組 `fields` 陣列最後；不重建欄位物件，`id`、`display_name`、`field_type`、`requirement`、`declaration_tag`、`declaration_tag_history`、`photo_slots`、`is_active` 原樣保留。
