@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Input, Modal, Spin, Table, Tag } from "antd";
+import { Alert, Button, Input, Modal, Spin, Table, Tag } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -14,6 +14,7 @@ import {
   saveTemplateSelection,
   scanDeclarationTemplate,
   unlockTemplateForEdit,
+  type TemplateScanIssue,
   type TemplateScanResponse,
   type TemplateScanRow,
   type TemplateSyncPlanResponse,
@@ -21,10 +22,14 @@ import {
 import { translateApiError } from "../api/messages";
 import { pickDocx } from "../api/picker";
 import type { ProjectInfoCatalog } from "../api/projectInformation";
-import { ScanIssueItem } from "../components/ScanIssueItem";
-import { controlTypeKey } from "../components/scanIssues";
+import { controlTypeKey, scanIssueText } from "../components/scanIssues";
 
 type ScanState = "unchecked" | "checking" | "valid" | "error";
+
+type ScanTableRow = TemplateScanRow & {
+  synthetic?: boolean;
+  reasons: string[];
+};
 
 const scanColors: Record<ScanState, string> = {
   unchecked: "default",
@@ -70,6 +75,91 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
   const savedExists = selectionQuery.data?.exists ?? false;
   const displayPath = pathOverride ?? savedPath ?? "";
   const pathDirty = displayPath !== (savedPath ?? "");
+
+  const scanTableRows = useMemo<ScanTableRow[]>(() => {
+    if (scanResult === null) {
+      return [];
+    }
+    const issuesByTag = new Map<string, TemplateScanIssue[]>();
+    const blankIssues: TemplateScanIssue[] = [];
+    for (const issue of scanResult.issues) {
+      if (issue.kind === "nested_control") {
+        continue;
+      }
+      if (issue.tag === null || issue.tag === undefined || issue.tag === "") {
+        if (issue.kind === "blank_tag") {
+          blankIssues.push(issue);
+        }
+        continue;
+      }
+      const list = issuesByTag.get(issue.tag) ?? [];
+      list.push(issue);
+      issuesByTag.set(issue.tag, list);
+    }
+    const rows: ScanTableRow[] = scanResult.rows.map((row) => ({
+      ...row,
+      reasons: (issuesByTag.get(row.tag) ?? []).map((issue) => scanIssueText(t, issue)),
+    }));
+    const knownTags = new Set(scanResult.rows.map((row) => row.tag));
+    for (const issue of scanResult.issues) {
+      if (issue.kind === "nested_control") {
+        continue;
+      }
+      if (issue.tag === null || issue.tag === undefined || issue.tag === "") {
+        continue;
+      }
+      if (knownTags.has(issue.tag)) {
+        continue;
+      }
+      knownTags.add(issue.tag);
+      rows.push({
+        field_id: null,
+        display_name: null,
+        tag: issue.tag,
+        expected_count: 0,
+        actual_count: Number(issue.detail?.count ?? 0),
+        control_type: issue.detail?.control_type ?? null,
+        sync_status: "",
+        text_status: "",
+        status: "error",
+        nearby_text: null,
+        titles: [],
+        first_seen_order: null,
+        synthetic: true,
+        reasons: [scanIssueText(t, issue)],
+      });
+    }
+    if (blankIssues.length > 0) {
+      const controls = blankIssues.flatMap((issue) => issue.controls ?? []);
+      const titles = controls
+        .map((control) => control.title)
+        .filter((title): title is string => typeof title === "string" && title.trim() !== "");
+      const nearby =
+        controls.find(
+          (control) => typeof control.nearby_text === "string" && control.nearby_text.trim() !== "",
+        )?.nearby_text ?? null;
+      rows.push({
+        field_id: null,
+        display_name: null,
+        tag: "",
+        expected_count: 0,
+        actual_count: Number(blankIssues[0]?.detail?.count ?? controls.length),
+        control_type: null,
+        sync_status: "",
+        text_status: "",
+        status: "error",
+        nearby_text: nearby,
+        titles,
+        first_seen_order: null,
+        synthetic: true,
+        reasons: blankIssues.map((issue) => scanIssueText(t, issue)),
+      });
+    }
+    return rows;
+  }, [scanResult, t]);
+
+  const hasNestedControl =
+    scanResult?.issues.some((issue) => issue.kind === "nested_control") ?? false;
 
   const approvalQuery = useQuery({
     queryKey: ["declaration-template", "approval"],
@@ -409,10 +499,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
         </div>
       </section>
 
-      <section
-        aria-label={t("declarationTemplate.resultTitle")}
-        className="declaration-scan-wide"
-      >
+      <section aria-label={t("declarationTemplate.resultTitle")} className="declaration-scan-wide">
         <h2>{t("declarationTemplate.resultTitle")}</h2>
         <div>
           <Tag color={scanColors[scanState]}>{t(`declarationTemplate.${scanState}`)}</Tag>
@@ -432,24 +519,38 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
         {rowActionError !== null && <p role="alert">{rowActionError}</p>}
         {scanResult !== null && (
           <>
+            {hasNestedControl && (
+              <Alert
+                type="error"
+                showIcon
+                message={t("declarationTemplate.issueNestedControl")}
+                description={t("declarationTemplate.nestedControlHint")}
+              />
+            )}
             <Table
-              dataSource={scanResult.rows}
+              dataSource={scanTableRows}
               rowKey={(row) => `${row.field_id ?? "field"}-${row.tag}`}
               pagination={false}
-              scroll={{ x: 1280 }}
+              scroll={{ x: 1600 }}
               columns={[
                 {
                   title: t("declarationTemplate.fieldName"),
                   dataIndex: "display_name",
                   key: "name",
                   width: 130,
-                  render: (value: string | null, row: TemplateScanRow) =>
+                  render: (value: string | null, row: ScanTableRow) =>
                     row.field_id === null
                       ? t("declarationTemplate.undecidedFieldName")
                       : (value ?? ""),
                 },
                 {
-                  title: t("declarationTemplate.tag"), dataIndex: "tag", key: "tag", width: 220 },
+                  title: t("declarationTemplate.tag"),
+                  dataIndex: "tag",
+                  key: "tag",
+                  width: 220,
+                  render: (value: string) =>
+                    value === "" ? t("declarationTemplate.blankTagValue") : value,
+                },
                 {
                   title: t("declarationTemplate.title"),
                   dataIndex: "titles",
@@ -475,71 +576,91 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                   dataIndex: "control_type",
                   key: "controlType",
                   width: 110,
-                  render: (value: string | null) => t(controlTypeKey(value)),
+                  render: (value: string | null, row: ScanTableRow) =>
+                    row.synthetic && value === null
+                      ? t("declarationTemplate.noData")
+                      : t(controlTypeKey(value)),
                 },
                 {
                   title: t("declarationTemplate.syncStatus"),
                   dataIndex: "sync_status",
                   key: "sync",
                   width: 150,
-                  render: (value: string, row: TemplateScanRow) => (
-                    <span>
+                  render: (value: string, row: ScanTableRow) =>
+                    row.synthetic ? (
+                      t("declarationTemplate.noData")
+                    ) : (
                       <span>
-                        {value === "single"
-                          ? t("declarationTemplate.syncSingle")
-                          : value === "synced"
-                            ? t("declarationTemplate.syncSynced")
-                            : t("declarationTemplate.syncUnsynced")}
+                        <span>
+                          {value === "single"
+                            ? t("declarationTemplate.syncSingle")
+                            : value === "synced"
+                              ? t("declarationTemplate.syncSynced")
+                              : t("declarationTemplate.syncUnsynced")}
+                        </span>
+                        {isEditing &&
+                          row.field_id !== null &&
+                          row.actual_count > 1 &&
+                          value === "synced" && (
+                            <Button
+                              size="small"
+                              autoInsertSpace={false}
+                              loading={disconnectingTag === row.tag}
+                              disabled={disconnectingTag !== null || reconnectingTag !== null}
+                              onClick={() => void handleDisconnect(row.tag)}
+                            >
+                              {t("declarationTemplate.disconnect")}
+                            </Button>
+                          )}
+                        {isEditing &&
+                          row.field_id !== null &&
+                          row.actual_count > 1 &&
+                          value === "unsynced" && (
+                            <Button
+                              size="small"
+                              autoInsertSpace={false}
+                              loading={reconnectingTag === row.tag}
+                              disabled={disconnectingTag !== null || reconnectingTag !== null}
+                              onClick={() => void handleReconnect(row.tag)}
+                            >
+                              {t("declarationTemplate.reconnect")}
+                            </Button>
+                          )}
                       </span>
-                      {isEditing &&
-                        row.field_id !== null &&
-                        row.actual_count > 1 &&
-                        value === "synced" && (
-                          <Button
-                            size="small"
-                            autoInsertSpace={false}
-                            loading={disconnectingTag === row.tag}
-                            disabled={disconnectingTag !== null || reconnectingTag !== null}
-                            onClick={() => void handleDisconnect(row.tag)}
-                          >
-                            {t("declarationTemplate.disconnect")}
-                          </Button>
-                        )}
-                      {isEditing &&
-                        row.field_id !== null &&
-                        row.actual_count > 1 &&
-                        value === "unsynced" && (
-                          <Button
-                            size="small"
-                            autoInsertSpace={false}
-                            loading={reconnectingTag === row.tag}
-                            disabled={disconnectingTag !== null || reconnectingTag !== null}
-                            onClick={() => void handleReconnect(row.tag)}
-                          >
-                            {t("declarationTemplate.reconnect")}
-                          </Button>
-                        )}
-                    </span>
-                  ),
+                    ),
                 },
                 {
                   title: t("declarationTemplate.textStatus"),
                   dataIndex: "text_status",
                   key: "textStatus",
                   width: 110,
-                  render: (value: string) =>
-                    value === "placeholder"
-                      ? t("declarationTemplate.textPlaceholder")
-                      : t("declarationTemplate.textActualValue"),
+                  render: (value: string, row: ScanTableRow) =>
+                    row.synthetic
+                      ? t("declarationTemplate.noData")
+                      : value === "placeholder"
+                        ? t("declarationTemplate.textPlaceholder")
+                        : t("declarationTemplate.textActualValue"),
                 },
                 {
                   title: t("declarationTemplate.status"),
                   dataIndex: "status",
                   key: "status",
-                  width: 90,
-                  render: (value: string) =>
+                  width: 260,
+                  filters: [
+                    { text: t("declarationTemplate.statusValid"), value: "valid" },
+                    { text: t("declarationTemplate.statusError"), value: "error" },
+                  ],
+                  filterMultiple: false,
+                  onFilter: (value, row) => row.status === String(value),
+                  render: (value: string, row: ScanTableRow) =>
                     value === "valid" ? (
                       <Tag color="success">{t("declarationTemplate.statusValid")}</Tag>
+                    ) : row.reasons.length > 0 ? (
+                      <Tag color="error">
+                        {t("declarationTemplate.statusErrorWithReason", {
+                          reasons: row.reasons.join(t("declarationTemplate.reasonSeparator")),
+                        })}
+                      </Tag>
                     ) : (
                       <Tag color="error">{t("declarationTemplate.statusError")}</Tag>
                     ),
@@ -553,16 +674,6 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                 },
               ]}
             />
-            {scanResult.issues.length > 0 && (
-              <ul>
-                {scanResult.issues.map((issue, index) => (
-                  <ScanIssueItem
-                    key={`${issue.kind}-${issue.tag ?? "blank"}-${index}`}
-                    issue={issue}
-                  />
-                ))}
-              </ul>
-            )}
           </>
         )}
       </section>
@@ -648,7 +759,13 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
       <section aria-label={t("declarationTemplate.unlockTitle")}>
         <h2>{t("declarationTemplate.unlockTitle")}</h2>
         <p>{t("declarationTemplate.unlockHint")}</p>
-        <Button onClick={() => { setUnlockError(null); setUnlockOpen(true); }} disabled={displayPath.trim() === ""}>
+        <Button
+          onClick={() => {
+            setUnlockError(null);
+            setUnlockOpen(true);
+          }}
+          disabled={displayPath.trim() === ""}
+        >
           {t("declarationTemplate.unlock")}
         </Button>
         <Modal

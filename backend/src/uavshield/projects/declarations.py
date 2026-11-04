@@ -178,6 +178,18 @@ def _content_of(sdt: Any) -> tuple[bool, str]:
     return False, "".join(parts)
 
 
+def _date_machine_value(sdt: Any) -> str:
+    """Return the ISO value Word stores in w:date/@w:fullDate."""
+    sdt_pr = sdt.find("w:sdtPr", namespaces=_NS)
+    if sdt_pr is None:
+        return ""
+    date_element = sdt_pr.find("w:date", namespaces=_NS)
+    if date_element is None:
+        return ""
+    raw: Any = date_element.get(f"{{{W_NS}}}fullDate")
+    return raw.strip() if isinstance(raw, str) else ""
+
+
 def _is_nested(sdt: Any) -> bool:
     node = sdt.getparent()
     while node is not None:
@@ -242,6 +254,38 @@ def _normalize_text(field_type: str, raw: str) -> str | None:
             raise InvalidDateError(cleaned) from error
         return cleaned
     raise ValueError(f"unsupported field type: {field_type}")
+
+
+def _normalize_date_value(raw: str, *, allow_datetime: bool) -> str | None:
+    cleaned = raw.strip()
+    if cleaned == "":
+        return None
+    if allow_datetime:
+        try:
+            return datetime.fromisoformat(cleaned).date().isoformat()
+        except ValueError:
+            pass
+    try:
+        return datetime.strptime(cleaned, "%Y-%m-%d").date().isoformat()
+    except ValueError as error:
+        raise InvalidDateError(cleaned) from error
+
+
+def _normalize_date_candidates(machine_value: str, raw_value: str) -> str | None:
+    """Prefer Word's ISO machine value, then fall back to displayed text."""
+    saw_value = False
+    for candidate, allow_datetime in ((machine_value, True), (raw_value, False)):
+        cleaned = candidate.strip()
+        if cleaned == "":
+            continue
+        saw_value = True
+        try:
+            return _normalize_date_value(cleaned, allow_datetime=allow_datetime)
+        except InvalidDateError:
+            continue
+    if not saw_value:
+        return None
+    raise InvalidDateError(machine_value or raw_value)
 
 
 def _normalize_current(field_type: str, raw: Any) -> str | None:
@@ -356,6 +400,7 @@ def preview_customer_declaration(
         control_type: str
         is_placeholder: bool
         raw_value: str
+        machine_value: str
 
     by_tag: dict[str | None, list[_Entry]] = {}
     for sdt in found:
@@ -372,12 +417,14 @@ def preview_customer_declaration(
         raw_tag: Any = tag_element.get(f"{{{W_NS}}}val") if tag_element is not None else None
         tag: str | None = raw_tag if raw_tag not in (None, "") else None
         is_placeholder, raw_value = _content_of(sdt)
+        machine_value = _date_machine_value(sdt) if control_type == "date" else ""
         by_tag.setdefault(tag, []).append(
             _Entry(
                 tag=tag or "",
                 control_type=control_type,
                 is_placeholder=is_placeholder,
                 raw_value=raw_value,
+                machine_value=machine_value,
             )
         )
 
@@ -464,15 +511,19 @@ def preview_customer_declaration(
             )
             continue
         # Placeholder and empty controls are ignored; they never clear values.
-        observed_raw = [
-            entry.raw_value
-            for entry in entries
-            if not entry.is_placeholder and entry.raw_value.strip() != ""
-        ]
-        if not observed_raw:
-            continue
+        normalized_all: list[str] = []
         try:
-            normalized_all = [_normalize_text(view.field_type, item) for item in observed_raw]
+            for entry in entries:
+                if entry.is_placeholder:
+                    continue
+                if view.field_type == "date":
+                    item = _normalize_date_candidates(entry.machine_value, entry.raw_value)
+                else:
+                    if entry.raw_value.strip() == "":
+                        continue
+                    item = _normalize_text(view.field_type, entry.raw_value)
+                if item is not None:
+                    normalized_all.append(item)
         except InvalidDateError:
             issues.append(
                 PreviewIssue(
@@ -491,7 +542,7 @@ def preview_customer_declaration(
                 )
             )
             continue
-        distinct = sorted({item for item in normalized_all if item is not None})
+        distinct = sorted(set(normalized_all))
         if not distinct:
             continue
         has_conflict = len(distinct) > 1

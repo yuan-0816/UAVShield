@@ -54,11 +54,12 @@ def _sdt(
     control: str = "plain",
     placeholder: bool = True,
     value: str = "",
+    full_date: str | None = None,
 ) -> str:
     if control == "plain":
         type_xml = '<w:text w:multiLine="0"/>'
     elif control == "date":
-        type_xml = "<w:date/>"
+        type_xml = "<w:date/>" if full_date is None else f'<w:date w:fullDate="{full_date}"/>'
     else:
         raise ValueError(f"unknown control kind: {control}")
     if placeholder:
@@ -283,6 +284,74 @@ def test_preview_imports_date_value(tmp_path: Path) -> None:
     assert result.issues == []
     assert len(result.changes) == 1
     assert result.changes[0].document_value == "2026-03-01"
+
+
+def test_preview_prefers_word_full_date_over_taiwan_calendar_display_text(
+    tmp_path: Path,
+) -> None:
+    customer = write_docx(
+        tmp_path / "customer.docx",
+        _para(
+            _sdt(
+                "檢測日期",
+                sdt_id=1,
+                control="date",
+                placeholder=False,
+                value="115年11月4日",
+                full_date="2026-11-04T00:00:00Z",
+            )
+        ),
+    )
+
+    result = preview_customer_declaration(customer, [date_field()], {"inspect.date": ""})
+
+    assert result.issues == []
+    assert [change.document_value for change in result.changes] == ["2026-11-04"]
+
+
+def test_preview_falls_back_to_display_text_when_full_date_is_invalid(tmp_path: Path) -> None:
+    customer = write_docx(
+        tmp_path / "customer.docx",
+        _para(
+            _sdt(
+                "檢測日期",
+                sdt_id=1,
+                control="date",
+                placeholder=False,
+                value="2026-11-04",
+                full_date="not-a-date",
+            )
+        ),
+    )
+
+    result = preview_customer_declaration(customer, [date_field()], {"inspect.date": ""})
+
+    assert result.issues == []
+    assert [change.document_value for change in result.changes] == ["2026-11-04"]
+
+
+def test_preview_rejects_date_when_machine_and_display_values_are_invalid(
+    tmp_path: Path,
+) -> None:
+    customer = write_docx(
+        tmp_path / "customer.docx",
+        _para(
+            _sdt(
+                "檢測日期",
+                sdt_id=1,
+                control="date",
+                placeholder=False,
+                value="115年11月4日",
+                full_date="not-a-date",
+            )
+        )
+        + _para(_sdt("客戶名稱", sdt_id=2, control="plain", placeholder=False, value="乙公司")),
+    )
+
+    result = preview_customer_declaration(customer, [date_field(), text_field()], {})
+
+    assert [(issue.kind, issue.tag) for issue in result.issues] == [("invalid_date", "檢測日期")]
+    assert [change.field_id for change in result.changes] == ["client.name"]
 
 
 def test_preview_ignores_blank_date_and_keeps_existing_value(tmp_path: Path) -> None:

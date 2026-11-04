@@ -31,7 +31,7 @@ export function controlTypeKey(controlType: string | null): string {
 
 export const SCAN_ISSUE_I18N_KEYS = {
   missing: "declarationTemplate.issueMissing",
-  count_mismatch: "declarationTemplate.issueCountMismatch",
+  unsynced: "declarationTemplate.issueUnsynced",
   blank_tag: "declarationTemplate.issueBlankTag",
   unknown_tag: "declarationTemplate.issueUnknownTag",
   historical_tag: "declarationTemplate.issueHistoricalTag",
@@ -54,8 +54,8 @@ export function scanIssueText(t: TFn, issue: ScanIssueLike): string {
   switch (issue.kind) {
     case "missing":
       return t(SCAN_ISSUE_I18N_KEYS.missing);
-    case "count_mismatch":
-      return t(SCAN_ISSUE_I18N_KEYS.count_mismatch, { actual: detail.actual ?? "?" });
+    case "unsynced":
+      return t(SCAN_ISSUE_I18N_KEYS.unsynced);
     case "blank_tag":
       return t(SCAN_ISSUE_I18N_KEYS.blank_tag, { count });
     case "unknown_tag":

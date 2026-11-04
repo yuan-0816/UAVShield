@@ -196,11 +196,11 @@ describe("一般欄位型別與生命週期", () => {
     await user.type(screen.getByLabelText("欄位顯示名稱"), "日期");
 
     const combos = screen.getAllByRole("combobox");
-    expect(combos).toHaveLength(2);
+    expect(combos).toHaveLength(3);
 
-    await user.click(combos[0]!);
-    await user.click(await screen.findByText("日期"));
     await user.click(combos[1]!);
+    await user.click(await screen.findByText("日期"));
+    await user.click(combos[2]!);
     await user.click(await screen.findByText("報告前必填"));
 
     expect(screen.getByLabelText("自我宣告表 Tag")).toBeEnabled();
@@ -1309,7 +1309,12 @@ describe("從範本匯入欄位", () => {
   };
 
   function importScan() {
-    const row = (tag: string, control_type: string, titles: string[], first_seen_order: number) => ({
+    const row = (
+      tag: string,
+      control_type: string,
+      titles: string[],
+      first_seen_order: number,
+    ) => ({
       field_id: null,
       display_name: null,
       tag,
@@ -1486,8 +1491,6 @@ describe("從範本匯入欄位", () => {
       within(dialog).getByText("尚未選擇範本，請先到「自我宣告表範本」頁選擇範本路徑再回來匯入"),
     ).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: /選擇\s*DOCX/ })).not.toBeInTheDocument();
-    expect(
-      within(dialog).getByRole("button", { name: /確認匯入/ }),
-    ).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: /確認匯入/ })).toBeDisabled();
   });
 });

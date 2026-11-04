@@ -1,7 +1,6 @@
 """FastAPI application factory."""
 
-from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
 from pathlib import Path
 
 import uvicorn
@@ -50,18 +49,12 @@ def create_app(
         dialog_runner=picker_dialog_runner, docx_dialog_runner=docx_dialog_runner
     )
 
-    @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
-        yield
-        picker_service.shutdown()
-
     app = FastAPI(
         title="UAVShield",
         version=__version__,
         openapi_url="/api/openapi.json",
         docs_url="/api/docs",
         redoc_url=None,
-        lifespan=lifespan,
     )
     app.state.picker_service = picker_service
 

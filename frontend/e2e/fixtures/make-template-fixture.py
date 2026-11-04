@@ -54,7 +54,14 @@ def valued_sdt(sdt_id: int, tag: str, value: str) -> str:
     )
 
 
-def date_sdt(sdt_id: int, tag: str, value: str = "", placeholder: bool = False) -> str:
+def date_sdt(
+    sdt_id: int,
+    tag: str,
+    value: str = "",
+    placeholder: bool = False,
+    full_date: str | None = None,
+) -> str:
+    date_xml = "<w:date/>" if full_date is None else f'<w:date w:fullDate="{full_date}"/>'
     if placeholder or value == "":
         content = (
             "<w:sdtContent><w:showingPlcHdr/>"
@@ -70,7 +77,7 @@ def date_sdt(sdt_id: int, tag: str, value: str = "", placeholder: bool = False) 
     return (
         "<w:sdt><w:sdtPr>"
         f'<w:id w:val="{sdt_id}"/><w:tag w:val="{tag}"/><w:alias w:val="display"/>'
-        "<w:date/></w:sdtPr>"
+        f"{date_xml}</w:sdtPr>"
         f"{content}</w:sdt>"
     )
 
@@ -130,8 +137,10 @@ def main() -> None:
     print(f"wrote {out}")
 
     duplicate = Path(__file__).resolve().parent / "duplicate-template.docx"
-    duplicate_body = para(sdt(11, "TAG-E2E-001"), before="unit-") + para(
-        sdt(12, "TAG-E2E-001"), before="unit-"
+    duplicate_body = (
+        para(sdt(11, "TAG-E2E-001"), before="unit-")
+        + para(sdt(12, "TAG-E2E-001"), before="unit-")
+        + para(sdt(13, "TAG-E2E-002"), before="other-")
     )
     duplicate_document = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -173,11 +182,19 @@ def main() -> None:
         + para(valued_sdt(2, "UNKNOWN-ATOMIC", "未知值")),
     )
 
-    # Ticket 05 date import fixtures: one valid date, one invalid date and
-    # one plain-text value sharing the declaration catalog below.
+    # Ticket 05 date import fixtures: one valid date using Word's ISO machine
+    # value plus a Taiwan-calendar display string, one invalid date and one
+    # plain-text value sharing the declaration catalog below.
     write(
         "date-customer.docx",
-        para(date_sdt(1, "TAG-E2E-DATE", "2026-03-01"))
+        para(
+            date_sdt(
+                1,
+                "TAG-E2E-DATE",
+                "115年3月1日",
+                full_date="2026-03-01T00:00:00Z",
+            )
+        )
         + para(date_sdt(2, "TAG-E2E-BAD", "not-a-date"))
         + para(valued_sdt(3, "TAG-E2E-NAME", "日期客戶")),
     )
