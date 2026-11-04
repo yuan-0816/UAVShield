@@ -3,6 +3,7 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 import uavshield.picker.native as native_module
@@ -266,3 +267,29 @@ def test_picker_modules_do_not_import_tkinter_or_multiprocessing() -> None:
         imported = _imported_modules(Path(module.__file__))
         assert not any(name == "tkinter" or name.startswith("tkinter.") for name in imported)
         assert "multiprocessing" not in imported
+
+
+def test_native_folder_dialog_reaches_win32_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeShell32:
+        @staticmethod
+        def SHBrowseForFolderW(_info: object) -> None:
+            return None
+
+    monkeypatch.setattr(native_module, "_shell32", FakeShell32())
+
+    assert native_module.pick_folder() == {"status": "canceled", "path": None}
+
+
+def test_native_docx_dialog_reaches_win32_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeComdlg32:
+        @staticmethod
+        def GetOpenFileNameW(_info: object) -> int:
+            return 0
+
+        @staticmethod
+        def CommDlgExtendedError() -> int:
+            return 0
+
+    monkeypatch.setattr(native_module, "_comdlg32", FakeComdlg32())
+
+    assert native_module.pick_docx() == {"status": "canceled", "path": None}

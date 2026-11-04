@@ -111,7 +111,7 @@ def pick_folder() -> DialogResult:
         info = _BrowseInfoW(
             hwndOwner=_owner_window(),
             pidlRoot=None,
-            pszDisplayName=display_name,
+            pszDisplayName=ctypes.cast(display_name, wintypes.LPWSTR),
             lpszTitle="選擇資料夾",
             ulFlags=flags,
             lpfn=None,
@@ -148,7 +148,7 @@ def pick_docx() -> DialogResult:
             lpstrCustomFilter=None,
             nMaxCustFilter=0,
             nFilterIndex=1,
-            lpstrFile=path,
+            lpstrFile=ctypes.cast(path, wintypes.LPWSTR),
             nMaxFile=len(path),
             lpstrFileTitle=None,
             nMaxFileTitle=0,
