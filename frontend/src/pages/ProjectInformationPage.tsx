@@ -2,12 +2,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Radio, Select, Spin, Tabs, Tag } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 import { ApiRequestError, type ApiIssue } from "../api/client";
 import { translateApiError } from "../api/messages";
 import {
   fetchTemplateSelection,
   scanDeclarationTemplate,
+  type TemplateScanIssue,
+  type TemplateScanRow,
 } from "../api/declarationTemplate";
 import {
   fetchProjectInfoCatalog,
@@ -21,6 +24,268 @@ import { DeclarationTemplateTab } from "./DeclarationTemplateTab";
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 type FieldIssue = { path: string; message: string };
 type DeleteTarget = { kind: "group"; index: number };
+
+type TagCandidate = { tag: string };
+type TitleCandidate = { title: string; tags: string[] };
+type ImportFieldPreview = {
+  tag: string;
+  displayName: string;
+  fieldType: string;
+  mode: "create" | "overwrite";
+  groupIndex: number;
+  fieldIndex: number;
+  order: number;
+};
+type ImportGroupPreview = { prefix: string; fields: ImportFieldPreview[] };
+
+const IMPORT_MISC_PREFIX = "__misc__";
+
+function importPrefix(tag: string): string {
+  const dot = tag.indexOf(".");
+  if (dot <= 0 || dot === tag.length - 1) {
+    return IMPORT_MISC_PREFIX;
+  }
+  return tag.slice(0, dot);
+}
+
+function importDisplayName(row: TemplateScanRow, tag: string): string {
+  const titles = sortStrings((row.titles ?? []).filter((title) => title !== ""));
+  return titles[0] ?? tag;
+}
+
+function rowDocumentOrder(row: TemplateScanRow): number {
+  return row.first_seen_order ?? Number.MAX_SAFE_INTEGER;
+}
+
+function buildImportPreview(
+  scan: { rows: TemplateScanRow[] },
+  currentTagIndex: Map<string, { group: number; field: number }>,
+  occupiedTags: Set<string>,
+): ImportGroupPreview[] {
+  const byTag = new Map<string, TemplateScanRow>();
+  const tagOrder = new Map<string, number>();
+  for (const row of scan.rows ?? []) {
+    if (row.tag === null || row.tag === undefined || row.tag === "") {
+      continue;
+    }
+    if (row.control_type !== "plain_text" && row.control_type !== "date") {
+      continue;
+    }
+    const order = rowDocumentOrder(row);
+    const prev = byTag.get(row.tag);
+    if (prev === undefined) {
+      byTag.set(row.tag, row);
+      tagOrder.set(row.tag, order);
+    } else {
+      tagOrder.set(row.tag, Math.min(tagOrder.get(row.tag) ?? order, order));
+      byTag.set(row.tag, {
+        ...prev,
+        titles: [...new Set([...(prev.titles ?? []), ...(row.titles ?? [])])],
+        control_type: prev.control_type,
+      });
+    }
+  }
+  const grouped = new Map<string, ImportFieldPreview[]>();
+  for (const [tag, row] of byTag) {
+    const current = currentTagIndex.get(tag);
+    const displayName = importDisplayName(row, tag);
+    const order = tagOrder.get(tag) ?? Number.MAX_SAFE_INTEGER;
+    if (current !== undefined) {
+      const prefix = importPrefix(tag);
+      const list = grouped.get(prefix) ?? [];
+      list.push({
+        tag,
+        displayName,
+        fieldType: "",
+        mode: "overwrite",
+        groupIndex: current.group,
+        fieldIndex: current.field,
+        order,
+      });
+      grouped.set(prefix, list);
+      continue;
+    }
+    if (occupiedTags.has(tag)) {
+      continue;
+    }
+    const prefix = importPrefix(tag);
+    const list = grouped.get(prefix) ?? [];
+    list.push({
+      tag,
+      displayName,
+      fieldType: row.control_type === "date" ? "date" : "single_line_text",
+      mode: "create",
+      groupIndex: -1,
+      fieldIndex: -1,
+      order,
+    });
+    grouped.set(prefix, list);
+  }
+  return [...grouped.entries()]
+    .map(([prefix, fields]) => ({
+      prefix,
+      fields: fields.sort((a, b) =>
+        a.order === b.order
+          ? a.tag < b.tag
+            ? -1
+            : a.tag > b.tag
+              ? 1
+              : 0
+          : a.order - b.order,
+      ),
+      order: Math.min(...fields.map((field) => field.order)),
+    }))
+    .sort((a, b) => {
+      if (a.prefix === IMPORT_MISC_PREFIX) {
+        return 1;
+      }
+      if (b.prefix === IMPORT_MISC_PREFIX) {
+        return -1;
+      }
+      if (a.order !== b.order) {
+        return a.order - b.order;
+      }
+      return a.prefix < b.prefix ? -1 : a.prefix > b.prefix ? 1 : 0;
+    })
+    .map(({ prefix, fields }) => ({ prefix, fields }));
+}
+
+function applyImportPreview(
+  draft: ProjectInfoCatalogUpdate,
+  preview: ImportGroupPreview[],
+  miscLabel: string,
+): ProjectInfoCatalogUpdate {
+  const groups = draft.groups.map((group) => ({
+    ...group,
+    fields: group.fields.map((field) => ({ ...field })),
+  }));
+  for (const group of preview) {
+    for (const field of group.fields) {
+      if (field.mode === "overwrite") {
+        const target = groups[field.groupIndex]?.fields[field.fieldIndex];
+        if (target !== undefined) {
+          target.display_name = field.displayName;
+        }
+      }
+    }
+  }
+  for (const group of preview) {
+    const creates = group.fields.filter((field) => field.mode === "create");
+    if (creates.length === 0) {
+      continue;
+    }
+    const targetName = group.prefix === IMPORT_MISC_PREFIX ? miscLabel : group.prefix;
+    let targetIndex = groups.findIndex((item) => item.display_name === targetName);
+    if (targetIndex === -1) {
+      groups.push({ id: "", display_name: targetName, fields: [] });
+      targetIndex = groups.length - 1;
+    }
+    for (const field of creates) {
+      groups[targetIndex]?.fields.push({
+        id: "",
+        display_name: field.displayName,
+        field_type: field.fieldType,
+        requirement: "optional",
+        declaration_tag: field.tag,
+        declaration_tag_history: [],
+        is_active: true,
+        photo_slots: [],
+      });
+    }
+  }
+  return { groups };
+}
+
+const TAG_CANDIDATE_EXTRA_ISSUE_KINDS = new Set([
+  "historical_tag",
+  "deactivated_tag",
+  "unsupported_field_type",
+]);
+
+function expectedControlType(fieldType: string): string {
+  return fieldType === "date" ? "date" : "plain_text";
+}
+
+function sortStrings(values: string[]): string[] {
+  return [...values].sort();
+}
+
+function buildTagCandidates(
+  scan: { rows: TemplateScanRow[]; issues: TemplateScanIssue[] },
+  fieldType: string,
+  occupiedTags: Set<string>,
+  currentTag: string | null,
+): TagCandidate[] {
+  const expected = expectedControlType(fieldType);
+  const found = new Set<string>();
+  for (const row of scan.rows ?? []) {
+    if (row.tag !== null && row.tag !== "" && (row.control_type ?? "") === expected) {
+      found.add(row.tag);
+    }
+  }
+  for (const issue of scan.issues ?? []) {
+    if (
+      issue.tag !== null &&
+      issue.tag !== "" &&
+      TAG_CANDIDATE_EXTRA_ISSUE_KINDS.has(issue.kind) &&
+      (issue.detail?.["control_type"] ?? "") === expected
+    ) {
+      found.add(issue.tag);
+    }
+  }
+  return sortStrings([...found])
+    .filter((tag) => tag === currentTag || !occupiedTags.has(tag))
+    .map((tag) => ({ tag }));
+}
+
+function buildTitleCandidates(
+  scan: {
+    rows: TemplateScanRow[];
+    issues: TemplateScanIssue[];
+  },
+  occupiedTags: Set<string>,
+  currentTag: string | null,
+): TitleCandidate[] {
+  const tagsByTitle = new Map<string, Set<string>>();
+  for (const row of scan.rows ?? []) {
+    for (const title of row.titles ?? []) {
+      if (title === "") {
+        continue;
+      }
+      const tags = tagsByTitle.get(title) ?? new Set<string>();
+      if (row.tag !== null && row.tag !== "") {
+        tags.add(row.tag);
+      }
+      tagsByTitle.set(title, tags);
+    }
+  }
+  for (const issue of scan.issues ?? []) {
+    if (issue.kind !== "blank_tag") {
+      continue;
+    }
+    for (const control of issue.controls ?? []) {
+      if (control.title !== null && control.title !== undefined && control.title !== "") {
+        if (!tagsByTitle.has(control.title)) {
+          tagsByTitle.set(control.title, new Set<string>());
+        }
+      }
+    }
+  }
+  const result: TitleCandidate[] = [];
+  for (const title of sortStrings([...tagsByTitle.keys()])) {
+    const tags = sortStrings([...(tagsByTitle.get(title) ?? [])]);
+    if (tags.length === 0) {
+      result.push({ title, tags });
+      continue;
+    }
+    const available = tags.filter((tag) => tag === currentTag || !occupiedTags.has(tag));
+    if (available.length === 0) {
+      continue;
+    }
+    result.push({ title, tags: available });
+  }
+  return result;
+}
 
 const saveColors: Record<SaveState, string> = {
   unsaved: "warning",
@@ -37,35 +302,50 @@ const PHOTO_SLOT_PREFIXES: Record<FixedPhotoGroupId, string> = {
   "gcs.photos": "gcs.",
   "environment.photos": "environment.",
 };
-const PHOTO_GROUP_DISPLAY_NAMES: Record<FixedPhotoGroupId, string> = {
-  "uav.photos": "UAV 照片",
-  "gcs.photos": "GCS 照片",
-  "environment.photos": "環境照片",
+const PHOTO_GROUP_I18N_KEYS: Record<FixedPhotoGroupId, string> = {
+  "uav.photos": "projectInformation.photoGroups.uavPhotos",
+  "gcs.photos": "projectInformation.photoGroups.gcsPhotos",
+  "environment.photos": "projectInformation.photoGroups.environmentPhotos",
 };
-const INITIAL_PHOTO_SLOTS: Record<
+const INITIAL_PHOTO_SLOT_DEFS: Record<
   FixedPhotoGroupId,
-  Array<{ id: string; display_name: string; requirement: string }>
+  Array<{ id: string; key: string; requirement: string }>
 > = {
   "uav.photos": [
-    { id: "uav.front", display_name: "UAV 正面", requirement: "required_before_report" },
-    { id: "uav.back", display_name: "UAV 背面", requirement: "required_before_report" },
-    { id: "uav.left", display_name: "UAV 左側", requirement: "required_before_report" },
-    { id: "uav.right", display_name: "UAV 右側", requirement: "required_before_report" },
-    { id: "uav.top", display_name: "UAV 上方", requirement: "required_before_report" },
-    { id: "uav.bottom", display_name: "UAV 下方", requirement: "required_before_report" },
+    { id: "uav.front", key: "projectInformation.photoSlots.uavFront", requirement: "required_before_report" },
+    { id: "uav.back", key: "projectInformation.photoSlots.uavBack", requirement: "required_before_report" },
+    { id: "uav.left", key: "projectInformation.photoSlots.uavLeft", requirement: "required_before_report" },
+    { id: "uav.right", key: "projectInformation.photoSlots.uavRight", requirement: "required_before_report" },
+    { id: "uav.top", key: "projectInformation.photoSlots.uavTop", requirement: "required_before_report" },
+    { id: "uav.bottom", key: "projectInformation.photoSlots.uavBottom", requirement: "required_before_report" },
   ],
   "gcs.photos": [
-    { id: "gcs.front", display_name: "GCS 正面", requirement: "required_before_report" },
-    { id: "gcs.back", display_name: "GCS 背面", requirement: "required_before_report" },
+    { id: "gcs.front", key: "projectInformation.photoSlots.gcsFront", requirement: "required_before_report" },
+    { id: "gcs.back", key: "projectInformation.photoSlots.gcsBack", requirement: "required_before_report" },
   ],
   "environment.photos": [
     {
       id: "environment.overview",
-      display_name: "檢測環境總覽",
+      key: "projectInformation.photoSlots.environmentOverview",
       requirement: "required_before_report",
     },
   ],
 };
+
+function photoGroupDisplayName(t: TFunction, fixedId: FixedPhotoGroupId): string {
+  return t(PHOTO_GROUP_I18N_KEYS[fixedId]);
+}
+
+function initialPhotoSlots(
+  t: TFunction,
+  fixedId: FixedPhotoGroupId,
+): Array<{ id: string; display_name: string; requirement: string }> {
+  return INITIAL_PHOTO_SLOT_DEFS[fixedId].map((slot) => ({
+    id: slot.id,
+    display_name: t(slot.key),
+    requirement: slot.requirement,
+  }));
+}
 
 function toUpdate(catalog: ProjectInfoCatalog): ProjectInfoCatalogUpdate {
   return {
@@ -169,8 +449,23 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
   const [pickerTarget, setPickerTarget] = useState<{ group: number; field: number } | null>(null);
   const [pickerLoading, setPickerLoading] = useState(false);
   const [pickerError, setPickerError] = useState<string | null>(null);
-  const [pickerCandidates, setPickerCandidates] = useState<string[]>([]);
+  const [pickerCandidates, setPickerCandidates] = useState<TagCandidate[]>([]);
   const [pickerSelected, setPickerSelected] = useState<string | null>(null);
+  const [pickerSearch, setPickerSearch] = useState("");
+  const [titleTarget, setTitleTarget] = useState<{ group: number; field: number } | null>(null);
+  const [titleLoading, setTitleLoading] = useState(false);
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [titleCandidates, setTitleCandidates] = useState<TitleCandidate[]>([]);
+  const [titleSelected, setTitleSelected] = useState<string | null>(null);
+  const [titleSearch, setTitleSearch] = useState("");
+  const [pendingTags, setPendingTags] = useState<string[] | null>(null);
+  const [pendingTagSelected, setPendingTagSelected] = useState<string | null>(null);
+  const [activeGroup, setActiveGroup] = useState<number | "ungrouped">(0);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importGroups, setImportGroups] = useState<ImportGroupPreview[]>([]);
+  const [importConfirming, setImportConfirming] = useState(false);
 
   const occupiedTags = useMemo(() => {
     const tags = new Set<string>();
@@ -187,12 +482,56 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     return tags;
   }, [draft]);
 
+  const currentTagIndex = useMemo(() => {
+    const index = new Map<string, { group: number; field: number }>();
+    draft.groups.forEach((group, groupIndex) => {
+      group.fields.forEach((field, fieldIndex) => {
+        if (field.declaration_tag !== null && field.declaration_tag !== undefined) {
+          index.set(field.declaration_tag, { group: groupIndex, field: fieldIndex });
+        }
+      });
+    });
+    return index;
+  }, [draft]);
+
+  const filteredTagCandidates = useMemo(() => {
+    const keyword = pickerSearch.trim().toLowerCase();
+    if (keyword === "") {
+      return pickerCandidates;
+    }
+    return pickerCandidates.filter((candidate) => candidate.tag.toLowerCase().includes(keyword));
+  }, [pickerCandidates, pickerSearch]);
+
+  const filteredTitleCandidates = useMemo(() => {
+    const keyword = titleSearch.trim().toLowerCase();
+    if (keyword === "") {
+      return titleCandidates;
+    }
+    return titleCandidates.filter(
+      (candidate) =>
+        candidate.title.toLowerCase().includes(keyword) ||
+        candidate.tags.some((tag) => tag.toLowerCase().includes(keyword)),
+    );
+  }, [titleCandidates, titleSearch]);
+
+  const filteredPendingTags = useMemo(() => {
+    if (pendingTags === null) {
+      return null;
+    }
+    const keyword = titleSearch.trim().toLowerCase();
+    if (keyword === "") {
+      return pendingTags;
+    }
+    return pendingTags.filter((tag) => tag.toLowerCase().includes(keyword));
+  }, [pendingTags, titleSearch]);
+
   async function openTagPicker(groupIndex: number, fieldIndex: number): Promise<void> {
     setPickerTarget({ group: groupIndex, field: fieldIndex });
     setPickerLoading(true);
     setPickerError(null);
     setPickerCandidates([]);
     setPickerSelected(null);
+    setPickerSearch("");
     try {
       const selection = await fetchTemplateSelection();
       if (selection.path === null || selection.path === undefined || selection.path === "") {
@@ -204,18 +543,9 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       if (field === undefined) {
         return;
       }
-      const expected = field.field_type === "date" ? "date" : "plain_text";
-      const candidates = scan.issues
-        .filter(
-          (issue) =>
-            issue.kind === "unknown_tag" &&
-            issue.tag !== null &&
-            issue.tag !== "" &&
-            (issue.detail["control_type"] ?? "") === expected &&
-            !occupiedTags.has(issue.tag),
-        )
-        .map((issue) => issue.tag as string);
-      setPickerCandidates([...new Set(candidates)].sort());
+      setPickerCandidates(
+        buildTagCandidates(scan, field.field_type, occupiedTags, field.declaration_tag ?? null),
+      );
     } catch {
       setPickerError(t("projectInformation.tagPickerLoadFailed"));
     } finally {
@@ -241,12 +571,96 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       ),
     });
     setPickerTarget(null);
+    setPickerSearch("");
   }
 
-  const savedGroupIds = useMemo(
-    () => new Set(savedSnapshot?.groups.map((group) => group.id) ?? []),
-    [savedSnapshot],
-  );
+  function closeTitlePicker(): void {
+    setTitleTarget(null);
+    setTitleSelected(null);
+    setTitleSearch("");
+    setPendingTags(null);
+    setPendingTagSelected(null);
+  }
+
+  function applyTitleChoice(title: string, tag: string | null): void {
+    if (titleTarget === null) {
+      return;
+    }
+    const { group: groupIndex, field: fieldIndex } = titleTarget;
+    markDirty({
+      groups: draft.groups.map((item, i) =>
+        i === groupIndex
+          ? {
+              ...item,
+              fields: item.fields.map((entry, j) =>
+                j === fieldIndex
+                  ? {
+                      ...entry,
+                      display_name: title,
+                      ...(tag === null ? {} : { declaration_tag: tag }),
+                    }
+                  : entry,
+              ),
+            }
+          : item,
+      ),
+    });
+  }
+
+  async function openTitlePicker(groupIndex: number, fieldIndex: number): Promise<void> {
+    setTitleTarget({ group: groupIndex, field: fieldIndex });
+    setTitleLoading(true);
+    setTitleError(null);
+    setTitleCandidates([]);
+    setTitleSelected(null);
+    setTitleSearch("");
+    setPendingTags(null);
+    setPendingTagSelected(null);
+    try {
+      const selection = await fetchTemplateSelection();
+      if (selection.path === null || selection.path === undefined || selection.path === "") {
+        setTitleError(t("projectInformation.tagPickerNoSelection"));
+        return;
+      }
+      const scan = await scanDeclarationTemplate();
+      const field = draft.groups[groupIndex]?.fields[fieldIndex];
+      if (field === undefined) {
+        return;
+      }
+      setTitleCandidates(buildTitleCandidates(scan, occupiedTags, field.declaration_tag ?? null));
+    } catch {
+      setTitleError(t("projectInformation.titlePickerLoadFailed"));
+    } finally {
+      setTitleLoading(false);
+    }
+  }
+
+  function confirmTitlePicker(): void {
+    if (titleTarget === null || titleSelected === null) {
+      return;
+    }
+    const chosen = titleCandidates.find((candidate) => candidate.title === titleSelected);
+    if (chosen === undefined) {
+      return;
+    }
+    if (chosen.tags.length > 1) {
+      setPendingTags(chosen.tags);
+      setPendingTagSelected(null);
+      setTitleSearch("");
+      return;
+    }
+    applyTitleChoice(titleSelected, chosen.tags[0] ?? null);
+    closeTitlePicker();
+  }
+
+  function confirmPendingTagPicker(): void {
+    if (titleSelected === null || pendingTagSelected === null) {
+      return;
+    }
+    applyTitleChoice(titleSelected, pendingTagSelected);
+    closeTitlePicker();
+  }
+
   const savedFieldIds = useMemo(() => {
     const ids = new Set<string>();
     for (const group of savedSnapshot?.groups ?? []) {
@@ -281,6 +695,12 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
   const missingPhotoGroups = (FIXED_PHOTO_GROUPS as readonly string[]).filter(
     (id) => !presentPhotoGroupIds.has(id),
   );
+  const effectiveActive: number | "ungrouped" | null =
+    draft.groups.length === 0
+      ? (missingPhotoGroups.length > 0 ? "ungrouped" : null)
+      : activeGroup === "ungrouped"
+        ? (missingPhotoGroups.length > 0 ? "ungrouped" : 0)
+        : Math.min(activeGroup, draft.groups.length - 1);
 
   useEffect(() => {
     if (saveState === "saved") {
@@ -325,7 +745,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     return [{ path: error.fieldPath, message: t(error.messageKey, error.params) }];
   }
 
-  async function handleSave(): Promise<void> {
+  async function saveDraft(next: ProjectInfoCatalogUpdate): Promise<void> {
     if (saveState === "saving") {
       return;
     }
@@ -333,7 +753,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     setIssues([]);
     setFailureMessage(null);
     try {
-      const saved = await saveProjectInfoCatalog(draft);
+      const saved = await saveProjectInfoCatalog(next);
       const update = toUpdate(saved);
       queryClient.setQueryData(["project-information-catalog"], saved);
       setDraft(update);
@@ -353,15 +773,65 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     }
   }
 
+  async function handleSave(): Promise<void> {
+    await saveDraft(draft);
+  }
+
+  async function openImportPreview(): Promise<void> {
+    setImportOpen(true);
+    setImportLoading(true);
+    setImportError(null);
+    setImportGroups([]);
+    try {
+      const selection = await fetchTemplateSelection();
+      if (selection.path === null || selection.path === undefined || selection.path === "") {
+        setImportError(t("projectInformation.importNoSelection"));
+        return;
+      }
+      const scan = await scanDeclarationTemplate();
+      setImportGroups(buildImportPreview(scan, currentTagIndex, occupiedTags));
+    } catch {
+      setImportError(t("projectInformation.importLoadFailed"));
+    } finally {
+      setImportLoading(false);
+    }
+  }
+
+  async function confirmImportPreview(): Promise<void> {
+    if (importConfirming) {
+      return;
+    }
+    setImportConfirming(true);
+    try {
+      const next = applyImportPreview(
+        draft,
+        importGroups,
+        t("projectInformation.importOtherGroup"),
+      );
+      setImportOpen(false);
+      await saveDraft(next);
+    } finally {
+      setImportConfirming(false);
+    }
+  }
+
   function handleAddGroup(): void {
+    setActiveGroup(draft.groups.length);
     markDirty({
       groups: [...draft.groups, { id: "", display_name: "", fields: [] }],
     });
   }
 
+  function selectGroup(index: number | "ungrouped"): void {
+    setActiveGroup(index);
+  }
+
   function handleMoveGroup(index: number, offset: -1 | 1): void {
     const next = swapped(draft.groups, index, offset);
     if (next !== null) {
+      if (activeGroup === index) {
+        setActiveGroup(index + offset);
+      }
       markDirty({ groups: next });
     }
   }
@@ -401,7 +871,8 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     if (!target) {
       return;
     }
-    const slots = INITIAL_PHOTO_SLOTS[fixedId].map((slot) => ({
+    setActiveGroup(groupIndex);
+    const slots = initialPhotoSlots(t, fixedId).map((slot) => ({
       ...slot,
       is_active: true,
     }));
@@ -414,7 +885,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                 ...group.fields,
                 {
                   id: fixedId,
-                  display_name: PHOTO_GROUP_DISPLAY_NAMES[fixedId],
+                  display_name: photoGroupDisplayName(t, fixedId),
                   field_type: "photo_group",
                   requirement: "optional",
                   declaration_tag: null,
@@ -642,13 +1113,15 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
           : "saved";
 
   return (
-    <>
+    <div className="project-info-wide">
       <div className="catalog-toolbar">
         <Tag color={saveColors[displayState]}>{t(`projectInformation.save.${displayState}`)}</Tag>
+        <Button onClick={() => void openImportPreview()}>
+          {t("projectInformation.importFieldsButton")}
+        </Button>
         <Button type="primary" onClick={() => void handleSave()} loading={saveState === "saving"}>
           {t("projectInformation.saveSettings")}
         </Button>
-        <Button onClick={handleAddGroup}>{t("projectInformation.addGroup")}</Button>
       </div>
 
       {failureMessage !== null && <Alert type="error" message={failureMessage} showIcon />}
@@ -667,635 +1140,685 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         />
       )}
 
-      {draft.groups.length === 0 ? (
-        <p>{t("projectInformation.emptyGroups")}</p>
-      ) : (
-        draft.groups.map((group, groupIndex) => {
-          const groupPath = `groups.${groupIndex}`;
-          const groupLocked = group.id !== "" && savedGroupIds.has(group.id);
-          return (
-            <section
-              key={groupPath}
-              aria-label={`${t("projectInformation.groupName")} ${groupIndex + 1}`}
-            >
-              <h2>{`${group.display_name || t("projectInformation.groupName")} (${group.id || "-"})`}</h2>
-              <div data-field-path={`${groupPath}.id`}>
-                <label>
-                  {t("projectInformation.groupId")}
-                  <Input
-                    value={group.id}
-                    disabled={groupLocked}
-                    onChange={(event) =>
-                      markDirty({
-                        groups: draft.groups.map((item, i) =>
-                          i === groupIndex ? { ...item, id: event.target.value } : item,
-                        ),
-                      })
+      <div className="catalog-layout">
+        <aside className="catalog-sidebar">
+          <nav aria-label={t("projectInformation.groupNav")} className="catalog-sidebar-nav">
+            <ul>
+              {draft.groups.map((group, groupIndex) => (
+                <li key={`nav-groups.${groupIndex}`}>
+                  <button
+                    type="button"
+                    className={
+                      effectiveActive === groupIndex
+                        ? "catalog-sidebar-item active"
+                        : "catalog-sidebar-item"
                     }
-                    status={issueByPath.has(`${groupPath}.id`) ? "error" : undefined}
-                  />
-                </label>
-                {issueByPath.get(`${groupPath}.id`) && (
-                  <p role="alert">{issueByPath.get(`${groupPath}.id`)}</p>
-                )}
-              </div>
-              <div data-field-path={`${groupPath}.display_name`}>
-                <label>
-                  {t("projectInformation.groupName")}
-                  <Input
-                    value={group.display_name}
-                    onChange={(event) =>
-                      markDirty({
-                        groups: draft.groups.map((item, i) =>
-                          i === groupIndex ? { ...item, display_name: event.target.value } : item,
-                        ),
-                      })
+                    aria-current={effectiveActive === groupIndex ? "true" : undefined}
+                    onClick={() => selectGroup(groupIndex)}
+                  >
+                    <span>{group.display_name || t("projectInformation.groupName")}</span>
+                    <span className="catalog-sidebar-count">
+                      {t("projectInformation.groupFieldCount", {
+                        count: group.fields.length,
+                      })}
+                    </span>
+                  </button>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      selectGroup(groupIndex);
+                      handleAddField(groupIndex);
+                    }}
+                  >
+                    {t("projectInformation.addField")}
+                  </Button>
+                </li>
+              ))}
+              {missingPhotoGroups.length > 0 && (
+                <li key="nav-groups.ungrouped">
+                  <button
+                    type="button"
+                    className={
+                      effectiveActive === "ungrouped"
+                        ? "catalog-sidebar-item active"
+                        : "catalog-sidebar-item"
                     }
-                    status={issueByPath.has(`${groupPath}.display_name`) ? "error" : undefined}
-                  />
-                </label>
-                {issueByPath.get(`${groupPath}.display_name`) && (
-                  <p role="alert">{issueByPath.get(`${groupPath}.display_name`)}</p>
-                )}
-              </div>
-              <div>
-                <Button disabled={groupIndex === 0} onClick={() => handleMoveGroup(groupIndex, -1)}>
-                  {t("projectInformation.moveUp")}
-                </Button>
-                <Button
-                  disabled={groupIndex === draft.groups.length - 1}
-                  onClick={() => handleMoveGroup(groupIndex, 1)}
-                >
-                  {t("projectInformation.moveDown")}
-                </Button>
-                <Button
-                  danger
-                  disabled={group.fields.length > 0}
-                  onClick={() => setDeleteTarget({ kind: "group", index: groupIndex })}
-                >
-                  {t("projectInformation.deleteGroup")}
-                </Button>
-                <Button onClick={() => handleAddField(groupIndex)}>
-                  {t("projectInformation.addField")}
-                </Button>
-              </div>
+                    aria-current={effectiveActive === "ungrouped" ? "true" : undefined}
+                    onClick={() => selectGroup("ungrouped")}
+                  >
+                    <span>{t("projectInformation.ungroupedPhotoGroups")}</span>
+                    <span className="catalog-sidebar-count">
+                      {t("projectInformation.groupFieldCount", {
+                        count: missingPhotoGroups.length,
+                      })}
+                    </span>
+                  </button>
+                </li>
+              )}
+            </ul>
+            <Button onClick={handleAddGroup}>{t("projectInformation.addGroup")}</Button>
+          </nav>
+        </aside>
 
-              {group.fields.length === 0 ? (
-                <p>{t("projectInformation.emptyFields")}</p>
-              ) : (
-                group.fields.map((field, fieldIndex) => {
-                  const fieldPath = `${groupPath}.fields.${fieldIndex}`;
-                  if (field.field_type === "photo_group") {
-                    return (
-                      <div key={fieldPath}>
-                        <div>
-                          <Tag color="processing">{t("projectInformation.photoGroup")}</Tag>
-                        </div>
-                        <div data-field-path={`${fieldPath}.id`}>
-                          <label>
-                            {t("projectInformation.fieldId")}
-                            <Input value={field.id} disabled />
-                          </label>
-                          {issueByPath.get(`${fieldPath}.id`) && (
-                            <p role="alert">{issueByPath.get(`${fieldPath}.id`)}</p>
-                          )}
-                        </div>
-                        <div data-field-path={`${fieldPath}.display_name`}>
-                          <label>
-                            {t("projectInformation.fieldName")}
-                            <Input
-                              value={field.display_name}
-                              onChange={(event) =>
-                                markDirty({
-                                  groups: draft.groups.map((item, i) =>
-                                    i === groupIndex
-                                      ? {
-                                          ...item,
-                                          fields: item.fields.map((entry, j) =>
-                                            j === fieldIndex
-                                              ? {
-                                                  ...entry,
-                                                  display_name: event.target.value,
-                                                }
-                                              : entry,
-                                          ),
-                                        }
-                                      : item,
-                                  ),
-                                })
-                              }
-                              status={
-                                issueByPath.has(`${fieldPath}.display_name`) ? "error" : undefined
-                              }
-                            />
-                          </label>
-                          {issueByPath.get(`${fieldPath}.display_name`) && (
-                            <p role="alert">{issueByPath.get(`${fieldPath}.display_name`)}</p>
-                          )}
-                        </div>
-                        {issueByPath.get(fieldPath) && (
-                          <p role="alert">{issueByPath.get(fieldPath)}</p>
-                        )}
-                        <div>
-                          <label>
-                            {t("projectInformation.movePhotoGroup")}
-                            <Select
-                              value={String(groupIndex)}
-                              onChange={(value: string) =>
-                                handleMovePhotoGroup(groupIndex, fieldIndex, Number(value))
-                              }
-                              options={draft.groups.map((target, i) => ({
-                                value: String(i),
-                                label: `${target.display_name || t("projectInformation.groupName")} (${target.id || "-"})`,
-                              }))}
-                            />
-                          </label>
-                          <Button onClick={() => handleAddPhotoSlot(groupIndex, fieldIndex)}>
-                            {t("projectInformation.addPhotoSlot")}
-                          </Button>
-                        </div>
-                        {(field.photo_slots ?? []).map((slot, slotIndex) => {
-                          const slotPath = `${fieldPath}.photo_slots.${slotIndex}`;
-                          const slotLocked =
-                            slot.id !== "" &&
-                            slot.id !== PHOTO_SLOT_PREFIXES[field.id as FixedPhotoGroupId] &&
-                            savedSlotIds.has(slot.id);
-                          const isNewSlot = !savedSlotIds.has(slot.id) || slot.id === "";
-                          return (
-                            <div key={slotPath}>
-                              <div>
-                                <Tag color={slot.is_active ? "success" : "default"}>
-                                  {t(
-                                    slot.is_active
-                                      ? "projectInformation.slotActive"
-                                      : "projectInformation.slotInactive",
-                                  )}
-                                </Tag>
-                              </div>
-                              <div data-field-path={`${slotPath}.id`}>
-                                <label>
-                                  {t("projectInformation.photoSlotId")}
-                                  <Input
-                                    value={slot.id}
-                                    disabled={slotLocked}
-                                    onChange={(event) =>
-                                      markDirty({
-                                        groups: draft.groups.map((item, i) =>
-                                          i === groupIndex
-                                            ? {
-                                                ...item,
-                                                fields: item.fields.map((entry, j) =>
-                                                  j === fieldIndex
-                                                    ? {
-                                                        ...entry,
-                                                        photo_slots: (entry.photo_slots ?? []).map(
-                                                          (s, k) =>
-                                                            k === slotIndex
-                                                              ? { ...s, id: event.target.value }
-                                                              : s,
-                                                        ),
-                                                      }
-                                                    : entry,
-                                                ),
-                                              }
-                                            : item,
-                                        ),
-                                      })
-                                    }
-                                    status={issueByPath.has(`${slotPath}.id`) ? "error" : undefined}
-                                  />
-                                </label>
-                                {issueByPath.get(`${slotPath}.id`) && (
-                                  <p role="alert">{issueByPath.get(`${slotPath}.id`)}</p>
-                                )}
-                              </div>
-                              <div data-field-path={`${slotPath}.display_name`}>
-                                <label>
-                                  {t("projectInformation.photoSlotName")}
-                                  <Input
-                                    value={slot.display_name}
-                                    onChange={(event) =>
-                                      markDirty({
-                                        groups: draft.groups.map((item, i) =>
-                                          i === groupIndex
-                                            ? {
-                                                ...item,
-                                                fields: item.fields.map((entry, j) =>
-                                                  j === fieldIndex
-                                                    ? {
-                                                        ...entry,
-                                                        photo_slots: (entry.photo_slots ?? []).map(
-                                                          (s, k) =>
-                                                            k === slotIndex
-                                                              ? {
-                                                                  ...s,
-                                                                  display_name: event.target.value,
-                                                                }
-                                                              : s,
-                                                        ),
-                                                      }
-                                                    : entry,
-                                                ),
-                                              }
-                                            : item,
-                                        ),
-                                      })
-                                    }
-                                    status={
-                                      issueByPath.has(`${slotPath}.display_name`)
-                                        ? "error"
-                                        : undefined
-                                    }
-                                  />
-                                </label>
-                                {issueByPath.get(`${slotPath}.display_name`) && (
-                                  <p role="alert">{issueByPath.get(`${slotPath}.display_name`)}</p>
-                                )}
-                              </div>
-                              <div data-field-path={`${slotPath}.requirement`}>
-                                <label>
-                                  {t("projectInformation.photoSlotRequirement")}
-                                  <Select
-                                    value={slot.requirement}
-                                    onChange={(value: string) =>
-                                      markDirty({
-                                        groups: draft.groups.map((item, i) =>
-                                          i === groupIndex
-                                            ? {
-                                                ...item,
-                                                fields: item.fields.map((entry, j) =>
-                                                  j === fieldIndex
-                                                    ? {
-                                                        ...entry,
-                                                        photo_slots: (entry.photo_slots ?? []).map(
-                                                          (s, k) =>
-                                                            k === slotIndex
-                                                              ? { ...s, requirement: value }
-                                                              : s,
-                                                        ),
-                                                      }
-                                                    : entry,
-                                                ),
-                                              }
-                                            : item,
-                                        ),
-                                      })
-                                    }
-                                    options={[
-                                      {
-                                        value: "required_on_create",
-                                        label: t("projectInformation.requirementRequiredOnCreate"),
-                                      },
-                                      {
-                                        value: "required_before_report",
-                                        label: t(
-                                          "projectInformation.requirementRequiredBeforeReport",
-                                        ),
-                                      },
-                                      {
-                                        value: "optional",
-                                        label: t("projectInformation.requirementOptional"),
-                                      },
-                                    ]}
-                                  />
-                                </label>
-                                {issueByPath.get(`${slotPath}.requirement`) && (
-                                  <p role="alert">{issueByPath.get(`${slotPath}.requirement`)}</p>
-                                )}
-                              </div>
-                              <Button
-                                disabled={slotIndex === 0}
-                                onClick={() =>
-                                  handleMoveSlot(groupIndex, fieldIndex, slotIndex, -1)
-                                }
-                              >
-                                {t("projectInformation.moveUp")}
-                              </Button>
-                              <Button
-                                disabled={slotIndex === (field.photo_slots ?? []).length - 1}
-                                onClick={() => handleMoveSlot(groupIndex, fieldIndex, slotIndex, 1)}
-                              >
-                                {t("projectInformation.moveDown")}
-                              </Button>
-                              {isNewSlot ? (
-                                <Button
-                                  danger
-                                  onClick={() =>
-                                    handleRemoveUnsavedSlot(groupIndex, fieldIndex, slotIndex)
+        <div className="catalog-main">
+          {effectiveActive === null ? (
+            <p>{t("projectInformation.emptyGroups")}</p>
+          ) : (
+            draft.groups.map((group, groupIndex) => {
+              if (groupIndex !== effectiveActive) {
+                return null;
+              }
+              const groupPath = `groups.${groupIndex}`;
+              return (
+                <section
+                  key={groupPath}
+                  id={`project-info-group-${groupIndex}`}
+                  className="catalog-group-section"
+                  aria-label={`${t("projectInformation.groupName")} ${groupIndex + 1}`}
+                >
+                  <h2>{`${group.display_name || t("projectInformation.groupName")}`}</h2>
+                  <div data-field-path={`${groupPath}.display_name`}>
+                    <label>
+                      {t("projectInformation.groupName")}
+                      <Input
+                        value={group.display_name}
+                        onChange={(event) =>
+                          markDirty({
+                            groups: draft.groups.map((item, i) =>
+                              i === groupIndex
+                                ? { ...item, display_name: event.target.value }
+                                : item,
+                            ),
+                          })
+                        }
+                        status={issueByPath.has(`${groupPath}.display_name`) ? "error" : undefined}
+                      />
+                    </label>
+                    {issueByPath.get(`${groupPath}.display_name`) && (
+                      <p role="alert">{issueByPath.get(`${groupPath}.display_name`)}</p>
+                    )}
+                  </div>
+                  <div>
+                    <Button
+                      disabled={groupIndex === 0}
+                      onClick={() => handleMoveGroup(groupIndex, -1)}
+                    >
+                      {t("projectInformation.moveUp")}
+                    </Button>
+                    <Button
+                      disabled={groupIndex === draft.groups.length - 1}
+                      onClick={() => handleMoveGroup(groupIndex, 1)}
+                    >
+                      {t("projectInformation.moveDown")}
+                    </Button>
+                    <Button
+                      danger
+                      disabled={group.fields.length > 0}
+                      onClick={() => setDeleteTarget({ kind: "group", index: groupIndex })}
+                    >
+                      {t("projectInformation.deleteGroup")}
+                    </Button>
+                    <Button onClick={() => handleAddField(groupIndex)}>
+                      {t("projectInformation.addField")}
+                    </Button>
+                  </div>
+
+                  {group.fields.length === 0 ? (
+                    <p>{t("projectInformation.emptyFields")}</p>
+                  ) : (
+                    group.fields.map((field, fieldIndex) => {
+                      const fieldPath = `${groupPath}.fields.${fieldIndex}`;
+                      if (field.field_type === "photo_group") {
+                        return (
+                          <div key={fieldPath}>
+                            <div>
+                              <Tag color="processing">{t("projectInformation.photoGroup")}</Tag>
+                            </div>
+                            <div data-field-path={`${fieldPath}.display_name`}>
+                              <label>
+                                {t("projectInformation.fieldName")}
+                                <Input
+                                  value={field.display_name}
+                                  onChange={(event) =>
+                                    markDirty({
+                                      groups: draft.groups.map((item, i) =>
+                                        i === groupIndex
+                                          ? {
+                                              ...item,
+                                              fields: item.fields.map((entry, j) =>
+                                                j === fieldIndex
+                                                  ? {
+                                                      ...entry,
+                                                      display_name: event.target.value,
+                                                    }
+                                                  : entry,
+                                              ),
+                                            }
+                                          : item,
+                                      ),
+                                    })
                                   }
-                                >
-                                  {t("projectInformation.cancel")}
-                                </Button>
-                              ) : slot.is_active ? (
-                                <Button
-                                  danger
-                                  onClick={() =>
-                                    handleToggleSlotActive(groupIndex, fieldIndex, slotIndex, false)
+                                  status={
+                                    issueByPath.has(`${fieldPath}.display_name`)
+                                      ? "error"
+                                      : undefined
                                   }
-                                >
-                                  {t("projectInformation.deactivateSlot")}
-                                </Button>
-                              ) : (
-                                <Button
-                                  onClick={() =>
-                                    handleToggleSlotActive(groupIndex, fieldIndex, slotIndex, true)
-                                  }
-                                >
-                                  {t("projectInformation.reactivateSlot")}
-                                </Button>
+                                />
+                              </label>
+                              {issueByPath.get(`${fieldPath}.display_name`) && (
+                                <p role="alert">{issueByPath.get(`${fieldPath}.display_name`)}</p>
                               )}
                             </div>
-                          );
-                        })}
-                        <Button
-                          disabled={fieldIndex === 0}
-                          onClick={() => handleMoveField(groupIndex, fieldIndex, -1)}
-                        >
-                          {t("projectInformation.moveUp")}
-                        </Button>
-                        <Button
-                          disabled={fieldIndex === group.fields.length - 1}
-                          onClick={() => handleMoveField(groupIndex, fieldIndex, 1)}
-                        >
-                          {t("projectInformation.moveDown")}
-                        </Button>
-                      </div>
-                    );
-                  }
-                  const fieldLocked = field.id !== "" && savedFieldIds.has(field.id);
-                  const isNewField = !fieldLocked;
-                  const isTextType = TEXT_TYPES.has(field.field_type);
-                  return (
-                    <div key={fieldPath}>
-                      <div>
-                        <Tag color={field.is_active ? "success" : "default"}>
-                          {t(
-                            field.is_active
-                              ? "projectInformation.fieldActive"
-                              : "projectInformation.fieldInactive",
-                          )}
-                        </Tag>
-                      </div>
-                      <div data-field-path={`${fieldPath}.id`}>
-                        <label>
-                          {t("projectInformation.fieldId")}
-                          <Input
-                            value={field.id}
-                            disabled={fieldLocked}
-                            onChange={(event) =>
-                              markDirty({
-                                groups: draft.groups.map((item, i) =>
-                                  i === groupIndex
-                                    ? {
-                                        ...item,
-                                        fields: item.fields.map((entry, j) =>
-                                          j === fieldIndex
-                                            ? { ...entry, id: event.target.value }
-                                            : entry,
-                                        ),
+                            {issueByPath.get(fieldPath) && (
+                              <p role="alert">{issueByPath.get(fieldPath)}</p>
+                            )}
+                            <div>
+                              <label>
+                                {t("projectInformation.movePhotoGroup")}
+                                <Select
+                                  value={String(groupIndex)}
+                                  onChange={(value: string) =>
+                                    handleMovePhotoGroup(groupIndex, fieldIndex, Number(value))
+                                  }
+                                  options={draft.groups.map((target, i) => ({
+                                    value: String(i),
+                                    label: `${target.display_name || t("projectInformation.groupName")}`,
+                                  }))}
+                                />
+                              </label>
+                              <Button onClick={() => handleAddPhotoSlot(groupIndex, fieldIndex)}>
+                                {t("projectInformation.addPhotoSlot")}
+                              </Button>
+                            </div>
+                            {(field.photo_slots ?? []).map((slot, slotIndex) => {
+                              const slotPath = `${fieldPath}.photo_slots.${slotIndex}`;
+                              const slotLocked =
+                                slot.id !== "" &&
+                                slot.id !== PHOTO_SLOT_PREFIXES[field.id as FixedPhotoGroupId] &&
+                                savedSlotIds.has(slot.id);
+                              const isNewSlot = !savedSlotIds.has(slot.id) || slot.id === "";
+                              return (
+                                <div key={slotPath}>
+                                  <div>
+                                    <Tag color={slot.is_active ? "success" : "default"}>
+                                      {t(
+                                        slot.is_active
+                                          ? "projectInformation.slotActive"
+                                          : "projectInformation.slotInactive",
+                                      )}
+                                    </Tag>
+                                  </div>
+                                  <div data-field-path={`${slotPath}.id`}>
+                                    <label>
+                                      {t("projectInformation.photoSlotId")}
+                                      <Input
+                                        value={slot.id}
+                                        disabled={slotLocked}
+                                        onChange={(event) =>
+                                          markDirty({
+                                            groups: draft.groups.map((item, i) =>
+                                              i === groupIndex
+                                                ? {
+                                                    ...item,
+                                                    fields: item.fields.map((entry, j) =>
+                                                      j === fieldIndex
+                                                        ? {
+                                                            ...entry,
+                                                            photo_slots: (
+                                                              entry.photo_slots ?? []
+                                                            ).map((s, k) =>
+                                                              k === slotIndex
+                                                                ? { ...s, id: event.target.value }
+                                                                : s,
+                                                            ),
+                                                          }
+                                                        : entry,
+                                                    ),
+                                                  }
+                                                : item,
+                                            ),
+                                          })
+                                        }
+                                        status={
+                                          issueByPath.has(`${slotPath}.id`) ? "error" : undefined
+                                        }
+                                      />
+                                    </label>
+                                    {issueByPath.get(`${slotPath}.id`) && (
+                                      <p role="alert">{issueByPath.get(`${slotPath}.id`)}</p>
+                                    )}
+                                  </div>
+                                  <div data-field-path={`${slotPath}.display_name`}>
+                                    <label>
+                                      {t("projectInformation.photoSlotName")}
+                                      <Input
+                                        value={slot.display_name}
+                                        onChange={(event) =>
+                                          markDirty({
+                                            groups: draft.groups.map((item, i) =>
+                                              i === groupIndex
+                                                ? {
+                                                    ...item,
+                                                    fields: item.fields.map((entry, j) =>
+                                                      j === fieldIndex
+                                                        ? {
+                                                            ...entry,
+                                                            photo_slots: (
+                                                              entry.photo_slots ?? []
+                                                            ).map((s, k) =>
+                                                              k === slotIndex
+                                                                ? {
+                                                                    ...s,
+                                                                    display_name:
+                                                                      event.target.value,
+                                                                  }
+                                                                : s,
+                                                            ),
+                                                          }
+                                                        : entry,
+                                                    ),
+                                                  }
+                                                : item,
+                                            ),
+                                          })
+                                        }
+                                        status={
+                                          issueByPath.has(`${slotPath}.display_name`)
+                                            ? "error"
+                                            : undefined
+                                        }
+                                      />
+                                    </label>
+                                    {issueByPath.get(`${slotPath}.display_name`) && (
+                                      <p role="alert">
+                                        {issueByPath.get(`${slotPath}.display_name`)}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <div data-field-path={`${slotPath}.requirement`}>
+                                    <label>
+                                      {t("projectInformation.photoSlotRequirement")}
+                                      <Select
+                                        value={slot.requirement}
+                                        onChange={(value: string) =>
+                                          markDirty({
+                                            groups: draft.groups.map((item, i) =>
+                                              i === groupIndex
+                                                ? {
+                                                    ...item,
+                                                    fields: item.fields.map((entry, j) =>
+                                                      j === fieldIndex
+                                                        ? {
+                                                            ...entry,
+                                                            photo_slots: (
+                                                              entry.photo_slots ?? []
+                                                            ).map((s, k) =>
+                                                              k === slotIndex
+                                                                ? { ...s, requirement: value }
+                                                                : s,
+                                                            ),
+                                                          }
+                                                        : entry,
+                                                    ),
+                                                  }
+                                                : item,
+                                            ),
+                                          })
+                                        }
+                                        options={[
+                                          {
+                                            value: "required_on_create",
+                                            label: t(
+                                              "projectInformation.requirementRequiredOnCreate",
+                                            ),
+                                          },
+                                          {
+                                            value: "required_before_report",
+                                            label: t(
+                                              "projectInformation.requirementRequiredBeforeReport",
+                                            ),
+                                          },
+                                          {
+                                            value: "optional",
+                                            label: t("projectInformation.requirementOptional"),
+                                          },
+                                        ]}
+                                      />
+                                    </label>
+                                    {issueByPath.get(`${slotPath}.requirement`) && (
+                                      <p role="alert">
+                                        {issueByPath.get(`${slotPath}.requirement`)}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <Button
+                                    disabled={slotIndex === 0}
+                                    onClick={() =>
+                                      handleMoveSlot(groupIndex, fieldIndex, slotIndex, -1)
+                                    }
+                                  >
+                                    {t("projectInformation.moveUp")}
+                                  </Button>
+                                  <Button
+                                    disabled={slotIndex === (field.photo_slots ?? []).length - 1}
+                                    onClick={() =>
+                                      handleMoveSlot(groupIndex, fieldIndex, slotIndex, 1)
+                                    }
+                                  >
+                                    {t("projectInformation.moveDown")}
+                                  </Button>
+                                  {isNewSlot ? (
+                                    <Button
+                                      danger
+                                      onClick={() =>
+                                        handleRemoveUnsavedSlot(groupIndex, fieldIndex, slotIndex)
                                       }
-                                    : item,
-                                ),
-                              })
-                            }
-                            status={issueByPath.has(`${fieldPath}.id`) ? "error" : undefined}
-                          />
-                        </label>
-                        {issueByPath.get(`${fieldPath}.id`) && (
-                          <p role="alert">{issueByPath.get(`${fieldPath}.id`)}</p>
-                        )}
-                      </div>
-                      <div data-field-path={`${fieldPath}.display_name`}>
-                        <label>
-                          {t("projectInformation.fieldName")}
-                          <Input
-                            value={field.display_name}
-                            onChange={(event) =>
-                              markDirty({
-                                groups: draft.groups.map((item, i) =>
-                                  i === groupIndex
-                                    ? {
-                                        ...item,
-                                        fields: item.fields.map((entry, j) =>
-                                          j === fieldIndex
-                                            ? {
-                                                ...entry,
-                                                display_name: event.target.value,
-                                              }
-                                            : entry,
-                                        ),
+                                    >
+                                      {t("projectInformation.cancel")}
+                                    </Button>
+                                  ) : slot.is_active ? (
+                                    <Button
+                                      danger
+                                      onClick={() =>
+                                        handleToggleSlotActive(
+                                          groupIndex,
+                                          fieldIndex,
+                                          slotIndex,
+                                          false,
+                                        )
                                       }
-                                    : item,
-                                ),
-                              })
-                            }
-                            status={
-                              issueByPath.has(`${fieldPath}.display_name`) ? "error" : undefined
-                            }
-                          />
-                        </label>
-                        {issueByPath.get(`${fieldPath}.display_name`) && (
-                          <p role="alert">{issueByPath.get(`${fieldPath}.display_name`)}</p>
-                        )}
-                      </div>
-                      <div data-field-path={`${fieldPath}.field_type`}>
-                        <label>
-                          {t("projectInformation.fieldType")}
-                          <Select
-                            value={field.field_type}
-                            onChange={(value: string) =>
-                              handleFieldTypeChange(groupIndex, fieldIndex, value)
-                            }
-                            options={[
-                              {
-                                value: "single_line_text",
-                                label: t("projectInformation.singleLineText"),
-                              },
-                              {
-                                value: "multi_line_text",
-                                label: t("projectInformation.multiLineText"),
-                              },
-                              {
-                                value: "date",
-                                label: t("projectInformation.date"),
-                              },
-                              {
-                                value: "datetime_hour",
-                                label: t("projectInformation.datetimeHour"),
-                              },
-                              {
-                                value: "name_list",
-                                label: t("projectInformation.nameList"),
-                              },
-                            ]}
-                          />
-                        </label>
-                        {issueByPath.get(`${fieldPath}.field_type`) && (
-                          <p role="alert">{issueByPath.get(`${fieldPath}.field_type`)}</p>
-                        )}
-                      </div>
-                      <div data-field-path={`${fieldPath}.requirement`}>
-                        <label>
-                          {t("projectInformation.fieldRequirement")}
-                          <Select
-                            value={field.requirement}
-                            onChange={(value: string) =>
-                              markDirty({
-                                groups: draft.groups.map((item, i) =>
-                                  i === groupIndex
-                                    ? {
-                                        ...item,
-                                        fields: item.fields.map((entry, j) =>
-                                          j === fieldIndex
-                                            ? { ...entry, requirement: value }
-                                            : entry,
-                                        ),
+                                    >
+                                      {t("projectInformation.deactivateSlot")}
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      onClick={() =>
+                                        handleToggleSlotActive(
+                                          groupIndex,
+                                          fieldIndex,
+                                          slotIndex,
+                                          true,
+                                        )
                                       }
-                                    : item,
-                                ),
-                              })
-                            }
-                            options={[
-                              {
-                                value: "required_on_create",
-                                label: t("projectInformation.requirementRequiredOnCreate"),
-                              },
-                              {
-                                value: "required_before_report",
-                                label: t("projectInformation.requirementRequiredBeforeReport"),
-                              },
-                              {
-                                value: "optional",
-                                label: t("projectInformation.requirementOptional"),
-                              },
-                            ]}
-                          />
-                        </label>
-                        {issueByPath.get(`${fieldPath}.requirement`) && (
-                          <p role="alert">{issueByPath.get(`${fieldPath}.requirement`)}</p>
-                        )}
-                      </div>
-                      <div data-field-path={`${fieldPath}.declaration_tag`}>
-                        <label>
-                          {t("projectInformation.declarationTag")}
-                          <Input
-                            value={field.declaration_tag ?? ""}
-                            disabled={!isTextType}
-                            placeholder={t("projectInformation.declarationTagPlaceholder")}
-                            onChange={(event) =>
-                              markDirty({
-                                groups: draft.groups.map((item, i) =>
-                                  i === groupIndex
-                                    ? {
-                                        ...item,
-                                        fields: item.fields.map((entry, j) =>
-                                          j === fieldIndex
-                                            ? {
-                                                ...entry,
-                                                declaration_tag:
-                                                  event.target.value === ""
-                                                    ? null
-                                                    : event.target.value,
-                                              }
-                                            : entry,
-                                        ),
-                                      }
-                                    : item,
-                                ),
-                              })
-                            }
-                            status={
-                              issueByPath.has(`${fieldPath}.declaration_tag`) ? "error" : undefined
-                            }
-                          />
-                        </label>
-                        {isTextType && (
+                                    >
+                                      {t("projectInformation.reactivateSlot")}
+                                    </Button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            <Button
+                              disabled={fieldIndex === 0}
+                              onClick={() => handleMoveField(groupIndex, fieldIndex, -1)}
+                            >
+                              {t("projectInformation.moveUp")}
+                            </Button>
+                            <Button
+                              disabled={fieldIndex === group.fields.length - 1}
+                              onClick={() => handleMoveField(groupIndex, fieldIndex, 1)}
+                            >
+                              {t("projectInformation.moveDown")}
+                            </Button>
+                          </div>
+                        );
+                      }
+                      const fieldLocked = field.id !== "" && savedFieldIds.has(field.id);
+                      const isNewField = !fieldLocked;
+                      const isTextType = TEXT_TYPES.has(field.field_type);
+                      return (
+                        <div key={fieldPath}>
+                          <div>
+                            <Tag color={field.is_active ? "success" : "default"}>
+                              {t(
+                                field.is_active
+                                  ? "projectInformation.fieldActive"
+                                  : "projectInformation.fieldInactive",
+                              )}
+                            </Tag>
+                          </div>
+                          <div data-field-path={`${fieldPath}.display_name`}>
+                            <label>
+                              {t("projectInformation.fieldName")}
+                              <Input
+                                value={field.display_name}
+                                onChange={(event) =>
+                                  markDirty({
+                                    groups: draft.groups.map((item, i) =>
+                                      i === groupIndex
+                                        ? {
+                                            ...item,
+                                            fields: item.fields.map((entry, j) =>
+                                              j === fieldIndex
+                                                ? {
+                                                    ...entry,
+                                                    display_name: event.target.value,
+                                                  }
+                                                : entry,
+                                            ),
+                                          }
+                                        : item,
+                                    ),
+                                  })
+                                }
+                                status={
+                                  issueByPath.has(`${fieldPath}.display_name`) ? "error" : undefined
+                                }
+                              />
+                            </label>
+                            {isTextType && (
+                              <Button
+                                size="small"
+                                onClick={() => void openTitlePicker(groupIndex, fieldIndex)}
+                              >
+                                {t("projectInformation.titlePickerButton")}
+                              </Button>
+                            )}
+                            {issueByPath.get(`${fieldPath}.display_name`) && (
+                              <p role="alert">{issueByPath.get(`${fieldPath}.display_name`)}</p>
+                            )}
+                          </div>
+                          <div data-field-path={`${fieldPath}.field_type`}>
+                            <label>
+                              {t("projectInformation.fieldType")}
+                              <Select
+                                value={field.field_type}
+                                onChange={(value: string) =>
+                                  handleFieldTypeChange(groupIndex, fieldIndex, value)
+                                }
+                                options={[
+                                  {
+                                    value: "single_line_text",
+                                    label: t("projectInformation.singleLineText"),
+                                  },
+                                  {
+                                    value: "multi_line_text",
+                                    label: t("projectInformation.multiLineText"),
+                                  },
+                                  {
+                                    value: "date",
+                                    label: t("projectInformation.date"),
+                                  },
+                                  {
+                                    value: "datetime_hour",
+                                    label: t("projectInformation.datetimeHour"),
+                                  },
+                                  {
+                                    value: "name_list",
+                                    label: t("projectInformation.nameList"),
+                                  },
+                                ]}
+                              />
+                            </label>
+                            {issueByPath.get(`${fieldPath}.field_type`) && (
+                              <p role="alert">{issueByPath.get(`${fieldPath}.field_type`)}</p>
+                            )}
+                          </div>
+                          <div data-field-path={`${fieldPath}.requirement`}>
+                            <label>
+                              {t("projectInformation.fieldRequirement")}
+                              <Select
+                                value={field.requirement}
+                                onChange={(value: string) =>
+                                  markDirty({
+                                    groups: draft.groups.map((item, i) =>
+                                      i === groupIndex
+                                        ? {
+                                            ...item,
+                                            fields: item.fields.map((entry, j) =>
+                                              j === fieldIndex
+                                                ? { ...entry, requirement: value }
+                                                : entry,
+                                            ),
+                                          }
+                                        : item,
+                                    ),
+                                  })
+                                }
+                                options={[
+                                  {
+                                    value: "required_on_create",
+                                    label: t("projectInformation.requirementRequiredOnCreate"),
+                                  },
+                                  {
+                                    value: "required_before_report",
+                                    label: t("projectInformation.requirementRequiredBeforeReport"),
+                                  },
+                                  {
+                                    value: "optional",
+                                    label: t("projectInformation.requirementOptional"),
+                                  },
+                                ]}
+                              />
+                            </label>
+                            {issueByPath.get(`${fieldPath}.requirement`) && (
+                              <p role="alert">{issueByPath.get(`${fieldPath}.requirement`)}</p>
+                            )}
+                          </div>
+                          <div data-field-path={`${fieldPath}.declaration_tag`}>
+                            <label>
+                              {t("projectInformation.declarationTag")}
+                              <Input
+                                value={field.declaration_tag ?? ""}
+                                disabled={!isTextType}
+                                placeholder={t("projectInformation.declarationTagPlaceholder")}
+                                onChange={(event) =>
+                                  markDirty({
+                                    groups: draft.groups.map((item, i) =>
+                                      i === groupIndex
+                                        ? {
+                                            ...item,
+                                            fields: item.fields.map((entry, j) =>
+                                              j === fieldIndex
+                                                ? {
+                                                    ...entry,
+                                                    declaration_tag:
+                                                      event.target.value === ""
+                                                        ? null
+                                                        : event.target.value,
+                                                  }
+                                                : entry,
+                                            ),
+                                          }
+                                        : item,
+                                    ),
+                                  })
+                                }
+                                status={
+                                  issueByPath.has(`${fieldPath}.declaration_tag`)
+                                    ? "error"
+                                    : undefined
+                                }
+                              />
+                            </label>
+                            {isTextType && (
+                              <Button
+                                size="small"
+                                onClick={() => void openTagPicker(groupIndex, fieldIndex)}
+                              >
+                                {t("projectInformation.tagPickerButton")}
+                              </Button>
+                            )}
+                            {issueByPath.get(`${fieldPath}.declaration_tag`) && (
+                              <p role="alert">{issueByPath.get(`${fieldPath}.declaration_tag`)}</p>
+                            )}
+                            {(field.declaration_tag_history ?? []).length > 0 && (
+                              <p>
+                                <span>{t("projectInformation.declarationTagHistory")}</span>{" "}
+                                {(field.declaration_tag_history ?? []).map((tag) => (
+                                  <Tag key={tag}>{tag}</Tag>
+                                ))}
+                              </p>
+                            )}
+                          </div>
                           <Button
-                            size="small"
-                            onClick={() => void openTagPicker(groupIndex, fieldIndex)}
+                            disabled={fieldIndex === 0}
+                            onClick={() => handleMoveField(groupIndex, fieldIndex, -1)}
                           >
-                            {t("projectInformation.tagPickerButton")}
+                            {t("projectInformation.moveUp")}
                           </Button>
-                        )}
-                        {issueByPath.get(`${fieldPath}.declaration_tag`) && (
-                          <p role="alert">{issueByPath.get(`${fieldPath}.declaration_tag`)}</p>
-                        )}
-                        {(field.declaration_tag_history ?? []).length > 0 && (
-                          <p>
-                            <span>{t("projectInformation.declarationTagHistory")}</span>{" "}
-                            {(field.declaration_tag_history ?? []).map((tag) => (
-                              <Tag key={tag}>{tag}</Tag>
-                            ))}
-                          </p>
-                        )}
-                      </div>
-                      <Button
-                        disabled={fieldIndex === 0}
-                        onClick={() => handleMoveField(groupIndex, fieldIndex, -1)}
-                      >
-                        {t("projectInformation.moveUp")}
-                      </Button>
-                      <Button
-                        disabled={fieldIndex === group.fields.length - 1}
-                        onClick={() => handleMoveField(groupIndex, fieldIndex, 1)}
-                      >
-                        {t("projectInformation.moveDown")}
-                      </Button>
-                      {isNewField ? (
-                        <Button
-                          danger
-                          onClick={() => handleRemoveUnsavedField(groupIndex, fieldIndex)}
-                        >
-                          {t("projectInformation.cancel")}
-                        </Button>
-                      ) : field.is_active ? (
-                        <Button
-                          danger
-                          onClick={() => handleToggleFieldActive(groupIndex, fieldIndex, false)}
-                        >
-                          {t("projectInformation.deactivateField")}
-                        </Button>
-                      ) : (
-                        <Button
-                          onClick={() => handleToggleFieldActive(groupIndex, fieldIndex, true)}
-                        >
-                          {t("projectInformation.reactivateField")}
-                        </Button>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </section>
-          );
-        })
-      )}
+                          <Button
+                            disabled={fieldIndex === group.fields.length - 1}
+                            onClick={() => handleMoveField(groupIndex, fieldIndex, 1)}
+                          >
+                            {t("projectInformation.moveDown")}
+                          </Button>
+                          {isNewField ? (
+                            <Button
+                              danger
+                              onClick={() => handleRemoveUnsavedField(groupIndex, fieldIndex)}
+                            >
+                              {t("projectInformation.cancel")}
+                            </Button>
+                          ) : field.is_active ? (
+                            <Button
+                              danger
+                              onClick={() => handleToggleFieldActive(groupIndex, fieldIndex, false)}
+                            >
+                              {t("projectInformation.deactivateField")}
+                            </Button>
+                          ) : (
+                            <Button
+                              onClick={() => handleToggleFieldActive(groupIndex, fieldIndex, true)}
+                            >
+                              {t("projectInformation.reactivateField")}
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </section>
+              );
+            })
+          )}
 
-      {missingPhotoGroups.length > 0 && (
-        <section aria-label={t("projectInformation.ungroupedPhotoGroups")}>
-          <h2>{t("projectInformation.ungroupedPhotoGroups")}</h2>
-          <p>{t("projectInformation.ungroupedPhotoGroupsHint")}</p>
-          {missingPhotoGroups.map((fixedId) => (
-            <div key={fixedId}>
-              <Tag color="warning">{t("projectInformation.photoGroup")}</Tag>
-              <span>{`${PHOTO_GROUP_DISPLAY_NAMES[fixedId as FixedPhotoGroupId]} (${fixedId})`}</span>
-              {draft.groups.length === 0 ? null : (
-                <Select
-                  placeholder={t("projectInformation.placeIntoGroup")}
-                  value={undefined}
-                  onChange={(value: string) =>
-                    handlePlaceMissingPhotoGroup(fixedId as FixedPhotoGroupId, Number(value))
-                  }
-                  options={draft.groups.map((group, i) => ({
-                    value: String(i),
-                    label: `${group.display_name || t("projectInformation.groupName")} (${group.id || "-"})`,
-                  }))}
-                />
-              )}
-            </div>
-          ))}
-        </section>
-      )}
+          {effectiveActive === "ungrouped" && missingPhotoGroups.length > 0 && (
+            <section aria-label={t("projectInformation.ungroupedPhotoGroups")}>
+              <h2>{t("projectInformation.ungroupedPhotoGroups")}</h2>
+              <p>{t("projectInformation.ungroupedPhotoGroupsHint")}</p>
+              {missingPhotoGroups.map((fixedId) => (
+                <div key={fixedId}>
+                  <Tag color="warning">{t("projectInformation.photoGroup")}</Tag>
+                  <span>{photoGroupDisplayName(t, fixedId as FixedPhotoGroupId)}</span>
+                  {draft.groups.length === 0 ? null : (
+                    <Select
+                      placeholder={t("projectInformation.placeIntoGroup")}
+                      value={undefined}
+                      onChange={(value: string) =>
+                        handlePlaceMissingPhotoGroup(fixedId as FixedPhotoGroupId, Number(value))
+                      }
+                      options={draft.groups.map((group, i) => ({
+                        value: String(i),
+                        label: `${group.display_name || t("projectInformation.groupName")}`,
+                      }))}
+                    />
+                  )}
+                </div>
+              ))}
+            </section>
+          )}
+        </div>
+      </div>
 
       <Modal
         open={deleteTarget !== null}
@@ -1312,36 +1835,228 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         <p>{t("projectInformation.deleteGroupPrompt")}</p>
       </Modal>
 
-      <Modal
-        open={pickerTarget !== null}
-        title={t("projectInformation.tagPickerTitle")}
-        okText={t("projectInformation.tagPickerConfirm")}
-        cancelText={t("projectInformation.cancel")}
-        okButtonProps={{ disabled: pickerSelected === null, autoInsertSpace: false }}
-        cancelButtonProps={{ autoInsertSpace: false }}
-        onOk={confirmTagPicker}
-        onCancel={() => setPickerTarget(null)}
-      >
-        {pickerLoading && <Spin tip={t("projectInformation.tagPickerLoading")} />}
-        {!pickerLoading && pickerError !== null && (
-          <Alert type="error" showIcon title={pickerError} />
-        )}
-        {!pickerLoading && pickerError === null && pickerCandidates.length === 0 && (
-          <p>{t("projectInformation.tagPickerEmpty")}</p>
-        )}
-        {!pickerLoading && pickerCandidates.length > 0 && (
-          <Radio.Group
-            value={pickerSelected}
-            onChange={(event) => setPickerSelected(event.target.value as string)}
-          >
-            {pickerCandidates.map((tag) => (
-              <Radio key={tag} value={tag}>
-                {tag}
-              </Radio>
-            ))}
-          </Radio.Group>
-        )}
-      </Modal>
-    </>
+      {pickerTarget !== null && (
+        <Modal
+          open
+          title={t("projectInformation.tagPickerTitle")}
+          styles={{ body: { maxHeight: "60vh", overflowY: "auto" } }}
+          okText={t("projectInformation.tagPickerConfirm")}
+          cancelText={t("projectInformation.cancel")}
+          okButtonProps={{ disabled: pickerSelected === null, autoInsertSpace: false }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          onOk={confirmTagPicker}
+          onCancel={() => {
+            setPickerTarget(null);
+            setPickerSearch("");
+          }}
+        >
+          {pickerLoading && <Spin tip={t("projectInformation.tagPickerLoading")} />}
+          {!pickerLoading && pickerError !== null && (
+            <Alert type="error" showIcon title={pickerError} />
+          )}
+          {!pickerLoading && pickerError === null && pickerCandidates.length === 0 && (
+            <p>{t("projectInformation.tagPickerEmpty")}</p>
+          )}
+          {!pickerLoading && pickerError === null && pickerCandidates.length > 0 && (
+            <>
+              <Input
+                className="picker-search"
+                placeholder={t("projectInformation.tagPickerSearchPlaceholder")}
+                value={pickerSearch}
+                onChange={(event) => setPickerSearch(event.target.value)}
+                allowClear
+              />
+              {filteredTagCandidates.length === 0 ? (
+                <p>{t("projectInformation.tagPickerEmpty")}</p>
+              ) : (
+                <Radio.Group
+                  className="picker-options"
+                  value={pickerSelected}
+                  onChange={(event) => setPickerSelected(event.target.value as string)}
+                >
+                  {filteredTagCandidates.map((candidate) => (
+                    <Radio key={candidate.tag} value={candidate.tag} className="picker-option">
+                      <span className="picker-option-title">{candidate.tag}</span>
+                    </Radio>
+                  ))}
+                </Radio.Group>
+              )}
+            </>
+          )}
+        </Modal>
+      )}
+
+      {titleTarget !== null && (
+        <Modal
+          open
+          title={t("projectInformation.titlePickerTitle")}
+          styles={{ body: { maxHeight: "60vh", overflowY: "auto" } }}
+          okText={t("projectInformation.titlePickerConfirm")}
+          cancelText={
+            pendingTags === null
+              ? t("projectInformation.cancel")
+              : t("projectInformation.titlePickerBack")
+          }
+          okButtonProps={{
+            disabled: pendingTags === null ? titleSelected === null : pendingTagSelected === null,
+            autoInsertSpace: false,
+          }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          onOk={pendingTags === null ? confirmTitlePicker : confirmPendingTagPicker}
+          onCancel={() => {
+            if (pendingTags === null) {
+              closeTitlePicker();
+            } else {
+              setPendingTags(null);
+              setPendingTagSelected(null);
+            }
+          }}
+        >
+          {titleLoading && <Spin tip={t("projectInformation.titlePickerLoading")} />}
+          {!titleLoading && titleError !== null && (
+            <Alert type="error" showIcon title={titleError} />
+          )}
+          {!titleLoading && titleError === null && pendingTags === null && (
+            <>
+              {titleCandidates.length === 0 ? (
+                <p>{t("projectInformation.titlePickerEmpty")}</p>
+              ) : (
+                <>
+                  <Input
+                    className="picker-search"
+                    placeholder={t("projectInformation.titlePickerSearchPlaceholder")}
+                    value={titleSearch}
+                    onChange={(event) => setTitleSearch(event.target.value)}
+                    allowClear
+                  />
+                  {filteredTitleCandidates.length === 0 ? (
+                    <p>{t("projectInformation.titlePickerEmpty")}</p>
+                  ) : (
+                    <Radio.Group
+                      className="picker-options"
+                      value={titleSelected}
+                      onChange={(event) => setTitleSelected(event.target.value as string)}
+                    >
+                      {filteredTitleCandidates.map((candidate) => (
+                        <Radio
+                          key={candidate.title}
+                          value={candidate.title}
+                          className="picker-option"
+                        >
+                          <span className="picker-option-title">{candidate.title}</span>
+                          <span className="picker-option-tags">
+                            {candidate.tags.length === 0 ? (
+                              <Tag>{t("projectInformation.titlePickerUntagged")}</Tag>
+                            ) : (
+                              candidate.tags.map((tag) => <Tag key={tag}>{tag}</Tag>)
+                            )}
+                          </span>
+                        </Radio>
+                      ))}
+                    </Radio.Group>
+                  )}
+                </>
+              )}
+            </>
+          )}
+          {!titleLoading && titleError === null && pendingTags !== null && (
+            <>
+              <p>{t("projectInformation.titlePickerChooseTag", { title: titleSelected ?? "" })}</p>
+              <Input
+                className="picker-search"
+                placeholder={t("projectInformation.tagPickerSearchPlaceholder")}
+                value={titleSearch}
+                onChange={(event) => setTitleSearch(event.target.value)}
+                allowClear
+              />
+              <Radio.Group
+                className="picker-options"
+                value={pendingTagSelected}
+                onChange={(event) => setPendingTagSelected(event.target.value as string)}
+              >
+                {(filteredPendingTags ?? []).map((tag) => (
+                  <Radio key={tag} value={tag} className="picker-option">
+                    {t("projectInformation.titlePickerTagOption", {
+                      title: titleSelected ?? "",
+                      tag,
+                    })}
+                  </Radio>
+                ))}
+              </Radio.Group>
+            </>
+          )}
+        </Modal>
+      )}
+
+      {importOpen && (
+        <Modal
+          open
+          title={t("projectInformation.importTitle")}
+          styles={{ body: { maxHeight: "60vh", overflowY: "auto" } }}
+          okText={t("projectInformation.importConfirm")}
+          cancelText={t("projectInformation.cancel")}
+          okButtonProps={{
+            disabled: importLoading || importError !== null || importGroups.length === 0,
+            loading: importConfirming,
+            autoInsertSpace: false,
+          }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          onOk={() => void confirmImportPreview()}
+          onCancel={() => setImportOpen(false)}
+        >
+          {importLoading && <Spin tip={t("projectInformation.importLoading")} />}
+          {!importLoading && importError !== null && (
+            <Alert type="error" showIcon title={importError} />
+          )}
+          {!importLoading && importError === null && importGroups.length === 0 && (
+            <p>{t("projectInformation.importEmpty")}</p>
+          )}
+          {!importLoading &&
+            importError === null &&
+            importGroups.map((group) => {
+              const creates = group.fields.filter((field) => field.mode === "create").length;
+              const overwrites = group.fields.length - creates;
+              return (
+                <section key={group.prefix}>
+                  <h3>
+                    {group.prefix === IMPORT_MISC_PREFIX
+                      ? t("projectInformation.importOtherGroup")
+                      : group.prefix}
+                  </h3>
+                  <p>
+                    {t("projectInformation.importGroupSummary", {
+                      create: creates,
+                      overwrite: overwrites,
+                    })}
+                  </p>
+                  <ul>
+                    {group.fields.map((field) => (
+                      <li key={field.tag}>
+                        <Tag color={field.mode === "create" ? "success" : "warning"}>
+                          {t(
+                            field.mode === "create"
+                              ? "projectInformation.importNew"
+                              : "projectInformation.importOverwrite",
+                          )}
+                        </Tag>
+                        <span>{field.displayName}</span> <Tag>{field.tag}</Tag>
+                        {field.mode === "create" && (
+                          <span>
+                            {t(
+                              field.fieldType === "date"
+                                ? "projectInformation.date"
+                                : "projectInformation.singleLineText",
+                            )}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+        </Modal>
+      )}
+    </div>
   );
 }

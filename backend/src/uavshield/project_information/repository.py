@@ -1,6 +1,7 @@
 """Filesystem-backed project information catalog."""
 
 import json
+import secrets
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -34,6 +35,24 @@ class ProjectInfoValidationError(Exception):
 
 class ProjectInfoWriteError(Exception):
     """Raised when the catalog cannot be written to disk."""
+
+
+def _generate_group_id(used: set[str]) -> str:
+    """Generate a short lowercase-alphanumeric group id not in ``used``."""
+    while True:
+        candidate = "g" + secrets.token_hex(4)
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+
+
+def _generate_field_id(used: set[str]) -> str:
+    """Generate a short lowercase-alphanumeric field id not in ``used``."""
+    while True:
+        candidate = "f" + secrets.token_hex(4)
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
 
 
 def _merge_history(
@@ -78,6 +97,19 @@ class ProjectInfoRepository:
                 for old_field in old_group.fields:
                     old_by_id[old_field.id] = old_field
 
+        used_group_ids = {group.id for group in update.groups if group.id != ""}
+        for group in update.groups:
+            if group.id == "":
+                group.id = _generate_group_id(used_group_ids)
+
+        used_field_ids = {
+            field.id for group in update.groups for field in group.fields if field.id != ""
+        }
+        for group in update.groups:
+            for field in group.fields:
+                if field.id == "":
+                    field.id = _generate_field_id(used_field_ids)
+
         for group in update.groups:
             for field in group.fields:
                 new_current = field.declaration_tag if field.declaration_tag != "" else None
@@ -89,7 +121,7 @@ class ProjectInfoRepository:
                     if tag not in cleaned_history:
                         cleaned_history.append(tag)
                 field.declaration_tag_history = cleaned_history
-                old_field = old_by_id.get(field.id) if field.id != "" else None
+                old_field = old_by_id.get(field.id)
                 if old_field is not None:
                     field.declaration_tag_history = _merge_history(
                         old_field.declaration_tag,

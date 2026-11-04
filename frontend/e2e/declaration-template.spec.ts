@@ -78,7 +78,9 @@ test("自我宣告表範本頁籤可掃描並定位未知 Tag", async ({ page, r
   await expect(row.getByText("空白")).toBeVisible();
   await expect(row.getByText("unit-")).toBeVisible();
   await expect(page.getByText("未知 Tag")).toBeVisible();
-  await expect(page.getByText("UNKNOWN-E2E")).toBeVisible();
+  await expect(page.getByText("UNKNOWN-E2E").first()).toBeVisible();
+  const unknownRow = page.getByRole("row", { name: /UNKNOWN-E2E/ });
+  await expect(unknownRow.getByText("未定")).toBeVisible();
 
   await page.getByRole("button", { name: "重新掃描" }).click();
   await expect(page.getByText("發現問題 1 項")).toBeVisible();

@@ -24,12 +24,19 @@ class TemplateScanRow(BaseModel):
     status: str
     nearby_text: str | None
     titles: list[str]
+    first_seen_order: int | None
+
+
+class TemplateScanControlInfo(BaseModel):
+    nearby_text: str | None = None
+    title: str | None = None
 
 
 class TemplateScanIssue(BaseModel):
     kind: str
     tag: str | None
     detail: dict[str, str] = {}
+    controls: list[TemplateScanControlInfo] = []
 
 
 class TemplateScanResponse(BaseModel):

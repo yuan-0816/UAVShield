@@ -83,6 +83,13 @@ class TemplateScanRow:
     status: str
     nearby_text: str | None
     titles: list[str]
+    first_seen_order: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class BlankTagControl:
+    nearby_text: str | None
+    title: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +97,7 @@ class TemplateScanIssue:
     kind: str
     tag: str | None
     detail: dict[str, str] = field(default_factory=lambda: dict[str, str]())
+    controls: tuple[BlankTagControl, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +117,7 @@ class _Control:
     binding: tuple[str | None, str | None] | None
     nearby_text: str | None
     title: str | None
+    order: int
 
 
 def _local(element: Any) -> str:
@@ -281,7 +290,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
 
     nested_count = 0
     controls: list[_Control] = []
-    for sdt in sdts:
+    for order, sdt in enumerate(sdts):
         if _in_textbox(sdt):
             continue
         if _is_nested(sdt):
@@ -304,6 +313,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                 binding=_binding(sdt_pr),
                 nearby_text=_nearby_text(sdt),
                 title=_title(sdt_pr),
+                order=order,
             )
         )
 
@@ -339,30 +349,54 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
     for control in controls:
         by_tag.setdefault(control.tag, []).append(control)
 
+    first_seen: dict[str, int] = {}
+    for control in controls:
+        if control.tag is None:
+            continue
+        prev = first_seen.get(control.tag)
+        if prev is None or control.order < prev:
+            first_seen[control.tag] = control.order
+
     rows: list[TemplateScanRow] = []
     issues: list[TemplateScanIssue] = []
 
     if nested_count > 0:
         issues.append(TemplateScanIssue(kind="nested_control", tag=None, detail={}))
 
+    unknown_groups: list[tuple[str, list[_Control]]] = []
     for tag, group in by_tag.items():
         if tag is None:
             issues.append(
-                TemplateScanIssue(kind="blank_tag", tag=None, detail={"count": str(len(group))})
+                TemplateScanIssue(
+                    kind="blank_tag",
+                    tag=None,
+                    detail={"count": str(len(group))},
+                    controls=tuple(
+                        BlankTagControl(nearby_text=control.nearby_text, title=control.title)
+                        for control in group
+                    ),
+                )
             )
             continue
         if tag in current_by_tag:
             continue
         count_detail = str(len(group))
+        group_control_type = (
+            group[0].control_type if len({c.control_type for c in group}) == 1 else "mixed"
+        )
         if tag in history_owner:
             owner = history_owner[tag]
-            detail = {"count": count_detail}
+            detail = {"count": count_detail, "control_type": group_control_type}
             if owner.current_tag:
                 detail["current_tag"] = owner.current_tag
             issues.append(TemplateScanIssue(kind="historical_tag", tag=tag, detail=detail))
         elif tag in inactive_by_tag:
             issues.append(
-                TemplateScanIssue(kind="deactivated_tag", tag=tag, detail={"count": count_detail})
+                TemplateScanIssue(
+                    kind="deactivated_tag",
+                    tag=tag,
+                    detail={"count": count_detail, "control_type": group_control_type},
+                )
             )
         elif tag in nontext_by_tag:
             issues.append(
@@ -372,6 +406,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                     detail={
                         "field_type": nontext_by_tag[tag].field_type,
                         "count": count_detail,
+                        "control_type": group_control_type,
                     },
                 )
             )
@@ -386,6 +421,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                     detail={"count": count_detail, "control_type": control_type or "unknown"},
                 )
             )
+            unknown_groups.append((tag, group))
 
     for view in fields:
         if view.current_tag in (None, ""):
@@ -408,6 +444,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                     status="error",
                     nearby_text=None,
                     titles=[],
+                    first_seen_order=None,
                 )
             )
             issues.append(TemplateScanIssue(kind="missing", tag=view.current_tag, detail={}))
@@ -486,6 +523,47 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                 status=status,
                 nearby_text=nearby,
                 titles=_row_titles(group),
+                first_seen_order=first_seen.get(view.current_tag) if view.current_tag else None,
+            )
+        )
+
+    for tag, group in unknown_groups:
+        actual = len(group)
+        unknown_control_type: str | None = (
+            group[0].control_type if len({c.control_type for c in group}) == 1 else "mixed"
+        )
+        if actual == 1:
+            unknown_sync_status = "single"
+        else:
+            bindings = {c.binding for c in group}
+            if len(bindings) == 1 and next(iter(bindings)) is not None:
+                unknown_sync_status = "synced"
+            else:
+                unknown_sync_status = "unsynced"
+        unknown_text_status = "placeholder"
+        for control in group:
+            if control.has_value:
+                unknown_text_status = "actual_value"
+                break
+        unknown_nearby: str | None = None
+        for control in group:
+            if control.nearby_text:
+                unknown_nearby = control.nearby_text
+                break
+        rows.append(
+            TemplateScanRow(
+                field_id=None,
+                display_name=None,
+                tag=tag,
+                expected_count=0,
+                actual_count=actual,
+                control_type=unknown_control_type,
+                sync_status=unknown_sync_status,
+                text_status=unknown_text_status,
+                status="error",
+                nearby_text=unknown_nearby,
+                titles=_row_titles(group),
+                first_seen_order=first_seen.get(tag),
             )
         )
 

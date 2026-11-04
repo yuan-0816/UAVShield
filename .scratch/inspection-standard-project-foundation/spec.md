@@ -67,10 +67,10 @@ Status: ready-for-agent
 
 44. As a 維護者, I want to manage one global project information field catalog, so that every existing and new project uses the same current field definitions.
 45. As a 維護者, I want to create, rename, order, and delete empty project information groups, so that project information can be organized without hard-coded sections.
-46. As a 維護者, I want each group to have a stable readable ID and editable display name, so that presentation can change without changing identity.
+46. As a 維護者, I want each group to have a system-generated stable ID and editable display name, so that presentation can change without changing identity.
 47. As a 維護者, I want only one level of groups, fields, and photo slots, so that the catalog remains understandable and projects can store values flatly.
 48. As a 維護者, I want to add and edit general project information fields, so that customer and inspection data can evolve without code changes.
-49. As a 維護者, I want each field to have a stable ID that becomes immutable after its first save, so that renamed fields continue to address the same project values.
+49. As a 維護者, I want each field to have a system-generated stable ID that becomes immutable after its first save, so that renamed fields continue to address the same project values without manual ID entry.
 50. As a 維護者, I want field display names unique only within their group, so that different groups may use natural labels without creating unstable global keys.
 51. As a 維護者, I want field types for single-line text, multiline text, date, hourly Taipei date-time, name／text list, and photo group, so that the confirmed project information formats are represented explicitly.
 52. As a 維護者, I want non-photo field types to remain editable without scanning all projects, so that the global catalog can evolve while each project reports incompatible existing values locally.
@@ -207,13 +207,15 @@ Status: ready-for-agent
 
 - The catalog is one live, unversioned global definition shared by every project. Projects never store a catalog snapshot.
 - The catalog tree has exactly group → field → photo slot. Groups cannot contain subgroups. Only photo-group fields contain slots.
-- Groups, general fields, and photo slots use stable readable IDs that become immutable after first save. Presentation names and order remain editable.
+- Groups use system-generated stable IDs assigned by the backend on first save and never shown in the frontend. General fields use system-generated stable IDs assigned by the backend on first save and never shown in the frontend; existing handwritten IDs (including fixed photo groups and seed data) are kept as-is. Photo slots use stable readable IDs that become immutable after first save. Presentation names and order remain editable.
 - Project values are flat by field ID. Photo-group values alone map stable slot IDs to project-relative photo information.
 - General field types are single-line text, multiline text, date, hourly Taipei date-time, and name／text list. Photo groups are system-required special fields and cannot convert to or from other types.
 - Filling requirement is one of required on creation, required before formal report, or optional. Rules remain in the live catalog; projects store values rather than a copied rule.
 - Fields are deactivated rather than permanently deleted. Existing values remain visible and editable until explicitly cleared and saved; reactivation restores normal visibility.
 - Initial configuration contains fixed UAV, GCS, and ENV photo groups with nine initial report-required slots. The groups cannot be deleted or deactivated, but slots and their order, labels, active state, and requirements are configurable.
 - Catalog changes are staged in the frontend and saved only through one explicit, whole-catalog validation and write.
+- The fields-and-groups tab uses a left group-navigation sidebar with a right long form: the sidebar lists each group display name with field count, scrolls to the group on click, and holds the add-group button plus a per-group add-field shortcut; the save bar is sticky at the top; the page uses a page-scoped full-width layout breaking the 880px centered constraint.
+- The fields-and-groups tab offers import-from-template preview: scan the current template, group unknown Tags by first dotted segment (dotless Tags in one trailing group), and preview per-group created versus overwritten fields without writing; groups order by earliest in-document appearance and fields within each group follow document order rather than alphabetical sorting; display names come from Word titles (Tag when untitled), plain-text maps to single-line text and date maps to date, existing Tags are marked overwrite with display names rewritten from titles; confirming saves the whole catalog through existing validation, canceling writes nothing. When no template is selected, the preview shows a reminder to choose the template path on the Self-Declaration Template page instead of a generic error, with no file picker on this page.
 
 ### Self-declaration template management and OOXML
 

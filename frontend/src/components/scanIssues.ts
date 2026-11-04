@@ -1,7 +1,13 @@
+export interface ScanIssueControlInfo {
+  nearby_text?: string | null;
+  title?: string | null;
+}
+
 export interface ScanIssueLike {
   kind: string;
   tag?: string | null;
   detail?: Record<string, string>;
+  controls?: ScanIssueControlInfo[];
 }
 
 export const CONTROL_TYPE_I18N_KEYS: Record<string, string> = {
