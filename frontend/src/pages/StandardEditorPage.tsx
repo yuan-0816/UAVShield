@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Spin, Tag } from "antd";
 import type { TFunction } from "i18next";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 
@@ -23,6 +23,7 @@ import {
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { errataDraftOf } from "../errata";
 import { formatTaipeiDateTime } from "../format";
+import { useUnsavedChanges } from "../useUnsavedChanges";
 import {
   inspectionTargets,
   isIncompleteTestItem,
@@ -158,17 +159,14 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
   const standardIdFixed = document.copied_from_standard_version_id != null;
   const allIssues = [...fieldIssues, ...activationIssues];
 
-  useEffect(() => {
-    if (saveState === "saved") {
-      return;
-    }
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [saveState]);
+  const discardDraftEdits = useCallback(() => {
+    draftRef.current = savedRef.current;
+    failedSaveRef.current = null;
+    setDraft(savedRef.current);
+    setSaveState("saved");
+    clearIssues();
+  }, []);
+  useUnsavedChanges(saveState !== "saved", discardDraftEdits);
 
   function updateSelection(next: Selection): void {
     selectionRef.current = next;

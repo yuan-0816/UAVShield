@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Radio, Select, Spin, Tabs, Tag } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
@@ -19,6 +19,7 @@ import {
   type ProjectInfoCatalogUpdate,
 } from "../api/projectInformation";
 import { WorkspaceShell } from "../components/WorkspaceShell";
+import { useUnsavedChanges } from "../useUnsavedChanges";
 import { DeclarationTemplateTab } from "./DeclarationTemplateTab";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
@@ -734,18 +735,6 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         : Math.min(activeGroup, draft.groups.length - 1);
 
   useEffect(() => {
-    if (saveState === "saved") {
-      return;
-    }
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [saveState]);
-
-  useEffect(() => {
     const path = pendingFieldFocus.current;
     if (path === null) {
       return;
@@ -1160,6 +1149,14 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         : dirty
           ? "unsaved"
           : "saved";
+
+  const discardCatalogDraft = useCallback(() => {
+    setDraft(savedSnapshot);
+    setIssues([]);
+    setFailureMessage(null);
+    setSaveState("saved");
+  }, [savedSnapshot]);
+  useUnsavedChanges(displayState !== "saved", discardCatalogDraft);
 
   return (
     <div className="project-info-wide">

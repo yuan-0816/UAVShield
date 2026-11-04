@@ -531,6 +531,12 @@ export const zhTW = {
       opening: "開啟中",
       openFailed: "無法開啟專案",
     },
+    unsavedGuard: {
+      title: "尚有未儲存的變更",
+      message: "現在離開會遺失未儲存的變更，請確認是否離開此頁。",
+      stay: "繼續編輯",
+      leave: "放棄變更並離開",
+    },
     picker: {
       busy: "另一個選擇視窗已開啟，請先完成或取消",
       failed: "選擇視窗開啟失敗，請重試",
