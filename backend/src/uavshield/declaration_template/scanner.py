@@ -488,7 +488,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
             status = "error"
             issues.append(
                 TemplateScanIssue(
-                    kind="count_mismatch",
+                    kind="unsynced",
                     tag=view.current_tag,
                     detail={"actual": str(actual)},
                 )

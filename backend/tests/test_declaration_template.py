@@ -239,7 +239,7 @@ def test_duplicate_tags_without_shared_binding_are_count_errors(tmp_path: Path) 
     assert result.valid is False
     assert result.rows[0].actual_count == 2
     assert result.rows[0].sync_status == "unsynced"
-    assert [issue.kind for issue in result.issues] == ["count_mismatch"]
+    assert [issue.kind for issue in result.issues] == ["unsynced"]
 
 
 def test_duplicate_tags_with_shared_binding_report_synced(tmp_path: Path) -> None:

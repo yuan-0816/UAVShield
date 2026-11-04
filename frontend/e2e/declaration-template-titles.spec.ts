@@ -90,8 +90,9 @@ test("標題辨認與未知 Tag 里程碑：掃描見標題與未定列，建欄
   await expect(unknownRow.getByText("純文字")).toBeVisible();
 
   await expect(page.getByText("未知 Tag")).toBeVisible();
-  await expect(page.getByText(/附近文字：備註說明/)).toBeVisible();
-  await expect(page.getByText("標題：待補標題")).toBeVisible();
+  const blankRow = page.getByRole("row", { name: /（空白）/ });
+  await expect(blankRow.getByText(/備註說明/)).toBeVisible();
+  await expect(blankRow.getByText("待補標題")).toBeVisible();
 
   await expect(page.getByText("TAG-E2E-T-PIC")).toHaveCount(0);
   await expect(page.getByText("掃描尚未完全通過，無法確認")).toBeVisible();

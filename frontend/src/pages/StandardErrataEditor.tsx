@@ -1,5 +1,5 @@
 import { Alert, Button, Tag } from "antd";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiRequestError, type ApiIssue } from "../api/client";
@@ -15,6 +15,7 @@ import { buildErrata, errataDraftOf } from "../errata";
 import { ChapterPanel, EditorField, TestItemPanel } from "./StandardEditorPanels";
 import { ConfirmErrataModal, DiscardErrataModal } from "./StandardErrataPanels";
 import { chapterIndexOf, selectionForPath, type Selection } from "./standardEditorNavigation";
+import { useUnsavedChanges } from "../useUnsavedChanges";
 
 type FieldIssue = { path: string; message: string };
 
@@ -45,17 +46,11 @@ export function StandardErrataEditor({
   const build = buildErrata(document, draft);
   const dirty = build.changes.length > 0;
 
-  useEffect(() => {
-    if (!dirty) {
-      return;
-    }
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [dirty]);
+  const discardErrataDraft = useCallback(() => {
+    setDraft(errataDraftOf(document));
+    clearFeedback();
+  }, [document]);
+  useUnsavedChanges(dirty, discardErrataDraft);
 
   function clearFeedback(): void {
     setIssues([]);

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Radio, Select, Spin, Tabs, Tag } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
@@ -19,6 +19,7 @@ import {
   type ProjectInfoCatalogUpdate,
 } from "../api/projectInformation";
 import { WorkspaceShell } from "../components/WorkspaceShell";
+import { useUnsavedChanges } from "../useUnsavedChanges";
 import { DeclarationTemplateTab } from "./DeclarationTemplateTab";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
@@ -125,13 +126,7 @@ function buildImportPreview(
     .map(([prefix, fields]) => ({
       prefix,
       fields: fields.sort((a, b) =>
-        a.order === b.order
-          ? a.tag < b.tag
-            ? -1
-            : a.tag > b.tag
-              ? 1
-              : 0
-          : a.order - b.order,
+        a.order === b.order ? (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0) : a.order - b.order,
       ),
       order: Math.min(...fields.map((field) => field.order)),
     }))
@@ -312,16 +307,48 @@ const INITIAL_PHOTO_SLOT_DEFS: Record<
   Array<{ id: string; key: string; requirement: string }>
 > = {
   "uav.photos": [
-    { id: "uav.front", key: "projectInformation.photoSlots.uavFront", requirement: "required_before_report" },
-    { id: "uav.back", key: "projectInformation.photoSlots.uavBack", requirement: "required_before_report" },
-    { id: "uav.left", key: "projectInformation.photoSlots.uavLeft", requirement: "required_before_report" },
-    { id: "uav.right", key: "projectInformation.photoSlots.uavRight", requirement: "required_before_report" },
-    { id: "uav.top", key: "projectInformation.photoSlots.uavTop", requirement: "required_before_report" },
-    { id: "uav.bottom", key: "projectInformation.photoSlots.uavBottom", requirement: "required_before_report" },
+    {
+      id: "uav.front",
+      key: "projectInformation.photoSlots.uavFront",
+      requirement: "required_before_report",
+    },
+    {
+      id: "uav.back",
+      key: "projectInformation.photoSlots.uavBack",
+      requirement: "required_before_report",
+    },
+    {
+      id: "uav.left",
+      key: "projectInformation.photoSlots.uavLeft",
+      requirement: "required_before_report",
+    },
+    {
+      id: "uav.right",
+      key: "projectInformation.photoSlots.uavRight",
+      requirement: "required_before_report",
+    },
+    {
+      id: "uav.top",
+      key: "projectInformation.photoSlots.uavTop",
+      requirement: "required_before_report",
+    },
+    {
+      id: "uav.bottom",
+      key: "projectInformation.photoSlots.uavBottom",
+      requirement: "required_before_report",
+    },
   ],
   "gcs.photos": [
-    { id: "gcs.front", key: "projectInformation.photoSlots.gcsFront", requirement: "required_before_report" },
-    { id: "gcs.back", key: "projectInformation.photoSlots.gcsBack", requirement: "required_before_report" },
+    {
+      id: "gcs.front",
+      key: "projectInformation.photoSlots.gcsFront",
+      requirement: "required_before_report",
+    },
+    {
+      id: "gcs.back",
+      key: "projectInformation.photoSlots.gcsBack",
+      requirement: "required_before_report",
+    },
   ],
   "environment.photos": [
     {
@@ -460,6 +487,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
   const [titleSearch, setTitleSearch] = useState("");
   const [pendingTags, setPendingTags] = useState<string[] | null>(null);
   const [pendingTagSelected, setPendingTagSelected] = useState<string | null>(null);
+  const pendingFieldFocus = useRef<string | null>(null);
   const [activeGroup, setActiveGroup] = useState<number | "ungrouped">(0);
   const [importOpen, setImportOpen] = useState(false);
   const [importLoading, setImportLoading] = useState(false);
@@ -697,22 +725,28 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
   );
   const effectiveActive: number | "ungrouped" | null =
     draft.groups.length === 0
-      ? (missingPhotoGroups.length > 0 ? "ungrouped" : null)
+      ? missingPhotoGroups.length > 0
+        ? "ungrouped"
+        : null
       : activeGroup === "ungrouped"
-        ? (missingPhotoGroups.length > 0 ? "ungrouped" : 0)
+        ? missingPhotoGroups.length > 0
+          ? "ungrouped"
+          : 0
         : Math.min(activeGroup, draft.groups.length - 1);
 
   useEffect(() => {
-    if (saveState === "saved") {
+    const path = pendingFieldFocus.current;
+    if (path === null) {
       return;
     }
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [saveState]);
+    const input = document.querySelector<HTMLInputElement>(`[data-field-path="${path}"] input`);
+    if (input === null) {
+      return;
+    }
+    input.scrollIntoView?.({ block: "center" });
+    input.focus();
+    pendingFieldFocus.current = null;
+  }, [draft]);
 
   const issueByPath = useMemo(() => {
     const map = new Map<string, string>();
@@ -900,7 +934,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
     });
   }
 
-  function handleMovePhotoGroup(
+  function handleMoveFieldToGroup(
     fromGroupIndex: number,
     fieldIndex: number,
     toGroupIndex: number,
@@ -909,10 +943,14 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       return;
     }
     const source = draft.groups[fromGroupIndex];
+    const target = draft.groups[toGroupIndex];
     const moving = source?.fields[fieldIndex];
-    if (!source || !moving) {
+    if (!source || !target || !moving) {
       return;
     }
+    const targetFieldIndex = target.fields.length;
+    setActiveGroup(toGroupIndex);
+    pendingFieldFocus.current = `groups.${toGroupIndex}.fields.${targetFieldIndex}.display_name`;
     markDirty({
       groups: draft.groups.map((group, i) => {
         if (i === fromGroupIndex) {
@@ -1111,6 +1149,14 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
         : dirty
           ? "unsaved"
           : "saved";
+
+  const discardCatalogDraft = useCallback(() => {
+    setDraft(savedSnapshot);
+    setIssues([]);
+    setFailureMessage(null);
+    setSaveState("saved");
+  }, [savedSnapshot]);
+  useUnsavedChanges(displayState !== "saved", discardCatalogDraft);
 
   return (
     <div className="project-info-wide">
@@ -1314,16 +1360,25 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                             )}
                             <div>
                               <label>
-                                {t("projectInformation.movePhotoGroup")}
+                                {t("projectInformation.fieldGroup")}
                                 <Select
-                                  value={String(groupIndex)}
+                                  value={null}
+                                  placeholder={t("projectInformation.moveToGroup")}
                                   onChange={(value: string) =>
-                                    handleMovePhotoGroup(groupIndex, fieldIndex, Number(value))
+                                    handleMoveFieldToGroup(groupIndex, fieldIndex, Number(value))
                                   }
-                                  options={draft.groups.map((target, i) => ({
-                                    value: String(i),
-                                    label: `${target.display_name || t("projectInformation.groupName")}`,
-                                  }))}
+                                  options={draft.groups.flatMap((target, i) =>
+                                    i === groupIndex
+                                      ? []
+                                      : [
+                                          {
+                                            value: String(i),
+                                            label:
+                                              target.display_name ||
+                                              t("projectInformation.groupName"),
+                                          },
+                                        ],
+                                  )}
                                 />
                               </label>
                               <Button onClick={() => handleAddPhotoSlot(groupIndex, fieldIndex)}>
@@ -1616,6 +1671,30 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                             {issueByPath.get(`${fieldPath}.display_name`) && (
                               <p role="alert">{issueByPath.get(`${fieldPath}.display_name`)}</p>
                             )}
+                          </div>
+                          <div>
+                            <label>
+                              {t("projectInformation.fieldGroup")}
+                              <Select
+                                value={null}
+                                placeholder={t("projectInformation.moveToGroup")}
+                                onChange={(value: string) =>
+                                  handleMoveFieldToGroup(groupIndex, fieldIndex, Number(value))
+                                }
+                                options={draft.groups.flatMap((target, i) =>
+                                  i === groupIndex
+                                    ? []
+                                    : [
+                                        {
+                                          value: String(i),
+                                          label:
+                                            target.display_name ||
+                                            t("projectInformation.groupName"),
+                                        },
+                                      ],
+                                )}
+                              />
+                            </label>
                           </div>
                           <div data-field-path={`${fieldPath}.field_type`}>
                             <label>

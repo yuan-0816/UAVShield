@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ConfigProvider } from "antd";
+import zhTW from "antd/locale/zh_TW";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -108,11 +110,13 @@ function renderTab() {
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <DeclarationTemplateTab catalog={catalog} />
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <ConfigProvider locale={zhTW}>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <DeclarationTemplateTab catalog={catalog} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </ConfigProvider>,
   );
 }
 
@@ -273,10 +277,9 @@ describe("自我宣告表範本頁籤", () => {
     await user.click(await screen.findByRole("button", { name: "選擇 DOCX" }));
     expect(await screen.findByDisplayValue("C:/docs/picked.docx")).toBeInTheDocument();
     expect(await screen.findByText("發現問題 2 項")).toBeInTheDocument();
-    expect(await screen.findByText("未知 Tag，出現 1 次")).toBeInTheDocument();
+    expect(await screen.findByText("錯誤：未知 Tag，出現 1 次")).toBeInTheDocument();
     expect(await screen.findByText("UNKNOWN-TAG")).toBeInTheDocument();
-    expect(await screen.findByText("不支援的控制項型別")).toBeInTheDocument();
-    expect(await screen.findByText("錯誤")).toBeInTheDocument();
+    expect(await screen.findByText("錯誤：不支援的控制項型別")).toBeInTheDocument();
     expect(await screen.findByText("掃描尚未完全通過，無法確認")).toBeInTheDocument();
   });
 
@@ -433,7 +436,7 @@ describe("自我宣告表範本頁籤", () => {
 
     const message = "檔案被 Word 開啟佔用中，請先關閉 Word 再試";
     expect(await within(dialog).findByText(message)).toBeInTheDocument();
-    expect((await screen.findAllByText(message))).toHaveLength(2);
+    expect(await screen.findAllByText(message)).toHaveLength(2);
   });
 
   it("目錄變更後顯示需重新確認", async () => {
@@ -497,9 +500,7 @@ describe("自我宣告表範本頁籤", () => {
       "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
       "/api/declaration-template/approval": [unapproved, unapproved, unapproved],
       "/api/declaration-template/scan": [repeatedSynced],
-      "/api/declaration-template/unlock": [
-        { path: "C:/docs/template.docx", unlocked_count: 2 },
-      ],
+      "/api/declaration-template/unlock": [{ path: "C:/docs/template.docx", unlocked_count: 2 }],
     });
     const user = userEvent.setup();
     renderTab();
@@ -519,9 +520,7 @@ describe("自我宣告表範本頁籤", () => {
     await user.click(okButton);
 
     const editedRow = await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
-    expect(
-      await within(editedRow).findByRole("button", { name: /斷\s*開/ }),
-    ).toBeInTheDocument();
+    expect(await within(editedRow).findByRole("button", { name: /斷\s*開/ })).toBeInTheDocument();
     const singleRow = await screen.findByRole("row", { name: /TAG-SINGLE/ });
     expect(within(singleRow).queryByRole("button", { name: /斷\s*開/ })).not.toBeInTheDocument();
     expect(within(singleRow).queryByRole("button", { name: /重\s*連/ })).not.toBeInTheDocument();
@@ -547,15 +546,13 @@ describe("自我宣告表範本頁籤", () => {
           titles: [],
         },
       ],
-      issues: [{ kind: "count_mismatch", tag: "TAG-CLIENT-NAME", detail: { actual: "2" } }],
+      issues: [{ kind: "unsynced", tag: "TAG-CLIENT-NAME", detail: { actual: "2" } }],
     };
     mockFetch({
       "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
       "/api/declaration-template/approval": [unapproved, unapproved],
       "/api/declaration-template/scan": [repeatedUnsynced],
-      "/api/declaration-template/unlock": [
-        { path: "C:/docs/template.docx", unlocked_count: 2 },
-      ],
+      "/api/declaration-template/unlock": [{ path: "C:/docs/template.docx", unlocked_count: 2 }],
     });
     const user = userEvent.setup();
     renderTab();
@@ -573,9 +570,7 @@ describe("自我宣告表範本頁籤", () => {
     await user.click(okButton);
 
     const editedRow = await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
-    expect(
-      await within(editedRow).findByRole("button", { name: /重\s*連/ }),
-    ).toBeInTheDocument();
+    expect(await within(editedRow).findByRole("button", { name: /重\s*連/ })).toBeInTheDocument();
     expect(within(editedRow).queryByRole("button", { name: /斷\s*開/ })).not.toBeInTheDocument();
   });
 
@@ -620,15 +615,13 @@ describe("自我宣告表範本頁籤", () => {
           titles: [],
         },
       ],
-      issues: [{ kind: "count_mismatch", tag: "TAG-CLIENT-NAME", detail: { actual: "2" } }],
+      issues: [{ kind: "unsynced", tag: "TAG-CLIENT-NAME", detail: { actual: "2" } }],
     };
     mockFetch({
       "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
       "/api/declaration-template/approval": [unapproved, unapproved, unapproved],
       "/api/declaration-template/scan": [syncedBody, unsyncedBody],
-      "/api/declaration-template/unlock": [
-        { path: "C:/docs/template.docx", unlocked_count: 2 },
-      ],
+      "/api/declaration-template/unlock": [{ path: "C:/docs/template.docx", unlocked_count: 2 }],
       "/api/declaration-template/sync-disconnect": [
         { path: "C:/docs/template.docx", tag: "TAG-CLIENT-NAME", disconnected_count: 2 },
       ],
@@ -654,7 +647,9 @@ describe("自我宣告表範本頁籤", () => {
 
     const rescannedRow = await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
     expect(await within(rescannedRow).findByText("未同步")).toBeInTheDocument();
-    expect(await within(rescannedRow).findByRole("button", { name: /重\s*連/ })).toBeInTheDocument();
+    expect(
+      await within(rescannedRow).findByRole("button", { name: /重\s*連/ }),
+    ).toBeInTheDocument();
   });
 
   it("斷開失敗時在同一視窗內顯示錯誤", async () => {
@@ -683,9 +678,7 @@ describe("自我宣告表範本頁籤", () => {
       "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
       "/api/declaration-template/approval": [unapproved, unapproved],
       "/api/declaration-template/scan": [syncedBody],
-      "/api/declaration-template/unlock": [
-        { path: "C:/docs/template.docx", unlocked_count: 2 },
-      ],
+      "/api/declaration-template/unlock": [{ path: "C:/docs/template.docx", unlocked_count: 2 }],
       "/api/declaration-template/sync-disconnect": [
         errorResponse(422, {
           code: "template_unreadable",
@@ -767,7 +760,7 @@ describe("自我宣告表範本頁籤", () => {
     expect(within(unknownRow).getByText("單一")).toBeInTheDocument();
     expect(within(unknownRow).getByText("空白")).toBeInTheDocument();
     expect(within(unknownRow).getByText("備註-")).toBeInTheDocument();
-    expect(within(unknownRow).getByText("錯誤")).toBeInTheDocument();
+    expect(within(unknownRow).getByText("錯誤：未知 Tag，出現 1 次")).toBeInTheDocument();
     expect(await screen.findByText("掃描尚未完全通過，無法確認")).toBeInTheDocument();
   });
 
@@ -797,9 +790,7 @@ describe("自我宣告表範本頁籤", () => {
       "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
       "/api/declaration-template/approval": [unapproved, unapproved],
       "/api/declaration-template/scan": [unknownRepeated],
-      "/api/declaration-template/unlock": [
-        { path: "C:/docs/template.docx", unlocked_count: 2 },
-      ],
+      "/api/declaration-template/unlock": [{ path: "C:/docs/template.docx", unlocked_count: 2 }],
     });
     const user = userEvent.setup();
     renderTab();
@@ -822,5 +813,197 @@ describe("自我宣告表範本頁籤", () => {
     const editedRow = await screen.findByRole("row", { name: /UNKNOWN-X/ });
     expect(within(editedRow).queryByRole("button", { name: /斷\s*開/ })).not.toBeInTheDocument();
     expect(within(editedRow).queryByRole("button", { name: /重\s*連/ })).not.toBeInTheDocument();
+  });
+
+  it("狀態欄顯示原因並補齊空白、歷史、停用與非文字欄位 Tag 列", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [
+        {
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [
+            {
+              field_id: "client.name",
+              display_name: "客戶名稱",
+              tag: "TAG-CLIENT-NAME",
+              expected_count: 1,
+              actual_count: 1,
+              control_type: "plain_text",
+              sync_status: "single",
+              text_status: "placeholder",
+              status: "valid",
+              nearby_text: "委託單位-",
+              titles: ["委託單位名稱"],
+            },
+            {
+              field_id: "client.date",
+              display_name: "檢測日期",
+              tag: "TAG-CLIENT-DATE",
+              expected_count: 1,
+              actual_count: 2,
+              control_type: "date",
+              sync_status: "unsynced",
+              text_status: "placeholder",
+              status: "error",
+              nearby_text: "檢測日期-",
+              titles: ["檢測日期"],
+            },
+          ],
+          issues: [
+            { kind: "unsynced", tag: "TAG-CLIENT-DATE", detail: { actual: "2" } },
+            {
+              kind: "blank_tag",
+              tag: null,
+              detail: { count: "2" },
+              controls: [
+                { nearby_text: "備註-", title: "空白標題" },
+                { nearby_text: "其他-", title: "其他標題" },
+              ],
+            },
+            {
+              kind: "historical_tag",
+              tag: "OLD-TAG",
+              detail: {
+                count: "2",
+                current_tag: "TAG-CLIENT-NAME",
+                control_type: "plain_text",
+              },
+            },
+            {
+              kind: "deactivated_tag",
+              tag: "OFF-TAG",
+              detail: { count: "1", control_type: "plain_text" },
+            },
+            {
+              kind: "unsupported_field_type",
+              tag: "PHOTO-TAG",
+              detail: { count: "1", control_type: "picture" },
+            },
+          ],
+        },
+      ],
+    });
+    renderTab();
+
+    const unsyncedRow = await screen.findByRole("row", { name: /TAG-CLIENT-DATE/ });
+    expect(within(unsyncedRow).getByText("錯誤：未同步")).toBeInTheDocument();
+
+    const blankRow = await screen.findByRole("row", { name: /（空白）/ });
+    expect(within(blankRow).getByText("未定")).toBeInTheDocument();
+    expect(within(blankRow).getByText("2")).toBeInTheDocument();
+    expect(within(blankRow).getByText("空白標題、其他標題")).toBeInTheDocument();
+    expect(within(blankRow).getByText("備註-")).toBeInTheDocument();
+    expect(within(blankRow).getAllByText("-")).toHaveLength(3);
+    expect(within(blankRow).getByText("錯誤：空白 Tag，控制項 2 個")).toBeInTheDocument();
+
+    const historicalRow = await screen.findByRole("row", { name: /OLD-TAG/ });
+    expect(
+      within(historicalRow).getByText("錯誤：歷史 Tag，應改用 TAG-CLIENT-NAME，出現 2 次"),
+    ).toBeInTheDocument();
+    expect(within(historicalRow).getByText("純文字")).toBeInTheDocument();
+    expect(within(historicalRow).getByText("無")).toBeInTheDocument();
+
+    const deactivatedRow = await screen.findByRole("row", { name: /OFF-TAG/ });
+    expect(within(deactivatedRow).getByText("錯誤：已停用欄位 Tag，出現 1 次")).toBeInTheDocument();
+
+    const unsupportedRow = await screen.findByRole("row", { name: /PHOTO-TAG/ });
+    expect(within(unsupportedRow).getByText("錯誤：非文字欄位 Tag，出現 1 次")).toBeInTheDocument();
+    expect(within(unsupportedRow).getByText("圖片")).toBeInTheDocument();
+
+    const resultSection = document.querySelector('section[aria-label="掃描結果"]');
+    expect(resultSection).not.toBeNull();
+    expect(within(resultSection as HTMLElement).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it("巢狀控制項只在表格上方警示，不產生表格列", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [
+        {
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: true,
+          rows: [],
+          issues: [{ kind: "nested_control", tag: null, detail: {} }],
+        },
+      ],
+    });
+    renderTab();
+
+    expect(await screen.findByText("巢狀控制項")).toBeInTheDocument();
+    expect(
+      await screen.findByText("巢狀控制項無法對應單一 Tag，請先在 Word 解除巢狀後重新掃描。"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /巢狀控制項/ })).not.toBeInTheDocument();
+  });
+
+  it("狀態欄可依正確與錯誤過濾並可清除", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [
+        {
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [
+            {
+              field_id: "client.name",
+              display_name: "客戶名稱",
+              tag: "TAG-CLIENT-NAME",
+              expected_count: 1,
+              actual_count: 1,
+              control_type: "plain_text",
+              sync_status: "single",
+              text_status: "placeholder",
+              status: "valid",
+              nearby_text: null,
+              titles: [],
+            },
+            {
+              field_id: null,
+              display_name: null,
+              tag: "UNKNOWN-FILTER",
+              expected_count: 0,
+              actual_count: 1,
+              control_type: "plain_text",
+              sync_status: "single",
+              text_status: "placeholder",
+              status: "error",
+              nearby_text: null,
+              titles: [],
+            },
+          ],
+          issues: [{ kind: "unknown_tag", tag: "UNKNOWN-FILTER", detail: { count: "1" } }],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
+    expect(screen.getByRole("row", { name: /UNKNOWN-FILTER/ })).toBeInTheDocument();
+
+    const statusHeader = screen.getByRole("columnheader", { name: /^狀態/ });
+    await user.click(within(statusHeader).getByRole("button"));
+    await user.click(await screen.findByRole("menuitem", { name: /錯誤/ }));
+    await user.click(screen.getByRole("button", { name: /確\s*定/ }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("row", { name: /TAG-CLIENT-NAME/ })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("row", { name: /UNKNOWN-FILTER/ })).toBeInTheDocument();
+
+    await user.click(
+      within(screen.getByRole("columnheader", { name: /^狀態/ })).getByRole("button"),
+    );
+    await user.click(await screen.findByRole("button", { name: /重\s*設/ }));
+    await user.click(screen.getByRole("button", { name: /確\s*定/ }));
+
+    expect(await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ })).toBeInTheDocument();
   });
 });

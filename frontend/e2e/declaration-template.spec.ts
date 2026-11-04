@@ -107,6 +107,16 @@ test("重複 Tag 可同步並確認為範本標準，目錄變更後需重新確
               is_active: true,
               photo_slots: [],
             },
+            {
+              id: "e2e.decl.other",
+              display_name: "其他",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: "TAG-E2E-002",
+              declaration_tag_history: [],
+              is_active: true,
+              photo_slots: [],
+            },
           ],
         },
         photoGroup("uav.photos", "uav.front", "UAV 正面"),
@@ -128,14 +138,28 @@ test("重複 Tag 可同步並確認為範本標準，目錄變更後需重新確
 
   await expect(page.getByText("範本路徑已儲存")).toBeVisible();
   await expect(page.getByText("發現問題 1 項")).toBeVisible();
-  await expect(page.getByText("未同步")).toBeVisible();
+  const scanRegion = page.getByRole("region", { name: "掃描結果" });
+  await expect(scanRegion.getByText("錯誤：未同步")).toBeVisible();
+  await expect(page.getByRole("row", { name: /TAG-E2E-002/ })).toBeVisible();
+  await expect(scanRegion.getByRole("list")).toHaveCount(0);
+
+  const statusHeader = page.getByRole("columnheader", { name: /^狀態/ });
+  await statusHeader.getByRole("button").click();
+  await page.getByRole("menuitem", { name: /錯誤/ }).click();
+  await page.getByRole("button", { name: /確\s*定/ }).click();
+  await expect(page.getByRole("row", { name: /TAG-E2E-001/ })).toBeVisible();
+  await expect(page.getByRole("row", { name: /TAG-E2E-002/ })).toHaveCount(0);
+
+  await statusHeader.getByRole("button").click();
+  await page.getByRole("button", { name: /重\s*設/ }).click();
+  await page.getByRole("button", { name: /確\s*定/ }).click();
+  await expect(page.getByRole("row", { name: /TAG-E2E-002/ })).toBeVisible();
 
   await page.getByRole("button", { name: "查看同步計畫" }).click();
   await expect(page.getByText("待同步")).toBeVisible();
 
   await page.getByRole("button", { name: "套用同步" }).click();
   await expect(page.getByText("同步已套用，共綁定 1 組重複控制項")).toBeVisible();
-  const scanRegion = page.getByRole("region", { name: "掃描結果" });
   await expect(scanRegion.getByText("已同步")).toBeVisible();
   await expect(page.getByText("掃描通過")).toBeVisible();
 
@@ -155,8 +179,18 @@ test("重複 Tag 可同步並確認為範本標準，目錄變更後需重新確
               display_name: "名稱",
               field_type: "single_line_text",
               requirement: "optional",
-              declaration_tag: "TAG-E2E-002",
+              declaration_tag: "TAG-E2E-003",
               declaration_tag_history: ["TAG-E2E-001"],
+              is_active: true,
+              photo_slots: [],
+            },
+            {
+              id: "e2e.decl.other",
+              display_name: "其他",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: "TAG-E2E-002",
+              declaration_tag_history: [],
               is_active: true,
               photo_slots: [],
             },
@@ -168,7 +202,7 @@ test("重複 Tag 可同步並確認為範本標準，目錄變更後需重新確
       ],
     },
   });
-  expect(changed.ok()).toBeTruthy();
+  expect(changed.ok(), await changed.text()).toBeTruthy();
   await page.reload();
   await page.getByRole("tab", { name: "自我宣告表範本" }).click();
   await expect(page.getByText("目錄已變更，需重新確認")).toBeVisible();

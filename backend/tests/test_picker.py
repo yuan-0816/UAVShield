@@ -1,10 +1,14 @@
+import ast
+import sys
 import threading
 import time
 from pathlib import Path
-from typing import ClassVar
 
+import pytest
 from fastapi.testclient import TestClient
 
+import uavshield.picker.native as native_module
+import uavshield.picker.service as service_module
 from uavshield.main import create_app
 
 
@@ -85,7 +89,7 @@ def test_picker_invalid_path_is_reported(tmp_path: Path) -> None:
     assert response.json()["code"] == "picker_invalid_selection"
 
 
-def test_picker_child_error_is_reported(tmp_path: Path) -> None:
+def test_picker_error_is_reported(tmp_path: Path) -> None:
     data_dir = tmp_path / "shared-data"
     client = TestClient(
         create_app(
@@ -101,8 +105,6 @@ def test_picker_child_error_is_reported(tmp_path: Path) -> None:
 
 
 def test_docx_picker_returns_selected_path(tmp_path: Path) -> None:
-    from uavshield.main import create_app
-
     target = tmp_path / "customer.docx"
     target.write_bytes(b"PK fake docx")
     client = TestClient(
@@ -120,8 +122,6 @@ def test_docx_picker_returns_selected_path(tmp_path: Path) -> None:
 
 
 def test_docx_picker_returns_canceled(tmp_path: Path) -> None:
-    from uavshield.main import create_app
-
     client = TestClient(
         create_app(
             data_dir=tmp_path / "shared-data",
@@ -136,8 +136,6 @@ def test_docx_picker_returns_canceled(tmp_path: Path) -> None:
 
 
 def test_docx_picker_rejects_non_docx_and_missing_file(tmp_path: Path) -> None:
-    from uavshield.main import create_app
-
     notes = tmp_path / "notes.txt"
     notes.write_text("not a docx", encoding="utf-8")
     client = TestClient(
@@ -162,9 +160,7 @@ def test_docx_picker_rejects_non_docx_and_missing_file(tmp_path: Path) -> None:
     assert missing.json()["code"] == "picker_invalid_selection"
 
 
-def test_docx_picker_child_error_and_empty_path_are_reported(tmp_path: Path) -> None:
-    from uavshield.main import create_app
-
+def test_docx_picker_error_and_empty_path_are_reported(tmp_path: Path) -> None:
     error_client = TestClient(
         create_app(
             data_dir=tmp_path / "shared-data",
@@ -185,11 +181,6 @@ def test_docx_picker_child_error_and_empty_path_are_reported(tmp_path: Path) -> 
 
 
 def test_folder_and_docx_share_one_busy_lock(tmp_path: Path) -> None:
-    import threading
-    import time
-
-    from uavshield.main import create_app
-
     entered = threading.Event()
     release = threading.Event()
 
@@ -221,8 +212,6 @@ def test_folder_and_docx_share_one_busy_lock(tmp_path: Path) -> None:
 
 
 def test_lock_released_after_error_and_invalid_results(tmp_path: Path) -> None:
-    from uavshield.main import create_app
-
     calls = {"count": 0}
 
     def flaky() -> dict[str, str | None]:
@@ -237,138 +226,8 @@ def test_lock_released_after_error_and_invalid_results(tmp_path: Path) -> None:
     assert calls["count"] == 2
 
 
-class _FakeConn:
-    def __init__(self, payload: dict[str, str | None] | None, *, raise_eof: bool = False) -> None:
-        self._payload = payload
-        self._raise_eof = raise_eof
-        self.closed = False
-
-    def recv(self) -> dict[str, str | None]:
-
-        if self._raise_eof:
-            raise EOFError("no result")
-        assert self._payload is not None
-        return dict(self._payload)
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class _FakeProcess:
-    instances: ClassVar[list[_FakeProcess]] = []
-
-    def __init__(self, *, alive_after_join: bool = False) -> None:
-        self.alive_after_join = alive_after_join
-        self.started = False
-        self.terminated = False
-        self.joined: list[float | None] = []
-        _FakeProcess.instances.append(self)
-
-    def start(self) -> None:
-        self.started = True
-
-    def join(self, timeout: float | None = None) -> None:
-        self.joined.append(timeout)
-
-    def is_alive(self) -> bool:
-        return self.alive_after_join and not self.terminated
-
-    def terminate(self) -> None:
-        self.terminated = True
-        self.alive_after_join = False
-
-
-class _FakeContext:
-    def __init__(self, payload: dict[str, str | None] | None, *, raise_eof: bool = False) -> None:
-        self._payload = payload
-        self._raise_eof = raise_eof
-        self.process: _FakeProcess | None = None
-        self.parent: _FakeConn | None = None
-        self.child_closed = False
-
-    def Pipe(self, duplex: bool = False):  # type: ignore[no-untyped-def]
-        self.parent = _FakeConn(self._payload, raise_eof=self._raise_eof)
-        child = _FakeConn(None)
-
-        def close_child() -> None:
-            self.child_closed = True
-
-        child.close = close_child  # type: ignore[method-assign]
-        return self.parent, child
-
-    def Process(self, target=None, args=()):  # type: ignore[no-untyped-def]
-        self.process = _FakeProcess()
-        return self.process
-
-
-def test_subprocess_abnormal_exit_reports_failure_and_cleans_up() -> None:
-    import uavshield.picker.service as service_module
-    from uavshield.picker.service import PickerFailedError, PickerService
-
-    fake = _FakeContext(None, raise_eof=True)
-    service = PickerService()
-    original = service_module.multiprocessing.get_context
-    service_module.multiprocessing.get_context = lambda name=None: fake  # type: ignore[method-assign]
-    try:
-        try:
-            service.pick_folder()
-        except PickerFailedError:
-            pass
-        else:
-            raise AssertionError("expected PickerFailedError")
-        assert service._active_process is None  # type: ignore[reportPrivateUsage]
-        assert fake.process is not None
-        assert fake.process.joined != []
-        # The busy lock is released after every result: a follow-up pick runs.
-        service._dialog_runner = lambda: {"status": "canceled", "path": None}  # type: ignore[reportPrivateUsage]
-        assert service.pick_folder() == {"status": "canceled", "path": None}
-    finally:
-        service_module.multiprocessing.get_context = original  # type: ignore[method-assign]
-
-
-def test_subprocess_success_cleans_up_active_process() -> None:
-    import tempfile
-
-    import uavshield.picker.service as service_module
-    from uavshield.picker.service import PickerService
-
-    with tempfile.TemporaryDirectory() as directory:
-        fake = _FakeContext({"status": "selected", "path": directory})
-        service = PickerService()
-        original = service_module.multiprocessing.get_context
-        service_module.multiprocessing.get_context = lambda name=None: fake  # type: ignore[method-assign]
-        try:
-            result = service.pick_folder()
-        finally:
-            service_module.multiprocessing.get_context = original  # type: ignore[method-assign]
-        assert result["status"] == "selected"
-        assert service._active_process is None  # type: ignore[reportPrivateUsage]
-        assert fake.process is not None
-        assert fake.process.joined != []
-
-
-def test_shutdown_terminates_active_child() -> None:
-    from uavshield.picker.service import PickerService
-
-    service = PickerService()
-    process = _FakeProcess(alive_after_join=True)
-    service._active_process = process  # type: ignore[reportPrivateUsage]
-
-    service.shutdown()
-
-    assert process.terminated is True
-    assert service._active_process is None  # type: ignore[reportPrivateUsage]
-
-
 def test_service_interface_supports_deterministic_docx_injection(tmp_path: Path) -> None:
-    """Picker service interface accepts a deterministic injected implementation.
-
-    E2E drives POST /api/picker/docx behind this same service interface with a
-    stubbed path (no native dialog); this test pins the service seam so that a
-    selected path is validated and a canceled result stays canceled.
-    """
-    from uavshield.main import create_app
-
+    """E2E drives POST /api/picker/docx behind this same service interface."""
     target = tmp_path / "injected.docx"
     target.write_bytes(b"PK deterministic stub")
     selected_client = TestClient(
@@ -390,3 +249,111 @@ def test_service_interface_supports_deterministic_docx_injection(tmp_path: Path)
     canceled = canceled_client.post("/api/picker/docx")
     assert canceled.status_code == 200
     assert canceled.json() == {"status": "canceled", "path": None}
+
+
+def _imported_modules(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            names.add(node.module)
+    return names
+
+
+def test_picker_modules_do_not_import_tkinter_or_multiprocessing() -> None:
+    for module in (service_module, native_module):
+        assert module.__file__ is not None
+        imported = _imported_modules(Path(module.__file__))
+        assert not any(name == "tkinter" or name.startswith("tkinter.") for name in imported)
+        assert "multiprocessing" not in imported
+
+
+def test_native_file_dialog_guids_resolve_via_com() -> None:
+    """native.py 的 CLSID 與 IID 必須能通過 COM 解析 (抄錯會得到 E_NOINTERFACE)。
+    只建物件而不呼叫 Show (不會跳出視窗)。
+    """
+    if sys.platform != "win32":
+        pytest.skip("COM check needs Windows")
+    import ctypes
+    from ctypes import wintypes
+
+    ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoUninitialize.argtypes = []
+    ole32.CoUninitialize.restype = None
+    ole32.CoCreateInstance.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    ole32.CoCreateInstance.restype = ctypes.c_long
+    clsid = native_module.CLSID_FILE_OPEN_DIALOG
+    iid = native_module.IID_IFILE_DIALOG
+    initialized = ole32.CoInitializeEx(None, 0x2) == 0
+    try:
+        ppv = ctypes.c_void_p()
+        hr = ole32.CoCreateInstance(
+            ctypes.byref(clsid), None, 0x1, ctypes.byref(iid), ctypes.byref(ppv)
+        )
+        assert hr & 0xFFFFFFFF == 0, f"GUID 解析失敗 (code {hr & 0xFFFFFFFF:#010x})"
+        assert ppv.value is not None
+        release = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(
+            ctypes.cast(ppv.value, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0][2]
+        )
+        release(ppv.value)
+    finally:
+        if initialized:
+            ole32.CoUninitialize()
+
+
+def test_native_folder_dialog_cancel_returns_canceled(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _cancel(_owner: int | None) -> None:
+        return None
+
+    monkeypatch.setattr(native_module, "_show_system_folder_dialog", _cancel)
+
+    assert native_module.pick_folder() == {"status": "canceled", "path": None}
+
+
+def test_native_folder_dialog_selected_returns_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def _select(_owner: int | None) -> str:
+        return str(tmp_path)
+
+    monkeypatch.setattr(native_module, "_show_system_folder_dialog", _select)
+
+    assert native_module.pick_folder() == {"status": "selected", "path": str(tmp_path)}
+
+
+def test_native_folder_dialog_error_returns_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(_owner: int | None) -> None:
+        raise OSError("dialog failed")
+
+    monkeypatch.setattr(native_module, "_show_system_folder_dialog", _boom)
+
+    assert native_module.pick_folder() == {
+        "status": "error",
+        "path": None,
+        "message": "dialog failed",
+    }
+
+
+def test_native_docx_dialog_reaches_win32_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeComdlg32:
+        @staticmethod
+        def GetOpenFileNameW(_info: object) -> int:
+            return 0
+
+        @staticmethod
+        def CommDlgExtendedError() -> int:
+            return 0
+
+    monkeypatch.setattr(native_module, "_comdlg32", FakeComdlg32())
+
+    assert native_module.pick_docx() == {"status": "canceled", "path": None}

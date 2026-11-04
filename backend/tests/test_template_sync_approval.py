@@ -722,9 +722,7 @@ def test_disconnect_then_rescan_is_unsynced_and_blocks_approve(tmp_path: Path) -
     assert result.valid is False
     assert result.rows[0].sync_status == "unsynced"
     assert result.rows[0].status == "error"
-    assert any(
-        issue.kind == "count_mismatch" and issue.tag == "客戶名稱" for issue in result.issues
-    )
+    assert any(issue.kind == "unsynced" and issue.tag == "客戶名稱" for issue in result.issues)
 
 
 def test_disconnect_write_failure_leaves_file_untouched(tmp_path: Path, monkeypatch: Any) -> None:

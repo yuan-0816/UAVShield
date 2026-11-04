@@ -527,6 +527,16 @@ test("重複 Tag 斷開後阻擋確認，重連後恢復", async ({ page, reques
               is_active: true,
               photo_slots: [],
             },
+            {
+              id: "e2e.disc.other",
+              display_name: "其他",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: "TAG-E2E-002",
+              declaration_tag_history: [],
+              is_active: true,
+              photo_slots: [],
+            },
           ],
         },
         ...photoGroups,
@@ -544,13 +554,13 @@ test("重複 Tag 斷開後阻擋確認，重連後恢復", async ({ page, reques
   await page.getByLabel("範本路徑").fill(working);
   await page.getByRole("button", { name: "儲存路徑" }).click();
   await expect(page.getByText("範本路徑已儲存")).toBeVisible();
-  await expect(page.getByText("未同步")).toBeVisible();
+  await expect(page.getByText("未同步", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "查看同步計畫" }).click();
   await expect(page.getByText("待同步")).toBeVisible();
 
   await page.getByRole("button", { name: "套用同步" }).click();
-  await expect(page.getByText("已同步")).toBeVisible();
+  await expect(page.getByText("已同步", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "確認為範本標準" }).click();
   await expect(page.getByText("已確認", { exact: true })).toBeVisible();
 
@@ -563,13 +573,13 @@ test("重複 Tag 斷開後阻擋確認，重連後恢復", async ({ page, reques
 
   await page.getByRole("button", { name: "斷開" }).click();
   const scanRegion = page.getByRole("region", { name: "掃描結果" });
-  await expect(scanRegion.getByText("未同步")).toBeVisible();
+  await expect(scanRegion.getByText("未同步", { exact: true })).toBeVisible();
   const approveButton = page.getByRole("button", { name: "確認為範本標準" });
   await expect(approveButton).toBeDisabled();
   await expect(page.getByText("掃描尚未完全通過")).toBeVisible();
 
   await page.getByRole("button", { name: "重連" }).click();
-  await expect(scanRegion.getByText("已同步")).toBeVisible();
+  await expect(scanRegion.getByText("已同步", { exact: true })).toBeVisible();
   await expect(approveButton).toBeEnabled();
   await approveButton.click();
   await expect(page.getByText("已確認", { exact: true })).toBeVisible();
