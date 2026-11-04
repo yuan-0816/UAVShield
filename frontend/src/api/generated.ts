@@ -1257,6 +1257,8 @@ export interface components {
             nearby_text: string | null;
             /** Titles */
             titles: string[];
+            /** First Seen Order */
+            first_seen_order: number | null;
         };
         /** TemplateSelection */
         TemplateSelection: {

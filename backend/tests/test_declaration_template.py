@@ -1001,6 +1001,64 @@ def test_docx_picker_returns_canceled(tmp_path: Path) -> None:
     assert response.json() == {"status": "canceled", "path": None}
 
 
+def test_scan_rows_carry_document_order(tmp_path: Path) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("TAG-B", sdt_id=1))
+        + _para(_sdt("TAG-A", sdt_id=2))
+        + _para(_sdt("TAG-B", sdt_id=3)),
+    )
+    fields = [
+        text_field(field_id="f.b", tag="TAG-B"),
+        text_field(field_id="f.a", tag="TAG-A"),
+    ]
+
+    result = scan_declaration_template(docx, fields)
+
+    by_tag = {row.tag: row for row in result.rows}
+    assert by_tag["TAG-B"].first_seen_order == 0
+    assert by_tag["TAG-A"].first_seen_order == 1
+
+
+def test_scan_missing_row_has_no_document_order(tmp_path: Path) -> None:
+    docx = write_docx(tmp_path / "template.docx", _para("<w:r><w:t>無控制項</w:t></w:r>"))
+
+    result = scan_declaration_template(docx, [text_field()])
+
+    assert result.rows[0].actual_count == 0
+    assert result.rows[0].first_seen_order is None
+
+
+def test_scan_unknown_row_carries_document_order(tmp_path: Path) -> None:
+    docx = write_docx(
+        tmp_path / "template.docx",
+        _para(_sdt("UNKNOWN-X", sdt_id=1)) + _para(_sdt("KNOWN", sdt_id=2)),
+    )
+
+    result = scan_declaration_template(docx, [text_field(tag="KNOWN")])
+
+    by_tag = {row.tag: row for row in result.rows}
+    assert by_tag["UNKNOWN-X"].first_seen_order == 0
+    assert by_tag["KNOWN"].first_seen_order == 1
+
+
+def test_scan_api_reports_first_seen_order(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    assert (
+        client.put("/api/project-information/catalog", json=_catalog_payload()).status_code == 200
+    )
+    docx = write_docx(tmp_path / "template.docx", _para(_sdt("客戶名稱")))
+    assert (
+        client.put("/api/declaration-template/selection", json={"path": str(docx)}).status_code
+        == 200
+    )
+
+    scan = client.post("/api/declaration-template/scan")
+
+    assert scan.status_code == 200
+    assert scan.json()["rows"][0]["first_seen_order"] == 0
+
+
 def test_docx_picker_rejects_non_docx_and_reports_busy(tmp_path: Path) -> None:
     import threading
     import time

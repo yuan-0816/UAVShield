@@ -83,6 +83,7 @@ class TemplateScanRow:
     status: str
     nearby_text: str | None
     titles: list[str]
+    first_seen_order: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +117,7 @@ class _Control:
     binding: tuple[str | None, str | None] | None
     nearby_text: str | None
     title: str | None
+    order: int
 
 
 def _local(element: Any) -> str:
@@ -288,7 +290,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
 
     nested_count = 0
     controls: list[_Control] = []
-    for sdt in sdts:
+    for order, sdt in enumerate(sdts):
         if _in_textbox(sdt):
             continue
         if _is_nested(sdt):
@@ -311,6 +313,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                 binding=_binding(sdt_pr),
                 nearby_text=_nearby_text(sdt),
                 title=_title(sdt_pr),
+                order=order,
             )
         )
 
@@ -345,6 +348,14 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
     by_tag: dict[str | None, list[_Control]] = {}
     for control in controls:
         by_tag.setdefault(control.tag, []).append(control)
+
+    first_seen: dict[str, int] = {}
+    for control in controls:
+        if control.tag is None:
+            continue
+        prev = first_seen.get(control.tag)
+        if prev is None or control.order < prev:
+            first_seen[control.tag] = control.order
 
     rows: list[TemplateScanRow] = []
     issues: list[TemplateScanIssue] = []
@@ -433,6 +444,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                     status="error",
                     nearby_text=None,
                     titles=[],
+                    first_seen_order=None,
                 )
             )
             issues.append(TemplateScanIssue(kind="missing", tag=view.current_tag, detail={}))
@@ -511,6 +523,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                 status=status,
                 nearby_text=nearby,
                 titles=_row_titles(group),
+                first_seen_order=first_seen.get(view.current_tag) if view.current_tag else None,
             )
         )
 
@@ -550,6 +563,7 @@ def scan_declaration_template(path: Path, fields: list[CatalogFieldView]) -> Tem
                 status="error",
                 nearby_text=unknown_nearby,
                 titles=_row_titles(group),
+                first_seen_order=first_seen.get(tag),
             )
         )
 

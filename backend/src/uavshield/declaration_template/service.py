@@ -325,6 +325,7 @@ def to_scan_response(path: Path, result: TemplateScanResult) -> TemplateScanResp
                 status=row.status,
                 nearby_text=row.nearby_text,
                 titles=list(row.titles),
+                first_seen_order=row.first_seen_order,
             )
             for row in result.rows
         ],
