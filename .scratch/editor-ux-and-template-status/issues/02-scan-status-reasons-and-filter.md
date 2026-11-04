@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** done (verified 2026-11-04)
+**Status:** ready-for-agent
 
 - [x] 後端把「同一 Tag 有多個控制項且尚未 XML 同步」的 issue kind 從 `count_mismatch` 改為 `unsynced`，前端語系文字為「未同步」；同步更新後端與前端測試。
 - [x] 掃描主表格的資料來源改為既有 `scanResult.rows` 加上由 `scanResult.issues` 推導的補充列：`blank_tag`、`historical_tag`、`deactivated_tag`、`unsupported_field_type`。

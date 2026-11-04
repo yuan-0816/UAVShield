@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** done (verified 2026-11-04)
+**Status:** ready-for-agent
 
 - [x] 新增 `backend/src/uavshield/picker/native.py`，以 `ctypes` 直接呼叫 Win32 API。
 - [x] 資料夾對話框使用 `SHBrowseForFolderW`，搭配 `BIF_RETURNONLYFSDIRS` 與 `BIF_NEWDIALOGSTYLE`；必要時在執行緒內初始化 COM apartment，選取後以 `SHGetPathFromIDListW` 取得路徑並釋放 PIDL。
