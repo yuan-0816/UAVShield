@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done (verified 2026-11-04, merged to integration)
 
 - [ ] 前端路由從 `BrowserRouter` 改為 `createBrowserRouter` 加 `RouterProvider`，路由表抽成可共用的 `routes` 設定；`App` 改為含頁首與 `<Outlet />` 的版面元件。
 - [ ] 新增 `UnsavedChangesProvider` 與 `useUnsavedChanges(dirty, discard?)`：每個編輯頁面以 `dirty` 註冊自己的未儲存狀態；可選的 `discard` 回呼負責在離開前清除暫存檔或重設草稿。
