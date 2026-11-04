@@ -1494,3 +1494,264 @@ describe("從範本匯入欄位", () => {
     expect(within(dialog).getByRole("button", { name: /確認匯入/ })).toBeDisabled();
   });
 });
+
+describe("欄位換組", () => {
+  const moveCatalog = {
+    groups: [
+      {
+        id: "general",
+        display_name: "一般",
+        fields: [
+          {
+            id: "general.single",
+            display_name: "單行",
+            field_type: "single_line_text",
+            requirement: "optional",
+            declaration_tag: "TAG-A",
+            declaration_tag_history: ["TAG-OLD"],
+            is_active: true,
+            photo_slots: [],
+          },
+          {
+            id: "general.second",
+            display_name: "第二",
+            field_type: "single_line_text",
+            requirement: "optional",
+            declaration_tag: null,
+            declaration_tag_history: [],
+            is_active: true,
+            photo_slots: [],
+          },
+        ],
+      },
+      {
+        id: "other",
+        display_name: "其他",
+        fields: [
+          {
+            id: "other.existing",
+            display_name: "既有",
+            field_type: "single_line_text",
+            requirement: "optional",
+            declaration_tag: null,
+            declaration_tag_history: [],
+            is_active: true,
+            photo_slots: [],
+          },
+        ],
+      },
+    ],
+  };
+
+  const movedCatalog = {
+    groups: [
+      { ...moveCatalog.groups[0]!, fields: [moveCatalog.groups[0]!.fields[1]!] },
+      {
+        ...moveCatalog.groups[1]!,
+        fields: [...moveCatalog.groups[1]!.fields, moveCatalog.groups[0]!.fields[0]!],
+      },
+    ],
+  };
+
+  async function openGroupSelect(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    const combos = screen.getAllByRole("combobox");
+    await user.click(combos[0]!);
+    const others = await screen.findAllByText("其他");
+    await user.click(others[others.length - 1]!);
+  }
+
+  async function moveFirstFieldToOther(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    await screen.findByDisplayValue("單行");
+    await openGroupSelect(user);
+  }
+
+  function fieldNameValues(): string[] {
+    return screen
+      .getAllByLabelText("欄位顯示名稱")
+      .map((input) => (input as HTMLInputElement).value);
+  }
+
+  it("換組後排在目標分組最後並切換導覽與定位，欄位物件原樣保留", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(moveCatalog))
+      .mockResolvedValueOnce(jsonResponse(movedCatalog));
+    const user = userEvent.setup();
+    renderPage();
+
+    await moveFirstFieldToOther(user);
+
+    expect(await screen.findByRole("heading", { name: "其他" })).toBeInTheDocument();
+    expect(fieldNameValues()).toEqual(["既有", "單行"]);
+    expect(screen.getByText("未儲存")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("單行")).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "儲存設定" }));
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+
+    const lastBody = JSON.parse((fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string) as {
+      groups: Array<{ fields: Array<Record<string, unknown>> }>;
+    };
+    expect(lastBody.groups[0]?.fields.map((field) => field["id"])).toEqual(["general.second"]);
+    expect(lastBody.groups[1]?.fields.map((field) => field["id"])).toEqual([
+      "other.existing",
+      "general.single",
+    ]);
+    expect(lastBody.groups[1]?.fields[1]).toMatchObject({
+      id: "general.single",
+      declaration_tag: "TAG-A",
+      declaration_tag_history: ["TAG-OLD"],
+      photo_slots: [],
+      is_active: true,
+    });
+  });
+
+  it("換組後與目標分組既有欄位同名時儲存被阻擋並顯示錯誤", async () => {
+    const sameNameCatalog = {
+      groups: [
+        {
+          id: "general",
+          display_name: "一般",
+          fields: [
+            {
+              id: "general.one",
+              display_name: "同名",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: null,
+              declaration_tag_history: [],
+              is_active: true,
+              photo_slots: [],
+            },
+          ],
+        },
+        {
+          id: "other",
+          display_name: "其他",
+          fields: [
+            {
+              id: "other.one",
+              display_name: "同名",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: null,
+              declaration_tag_history: [],
+              is_active: true,
+              photo_slots: [],
+            },
+          ],
+        },
+      ],
+    };
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(sameNameCatalog))
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          code: "project_information_invalid",
+          message_key: "errors.projectInformation.invalid",
+          field_path: "groups.1.fields.1.display_name",
+          params: {},
+          issues: [
+            {
+              field_path: "groups.1.fields.1.display_name",
+              message_key: "errors.projectInformation.fieldNameDuplicate",
+              params: {},
+            },
+          ],
+        }),
+      } as Response);
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByDisplayValue("同名");
+    await openGroupSelect(user);
+
+    expect(await screen.findByRole("heading", { name: "其他" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "儲存設定" }));
+
+    expect(await screen.findAllByText("同一分組內欄位顯示名稱重複")).not.toHaveLength(0);
+    expect(screen.getByText("儲存失敗")).toBeInTheDocument();
+  });
+
+  it("照片組換組時照片槽位跟著欄位移動", async () => {
+    const photoCatalog = {
+      groups: [
+        {
+          id: "general",
+          display_name: "一般",
+          fields: [
+            {
+              id: "uav.photos",
+              display_name: "UAV 照片",
+              field_type: "photo_group",
+              requirement: "optional",
+              declaration_tag: null,
+              declaration_tag_history: [],
+              is_active: true,
+              photo_slots: [
+                {
+                  id: "uav.front",
+                  display_name: "UAV 正面",
+                  requirement: "required_before_report",
+                  is_active: true,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: "other",
+          display_name: "其他",
+          fields: [
+            {
+              id: "other.note",
+              display_name: "記事",
+              field_type: "single_line_text",
+              requirement: "optional",
+              declaration_tag: null,
+              declaration_tag_history: [],
+              is_active: true,
+              photo_slots: [],
+            },
+          ],
+        },
+      ],
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(photoCatalog))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          groups: [
+            { ...photoCatalog.groups[0]!, fields: [] },
+            {
+              ...photoCatalog.groups[1]!,
+              fields: [...photoCatalog.groups[1]!.fields, photoCatalog.groups[0]!.fields[0]!],
+            },
+          ],
+        }),
+      );
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByDisplayValue("UAV 照片");
+    expect(await screen.findAllByText("移至其他分組")).toHaveLength(1);
+    await openGroupSelect(user);
+
+    expect(await screen.findByRole("heading", { name: "其他" })).toBeInTheDocument();
+    expect(fieldNameValues()).toEqual(["記事", "UAV 照片"]);
+    expect(screen.getByDisplayValue("UAV 正面")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "儲存設定" }));
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+
+    const lastBody = JSON.parse((fetchMock.mock.lastCall?.[1] as RequestInit)?.body as string) as {
+      groups: Array<{ fields: Array<Record<string, unknown>> }>;
+    };
+    const moved = lastBody.groups[1]?.fields[1] as Record<string, unknown>;
+    expect(moved["id"]).toBe("uav.photos");
+    expect(moved["photo_slots"]).toHaveLength(1);
+  });
+});
