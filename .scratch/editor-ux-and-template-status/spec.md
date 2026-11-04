@@ -1,6 +1,6 @@
 # 編輯器 UX 與自我宣告表狀態修正
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 
@@ -142,6 +142,7 @@ Status: ready-for-agent
 ## Further Notes
 
 - 此規格取代「空白 Tag 只留在文件問題區域」與「表格下方另列問題明細」的舊行為，不保留相容分支。
-- 此規格取代「picker 以 spawn 子程序隔離 tkinter」的舊實作，不保留舊子程序路徑。
+- 此規格取代「picker 以 spawn 子程序隔離 tkinter」的舊實作，不保留舊子程序路徑；現行實作見 [ADR-0031](../../docs/adr/0031-use-windows-native-dialogs-for-path-picking.md) 與 [ADR-0034](../../docs/adr/0034-use-ifiledialog-for-folder-picking.md)。
+- 本規格最初採用的 `SHBrowseForFolderW` 已由 ADR-0034 的 `IFileDialog` 取代；DOCX 選擇器仍使用 `GetOpenFileNameW`。
 - 日期欄位仍以 `YYYY-MM-DD` 保存；改變的只有讀取 Word 值的來源。
 - 未儲存提醒只處理「離開目前編輯頁面」；頁籤內切換與同一工作區內的操作不算離開。

@@ -1,6 +1,6 @@
 # 第一里程碑：檢測規範管理、專案建檔與資料整理
 
-Status: ready-for-agent
+Status: ready-for-human
 
 ## Problem Statement
 

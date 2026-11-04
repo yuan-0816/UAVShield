@@ -20,3 +20,7 @@
 - 前端新增 `/projects/new` 建立頁（picker＋手動路徑、預計資料夾、啟用規範無預選、章節僅所選規範、切換清除、未鎖定 Modal 警告、成功導向 `/projects/workspace` 佔位顯示 ID／路徑／規範）與 i18n（projectCreate、projectWorkspace、picker、errors.picker／projects）；`generated.ts` 已重產。
 - 建立畫面僅顯示一般啟用欄位，照片槽上傳留待票券 13；工作區完整編輯留待票券 11；建立與鎖定採先建後鎖降低不可逆誤鎖，崩潰窗留待票券 17 交易計畫收斂。
 - 驗證：後端 pytest 141 passed、Ruff、Pyright 全過；前端 71 passed、lint、typecheck、format 全過；E2E 11 passed（含新增 2 項建立與不覆寫）。
+
+2026-11-04（後續取代）：
+
+- 上述 picker 的 spawn、Tk、Pipe 與 active 子程序是本票完成當時的歷史實作；現行實作見 [ADR-0031](../../../docs/adr/0031-use-windows-native-dialogs-for-path-picking.md) 與 [ADR-0034](../../../docs/adr/0034-use-ifiledialog-for-folder-picking.md)。

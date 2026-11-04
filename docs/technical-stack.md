@@ -15,7 +15,7 @@
 - pnpm；提交 `pnpm-lock.yaml`，不得混用其他套件管理工具的鎖定檔。
 - React、TypeScript、Vite。
 - Ant Design 作為基礎元件庫，但使用專案自己的主題與版面配置，避免大量卡片及制式後台外觀。
-- React Router Declarative Mode 負責前端路由。
+- React Router Data Mode（`createBrowserRouter` 與 `RouterProvider`）負責前端路由，並以 `useBlocker` 統一攔截具有未儲存變更的頁內導覽。
 - TanStack Query 只管理後端伺服器狀態；尚未儲存的表單與編輯器內容不得放入 Query 快取。
 - 一般編輯狀態先使用 React state、context 與 reducer；目前不加入 Redux、Zustand 等全域狀態庫。
 - i18next 與 react-i18next 管理介面文字。第一版只提供繁體中文，但所有使用者可見文字都須來自語系資源，不得寫死在 HTML、JavaScript 或 JSX 中。
@@ -46,16 +46,17 @@
 
 - 前端不得直接讀寫 JSON、DOCX、圖片或專案資料夾，所有操作都經由後端。
 - 後端採同目錄暫存檔與原子替換保存完整 JSON，避免留下半寫入檔案。
-- 2026-10-28 已完成人工與自動技術驗證：Windows 原生資料夾及 DOCX 檔案選擇視窗使用 Python 內建 `tkinter.filedialog`，每次請求在短生命週期的 Windows `spawn` 子程序主執行緒執行；不在 FastAPI 事件迴圈或主程序的任意請求執行緒建立 Tk 視窗。
-- FastAPI 主程序以跨所有選擇 route 共用的單一 busy 鎖保證同一時間只有一個選擇器，透過 Pipe IPC 取得 `selected`、`canceled` 或 `error`，並在工作執行緒等待，使健康檢查及其他 API 保持可回應；第二個選擇請求回傳 HTTP 409 與穩定的 `picker_busy` 錯誤代碼。
-- 選擇器子程序在建立任何 Windows 視窗前啟用 Per-Monitor DPI Awareness V2。正式前端在等待期間顯示可翻譯的「選擇視窗已開啟，若未看到請查看工作列」提示，不使用輸入自動化補救 Windows 無法絕對保證前景焦點的限制。
+- Windows 路徑選擇器以 `ctypes` 直接呼叫 Win32：資料夾使用 COM `IFileDialog` 與 `FOS_PICKFOLDERS`，DOCX 使用 `GetOpenFileNameW`；FastAPI 同步 route 由工作執行緒開啟對話框，不使用 tkinter、multiprocessing、Pipe 或選擇器子程序。決策沿革見 [ADR-0031](adr/0031-use-windows-native-dialogs-for-path-picking.md) 與 [ADR-0034](adr/0034-use-ifiledialog-for-folder-picking.md)。
+- Picker Service 以跨 folder／DOCX route 共用的單一 busy 鎖保證同一時間只有一個選擇器，保留可注入 runner、`selected`／`canceled`／`error` 結果正規化及選取後路徑驗證；第二個選擇請求回傳 HTTP 409 與穩定的 `picker_busy` 錯誤代碼。
+- 兩種原生對話框在開啟前設定 Per-Monitor DPI Awareness V2，並以目前前景視窗作為 owner。正式前端在等待期間顯示可翻譯的「選擇視窗已開啟，若未看到請查看工作列」提示，不使用輸入自動化補救 Windows 無法絕對保證前景焦點的限制。
 - 後端收到結果後重新解析並驗證絕對路徑、存在性、檔案或資料夾類型與可讀性；DOCX 另驗證大小寫不敏感的 `.docx` 副檔名，檔案選擇器的篩選不取代後端驗證。
-- 正式啟動器固定使用 `127.0.0.1`、單一 Uvicorn worker、無 reload 及有限的 graceful shutdown timeout；關閉服務時終止仍存在的選擇器子程序。前端須能將關閉中的連線中斷或非 JSON 回應視為可恢復錯誤。
+- 正式啟動器固定使用 `127.0.0.1`、單一 Uvicorn worker、無 reload 及有限的 graceful shutdown timeout。前端須能將關閉中的連線中斷或非 JSON 回應視為可恢復錯誤。
 - 原始圖片永久保留；需要讀取尺寸、方向或產生預覽時使用 Pillow。第一里程碑不加入完整裁切與標註編輯器。
 
 ## Word 與 OOXML
 
 - 2026-10-28 已以真實 Microsoft Word 完成 DOCX 往返技術驗證；文件無修復警告，重複 Tag、Custom XML 同步、內容控制項刪除鎖定與未知 Custom XML 保真均通過。
+- 上述結果是技術 spike 的往返證據，不代表第一里程碑的受控 Windows 人工清單已全部執行；產品驗收仍以 `docs/controlled-windows-checklist.md` 的實際勾選為準。
 - 內容控制項、Custom XML、XML Mapping、套件關聯及控制項鎖定以專用 OOXML 模組集中管理，採用標準 `zipfile` 搭配 `lxml`，只定點新增或改寫目標 OOXML parts。
 - 系統管理的 Custom XML 固定使用 `urn:uavshield:project-fields:v1` 命名空間；資料節點與 XPath 使用不可變的專案資訊欄位 ID，不使用可變的 Word Tag 作為內部身分。
 - 同一 Tag 的受支援純文字控制項共用相同 `storeItemID` 與欄位 XPath；重複控制項存在不同實際值時停止同步，不得自行選值。

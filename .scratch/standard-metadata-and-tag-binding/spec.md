@@ -1,6 +1,6 @@
 # 規範版本文號日期與宣告表綁定改善
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 

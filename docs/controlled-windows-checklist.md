@@ -7,8 +7,8 @@
 （`backend/tests/test_declaration_template.py`、
 `backend/tests/test_template_sync_approval.py`、
 `backend/tests/test_projects_declaration_import.py`）、
-選擇器服務的選取／取消／忙碌／錯誤／異常退出／清理／關閉中止
-（`backend/tests/test_picker.py`，使用假行程與 Pipe 協作者，不開啟原生 UI，
+選擇器服務的選取／取消／忙碌／錯誤、共用鎖與路徑重新驗證
+（`backend/tests/test_picker.py`，使用注入式 runner 與 Win32 wrapper 測試，不開啟原生 UI，
 另經 picker 服務介面注入確定性實作覆蓋選取／取消路徑）、
 專案儲存交易的錯誤注入與回滾（`backend/tests/test_projects_atomic_save.py`），
 以及真實 React＋真實 FastAPI 的隔離端對端流程
@@ -39,7 +39,7 @@
 - [ ] 客戶 DOCX 選擇：對話框正常顯示，僅顯示 DOCX 過濾（過濾僅為便利，後端仍重新驗證）。
 - [ ] 取消選擇：前端顯示已取消，不產生任何暫存。
 - [ ] 連續開啟兩次選擇器：第二次回傳 409 `picker_busy`，完成或取消後可再次使用。
-- [ ] 後端關閉中有開啟中的選擇器：子行程被終止且連線中斷可恢復，不留下殘留視窗。
+- [ ] 選擇器開啟期間關閉後端：關閉或取消原生對話框後，服務可完成結束且不留下殘留視窗；現行實作不使用選擇器子行程。
 
 ## 儲存交易（可與自動化交叉確認）
 

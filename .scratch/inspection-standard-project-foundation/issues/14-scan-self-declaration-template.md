@@ -22,3 +22,7 @@
 - 選擇器服務共用 busy 鎖、子程序與關閉流程，新增 `POST /api/picker/docx`（Tk `askopenfilename`、DOCX 過濾僅提示、後端重驗絕對路徑＋`.docx`＋存在，409 `picker_busy` 與專案建立共用）。
 - 前端專案資訊設定改為頁籤（欄位與分組／自我宣告表範本），範本頁顯示預期清單、路徑選擇與手動輸入、自動／手動掃描、逐欄表格與問題清單，狀態皆文字加顏色；`generated.ts` 已重產。
 - 驗證：後端 184 passed（含 27 項範本測試，覆蓋 body／table／duplicate／placeholder／blank／unsupported／nested／conflict 前身／historical／unknown／unmanaged／mapping）、Ruff、Pyright 全過；前端 93 passed、lint、typecheck 全過（僅自有檔案跑 format）；E2E 14 passed（含新增掃描抽查，夾具由 `e2e/fixtures/make-template-fixture.py` 產生，測試結尾清除共享資料避免污染後續規格）。
+
+2026-11-04（後續取代）：
+
+- 上述 DOCX picker 的 Tk 子程序與關閉流程是本票完成當時的歷史實作；現行實作見 [ADR-0031](../../../docs/adr/0031-use-windows-native-dialogs-for-path-picking.md) 與 [ADR-0034](../../../docs/adr/0034-use-ifiledialog-for-folder-picking.md)。

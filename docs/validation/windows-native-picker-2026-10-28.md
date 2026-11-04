@@ -1,5 +1,7 @@
 # Windows 原生檔案與資料夾選擇器驗證
 
+> 本文件保存 2026-10-28 的 tkinter 技術 spike 結果，不代表目前正式實作。正式實作已依 [ADR-0031](../adr/0031-use-windows-native-dialogs-for-path-picking.md) 改為 Win32 原生對話框，資料夾選擇器再依 [ADR-0034](../adr/0034-use-ifiledialog-for-folder-picking.md) 改為 `IFileDialog`。
+
 2026-10-28 完成 Python、FastAPI 與 Windows 原生選擇視窗技術 spike。人工情境與 7 個不操作 UI 的自動測試均通過，確認 `tkinter.filedialog` 可滿足 UAVShield 最小版本需求，但 Tk 必須與 FastAPI 主程序隔離。
 
 ## 採用方案
