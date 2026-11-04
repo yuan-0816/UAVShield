@@ -918,6 +918,161 @@ describe("自我宣告表範本頁籤", () => {
     expect(within(resultSection as HTMLElement).queryByRole("list")).not.toBeInTheDocument();
   });
 
+  it("空白 Tag 列可展開並依 API 順序顯示兩個控制項", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [
+        {
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [
+            {
+              field_id: "client.name",
+              display_name: "客戶名稱",
+              tag: "TAG-CLIENT-NAME",
+              expected_count: 1,
+              actual_count: 1,
+              control_type: "plain_text",
+              sync_status: "single",
+              text_status: "placeholder",
+              status: "valid",
+              nearby_text: "委託單位-",
+              titles: ["委託單位名稱"],
+            },
+          ],
+          issues: [
+            {
+              kind: "blank_tag",
+              tag: null,
+              detail: { count: "2" },
+              controls: [
+                { nearby_text: "備註-", title: "空白標題" },
+                { nearby_text: "其他-", title: "其他標題" },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    const blankRow = await screen.findByRole("row", { name: /（空白）/ });
+    expect(within(blankRow).getByText("錯誤：空白 Tag，控制項 2 個")).toBeInTheDocument();
+    const expandButton = within(blankRow).getByRole("button");
+    await user.click(expandButton);
+
+    const detailsList = await screen.findByRole("list", { name: "個別控制項" });
+    const items = within(detailsList).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("標題：空白標題");
+    expect(items[0]).toHaveTextContent("附近文字：備註-");
+    expect(items[1]).toHaveTextContent("標題：其他標題");
+    expect(items[1]).toHaveTextContent("附近文字：其他-");
+    const order = detailsList.textContent ?? "";
+    expect(order.indexOf("空白標題")).toBeLessThan(order.indexOf("其他標題"));
+  });
+
+  it("空白 Tag 缺值時省略欄位且不顯示替代文字", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [
+        {
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [],
+          issues: [
+            {
+              kind: "blank_tag",
+              tag: null,
+              detail: { count: "2" },
+              controls: [
+                { nearby_text: "備註-", title: null },
+                { nearby_text: null, title: "其他標題" },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    const blankRow = await screen.findByRole("row", { name: /（空白）/ });
+    await user.click(within(blankRow).getByRole("button"));
+
+    const detailsList = await screen.findByRole("list", { name: "個別控制項" });
+    const items = within(detailsList).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("附近文字：備註-");
+    expect(items[0]).not.toHaveTextContent("標題：");
+    expect(items[1]).toHaveTextContent("標題：其他標題");
+    expect(items[1]).not.toHaveTextContent("附近文字：");
+    expect(within(detailsList).queryByText("無")).not.toBeInTheDocument();
+    expect(within(detailsList).queryByText("找不到")).not.toBeInTheDocument();
+    expect(within(detailsList).queryByText("-", { exact: true })).not.toBeInTheDocument();
+  });
+
+  it("空白 Tag 收合列保留摘要且正常列無展開", async () => {
+    mockFetch({
+      "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],
+      "/api/declaration-template/approval": [unapproved],
+      "/api/declaration-template/scan": [
+        {
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [
+            {
+              field_id: "client.name",
+              display_name: "客戶名稱",
+              tag: "TAG-CLIENT-NAME",
+              expected_count: 1,
+              actual_count: 1,
+              control_type: "plain_text",
+              sync_status: "single",
+              text_status: "placeholder",
+              status: "valid",
+              nearby_text: "委託單位-",
+              titles: ["委託單位名稱"],
+            },
+          ],
+          issues: [
+            {
+              kind: "blank_tag",
+              tag: null,
+              detail: { count: "2" },
+              controls: [
+                { nearby_text: "備註-", title: "空白標題" },
+                { nearby_text: "其他-", title: "其他標題" },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    renderTab();
+
+    const blankRow = await screen.findByRole("row", { name: /（空白）/ });
+    expect(within(blankRow).getByText("錯誤：空白 Tag，控制項 2 個")).toBeInTheDocument();
+    expect(within(blankRow).getByText("空白標題、其他標題")).toBeInTheDocument();
+    expect(within(blankRow).getByText("備註-")).toBeInTheDocument();
+    expect(within(blankRow).getByRole("button")).toBeInTheDocument();
+
+    const normalRow = await screen.findByRole("row", { name: /TAG-CLIENT-NAME/ });
+    expect(within(normalRow).queryByRole("button")).not.toBeInTheDocument();
+
+    expect(await screen.findByText("發現問題 1 項")).toBeInTheDocument();
+    expect(await screen.findByText("掃描尚未完全通過，無法確認")).toBeInTheDocument();
+    const resultSection = document.querySelector('section[aria-label="掃描結果"]');
+    expect(resultSection).not.toBeNull();
+    expect(within(resultSection as HTMLElement).queryByRole("list")).not.toBeInTheDocument();
+  });
+
   it("巢狀控制項只在表格上方警示，不產生表格列", async () => {
     mockFetch({
       "/api/declaration-template/selection": [{ path: "C:/docs/template.docx", exists: true }],

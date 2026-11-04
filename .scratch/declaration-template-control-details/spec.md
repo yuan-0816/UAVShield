@@ -1,6 +1,6 @@
 # 空白 Tag 個別控制項展開
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 

@@ -30,6 +30,7 @@ type ScanState = "unchecked" | "checking" | "valid" | "error";
 type ScanTableRow = TemplateScanRow & {
   synthetic?: boolean;
   reasons: string[];
+  blankControls?: Array<{ title?: string | null; nearby_text?: string | null }>;
 };
 
 const scanColors: Record<ScanState, string> = {
@@ -159,6 +160,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
         first_seen_order: null,
         synthetic: true,
         reasons: blankIssues.map((issue) => scanIssueText(t, issue)),
+        blankControls: controls,
       });
     }
     return rows;
@@ -526,6 +528,58 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
               rowKey={(row) => `${row.field_id ?? "field"}-${row.tag}`}
               pagination={false}
               scroll={{ x: 1600 }}
+              expandable={{
+                rowExpandable: (row) =>
+                  row.tag === "" && (row.blankControls?.length ?? 0) > 0,
+                expandedRowRender: (row) => {
+                  const controls = row.blankControls ?? [];
+                  if (controls.length === 0) {
+                    return null;
+                  }
+                  return (
+                    <ul aria-label={t("declarationTemplate.blankControlList")}>
+                      {controls.map((control, index) => {
+                        const title =
+                          typeof control.title === "string" &&
+                          control.title.trim() !== ""
+                            ? control.title
+                            : null;
+                        const nearby =
+                          typeof control.nearby_text === "string" &&
+                          control.nearby_text.trim() !== ""
+                            ? control.nearby_text
+                            : null;
+                        return (
+                          <li
+                            key={`${index}-${title ?? ""}-${nearby ?? ""}`}
+                            aria-label={t(
+                              "declarationTemplate.blankControlItem",
+                              {
+                                index: String(index + 1),
+                              },
+                            )}
+                          >
+                            {title !== null && (
+                              <div>
+                                {t("declarationTemplate.issueBlankTitle", {
+                                  title,
+                                })}
+                              </div>
+                            )}
+                            {nearby !== null && (
+                              <div>
+                                {t("declarationTemplate.issueBlankNearby", {
+                                  text: nearby,
+                                })}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  );
+                },
+              }}
               columns={[
                 {
                   title: t("declarationTemplate.fieldName"),

@@ -302,6 +302,8 @@ export const zhTW = {
       textStatus: "文字狀態",
       status: "狀態",
       nearbyText: "附近可見文字",
+      blankControlList: "個別控制項",
+      blankControlItem: "控制項 {{index}}",
       noNearbyText: "無",
       noControl: "無",
       noData: "-",
