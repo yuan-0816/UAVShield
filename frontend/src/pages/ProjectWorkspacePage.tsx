@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Input, Spin, Tabs, Tag } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useSearchParams } from "react-router-dom";
 
@@ -12,6 +12,7 @@ import type { PhotoChange, ProjectCreateResponse, ProjectOpenResponse } from "..
 import { discardStagedDeclaration } from "../api/declarations";
 import { fetchStandard } from "../api/standards";
 import { WorkspaceShell } from "../components/WorkspaceShell";
+import { useUnsavedChanges } from "../useUnsavedChanges";
 import { formatTaipeiDateTime } from "../format";
 import {
   ProjectWorkspaceDeclaration,
@@ -410,15 +411,21 @@ function ProjectForm({
   const dirty = valuesDirty || photosDirty || declarationDirty;
   const displayState = saving ? "saving" : saveFailed ? "failed" : dirty ? "unsaved" : "saved";
 
-  useEffect(() => {
-    if (!dirty && !saveFailed) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, saveFailed]);
+  const discardWorkspaceStaged = useCallback(async () => {
+    const stagedIds = Object.values(pendingPhotos).flatMap((pending) =>
+      pending.kind === "replace" ? [pending.stagedId] : [],
+    );
+    if (stagedIds.length > 0) {
+      await discardStagedPhotos({ path: project.path, staged_ids: stagedIds });
+    }
+    if (pendingDeclaration !== null) {
+      await discardStagedDeclaration({
+        path: project.path,
+        staged_ids: [pendingDeclaration.stagedId],
+      });
+    }
+  }, [project.path, pendingPhotos, pendingDeclaration]);
+  useUnsavedChanges(dirty || saveFailed, discardWorkspaceStaged);
 
   const issueByPath = useMemo(() => {
     const map = new Map<string, string>();

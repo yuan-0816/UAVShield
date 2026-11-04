@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Spin, Table, Tag } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiRequestError } from "../api/client";
@@ -23,6 +23,7 @@ import { translateApiError } from "../api/messages";
 import { pickDocx } from "../api/picker";
 import type { ProjectInfoCatalog } from "../api/projectInformation";
 import { controlTypeKey, scanIssueText } from "../components/scanIssues";
+import { useUnsavedChanges } from "../useUnsavedChanges";
 
 type ScanState = "unchecked" | "checking" | "valid" | "error";
 
@@ -75,6 +76,11 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
   const savedExists = selectionQuery.data?.exists ?? false;
   const displayPath = pathOverride ?? savedPath ?? "";
   const pathDirty = displayPath !== (savedPath ?? "");
+
+  const discardTemplatePath = useCallback(() => {
+    setPathOverride(savedPath ?? "");
+  }, [savedPath]);
+  useUnsavedChanges(pathDirty, discardTemplatePath);
 
   const scanTableRows = useMemo<ScanTableRow[]>(() => {
     if (scanResult === null) {
@@ -195,18 +201,6 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
     // Approval freshness follows the live catalog; refetch when Tags change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalogFingerprint]);
-
-  useEffect(() => {
-    if (!pathDirty) {
-      return;
-    }
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [pathDirty]);
 
   const expected = useMemo(() => {
     const groups: Array<{

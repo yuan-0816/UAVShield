@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Input, Modal, Select, Spin, Tag } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
@@ -11,6 +11,7 @@ import { fetchProjectInfoCatalog } from "../api/projectInformation";
 import { createProject, type ProjectCreateRequest } from "../api/projects";
 import { fetchStandard, fetchStandards } from "../api/standards";
 import { WorkspaceShell } from "../components/WorkspaceShell";
+import { useUnsavedChanges } from "../useUnsavedChanges";
 
 type FieldError = { path: string; message: string };
 
@@ -189,15 +190,7 @@ function CreateForm({
     chapterIds.length > 0 ||
     Object.keys(values).length > 0;
 
-  useEffect(() => {
-    if (!dirty || creating) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, creating]);
+  useUnsavedChanges(dirty && !creating);
 
   const issueByPath = useMemo(() => {
     const map = new Map<string, string>();
