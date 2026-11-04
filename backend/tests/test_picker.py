@@ -1,4 +1,5 @@
 import ast
+import sys
 import threading
 import time
 from pathlib import Path
@@ -267,6 +268,47 @@ def test_picker_modules_do_not_import_tkinter_or_multiprocessing() -> None:
         imported = _imported_modules(Path(module.__file__))
         assert not any(name == "tkinter" or name.startswith("tkinter.") for name in imported)
         assert "multiprocessing" not in imported
+
+
+def test_native_file_dialog_guids_resolve_via_com() -> None:
+    """native.py 的 CLSID 與 IID 必須能通過 COM 解析 (抄錯會得到 E_NOINTERFACE)。
+    只建物件而不呼叫 Show (不會跳出視窗)。
+    """
+    if sys.platform != "win32":
+        pytest.skip("COM check needs Windows")
+    import ctypes
+    from ctypes import wintypes
+
+    ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoUninitialize.argtypes = []
+    ole32.CoUninitialize.restype = None
+    ole32.CoCreateInstance.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    ole32.CoCreateInstance.restype = ctypes.c_long
+    clsid = native_module.CLSID_FILE_OPEN_DIALOG
+    iid = native_module.IID_IFILE_DIALOG
+    initialized = ole32.CoInitializeEx(None, 0x2) == 0
+    try:
+        ppv = ctypes.c_void_p()
+        hr = ole32.CoCreateInstance(
+            ctypes.byref(clsid), None, 0x1, ctypes.byref(iid), ctypes.byref(ppv)
+        )
+        assert hr & 0xFFFFFFFF == 0, f"GUID 解析失敗 (code {hr & 0xFFFFFFFF:#010x})"
+        assert ppv.value is not None
+        release = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(
+            ctypes.cast(ppv.value, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0][2]
+        )
+        release(ppv.value)
+    finally:
+        if initialized:
+            ole32.CoUninitialize()
 
 
 def test_native_folder_dialog_cancel_returns_canceled(monkeypatch: pytest.MonkeyPatch) -> None:

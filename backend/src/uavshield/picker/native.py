@@ -23,10 +23,10 @@ class _Guid(ctypes.Structure):
     ]
 
 
-_CLSID_FILE_OPEN_DIALOG = _Guid(
+CLSID_FILE_OPEN_DIALOG = _Guid(
     0xDC1C5A9C, 0xE88A, 0x4DDE, (0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7)
 )
-_IID_IFILE_DIALOG = _Guid(
+IID_IFILE_DIALOG = _Guid(
     0x42F85136, 0xDB7E, 0x439C, (0x85, 0xF1, 0xE4, 0x07, 0x5D, 0x13, 0x5F, 0xC8)
 )
 _CLSCTX_INPROC_SERVER: Final = 0x1
@@ -133,10 +133,10 @@ def _show_system_folder_dialog(owner: int | None) -> str | None:
     """Open the modern IFileDialog folder picker; None means canceled."""
     ppv = ctypes.c_void_p()
     hr = _ole32.CoCreateInstance(
-        ctypes.byref(_CLSID_FILE_OPEN_DIALOG),
+        ctypes.byref(CLSID_FILE_OPEN_DIALOG),
         None,
         _CLSCTX_INPROC_SERVER,
-        ctypes.byref(_IID_IFILE_DIALOG),
+        ctypes.byref(IID_IFILE_DIALOG),
         ctypes.byref(ppv),
     )
     _check(hr, "建立資料夾對話框失敗")
