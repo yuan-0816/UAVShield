@@ -1309,7 +1309,7 @@ describe("從範本匯入欄位", () => {
   };
 
   function importScan() {
-    const row = (tag: string, control_type: string, titles: string[]) => ({
+    const row = (tag: string, control_type: string, titles: string[], first_seen_order: number) => ({
       field_id: null,
       display_name: null,
       tag,
@@ -1321,18 +1321,19 @@ describe("從範本匯入欄位", () => {
       status: "error",
       nearby_text: null,
       titles,
+      first_seen_order,
     });
     return {
       path: "C:/docs/template.docx",
       valid: false,
       nested_detected: false,
       rows: [
-        row("client.name", "plain_text", ["客戶名稱"]),
-        row("client.addr", "plain_text", ["客戶地址"]),
-        row("gcs.model", "plain_text", []),
-        row("NOTE", "plain_text", ["備註"]),
-        row("inspect.date", "date", ["檢測日期"]),
-        row("TAG-MIX", "mixed", ["混合"]),
+        row("client.name", "plain_text", ["客戶名稱"], 0),
+        row("client.addr", "plain_text", ["客戶地址"], 1),
+        row("gcs.model", "plain_text", [], 2),
+        row("NOTE", "plain_text", ["備註"], 3),
+        row("inspect.date", "date", ["檢測日期"], 4),
+        row("TAG-MIX", "mixed", ["混合"], 5),
       ],
       issues: [],
     };
@@ -1417,5 +1418,76 @@ describe("從範本匯入欄位", () => {
     await user.click(within(dialog).getByRole("button", { name: /取消/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("預覽組順序與組內欄位照文件出現順序排列，無點號組維持最後", async () => {
+    const row = (tag: string, titles: string[], first_seen_order: number) => ({
+      field_id: null,
+      display_name: null,
+      tag,
+      expected_count: 0,
+      actual_count: 1,
+      control_type: "plain_text",
+      sync_status: "single",
+      text_status: "placeholder",
+      status: "error",
+      nearby_text: null,
+      titles,
+      first_seen_order,
+    });
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(importCatalog))
+      .mockResolvedValueOnce(jsonResponse({ path: "C:/docs/template.docx", exists: true }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          path: "C:/docs/template.docx",
+          valid: false,
+          nested_detected: false,
+          rows: [
+            row("beta.field2", ["乙二"], 0),
+            row("alpha.field1", ["甲一"], 1),
+            row("beta.field1", ["乙一"], 2),
+            row("NOTELESS", ["無點號"], 3),
+          ],
+          issues: [],
+        }),
+      );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /從範本匯入/ }));
+    const dialog = await screen.findByRole("dialog");
+
+    const headings = within(dialog)
+      .getAllByRole("heading", { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(headings).toEqual(["beta", "alpha", "其他"]);
+
+    const items = within(dialog)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent ?? "");
+    const betaFirst = items.findIndex((text) => text.includes("beta.field2"));
+    const betaSecond = items.findIndex((text) => text.includes("beta.field1"));
+    expect(betaFirst).toBeGreaterThanOrEqual(0);
+    expect(betaSecond).toBeGreaterThan(betaFirst);
+  });
+
+  it("尚未選擇範本時提醒去範本頁選擇路徑且不提供選檔按鈕", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse(importCatalog))
+      .mockResolvedValueOnce(jsonResponse({ path: null, exists: false }));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: /從範本匯入/ }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("尚未選擇範本，請先到「自我宣告表範本」頁選擇範本路徑再回來匯入"),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /選擇\s*DOCX/ })).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: /確認匯入/ }),
+    ).toBeDisabled();
   });
 });

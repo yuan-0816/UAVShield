@@ -201,7 +201,7 @@ export const zhTW = {
       importConfirm: "確認匯入",
       importLoading: "讀取範本掃描結果",
       importEmpty: "範本中沒有可匯入的欄位",
-      importNoSelection: "尚未選擇範本，請先到自我宣告表範本頁籤選擇範本",
+      importNoSelection: "尚未選擇範本，請先到「自我宣告表範本」頁選擇範本路徑再回來匯入",
       importLoadFailed: "無法讀取範本掃描結果，請重試",
       importNew: "新建",
       importOverwrite: "覆寫",

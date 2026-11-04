@@ -33,6 +33,7 @@ type ImportFieldPreview = {
   mode: "create" | "overwrite";
   groupIndex: number;
   fieldIndex: number;
+  order: number;
 };
 type ImportGroupPreview = { prefix: string; fields: ImportFieldPreview[] };
 
@@ -51,12 +52,17 @@ function importDisplayName(row: TemplateScanRow, tag: string): string {
   return titles[0] ?? tag;
 }
 
+function rowDocumentOrder(row: TemplateScanRow): number {
+  return row.first_seen_order ?? Number.MAX_SAFE_INTEGER;
+}
+
 function buildImportPreview(
   scan: { rows: TemplateScanRow[] },
   currentTagIndex: Map<string, { group: number; field: number }>,
   occupiedTags: Set<string>,
 ): ImportGroupPreview[] {
   const byTag = new Map<string, TemplateScanRow>();
+  const tagOrder = new Map<string, number>();
   for (const row of scan.rows ?? []) {
     if (row.tag === null || row.tag === undefined || row.tag === "") {
       continue;
@@ -64,10 +70,13 @@ function buildImportPreview(
     if (row.control_type !== "plain_text" && row.control_type !== "date") {
       continue;
     }
+    const order = rowDocumentOrder(row);
     const prev = byTag.get(row.tag);
     if (prev === undefined) {
       byTag.set(row.tag, row);
+      tagOrder.set(row.tag, order);
     } else {
+      tagOrder.set(row.tag, Math.min(tagOrder.get(row.tag) ?? order, order));
       byTag.set(row.tag, {
         ...prev,
         titles: [...new Set([...(prev.titles ?? []), ...(row.titles ?? [])])],
@@ -79,6 +88,7 @@ function buildImportPreview(
   for (const [tag, row] of byTag) {
     const current = currentTagIndex.get(tag);
     const displayName = importDisplayName(row, tag);
+    const order = tagOrder.get(tag) ?? Number.MAX_SAFE_INTEGER;
     if (current !== undefined) {
       const prefix = importPrefix(tag);
       const list = grouped.get(prefix) ?? [];
@@ -89,6 +99,7 @@ function buildImportPreview(
         mode: "overwrite",
         groupIndex: current.group,
         fieldIndex: current.field,
+        order,
       });
       grouped.set(prefix, list);
       continue;
@@ -105,13 +116,23 @@ function buildImportPreview(
       mode: "create",
       groupIndex: -1,
       fieldIndex: -1,
+      order,
     });
     grouped.set(prefix, list);
   }
   return [...grouped.entries()]
     .map(([prefix, fields]) => ({
       prefix,
-      fields: fields.sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)),
+      fields: fields.sort((a, b) =>
+        a.order === b.order
+          ? a.tag < b.tag
+            ? -1
+            : a.tag > b.tag
+              ? 1
+              : 0
+          : a.order - b.order,
+      ),
+      order: Math.min(...fields.map((field) => field.order)),
     }))
     .sort((a, b) => {
       if (a.prefix === IMPORT_MISC_PREFIX) {
@@ -120,8 +141,12 @@ function buildImportPreview(
       if (b.prefix === IMPORT_MISC_PREFIX) {
         return -1;
       }
+      if (a.order !== b.order) {
+        return a.order - b.order;
+      }
       return a.prefix < b.prefix ? -1 : a.prefix > b.prefix ? 1 : 0;
-    });
+    })
+    .map(({ prefix, fields }) => ({ prefix, fields }));
 }
 
 function applyImportPreview(

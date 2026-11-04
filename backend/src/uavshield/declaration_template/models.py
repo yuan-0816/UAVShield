@@ -24,6 +24,7 @@ class TemplateScanRow(BaseModel):
     status: str
     nearby_text: str | None
     titles: list[str]
+    first_seen_order: int | None
 
 
 class TemplateScanControlInfo(BaseModel):
