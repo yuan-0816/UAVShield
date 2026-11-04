@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Radio, Select, Spin, Tabs, Tag } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 import { ApiRequestError, type ApiIssue } from "../api/client";
 import { translateApiError } from "../api/messages";
@@ -301,35 +302,50 @@ const PHOTO_SLOT_PREFIXES: Record<FixedPhotoGroupId, string> = {
   "gcs.photos": "gcs.",
   "environment.photos": "environment.",
 };
-const PHOTO_GROUP_DISPLAY_NAMES: Record<FixedPhotoGroupId, string> = {
-  "uav.photos": "UAV 照片",
-  "gcs.photos": "GCS 照片",
-  "environment.photos": "環境照片",
+const PHOTO_GROUP_I18N_KEYS: Record<FixedPhotoGroupId, string> = {
+  "uav.photos": "projectInformation.photoGroups.uavPhotos",
+  "gcs.photos": "projectInformation.photoGroups.gcsPhotos",
+  "environment.photos": "projectInformation.photoGroups.environmentPhotos",
 };
-const INITIAL_PHOTO_SLOTS: Record<
+const INITIAL_PHOTO_SLOT_DEFS: Record<
   FixedPhotoGroupId,
-  Array<{ id: string; display_name: string; requirement: string }>
+  Array<{ id: string; key: string; requirement: string }>
 > = {
   "uav.photos": [
-    { id: "uav.front", display_name: "UAV 正面", requirement: "required_before_report" },
-    { id: "uav.back", display_name: "UAV 背面", requirement: "required_before_report" },
-    { id: "uav.left", display_name: "UAV 左側", requirement: "required_before_report" },
-    { id: "uav.right", display_name: "UAV 右側", requirement: "required_before_report" },
-    { id: "uav.top", display_name: "UAV 上方", requirement: "required_before_report" },
-    { id: "uav.bottom", display_name: "UAV 下方", requirement: "required_before_report" },
+    { id: "uav.front", key: "projectInformation.photoSlots.uavFront", requirement: "required_before_report" },
+    { id: "uav.back", key: "projectInformation.photoSlots.uavBack", requirement: "required_before_report" },
+    { id: "uav.left", key: "projectInformation.photoSlots.uavLeft", requirement: "required_before_report" },
+    { id: "uav.right", key: "projectInformation.photoSlots.uavRight", requirement: "required_before_report" },
+    { id: "uav.top", key: "projectInformation.photoSlots.uavTop", requirement: "required_before_report" },
+    { id: "uav.bottom", key: "projectInformation.photoSlots.uavBottom", requirement: "required_before_report" },
   ],
   "gcs.photos": [
-    { id: "gcs.front", display_name: "GCS 正面", requirement: "required_before_report" },
-    { id: "gcs.back", display_name: "GCS 背面", requirement: "required_before_report" },
+    { id: "gcs.front", key: "projectInformation.photoSlots.gcsFront", requirement: "required_before_report" },
+    { id: "gcs.back", key: "projectInformation.photoSlots.gcsBack", requirement: "required_before_report" },
   ],
   "environment.photos": [
     {
       id: "environment.overview",
-      display_name: "檢測環境總覽",
+      key: "projectInformation.photoSlots.environmentOverview",
       requirement: "required_before_report",
     },
   ],
 };
+
+function photoGroupDisplayName(t: TFunction, fixedId: FixedPhotoGroupId): string {
+  return t(PHOTO_GROUP_I18N_KEYS[fixedId]);
+}
+
+function initialPhotoSlots(
+  t: TFunction,
+  fixedId: FixedPhotoGroupId,
+): Array<{ id: string; display_name: string; requirement: string }> {
+  return INITIAL_PHOTO_SLOT_DEFS[fixedId].map((slot) => ({
+    id: slot.id,
+    display_name: t(slot.key),
+    requirement: slot.requirement,
+  }));
+}
 
 function toUpdate(catalog: ProjectInfoCatalog): ProjectInfoCatalogUpdate {
   return {
@@ -856,7 +872,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
       return;
     }
     setActiveGroup(groupIndex);
-    const slots = INITIAL_PHOTO_SLOTS[fixedId].map((slot) => ({
+    const slots = initialPhotoSlots(t, fixedId).map((slot) => ({
       ...slot,
       is_active: true,
     }));
@@ -869,7 +885,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
                 ...group.fields,
                 {
                   id: fixedId,
-                  display_name: PHOTO_GROUP_DISPLAY_NAMES[fixedId],
+                  display_name: photoGroupDisplayName(t, fixedId),
                   field_type: "photo_group",
                   requirement: "optional",
                   declaration_tag: null,
@@ -1783,7 +1799,7 @@ function CatalogEditor({ initial }: { initial: ProjectInfoCatalog }) {
               {missingPhotoGroups.map((fixedId) => (
                 <div key={fixedId}>
                   <Tag color="warning">{t("projectInformation.photoGroup")}</Tag>
-                  <span>{`${PHOTO_GROUP_DISPLAY_NAMES[fixedId as FixedPhotoGroupId]}`}</span>
+                  <span>{photoGroupDisplayName(t, fixedId as FixedPhotoGroupId)}</span>
                   {draft.groups.length === 0 ? null : (
                     <Select
                       placeholder={t("projectInformation.placeIntoGroup")}
