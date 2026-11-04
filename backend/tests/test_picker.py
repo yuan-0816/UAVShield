@@ -269,15 +269,37 @@ def test_picker_modules_do_not_import_tkinter_or_multiprocessing() -> None:
         assert "multiprocessing" not in imported
 
 
-def test_native_folder_dialog_reaches_win32_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    class FakeShell32:
-        @staticmethod
-        def SHBrowseForFolderW(_info: object) -> None:
-            return None
+def test_native_folder_dialog_cancel_returns_canceled(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _cancel(_owner: int | None) -> None:
+        return None
 
-    monkeypatch.setattr(native_module, "_shell32", FakeShell32())
+    monkeypatch.setattr(native_module, "_show_system_folder_dialog", _cancel)
 
     assert native_module.pick_folder() == {"status": "canceled", "path": None}
+
+
+def test_native_folder_dialog_selected_returns_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def _select(_owner: int | None) -> str:
+        return str(tmp_path)
+
+    monkeypatch.setattr(native_module, "_show_system_folder_dialog", _select)
+
+    assert native_module.pick_folder() == {"status": "selected", "path": str(tmp_path)}
+
+
+def test_native_folder_dialog_error_returns_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(_owner: int | None) -> None:
+        raise OSError("dialog failed")
+
+    monkeypatch.setattr(native_module, "_show_system_folder_dialog", _boom)
+
+    assert native_module.pick_folder() == {
+        "status": "error",
+        "path": None,
+        "message": "dialog failed",
+    }
 
 
 def test_native_docx_dialog_reaches_win32_call(monkeypatch: pytest.MonkeyPatch) -> None:
