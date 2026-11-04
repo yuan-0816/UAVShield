@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 在 `declarations.py` 新增讀取 `w:sdtPr/w:date/@w:fullDate` 的輔助函式；`_Entry` 同時保存顯示文字與日期機器值。
 - [x] 日期欄位正規化時，候選值依序為：`w:fullDate` 機器值（允許 ISO 8601 日期或日期時間，有時區或 `Z` 時只取日期部分），再來是控制項顯示文字（僅接受嚴格 `YYYY-MM-DD`）。
