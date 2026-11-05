@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+
+from uavshield.projects.file_transactions import move_no_residue
 
 PHOTO_GROUP_DIRS = {"uav.photos": "UAV", "gcs.photos": "GCS", "environment.photos": "ENV"}
 STAGING_DIR_NAME = ".pending-photos"
@@ -59,5 +60,5 @@ def unique_final_name(slot_id: str, extension: str) -> str:
 def move_to_trash(current: Path, trash_dir: Path, slot_id: str) -> Path:
     trash_dir.mkdir(parents=True, exist_ok=True)
     target = trash_dir / trash_name(slot_id, current.suffix.lower())
-    shutil.move(str(current), str(target))
+    move_no_residue(current, target)
     return target

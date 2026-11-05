@@ -14,7 +14,6 @@ import base64
 import binascii
 import io
 import re
-import shutil
 import uuid
 import zipfile
 from dataclasses import dataclass, field
@@ -25,6 +24,7 @@ from typing import Any
 from lxml import etree
 
 from uavshield.declaration_template.scanner import W_NS, CatalogFieldView
+from uavshield.projects.file_transactions import move_no_residue
 from uavshield.projects.validation import normalize_multi_line, normalize_single_line
 
 STAGING_DIR_NAME = ".pending-declaration"
@@ -694,7 +694,7 @@ def move_to_archive(current: Path, archive_dir: Path) -> Path:
     """Move the previous current declaration into the archive with a unique name."""
     archive_dir.mkdir(parents=True, exist_ok=True)
     target = archive_dir / archive_name(current.name)
-    shutil.move(str(current), str(target))
+    move_no_residue(current, target)
     return target
 
 

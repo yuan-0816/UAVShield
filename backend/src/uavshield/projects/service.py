@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import io
 import json
 import os
@@ -61,6 +62,7 @@ from uavshield.projects.declarations import (
 from uavshield.projects.declarations import (
     staging_path as declaration_staging_path,
 )
+from uavshield.projects.file_transactions import rollback_files
 from uavshield.projects.models import (
     DeclarationDiscardResponse,
     DeclarationPreviewResponse,
@@ -622,7 +624,7 @@ class ProjectService:
         declaration_plan = self._validate_declaration_intent(resolved, document, request)
         photos = _photos_or_empty(document)
         trash_moves: list[tuple[Path, Path]] = []
-        placed: list[Path] = []
+        placed: list[tuple[Path, bool]] = []
         consumed: list[Path] = []
         if request.photo_changes:
             photos, trash_moves, placed, consumed = self._stage_photo_files(
@@ -630,7 +632,7 @@ class ProjectService:
             )
             updated = updated.model_copy(update={"photos": photos})
         declaration_archive_moves: list[tuple[Path, Path]] = []
-        declaration_placed: list[Path] = []
+        declaration_placed: list[tuple[Path, bool]] = []
         declaration_consumed: list[Path] = []
         try:
             (
@@ -648,11 +650,17 @@ class ProjectService:
             DeclarationNestedError,
             DeclarationTooLargeError,
         ):
-            self._rollback_photo_files(trash_moves, placed)
+            rollback_files(placed, trash_moves)
             raise
-        except (OSError, ValueError) as error:
-            self._rollback_photo_files(trash_moves, placed)
-            self._rollback_declaration_files(declaration_archive_moves, declaration_placed)
+        except (ProjectWriteError, OSError, ValueError) as error:
+            # _apply_declaration_files converts file failures to
+            # ProjectWriteError after cleaning its own partial moves. Photo
+            # moves already succeeded at this point, so roll them back here;
+            # otherwise the trash copy and the uncommitted final file remain.
+            rollback_files(placed, trash_moves)
+            rollback_files(declaration_placed, declaration_archive_moves)
+            if isinstance(error, ProjectWriteError):
+                raise
             raise ProjectWriteError from error
         if declaration_plan["mode"] != "keep":
             updated = updated.model_copy(
@@ -666,8 +674,8 @@ class ProjectService:
         try:
             write_json(resolved / "project.json", updated.model_dump(mode="json"))
         except (OSError, ValueError) as error:
-            self._rollback_photo_files(trash_moves, placed)
-            self._rollback_declaration_files(declaration_archive_moves, declaration_placed)
+            rollback_files(placed, trash_moves)
+            rollback_files(declaration_placed, declaration_archive_moves)
             raise ProjectWriteError from error
         self._consume_staged_files(consumed)
         self._consume_declaration_staged(declaration_consumed)
@@ -886,7 +894,12 @@ class ProjectService:
         resolved: Path,
         photos: dict[str, dict[str, str]],
         changes: dict[str, PhotoChange],
-    ) -> tuple[dict[str, dict[str, str]], list[tuple[Path, Path]], list[Path], list[Path]]:
+    ) -> tuple[
+        dict[str, dict[str, str]],
+        list[tuple[Path, Path]],
+        list[tuple[Path, bool]],
+        list[Path],
+    ]:
         try:
             catalog = self._catalogs.get()
         except ProjectInfoCorruptError as error:
@@ -913,7 +926,7 @@ class ProjectService:
             group_id: dict(slots_map) for group_id, slots_map in photos.items()
         }
         trash_moves: list[tuple[Path, Path]] = []
-        placed: list[Path] = []
+        placed: list[tuple[Path, bool]] = []
         consumed: list[Path] = []
         try:
             for slot_id, change in changes.items():
@@ -939,45 +952,27 @@ class ProjectService:
                 if staged_file is None:
                     raise PhotoStagedMissingError
                 final = group_dir / unique_final_name(slot_id, staged_file.suffix.lower())
-                shutil.copy2(staged_file, final)
-                placed.append(final)
+                existed = final.is_file()
+                try:
+                    shutil.copy2(staged_file, final)
+                except OSError:
+                    # A failed copy must not leave a new partial file behind.
+                    # When the target already existed (locked overwrite), keep
+                    # it so the formal photo is never deleted by cleanup.
+                    if not existed:
+                        with contextlib.suppress(OSError):
+                            final.unlink(missing_ok=True)
+                    raise
+                placed.append((final, existed))
                 consumed.append(staged_file)
                 updated_photos[group_id][slot_id] = final.name
             return updated_photos, trash_moves, placed, consumed
         except PhotoStagedMissingError, PhotoSlotUnknownError, PhotoSlotInactiveError:
-            self._rollback_photo_files(trash_moves, placed)
+            rollback_files(placed, trash_moves)
             raise
         except (OSError, ValueError) as error:
-            self._rollback_photo_files(trash_moves, placed)
+            rollback_files(placed, trash_moves)
             raise ProjectWriteError from error
-
-    @staticmethod
-    def _rollback_photo_files(trash_moves: list[tuple[Path, Path]], placed: list[Path]) -> None:
-        for final in placed:
-            try:
-                final.unlink(missing_ok=True)
-            except OSError:
-                continue
-        for moved, original in reversed(trash_moves):
-            try:
-                shutil.move(str(moved), str(original))
-            except OSError:
-                continue
-
-    @staticmethod
-    def _rollback_declaration_files(
-        archive_moves: list[tuple[Path, Path]], placed: list[Path]
-    ) -> None:
-        for final in placed:
-            try:
-                final.unlink(missing_ok=True)
-            except OSError:
-                continue
-        for moved, original in reversed(archive_moves):
-            try:
-                shutil.move(str(moved), str(original))
-            except OSError:
-                continue
 
     @staticmethod
     def _consume_staged_files(consumed: list[Path]) -> None:
@@ -1046,7 +1041,9 @@ class ProjectService:
 
     def _apply_declaration_files(
         self, resolved: Path, document: ProjectDocument, plan: dict[str, Any]
-    ) -> tuple[str | None, str | None, list[tuple[Path, Path]], list[Path], list[Path]]:
+    ) -> tuple[
+        str | None, str | None, list[tuple[Path, Path]], list[tuple[Path, bool]], list[Path]
+    ]:
         mode = plan.get("mode", "keep")
         if mode == "keep":
             return (
@@ -1057,7 +1054,7 @@ class ProjectService:
                 [],
             )
         archive_moves: list[tuple[Path, Path]] = []
-        placed: list[Path] = []
+        placed: list[tuple[Path, bool]] = []
         consumed: list[Path] = []
         try:
             if mode == "remove":
@@ -1080,8 +1077,15 @@ class ProjectService:
             target_dir = resolved / DECLARATION_DIR_NAME
             target_dir.mkdir(parents=True, exist_ok=True)
             target = target_dir / file_name
-            shutil.copy2(staged_file, target)
-            placed.append(target)
+            existed = target.is_file()
+            try:
+                shutil.copy2(staged_file, target)
+            except OSError:
+                if not existed:
+                    with contextlib.suppress(OSError):
+                        target.unlink(missing_ok=True)
+                raise
+            placed.append((target, existed))
             consumed.append(staged_file)
             confirmed_at = datetime.now(TAIPEI_TIMEZONE).isoformat()
             relative = f"{DECLARATION_DIR_NAME}/{file_name}"
@@ -1094,10 +1098,10 @@ class ProjectService:
             DeclarationNestedError,
             DeclarationTooLargeError,
         ):
-            self._rollback_declaration_files(archive_moves, placed)
+            rollback_files(placed, archive_moves)
             raise
         except (OSError, ValueError) as error:
-            self._rollback_declaration_files(archive_moves, placed)
+            rollback_files(placed, archive_moves)
             raise ProjectWriteError from error
 
     def _load_open_document(self, resolved: Path) -> ProjectDocument:
