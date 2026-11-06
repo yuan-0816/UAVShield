@@ -48,4 +48,4 @@
 - 實際操作者以 Word 鎖定正式 `atomic-customer-a.docx`，在前端變更專案名稱、照片與宣告表後儲存；前端顯示失敗並保留全部未儲存選擇。
 - 失敗後 `project.json`、正式照片與正式宣告表 SHA-256 均與基準相同；`archive/` 與 `trash/` 仍為 0，`.pending-photos/` 與 `.pending-declaration/` 各保留 1 檔。
 - 實際操作者按「放棄變更」後，畫面恢復正式名稱、照片與宣告表；兩側 pending 皆清為 0，正式三檔雜湊不變，`archive/` 與 `trash/` 仍為 0。
-- `docs/controlled-windows-checklist.md` 最後兩項已由實際操作者完成；票券 18 全部驗收通過並結案。
+- 儲存失敗與放棄變更的人工重驗已由實際操作者完成；結果已記錄於本票及票券 17，票券 18 全部驗收通過並結案。

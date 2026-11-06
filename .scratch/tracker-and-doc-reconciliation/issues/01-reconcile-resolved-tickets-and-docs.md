@@ -9,7 +9,7 @@
 - [x] 若舊需求已被後續決策取代，須在原票券或規格明確記錄取代來源與現行行為，不得把已過時的敘述假裝成照案完成。
 - [x] 若稽核發現實際功能缺漏，將原票券恢復成符合現況的分類，或另開獨立實作票券；本票不得順便修改產品行為來掩蓋追蹤缺口。
 - [x] 校正 `.scratch/` 規格與 `CONTEXT.md`、現行程式及測試之間的矛盾，包括空白 Tag 顯示位置、內容控制項標題與未知 Tag 列的現行規則。
-- [x] 更新 `docs/technical-stack.md` 中已過時的路徑選擇器實作敘述，反映目前使用 Win32 `IFileDialog` 與 `GetOpenFileNameW` 的實作。
+- [x] 更新當時技術基線文件中已過時的路徑選擇器實作敘述，反映目前使用 Win32 `IFileDialog` 與 `GetOpenFileNameW` 的實作。該文件後續已移除，現行技術以 manifests、鎖定檔、程式碼與 ADR 為準。
 - [x] 為已被後續決策取代的 ADR 補上適當狀態與取代關係；保留歷史決策原文，不直接改寫成彷彿當時即採用現行方案。
 - [x] 檢查本次涉及的規格狀態、ADR 交叉引用及文件連結，確保沒有把尚待 Windows 實機人工驗收的項目描述為已完成。
 - [x] 完成後於本票 `Comments` 記錄已更新檔案、採用的證據、仍保留的人工驗收項目，以及另開的任何實作票券。
@@ -20,7 +20,7 @@
 
 - 逐項稽核 35 個原驗收條件：31 項由現行程式與測試直接證明，4 項已被後續「掃描表狀態欄與過濾」需求取代；5 張票券均補上完成核取、日期、證據與取代說明。
 - 更新兩份相關規格的狀態與後續取代註記，並修正 `CONTEXT.md` 的 Tag 候選來源，使其符合目前由全部相容且未占用 Tag 建立候選的行為。
-- 更新 `docs/technical-stack.md`、受控 Windows 清單及 picker 歷史驗證註記；ADR-0013 標為由 ADR-0031 取代，ADR-0031 與 ADR-0034 補上 accepted 狀態及雙向交叉引用。
+- 更新當時的技術基線文件、受控 Windows 清單及 picker 歷史驗證註記；ADR-0013 標為由 ADR-0031 取代，ADR-0031 與 ADR-0034 補上 accepted 狀態及雙向交叉引用。上述獨立技術與驗證文件後續已移除。
 - 第一里程碑票券 17 原本誤把人工清單與自動驗證一起勾成完成；現已拆開，改為 `ready-for-human`，所有受控 Windows 人工項目仍保持未勾。
 - 稽核發現空白 Tag 多控制項尚不能依領域正典逐一展開定位，已另開 `.scratch/declaration-template-control-details/issues/01-expand-blank-tag-control-details.md`，本票未修改產品行為。
 - 驗證：後端目標測試 80 項通過；前端目標測試 60 項通過；`declaration-template-titles.spec.ts` Playwright 1 項通過；`git diff --check` 無空白錯誤。
@@ -31,8 +31,8 @@
 - 舊票原文已恢復：`02-unknown-tags-in-main-table.md` 第 5 項、`03-blank-tag-issue-details.md` 第 2、4 項、`05-milestone-acceptance.md` 第 2 項還原 Git 歷史原始文字並保留歷史完成的 `[x]`；取代關係另行記於各票「後續取代」段，不把舊需求改寫成現行行為後再勾完成。
 - ADR-0031 維持 `status: accepted`，未使用未定義的 `partially-superseded`；文件前段新增目前範圍狀態：DOCX 的 `GetOpenFileNameW` 決策仍有效，資料夾的 `SHBrowseForFolderW` 已由 ADR-0034 的 `IFileDialog` 取代。ADR-0013 保持由 ADR-0031 取代，ADR-0034 保持 accepted 並連回 ADR-0031。
 - 逐項測試證據已補齊：01 至 05 各票 Comments 列出具體 pytest `test_*`、Vitest `it(...)` 或 Playwright 測試名稱；只有程式碼證據而無直接測試者已明確寫出；未把自動測試當成人工驗收證據。
-- 技術基線漂移屬本次範圍：稽核期間直接發現 `docs/technical-stack.md` 缺少 React Router Data Mode、`createBrowserRouter`、`RouterProvider` 與 `useBlocker` 敘述，修正文件使其符合現行程式，沒有因此修改前端程式碼，不需回退。
-- 仍保留人工驗收未完成：票券 17 維持 `ready-for-human`，`docs/controlled-windows-checklist.md` 人工項目全未勾，未代勾任何 Windows 或 Word 人工項目。
+- 技術基線漂移屬本次範圍：稽核期間直接發現當時的技術基線文件缺少 React Router Data Mode、`createBrowserRouter`、`RouterProvider` 與 `useBlocker` 敘述，修正文件使其符合現行程式，沒有因此修改前端程式碼，不需回退。該文件後續已移除。
+- 當時仍有人工驗收未完成：票券 17 維持 `ready-for-human`，Windows 與 Word 人工項目尚未由實際操作者確認，代理人未代替操作者確認。最終驗收與修復後重驗見票券 17、18。
 - 仍開放新功能票：`.scratch/declaration-template-control-details/issues/01-expand-blank-tag-control-details.md` 為 `ready-for-agent`，逐一展開每個控制項仍未完成。
 
 2026-11-04（第二次 code-review follow-up）：
@@ -43,7 +43,7 @@
 - 票券 03 已補歷史與現行前端測試證據：原始 `ScanIssueItem.test.tsx` 三個 `it(...)`（commit `92d25c1` 新增，現由客戶匯入預覽路徑使用）與現行 `DeclarationTemplateTab.test.tsx` 的 `it("狀態欄顯示原因並補齊空白、歷史、停用與非文字欄位 Tag 列")` 分開描述；逐一展開仍由 control-details 票追蹤。
 - 票券 05 已補靜態檢查及 E2E 證據：`pnpm typecheck` 與 `pnpm api:types:check` 通過（OpenAPI 無內容差異）；`pnpm lint` 因基線 CRLF 致 `prettier --check` 49 檔 warn 而失敗，故第 6 項核取改回 `[ ]`；E2E 明確寫出 `TAG-E2E-T-PIC` 修正前後皆斷言數量為 0，且無獨立 Vitest `it(...)`。
 - `CONTEXT.md` 保持純領域規則，未加入實作進度、票券狀態或 `.scratch` 連結。
-- Word 人工驗收仍未勾：票券 17 人工項與 `docs/controlled-windows-checklist.md` 全未勾。
+- Word 人工驗收當時仍未完成：票券 17 的人工項目尚未由實際操作者確認。最終驗收與修復後重驗見票券 17、18。
 - control-details 功能仍為 `ready-for-agent`，8 項核取全未勾。
 
 2026-11-04（收尾）：

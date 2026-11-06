@@ -62,5 +62,5 @@ pnpm start
 
 - `backend/`：FastAPI 後端，套件位於 `backend/src/uavshield`
 - `frontend/`：React、TypeScript、Vite 前端
-- `docs/`：領域文件、ADR、技術基線與驗證紀錄
+- `docs/`：專案指引、ADR 與檢測規範摘要
 - `.scratch/`：本機議題與票券

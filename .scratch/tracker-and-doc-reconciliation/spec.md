@@ -4,7 +4,7 @@ Status: resolved
 
 ## Problem Statement
 
-先前部分已標為 `resolved` 的票券缺少完成核取或證據，規格、`CONTEXT.md`、技術文件與 ADR 與現行程式及測試存在矛盾，另有技術基線隨實作漂移而未同步文件的情況。追蹤紀錄無法如實區分已完成、已被取代與仍待處理的內容。
+先前部分已標為 `resolved` 的票券缺少完成核取或證據，規格、`CONTEXT.md`、當時的技術基線文件與 ADR 和現行程式及測試存在矛盾，另有文件隨實作漂移而未同步的情況。追蹤紀錄無法如實區分已完成、已被取代與仍待處理的內容。
 
 ## Solution
 
@@ -12,11 +12,11 @@ Status: resolved
 
 舊需求被後續決策取代時，在原票券或規格明確記錄取代來源與現行行為，不把過時敘述改寫成現行行為後再勾完成。稽核發現的功能缺口另開獨立實作票券，本次不修改產品行為。
 
-校正規格與 `CONTEXT.md`、現行程式及測試的矛盾，更新 `docs/technical-stack.md` 的路徑選擇器實作敘述，為被取代的 ADR 補上狀態與取代關係，保留歷史決策原文。
+校正規格與 `CONTEXT.md`、現行程式及測試的矛盾，更新當時的技術基線文件中的路徑選擇器實作敘述，為被取代的 ADR 補上狀態與取代關係，保留歷史決策原文。該技術基線文件後續已移除，現行技術以 manifests、鎖定檔、程式碼與 ADR 為準。
 
 ## Scope
 
-- 修正稽核期間直接發現的技術基線漂移屬本次範圍。例如 `docs/technical-stack.md` 的 React Router Data Mode、`createBrowserRouter`、`RouterProvider` 與 `useBlocker` 敘述是現行事實，修正文件使其符合現行程式屬文件校正，未修改前端程式碼，不需回退。
+- 修正稽核期間直接發現的技術基線漂移屬本次範圍。例如當時技術基線文件的 React Router Data Mode、`createBrowserRouter`、`RouterProvider` 與 `useBlocker` 敘述是現行事實，修正文件使其符合現行程式屬文件校正，未修改前端程式碼，不需回退。該文件後續已移除。
 - 明確排除產品程式碼變更。
 - 明確排除代勾任何 Windows 或 Microsoft Word 人工驗收項目。第一里程碑人工清單仍保持未勾，由實際操作者完成。
 
