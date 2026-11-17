@@ -97,7 +97,7 @@ class InspectionWorkService:
         if prepared:
             self._persist(resolved, document)
         chapter_id, work = self._locate(document, standard, test_item_id, target)
-        return self._work_response(document, standard, chapter_id, test_item_id, work)
+        return self._work_response(document, chapter_id, test_item_id, work)
 
     def save_work(self, request: InspectionWorkSaveRequest) -> InspectionWorkResponse:
         resolved, document, standard = self._open(request.path)
@@ -115,7 +115,7 @@ class InspectionWorkService:
         updated = work.model_copy(update={"note": note, "revision": work.revision + 1})
         document = self._replace_work(document, request.test_item_id, request.target, updated)
         self._persist(resolved, document)
-        return self._work_response(document, standard, chapter_id, request.test_item_id, updated)
+        return self._work_response(document, chapter_id, request.test_item_id, updated)
 
     def _open(self, raw_path: str) -> tuple[Path, ProjectDocument, StandardDocument]:
         resolved, path_issues = resolve_project_path(raw_path)
@@ -258,7 +258,6 @@ class InspectionWorkService:
     def _work_response(
         self,
         document: ProjectDocument,
-        standard: StandardDocument,
         chapter_id: str,
         test_item_id: str,
         work: InspectionWorkData,
