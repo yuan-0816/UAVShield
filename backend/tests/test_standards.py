@@ -375,6 +375,7 @@ def item_payload(test_item_id: str = "6.1.1") -> dict[str, Any]:
         "method": "方法",
         "criteria": ["條件"],
         "criteria_logic": "AND",
+        "tool_source_ids": [],
     }
 
 
