@@ -544,3 +544,87 @@ body {
 .errata-change-new {
   color: #067647;
 }
+
+.project-layout {
+  display: grid;
+  grid-template-columns: minmax(160px, 200px) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 16px;
+}
+
+.project-layout[data-nav-collapsed="true"] {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+
+.project-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 16px;
+  border-right: 1px solid #e5e7eb;
+}
+
+.project-nav-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-nav-item {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-nav-item:hover,
+.project-nav-item[aria-current="page"] {
+  background: #eef3fd;
+}
+
+.project-nav-collapsed .project-nav-item {
+  text-align: center;
+}
+
+.project-nav-toggle {
+  align-self: flex-start;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: #1f6feb;
+  font: inherit;
+  cursor: pointer;
+}
+
+.project-overview-entries {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-overview-entries button {
+  padding: 8px 16px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.project-overview-entries button:hover {
+  border-color: #1f6feb;
+  color: #1f6feb;
+}
