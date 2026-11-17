@@ -7,6 +7,7 @@ may be rewritten lives here.
 
 from __future__ import annotations
 
+import threading
 import uuid
 from pathlib import Path
 
@@ -64,6 +65,21 @@ class InspectionWorkWriteError(Exception):
     pass
 
 
+_PROJECT_LOCKS: dict[str, threading.Lock] = {}
+_PROJECT_LOCKS_GUARD = threading.Lock()
+
+
+def project_lock(resolved: Path) -> threading.Lock:
+    """One serialization lock per project: saves queue instead of racing."""
+    key = str(resolved)
+    with _PROJECT_LOCKS_GUARD:
+        lock = _PROJECT_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _PROJECT_LOCKS[key] = lock
+        return lock
+
+
 def default_mode(item: TestItem) -> InspectionMode | None:
     """Dual-target test items start with split inspection; single-target items have no mode."""
     return "separate" if len(item.targets) > 1 else None
@@ -91,52 +107,63 @@ class InspectionWorkService:
         self._standards = standards
 
     def workspace(self, raw_path: str) -> InspectionWorkspaceResponse:
-        resolved, document, standard = self._open(raw_path)
-        document, prepared = self._ensure_works(document, standard)
-        if prepared:
-            self._persist(resolved, document)
-        return self._workspace_response(document, standard)
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            return self._workspace_response(document, standard)
 
     def read_work(
         self, raw_path: str, test_item_id: str, target: WorkTarget
     ) -> InspectionWorkResponse:
-        resolved, document, standard = self._open(raw_path)
-        document, prepared = self._ensure_works(document, standard)
-        if prepared:
-            self._persist(resolved, document)
-        chapter_id, work = self._locate(document, standard, test_item_id, target)
-        return self._work_response(document, chapter_id, test_item_id, work)
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            chapter_id, work = self._locate(document, standard, test_item_id, target)
+            return self._work_response(document, chapter_id, test_item_id, work)
 
     def save_work(self, request: InspectionWorkSaveRequest) -> InspectionWorkResponse:
-        resolved, document, standard = self._open(request.path)
-        document, _ = self._ensure_works(document, standard)
-        chapter_id, work = self._locate(document, standard, request.test_item_id, request.target)
-
-        note = normalize_single_line(request.note)
-        if len(note) > MAX_NOTE_LENGTH:
-            raise InspectionWorkInvalidError(
-                [ProjectIssue("note", "errors.inspectionWork.noteTooLong")]
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            chapter_id, work = self._locate(
+                document, standard, request.test_item_id, request.target
             )
-        if request.expected_revision != work.revision:
-            raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
-        updated = work.model_copy(
-            update={
-                "note": note,
-                "revision": work.revision + 1,
-                "status": next_status(work.status, note),
-            }
-        )
-        document = self._replace_work(document, request.test_item_id, request.target, updated)
-        self._persist(resolved, document)
-        return self._work_response(document, chapter_id, request.test_item_id, updated)
+            note = normalize_single_line(request.note)
+            if len(note) > MAX_NOTE_LENGTH:
+                raise InspectionWorkInvalidError(
+                    [ProjectIssue("note", "errors.inspectionWork.noteTooLong")]
+                )
+            if request.expected_revision != work.revision:
+                raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
-    def _open(self, raw_path: str) -> tuple[Path, ProjectDocument, StandardDocument]:
+            updated = work.model_copy(
+                update={
+                    "note": note,
+                    "revision": work.revision + 1,
+                    "status": next_status(work.status, note),
+                }
+            )
+            document = self._replace_work(document, request.test_item_id, request.target, updated)
+            self._persist(resolved, document)
+            return self._work_response(document, chapter_id, request.test_item_id, updated)
+
+    def _resolve(self, raw_path: str) -> Path:
         resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
+        return resolved
+
+    def _load(self, resolved: Path) -> tuple[ProjectDocument, StandardDocument]:
         document = load_project_document(resolved)
-        return resolved, document, self._require_bound_standard(document)
+        return document, self._require_bound_standard(document)
 
     def _require_bound_standard(self, document: ProjectDocument) -> StandardDocument:
         try:

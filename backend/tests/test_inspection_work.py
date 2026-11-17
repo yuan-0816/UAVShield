@@ -410,6 +410,70 @@ def test_completed_work_stays_completed_on_save(tmp_path: Path) -> None:
     )
 
 
+def test_concurrent_saves_are_serialized_and_stale_revision_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    import time
+
+    import uavshield.inspection_work.service as inspection_service
+
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
+    target = Path(created["path"])
+
+    original_write = inspection_service.write_json
+    write_entered = threading.Event()
+    release = threading.Event()
+    blocked: list[bool] = []
+
+    def blocking_write(path: Path, payload: Any) -> None:
+        if not blocked:
+            blocked.append(True)
+            write_entered.set()
+            assert release.wait(timeout=10)
+        original_write(path, payload)
+
+    monkeypatch.setattr(inspection_service, "write_json", blocking_write)
+
+    results: dict[str, Any] = {}
+
+    def run_save(name: str) -> None:
+        results[name] = client.put(
+            "/api/inspection-work/work",
+            json={
+                "path": str(target),
+                "test_item_id": "6.1.1",
+                "target": "UAV",
+                "expected_revision": 0,
+                "note": name,
+            },
+        )
+
+    first = threading.Thread(target=run_save, args=("第一次",))
+    first.start()
+    try:
+        assert write_entered.wait(timeout=10)
+        second = threading.Thread(target=run_save, args=("第二次",))
+        second.start()
+        # 第一次保存尚未完成寫入時, 第二次請求必須排在其後, 不能平行通過 revision 檢查。
+        time.sleep(0.5)
+        assert "第二次" not in results
+    finally:
+        release.set()
+    first.join(timeout=10)
+    second.join(timeout=10)
+
+    assert results["第一次"].status_code == 200, results["第一次"].text
+    assert results["第二次"].status_code == 409, results["第二次"].text
+    assert results["第二次"].json()["code"] == "inspection_work_revision_conflict"
+    work = read_stored_work(target)["test_items"]["6.1.1"]["works"]["UAV"]
+    assert work["note"] == "第一次"
+    assert work["revision"] == 1
+
+
 def test_work_read_and_save_reject_unknown_item_or_illegal_target(tmp_path: Path) -> None:
     client, parent = make_client(tmp_path)
     seed_catalog(client)
