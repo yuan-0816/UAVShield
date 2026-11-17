@@ -14,6 +14,7 @@ import { fetchStandard } from "../api/standards";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { formatTaipeiDateTime } from "../format";
+import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 import {
   ProjectWorkspaceDeclaration,
   type CurrentDeclaration,
@@ -921,6 +922,11 @@ function ProjectForm({
                 )}
               </div>
             ),
+          },
+          {
+            key: "inspection",
+            label: t("projectWorkspace.inspectionTab"),
+            children: <ProjectInspectionWorkTab projectPath={project.path} />,
           },
         ]}
       />

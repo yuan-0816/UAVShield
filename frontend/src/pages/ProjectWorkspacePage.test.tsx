@@ -129,13 +129,13 @@ describe("開啟編輯及儲存專案核心", () => {
     expect(screen.getByRole("checkbox", { name: "8.1 一般安全" })).not.toBeChecked();
   });
 
-  it("只顯示專案資訊與檢測範圍兩個頁籤", async () => {
+  it("顯示專案資訊、檢測範圍與檢測作業三個頁籤", async () => {
     mockHappy();
     renderWorkspace(projectPath);
     await screen.findByText("33333333-3333-3333-3333-333333333333");
     expect(screen.getByRole("tab", { name: "專案資訊" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "檢測範圍" })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: /檢測作業/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "檢測作業" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /報告/ })).not.toBeInTheDocument();
   });
 

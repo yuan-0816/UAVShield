@@ -485,6 +485,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inspection-work/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Workspace */
+        get: operations["workspace_api_inspection_work_workspace_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Work */
+        get: operations["read_work_api_inspection_work_work_get"];
+        /** Save Work */
+        put: operations["save_work_api_inspection_work_work_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -711,6 +746,102 @@ export interface components {
             status: "ok";
             /** Version */
             version: string;
+        };
+        /** InspectionChapterNav */
+        InspectionChapterNav: {
+            /** Chapter Id */
+            chapter_id: string;
+            /** Name */
+            name: string;
+            /** Test Items */
+            test_items: components["schemas"]["InspectionTestItemNav"][];
+        };
+        /** InspectionTestItemNav */
+        InspectionTestItemNav: {
+            /** Test Item Id */
+            test_item_id: string;
+            /** Name */
+            name: string;
+            /** Targets */
+            targets: ("UAV" | "GCS")[];
+            /** Mode */
+            mode?: ("separate" | "joint") | null;
+            /** Works */
+            works: components["schemas"]["InspectionWorkSummary"][];
+        };
+        /** InspectionWorkResponse */
+        InspectionWorkResponse: {
+            /** Project Id */
+            project_id: string;
+            /** Chapter Id */
+            chapter_id: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Work Id */
+            work_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_started" | "in_progress" | "completed";
+            /** Revision */
+            revision: number;
+            /** Note */
+            note: string;
+        };
+        /** InspectionWorkSaveRequest */
+        InspectionWorkSaveRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** InspectionWorkSummary */
+        InspectionWorkSummary: {
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Work Id */
+            work_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_started" | "in_progress" | "completed";
+            /** Revision */
+            revision: number;
+            /** Is Active */
+            is_active: boolean;
+        };
+        /** InspectionWorkspaceResponse */
+        InspectionWorkspaceResponse: {
+            /** Project Id */
+            project_id: string;
+            /** Standard Version Id */
+            standard_version_id: string;
+            /** Chapter Ids */
+            chapter_ids: string[];
+            /** Chapters */
+            chapters: components["schemas"]["InspectionChapterNav"][];
         };
         /** PhotoChange */
         PhotoChange: {
@@ -3229,6 +3360,184 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    workspace_api_inspection_work_workspace_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkspaceResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_work_api_inspection_work_work_get: {
+        parameters: {
+            query: {
+                path: string;
+                test_item_id: string;
+                target: "UAV" | "GCS" | "UAV_GCS";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_work_api_inspection_work_work_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionWorkSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
                 };
             };
             /** @description Not Found */

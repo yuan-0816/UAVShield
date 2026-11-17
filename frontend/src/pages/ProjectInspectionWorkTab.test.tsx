@@ -1,0 +1,194 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../i18n";
+import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
+
+function jsonResponse(body: unknown): Response {
+  return { ok: true, status: 200, json: async () => body } as Response;
+}
+
+function errorResponse(status: number, body: unknown): Response {
+  return { ok: false, status, json: async () => body } as Response;
+}
+
+const workspaceBody = {
+  project_id: "project-1",
+  standard_version_id: "standard-1",
+  chapter_ids: ["6"],
+  chapters: [
+    {
+      chapter_id: "6",
+      name: "無人機系統",
+      test_items: [
+        {
+          test_item_id: "6.1.1",
+          name: "機體盤查",
+          targets: ["UAV"],
+          mode: null,
+          works: [
+            {
+              target: "UAV",
+              work_id: "work-1",
+              status: "not_started",
+              revision: 0,
+              is_active: true,
+            },
+          ],
+        },
+        {
+          test_item_id: "6.1.2",
+          name: "地面站盤查",
+          targets: ["UAV", "GCS"],
+          mode: "separate",
+          works: [
+            {
+              target: "UAV",
+              work_id: "work-2",
+              status: "completed",
+              revision: 5,
+              is_active: true,
+            },
+            {
+              target: "GCS",
+              work_id: "work-3",
+              status: "in_progress",
+              revision: 2,
+              is_active: true,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+function workBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    project_id: "project-1",
+    chapter_id: "6",
+    test_item_id: "6.1.1",
+    target: "UAV",
+    work_id: "work-1",
+    status: "not_started",
+    revision: 0,
+    note: "",
+    ...overrides,
+  };
+}
+
+function renderTab() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ProjectInspectionWorkTab projectPath="C:\projects\測試專案" />
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("檢測作業頁籤", () => {
+  it("依章節顯示測項與目前啟用作業狀態", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderTab();
+
+    expect(await screen.findByText("6 無人機系統")).toBeInTheDocument();
+    expect(screen.getByText("機體盤查")).toBeInTheDocument();
+    expect(screen.getByText("UAV 未開始")).toBeInTheDocument();
+    expect(screen.getByText("UAV 已完成")).toBeInTheDocument();
+    expect(screen.getByText("GCS 進行中")).toBeInTheDocument();
+    expect(screen.getByText("請選擇一個測項以載入檢測作業")).toBeInTheDocument();
+  });
+
+  it("選擇測項後載入作業並修改備註送出保存", async () => {
+    const putBodies: Record<string, unknown>[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putBodies.push(body);
+        return jsonResponse(workBody({ note: String(body["note"]), revision: 4 }));
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "既有備註", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    expect(input).toHaveValue("既有備註");
+    expect(screen.getByText("作業版本 3")).toBeInTheDocument();
+
+    await user.clear(input);
+    await user.type(input, "新的紀錄");
+    expect(screen.getByText("未儲存")).toBeInTheDocument();
+    await user.tab();
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]).toMatchObject({
+      path: "C:\\projects\\測試專案",
+      test_item_id: "6.1.1",
+      target: "UAV",
+      expected_revision: 3,
+      note: "新的紀錄",
+    });
+    expect(await screen.findByText("作業版本 4")).toBeInTheDocument();
+    expect(input).toHaveValue("新的紀錄");
+  });
+
+  it("保存失敗時保留輸入並顯示可理解原因", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        return errorResponse(409, {
+          code: "inspection_work_revision_conflict",
+          message_key: "errors.inspectionWork.revisionConflict",
+          field_path: null,
+          params: { expected: "3", actual: "4" },
+          issues: [],
+        });
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "既有備註", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.clear(input);
+    await user.type(input, "衝突內容");
+    await user.tab();
+
+    expect(
+      await screen.findByText(
+        "作業資料已被其他更新修改（預期版本 3，實際版本 4），請重新載入後再試",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("儲存失敗")).toBeInTheDocument();
+    expect(input).toHaveValue("衝突內容");
+  });
+});
