@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Radio, Spin, Tag } from "antd";
+import { Alert, Button, Input, Modal, Radio, Spin, Tag } from "antd";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -34,6 +34,16 @@ export function ProjectInspectionWorkTab({ projectPath }: { projectPath: string 
   });
   const [selection, setSelection] = useState<Selection | null>(null);
   const [blocked, setBlocked] = useState(false);
+  const [pendingSelection, setPendingSelection] = useState<Selection | null>(null);
+
+  function requestSelection(next: Selection): void {
+    const same = selection?.testItemId === next.testItemId && selection?.target === next.target;
+    if (blocked && !same) {
+      setPendingSelection(next);
+      return;
+    }
+    setSelection(next);
+  }
 
   if (workspaceQuery.isPending) {
     return <Spin tip={t("inspectionWork.loading")} />;
@@ -73,7 +83,7 @@ export function ProjectInspectionWorkTab({ projectPath }: { projectPath: string 
                       type="button"
                       aria-pressed={selected}
                       onClick={() =>
-                        setSelection({
+                        requestSelection({
                           testItemId: item.test_item_id,
                           target: defaultTarget(item),
                         })
@@ -107,10 +117,26 @@ export function ProjectInspectionWorkTab({ projectPath }: { projectPath: string 
           item={selectedItem}
           target={selection.target}
           onTargetChange={(target) =>
-            setSelection({ testItemId: selectedItem.test_item_id, target })
+            requestSelection({ testItemId: selectedItem.test_item_id, target })
           }
           onBlockedChange={setBlocked}
         />
+      )}
+      {pendingSelection !== null && (
+        <Modal
+          open
+          title={t("unsavedGuard.title")}
+          okText={t("unsavedGuard.leave")}
+          cancelText={t("unsavedGuard.stay")}
+          okButtonProps={{ danger: true }}
+          onOk={() => {
+            setSelection(pendingSelection);
+            setPendingSelection(null);
+          }}
+          onCancel={() => setPendingSelection(null)}
+        >
+          <p>{t("unsavedGuard.message")}</p>
+        </Modal>
       )}
     </div>
   );

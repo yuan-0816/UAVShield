@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -304,6 +304,47 @@ describe("檢測作業頁籤", () => {
     expect(putBodies).toHaveLength(2);
     expect(putBodies[1]).toMatchObject({ expected_revision: 3, note: "第一次累積" });
     expect(input).toHaveValue("第一次累積");
+  });
+
+  it("有未儲存內容時切換測項會警告", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        if (url.includes("test_item_id=6.1.2")) {
+          return jsonResponse(
+            workBody({ test_item_id: "6.1.2", note: "已完成備註", revision: 5 }),
+          );
+        }
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "尚未儲存的內容");
+
+    await user.click(screen.getByRole("button", { name: /地面站盤查/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("尚有未儲存的變更")).toBeInTheDocument();
+    expect(screen.getByText("測項 6.1.1・UAV")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "繼續編輯" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("測項 6.1.1・UAV")).toBeInTheDocument();
+    expect(input).toHaveValue("尚未儲存的內容");
+
+    await user.click(screen.getByRole("button", { name: /地面站盤查/ }));
+    const secondDialog = await screen.findByRole("dialog");
+    await user.click(within(secondDialog).getByRole("button", { name: "放棄變更並離開" }));
+
+    expect(await screen.findByText("測項 6.1.2・UAV")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("保存失敗時保留輸入並顯示可理解原因", async () => {
