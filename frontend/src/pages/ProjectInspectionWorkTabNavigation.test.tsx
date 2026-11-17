@@ -1,0 +1,236 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../i18n";
+import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
+
+function jsonResponse(body: unknown): Response {
+  return { ok: true, status: 200, json: async () => body } as Response;
+}
+
+function workSummary(
+  target: string,
+  workId: string,
+  status: string,
+  isActive: boolean,
+): Record<string, unknown> {
+  return { target, work_id: workId, status, revision: 0, is_active: isActive };
+}
+
+const workspaceBody = {
+  project_id: "project-1",
+  standard_version_id: "standard-1",
+  chapter_ids: ["6", "8.1", "8.2"],
+  chapters: [
+    {
+      chapter_id: "6",
+      name: "無人機系統",
+      test_items: [
+        {
+          test_item_id: "6.1.1",
+          name: "機體盤查",
+          targets: ["UAV"],
+          mode: null,
+          works: [workSummary("UAV", "work-uav-only", "not_started", true)],
+        },
+        {
+          test_item_id: "6.1.2",
+          name: "地面站盤查",
+          targets: ["UAV", "GCS"],
+          mode: "separate",
+          works: [
+            workSummary("UAV", "work-split-uav", "completed", true),
+            workSummary("GCS", "work-split-gcs", "in_progress", true),
+            workSummary("UAV_GCS", "work-disabled-joint", "completed", false),
+          ],
+        },
+      ],
+    },
+    {
+      chapter_id: "8.1",
+      name: "一般安全",
+      test_items: [
+        {
+          test_item_id: "8.1.1",
+          name: "通行防護",
+          targets: ["GCS"],
+          mode: null,
+          works: [workSummary("GCS", "work-gcs-only", "not_started", true)],
+        },
+      ],
+    },
+    {
+      chapter_id: "8.2",
+      name: "進階安全",
+      test_items: [
+        {
+          test_item_id: "8.2.1",
+          name: "進階驗證",
+          targets: ["UAV", "GCS"],
+          mode: "joint",
+          works: [
+            workSummary("UAV_GCS", "work-joint", "completed", true),
+            workSummary("UAV", "work-disabled-uav", "not_started", false),
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+function chapterOf(testItemId: string): string {
+  if (testItemId.startsWith("8.1")) return "8.1";
+  if (testItemId.startsWith("8.2")) return "8.2";
+  return "6";
+}
+
+function mockWorkspaceAndWork(): void {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.includes("/api/inspection-work/workspace")) return jsonResponse(workspaceBody);
+    if (url.includes("/api/inspection-work/work")) {
+      const query = new URLSearchParams(url.split("?")[1] ?? "");
+      const testItemId = query.get("test_item_id") ?? "";
+      const target = query.get("target") ?? "UAV";
+      return jsonResponse({
+        project_id: "project-1",
+        chapter_id: chapterOf(testItemId),
+        test_item_id: testItemId,
+        target,
+        work_id: `work-${testItemId}-${target}`,
+        status: "not_started",
+        revision: 0,
+        note: "",
+      });
+    }
+    throw new Error(`unexpected ${url}`);
+  });
+}
+
+function renderTab() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ProjectInspectionWorkTab projectPath="C:\projects\測試專案" />
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("測項導覽章節分組", () => {
+  it("章節預設收合且可獨立展開與收合", async () => {
+    mockWorkspaceAndWork();
+    const user = userEvent.setup();
+    renderTab();
+
+    const chapterSix = await screen.findByRole("button", { name: "6 無人機系統" });
+    expect(chapterSix).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "8.1 一般安全" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.queryByText("機體盤查")).not.toBeInTheDocument();
+
+    await user.click(chapterSix);
+    expect(await screen.findByText("機體盤查")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "6 無人機系統" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.queryByText("通行防護")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "8.1 一般安全" }));
+    expect(await screen.findByText("通行防護")).toBeInTheDocument();
+    expect(screen.getByText("機體盤查")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "6 無人機系統" }));
+    expect(screen.queryByText("機體盤查")).not.toBeInTheDocument();
+    expect(screen.getByText("通行防護")).toBeInTheDocument();
+  });
+
+  it("首次進入測項只展開其所在章節，切換測項不重設既有展開狀態", async () => {
+    mockWorkspaceAndWork();
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    await user.click(screen.getByRole("button", { name: /機體盤查/ }));
+    expect(await screen.findByRole("heading", { name: "測項 6.1.1・UAV" })).toBeInTheDocument();
+    expect(screen.queryByText("通行防護")).not.toBeInTheDocument();
+    expect(screen.queryByText("進階驗證")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "8.1 一般安全" }));
+    await user.click(screen.getByRole("button", { name: /通行防護/ }));
+    expect(await screen.findByRole("heading", { name: "測項 8.1.1・GCS" })).toBeInTheDocument();
+    expect(screen.getByText("機體盤查")).toBeInTheDocument();
+  });
+});
+
+describe("測項狀態呈現與預設選擇", () => {
+  it("單一 UAV 測項顯示 UAV 狀態並直接開啟 UAV 作業", async () => {
+    mockWorkspaceAndWork();
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    const row = screen.getByRole("button", { name: /機體盤查/ });
+    expect(within(row).getByText("UAV 未開始")).toBeInTheDocument();
+
+    await user.click(row);
+    expect(await screen.findByRole("heading", { name: "測項 6.1.1・UAV" })).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  });
+
+  it("單一 GCS 測項顯示 GCS 狀態並直接開啟 GCS 作業", async () => {
+    mockWorkspaceAndWork();
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "8.1 一般安全" }));
+    const row = screen.getByRole("button", { name: /通行防護/ });
+    expect(within(row).getByText("GCS 未開始")).toBeInTheDocument();
+
+    await user.click(row);
+    expect(await screen.findByRole("heading", { name: "測項 8.1.1・GCS" })).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  });
+
+  it("分開檢測測項顯示 UAV 與 GCS 狀態，點擊狀態文字仍以 UAV 為預設", async () => {
+    mockWorkspaceAndWork();
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    const row = screen.getByRole("button", { name: /地面站盤查/ });
+    expect(within(row).getByText("UAV 已完成")).toBeInTheDocument();
+    expect(within(row).getByText("GCS 進行中")).toBeInTheDocument();
+    expect(within(row).queryByText("UAV＋GCS 已完成")).not.toBeInTheDocument();
+
+    await user.click(within(row).getByText("GCS 進行中"));
+    expect(await screen.findByRole("heading", { name: "測項 6.1.2・UAV" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "UAV" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "GCS" })).toBeInTheDocument();
+  });
+
+  it("共同檢測測項顯示 UAV＋GCS 狀態並直接開啟共同作業", async () => {
+    mockWorkspaceAndWork();
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "8.2 進階安全" }));
+    const row = screen.getByRole("button", { name: /進階驗證/ });
+    expect(within(row).getByText("UAV＋GCS 已完成")).toBeInTheDocument();
+    expect(within(row).queryByText("UAV 未開始")).not.toBeInTheDocument();
+
+    await user.click(row);
+    expect(
+      await screen.findByRole("heading", { name: "測項 8.2.1・UAV＋GCS" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  });
+});

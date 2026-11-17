@@ -101,10 +101,12 @@ describe("檢測作業頁籤", () => {
       }
       throw new Error(`unexpected ${url}`);
     });
+    const user = userEvent.setup();
     renderTab();
 
-    expect(await screen.findByText("6 無人機系統")).toBeInTheDocument();
-    expect(screen.getByText("機體盤查")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "6 無人機系統" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "6 無人機系統" }));
+    expect(await screen.findByText("機體盤查")).toBeInTheDocument();
     expect(screen.getByText("UAV 未開始")).toBeInTheDocument();
     expect(screen.getByText("UAV 已完成")).toBeInTheDocument();
     expect(screen.getByText("GCS 進行中")).toBeInTheDocument();
@@ -131,6 +133,7 @@ describe("檢測作業頁籤", () => {
     const user = userEvent.setup();
     renderTab();
 
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     expect(input).toHaveValue("既有備註");
@@ -177,6 +180,7 @@ describe("檢測作業頁籤", () => {
     const user = userEvent.setup();
     renderTab();
 
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     await user.clear(input);

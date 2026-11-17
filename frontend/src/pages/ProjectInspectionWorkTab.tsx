@@ -32,6 +32,26 @@ export function ProjectInspectionWorkTab({ projectPath }: { projectPath: string 
     retry: false,
   });
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [expandedChapters, setExpandedChapters] = useState<ReadonlySet<string>>(new Set());
+
+  function toggleChapter(chapterId: string): void {
+    setExpandedChapters((previous) => {
+      const next = new Set(previous);
+      if (next.has(chapterId)) {
+        next.delete(chapterId);
+      } else {
+        next.add(chapterId);
+      }
+      return next;
+    });
+  }
+
+  function selectItem(chapterId: string, item: InspectionTestItemNav): void {
+    setSelection({ testItemId: item.test_item_id, target: defaultTarget(item) });
+    setExpandedChapters((previous) =>
+      previous.has(chapterId) ? previous : new Set(previous).add(chapterId),
+    );
+  }
 
   if (workspaceQuery.isPending) {
     return <Spin tip={t("inspectionWork.loading")} />;
@@ -59,42 +79,50 @@ export function ProjectInspectionWorkTab({ projectPath }: { projectPath: string 
     <div>
       <nav aria-label={t("inspectionWork.navLabel")}>
         {workspace.chapters.length === 0 && <p>{t("inspectionWork.emptyScope")}</p>}
-        {workspace.chapters.map((chapter) => (
-          <section key={chapter.chapter_id} aria-label={`${chapter.chapter_id} ${chapter.name}`}>
-            <h3>{`${chapter.chapter_id} ${chapter.name}`}</h3>
-            <ul>
-              {chapter.test_items.map((item) => {
-                const selected = selectedItem?.test_item_id === item.test_item_id;
-                return (
-                  <li key={item.test_item_id}>
-                    <button
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() =>
-                        setSelection({
-                          testItemId: item.test_item_id,
-                          target: defaultTarget(item),
-                        })
-                      }
-                    >
-                      <span>{item.name}</span>
-                      <span>{item.test_item_id}</span>
-                      {item.works
-                        .filter((work) => work.is_active)
-                        .map((work) => (
-                          <span key={work.target}>
-                            {`${t(`inspectionWork.targets.${work.target}`)} ${t(
-                              `inspectionWork.status.${work.status}`,
-                            )}`}
-                          </span>
-                        ))}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        ))}
+        {workspace.chapters.map((chapter) => {
+          const expanded = expandedChapters.has(chapter.chapter_id);
+          return (
+            <section key={chapter.chapter_id} aria-label={`${chapter.chapter_id} ${chapter.name}`}>
+              <h3>
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() => toggleChapter(chapter.chapter_id)}
+                >
+                  {`${chapter.chapter_id} ${chapter.name}`}
+                </button>
+              </h3>
+              {expanded && (
+                <ul>
+                  {chapter.test_items.map((item) => {
+                    const selected = selectedItem?.test_item_id === item.test_item_id;
+                    return (
+                      <li key={item.test_item_id}>
+                        <button
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => selectItem(chapter.chapter_id, item)}
+                        >
+                          <span>{item.name}</span>
+                          <span>{item.test_item_id}</span>
+                          {item.works
+                            .filter((work) => work.is_active)
+                            .map((work) => (
+                              <span key={work.target}>
+                                {`${t(`inspectionWork.targets.${work.target}`)} ${t(
+                                  `inspectionWork.status.${work.status}`,
+                                )}`}
+                              </span>
+                            ))}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          );
+        })}
       </nav>
 
       {selectedItem === null || selection === null ? (
