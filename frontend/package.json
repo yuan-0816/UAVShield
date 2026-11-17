@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.105.0",
+    "@xyflow/react": "12.12.1",
     "antd": "^6.6.8",
     "dayjs": "^1.11.23",
     "i18next": "^26.5.11",
