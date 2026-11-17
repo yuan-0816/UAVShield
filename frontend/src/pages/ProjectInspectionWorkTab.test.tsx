@@ -2,8 +2,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router-dom";
 
 import "../i18n";
+import { NavigationGuard } from "../components/NavigationGuard";
+import { UnsavedChangesProvider } from "../unsavedChanges";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 
 function jsonResponse(body: unknown): Response {
@@ -84,6 +87,41 @@ function renderTab() {
   return render(
     <QueryClientProvider client={queryClient}>
       <ProjectInspectionWorkTab projectPath="C:\projects\測試專案" />
+    </QueryClientProvider>,
+  );
+}
+
+function renderTabWithGuard() {
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/",
+        element: (
+          <UnsavedChangesProvider>
+            <NavigationGuard />
+            <Outlet />
+          </UnsavedChangesProvider>
+        ),
+        children: [
+          {
+            index: true,
+            element: (
+              <div>
+                <ProjectInspectionWorkTab projectPath="C:\projects\測試專案" />
+                <Link to="/home">回首頁</Link>
+              </div>
+            ),
+          },
+          { path: "home", element: <h1>首頁</h1> },
+        ],
+      },
+    ],
+    { initialEntries: ["/"] },
+  );
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 }
@@ -344,6 +382,112 @@ describe("檢測作業頁籤", () => {
     await user.click(within(secondDialog).getByRole("button", { name: "放棄變更並離開" }));
 
     expect(await screen.findByText("測項 6.1.2・UAV")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("未儲存、儲存中或保存失敗時離開專案與重新載入都會警告", async () => {
+    const resolvers: Array<(response: Response) => void> = [];
+    let putCount = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        putCount += 1;
+        if (putCount === 1) {
+          return await new Promise<Response>((resolve) => {
+            resolvers.push(resolve);
+          });
+        }
+        return errorResponse(500, {
+          code: "inspection_work_write_failed",
+          message_key: "errors.inspectionWork.writeFailed",
+          field_path: null,
+          params: {},
+          issues: [],
+        });
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTabWithGuard();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "進行中的內容");
+
+    const unsavedWarning = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unsavedWarning);
+    expect(unsavedWarning.defaultPrevented).toBe(true);
+
+    await user.click(screen.getByRole("link", { name: "回首頁" }));
+    const guard = await screen.findByRole("dialog");
+    expect(within(guard).getByText("尚有未儲存的變更")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "首頁" })).not.toBeInTheDocument();
+    await user.click(within(guard).getByRole("button", { name: "繼續編輯" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // 失焦後保存進行中，仍未離開。
+    expect(await screen.findByText("儲存中")).toBeInTheDocument();
+    const savingWarning = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(savingWarning);
+    expect(savingWarning.defaultPrevented).toBe(true);
+
+    resolvers[0]?.(
+      errorResponse(500, {
+        code: "inspection_work_write_failed",
+        message_key: "errors.inspectionWork.writeFailed",
+        field_path: null,
+        params: {},
+        issues: [],
+      }),
+    );
+    expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
+    const failedWarning = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(failedWarning);
+    expect(failedWarning.defaultPrevented).toBe(true);
+
+    await user.click(screen.getByRole("link", { name: "回首頁" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "首頁" })).not.toBeInTheDocument();
+  });
+
+  it("保存成功後不再阻擋離開專案", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse(
+          workBody({ note: String(body["note"]), revision: Number(body["expected_revision"]) + 1 }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTabWithGuard();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "已保存的內容");
+    await user.tab();
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    const cleanWarning = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(cleanWarning);
+    expect(cleanWarning.defaultPrevented).toBe(false);
+
+    await user.click(screen.getByRole("link", { name: "回首頁" }));
+    expect(await screen.findByRole("heading", { name: "首頁" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
