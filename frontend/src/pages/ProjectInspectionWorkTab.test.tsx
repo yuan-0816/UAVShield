@@ -209,6 +209,103 @@ describe("檢測作業頁籤", () => {
     expect(input).toHaveValue("甲乙");
   });
 
+  it("保存失敗後保留內容並可重新儲存成功", async () => {
+    const putBodies: Record<string, unknown>[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putBodies.push(body);
+        if (putBodies.length === 1) {
+          return errorResponse(500, {
+            code: "inspection_work_write_failed",
+            message_key: "errors.inspectionWork.writeFailed",
+            field_path: null,
+            params: {},
+            issues: [],
+          });
+        }
+        return jsonResponse(
+          workBody({ note: String(body["note"]), revision: Number(body["expected_revision"]) + 1 }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "失敗內容");
+    await user.tab();
+
+    expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
+    expect(
+      await screen.findByText("檢測作業儲存失敗，請確認磁碟狀態後重試"),
+    ).toBeInTheDocument();
+    expect(input).toHaveValue("失敗內容");
+
+    await user.click(screen.getByRole("button", { name: "重新儲存" }));
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1]).toMatchObject({ expected_revision: 3, note: "失敗內容" });
+    expect(screen.queryByText("儲存失敗")).not.toBeInTheDocument();
+  });
+
+  it("保存失敗後的後續編輯累積並在失焦後重新排程保存", async () => {
+    const putBodies: Record<string, unknown>[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putBodies.push(body);
+        if (putBodies.length === 1) {
+          return errorResponse(500, {
+            code: "inspection_work_write_failed",
+            message_key: "errors.inspectionWork.writeFailed",
+            field_path: null,
+            params: {},
+            issues: [],
+          });
+        }
+        return jsonResponse(
+          workBody({ note: String(body["note"]), revision: Number(body["expected_revision"]) + 1 }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "第一次");
+    await user.tab();
+    expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
+
+    await user.click(input);
+    await user.type(input, "累積");
+    await user.tab();
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1]).toMatchObject({ expected_revision: 3, note: "第一次累積" });
+    expect(input).toHaveValue("第一次累積");
+  });
+
   it("保存失敗時保留輸入並顯示可理解原因", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
