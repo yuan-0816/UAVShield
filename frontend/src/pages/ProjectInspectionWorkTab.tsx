@@ -203,7 +203,12 @@ function WorkPane({
           key={workQuery.data.work_id}
           projectPath={projectPath}
           work={workQuery.data}
-          onSaved={(updated) => queryClient.setQueryData(queryKey, updated)}
+          onSaved={(updated) => {
+            queryClient.setQueryData(queryKey, updated);
+            void queryClient.invalidateQueries({
+              queryKey: ["inspection-workspace", projectPath],
+            });
+          }}
           onBlockedChange={onBlockedChange}
         />
       )}

@@ -381,6 +381,93 @@ describe("檢測作業頁籤", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("保存成功後重新查詢工作區並更新測項狀態", async () => {
+    let workspaceCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        workspaceCalls += 1;
+        if (workspaceCalls === 1) {
+          return jsonResponse(workspaceBody);
+        }
+        return jsonResponse({
+          ...workspaceBody,
+          chapters: [
+            {
+              chapter_id: "6",
+              name: "無人機系統",
+              test_items: [
+                {
+                  test_item_id: "6.1.1",
+                  name: "機體盤查",
+                  targets: ["UAV"],
+                  mode: null,
+                  works: [
+                    {
+                      target: "UAV",
+                      work_id: "work-1",
+                      status: "in_progress",
+                      revision: 4,
+                      is_active: true,
+                    },
+                  ],
+                },
+                {
+                  test_item_id: "6.1.2",
+                  name: "地面站盤查",
+                  targets: ["UAV", "GCS"],
+                  mode: "separate",
+                  works: [
+                    {
+                      target: "UAV",
+                      work_id: "work-2",
+                      status: "completed",
+                      revision: 5,
+                      is_active: true,
+                    },
+                    {
+                      target: "GCS",
+                      work_id: "work-3",
+                      status: "in_progress",
+                      revision: 2,
+                      is_active: true,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse(
+          workBody({
+            note: String(body["note"]),
+            revision: Number(body["expected_revision"]) + 1,
+            status: "in_progress",
+          }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    expect(screen.getByText("UAV 未開始")).toBeInTheDocument();
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "第一筆內容");
+    await user.tab();
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(await screen.findByText("UAV 進行中")).toBeInTheDocument();
+    expect(workspaceCalls).toBeGreaterThanOrEqual(2);
+  });
+
   it("未儲存、儲存中或保存失敗時離開專案與重新載入都會警告", async () => {
     const resolvers: Array<(response: Response) => void> = [];
     let putCount = 0;
