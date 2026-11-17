@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 — 打通單一檢測對象作業的正式讀寫
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 規範只適用單一對象時，只建立並顯示該作業，不顯示檢測方式滑桿。
 - [ ] 規範同時適用 UAV 與 GCS 時，第一次進入預設建立 UAV、GCS 分開作業並啟用分開檢測。
