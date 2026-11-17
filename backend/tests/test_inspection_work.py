@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from uavshield.main import create_app
@@ -148,7 +149,7 @@ def create_project(
 
 def read_stored_work(target: Path) -> dict[str, Any]:
     document = json.loads((target / "project.json").read_text(encoding="utf-8"))
-    return document["inspection_work"]
+    return document.get("inspection_work", {})
 
 
 def test_workspace_prepares_legal_works_for_scope(tmp_path: Path) -> None:
@@ -213,3 +214,221 @@ def test_workspace_prepares_legal_works_for_scope(tmp_path: Path) -> None:
     assert set(stored["test_items"]) == {"6.1.1", "6.1.2", "8.1.1"}
     assert stored["test_items"]["6.1.2"]["mode"] == "separate"
     assert set(stored["test_items"]["6.1.2"]["works"]) == {"UAV", "GCS"}
+
+
+def test_work_save_roundtrip_survives_reopen(tmp_path: Path) -> None:
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
+    target = Path(created["path"])
+    saved_project = client.put(
+        "/api/projects/save",
+        json={
+            "path": str(target),
+            "name": "測試專案",
+            "chapter_ids": ["6", "8.1"],
+            "values": {"client.name": "甲公司"},
+        },
+    )
+    assert saved_project.status_code == 200, saved_project.text
+
+    read = client.get(
+        "/api/inspection-work/work",
+        params={"path": str(target), "test_item_id": "6.1.2", "target": "GCS"},
+    )
+    assert read.status_code == 200, read.text
+    body = read.json()
+    assert body["project_id"] == created["project_id"]
+    assert body["chapter_id"] == "6"
+    assert body["test_item_id"] == "6.1.2"
+    assert body["target"] == "GCS"
+    assert body["status"] == "not_started"
+    assert body["revision"] == 0
+    assert body["note"] == ""
+    work_id = body["work_id"]
+    assert work_id != ""
+
+    saved = client.put(
+        "/api/inspection-work/work",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.2",
+            "target": "GCS",
+            "expected_revision": 0,
+            "note": "  第一次  紀錄  ",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["work_id"] == work_id
+    assert saved.json()["revision"] == 1
+    assert saved.json()["note"] == "第一次 紀錄"
+
+    stored = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    assert stored["inspection_work"]["test_items"]["6.1.2"]["works"]["GCS"] == {
+        "work_id": work_id,
+        "target": "GCS",
+        "status": "not_started",
+        "revision": 1,
+        "note": "第一次 紀錄",
+    }
+    assert stored["values"] == {"client.name": "甲公司"}
+
+    reopened = TestClient(create_app(data_dir=tmp_path / "shared-data"))
+    again = reopened.get(
+        "/api/inspection-work/work",
+        params={"path": str(target), "test_item_id": "6.1.2", "target": "GCS"},
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["work_id"] == work_id
+    assert again.json()["revision"] == 1
+    assert again.json()["note"] == "第一次 紀錄"
+
+
+def test_work_save_rejects_stale_revision(tmp_path: Path) -> None:
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
+    target = Path(created["path"])
+
+    first = client.put(
+        "/api/inspection-work/work",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": 0,
+            "note": "第一次",
+        },
+    )
+    assert first.status_code == 200, first.text
+
+    stale = client.put(
+        "/api/inspection-work/work",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": 0,
+            "note": "覆寫",
+        },
+    )
+    assert stale.status_code == 409
+    payload = stale.json()
+    assert payload["code"] == "inspection_work_revision_conflict"
+    assert payload["message_key"] == "errors.inspectionWork.revisionConflict"
+    assert payload["params"] == {"expected": "0", "actual": "1"}
+
+    stored = read_stored_work(target)
+    work = stored["test_items"]["6.1.1"]["works"]["UAV"]
+    assert work["note"] == "第一次"
+    assert work["revision"] == 1
+
+
+def test_work_read_and_save_reject_unknown_item_or_illegal_target(tmp_path: Path) -> None:
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
+    target = Path(created["path"])
+
+    unknown = client.get(
+        "/api/inspection-work/work",
+        params={"path": str(target), "test_item_id": "9.9.9", "target": "UAV"},
+    )
+    assert unknown.status_code == 404
+    assert unknown.json()["code"] == "inspection_work_not_found"
+
+    illegal = client.get(
+        "/api/inspection-work/work",
+        params={"path": str(target), "test_item_id": "6.1.1", "target": "GCS"},
+    )
+    assert illegal.status_code == 404
+
+    illegal_save = client.put(
+        "/api/inspection-work/work",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "GCS",
+            "expected_revision": 0,
+            "note": "",
+        },
+    )
+    assert illegal_save.status_code == 404
+    stored = read_stored_work(target)
+    assert "9.9.9" not in stored.get("test_items", {})
+    assert "GCS" not in stored.get("test_items", {}).get("6.1.1", {}).get("works", {})
+
+
+def test_work_save_rejects_oversized_note(tmp_path: Path) -> None:
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
+    target = Path(created["path"])
+
+    response = client.put(
+        "/api/inspection-work/work",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": 0,
+            "note": "x" * 501,
+        },
+    )
+    assert response.status_code == 422
+    payload = response.json()
+    assert payload["code"] == "inspection_work_invalid"
+    assert payload["field_path"] == "note"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.noteTooLong"
+    assert read_stored_work(target) == {}
+
+
+def test_work_save_write_failure_leaves_project_json_intact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uavshield.inspection_work.service as inspection_service
+
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
+    target = Path(created["path"])
+    before = (target / "project.json").read_bytes()
+
+    def failing_write(path: Path, payload: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(inspection_service, "write_json", failing_write)
+    failed = client.put(
+        "/api/inspection-work/work",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": 0,
+            "note": "失敗前",
+        },
+    )
+
+    assert failed.status_code == 500
+    assert failed.json()["code"] == "inspection_work_write_failed"
+    assert (target / "project.json").read_bytes() == before
+    assert [
+        entry.name for entry in target.iterdir() if entry.name.startswith(".project.json")
+    ] == []
+    assert json.loads(before.decode("utf-8")).get("inspection_work", {}) == {}
+
+
+def test_inspection_work_endpoints_are_in_openapi_schema() -> None:
+    schema = create_app().openapi()
+
+    assert "get" in schema["paths"]["/api/inspection-work/workspace"]
+    assert schema["paths"]["/api/inspection-work/workspace"]["get"]["operationId"] == (
+        "workspace_api_inspection_work_workspace_get"
+    )
+    operations = schema["paths"]["/api/inspection-work/work"]
+    assert set(operations) == {"get", "put"}
