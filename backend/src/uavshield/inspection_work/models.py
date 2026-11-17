@@ -83,3 +83,11 @@ class InspectionWorkSaveRequest(BaseModel):
     target: WorkTarget
     expected_revision: int
     note: str = ""
+
+
+class InspectionModeSwitchRequest(BaseModel):
+    """Dedicated command to switch the enabled inspection mode of one test item."""
+
+    path: str
+    test_item_id: str
+    mode: InspectionMode

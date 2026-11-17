@@ -8,12 +8,16 @@ from fastapi.responses import JSONResponse
 
 from uavshield.errors import ApiError, ApiIssue, error_response
 from uavshield.inspection_work.models import (
+    InspectionModeSwitchRequest,
+    InspectionTestItemNav,
     InspectionWorkResponse,
     InspectionWorkSaveRequest,
     InspectionWorkspaceResponse,
     WorkTarget,
 )
 from uavshield.inspection_work.service import (
+    InspectionModeNotApplicableError,
+    InspectionWorkInactiveError,
     InspectionWorkInvalidError,
     InspectionWorkNotFoundError,
     InspectionWorkRevisionConflictError,
@@ -75,6 +79,15 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         return error_response(500, "standard_corrupt", "errors.standards.corrupt")
     except InspectionWorkNotFoundError:
         return error_response(404, "inspection_work_not_found", "errors.inspectionWork.notFound")
+    except InspectionWorkInactiveError:
+        return error_response(409, "inspection_work_inactive", "errors.inspectionWork.inactiveWork")
+    except InspectionModeNotApplicableError:
+        return error_response(
+            422,
+            "inspection_mode_not_applicable",
+            "errors.inspectionWork.modeNotApplicable",
+            field_path="mode",
+        )
     except InspectionWorkRevisionConflictError as error:
         return error_response(
             409,
@@ -117,5 +130,11 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionWorkSaveRequest,
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.save_work(request))
+
+    @router.post("/inspection-work/mode", response_model=InspectionTestItemNav)
+    def switch_mode(
+        request: InspectionModeSwitchRequest,
+    ) -> InspectionTestItemNav | JSONResponse:
+        return _run(lambda: service.switch_mode(request))
 
     return router

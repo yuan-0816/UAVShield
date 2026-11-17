@@ -14,6 +14,7 @@ from uavshield.inspection_work.models import (
     MAX_NOTE_LENGTH,
     InspectionChapterNav,
     InspectionMode,
+    InspectionModeSwitchRequest,
     InspectionTestItemNav,
     InspectionTestItemWork,
     InspectionWorkData,
@@ -59,6 +60,14 @@ class InspectionWorkInvalidError(Exception):
         self.issues = issues
 
 
+class InspectionWorkInactiveError(Exception):
+    """The addressed work exists but is not enabled under the current mode."""
+
+
+class InspectionModeNotApplicableError(Exception):
+    """Only test items that apply to both UAV and GCS can switch mode."""
+
+
 class InspectionWorkWriteError(Exception):
     pass
 
@@ -76,6 +85,13 @@ def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarg
     if enabled == "joint":
         return ["UAV_GCS"]
     return ["UAV", "GCS"]
+
+
+def legal_work_targets(item: TestItem) -> list[WorkTarget]:
+    """Every target a work may legally exist for, independent of the enabled mode."""
+    if len(item.targets) == 1:
+        return [item.targets[0]]
+    return ["UAV", "GCS", "UAV_GCS"]
 
 
 class InspectionWorkService:
@@ -116,6 +132,32 @@ class InspectionWorkService:
         document = self._replace_work(document, request.test_item_id, request.target, updated)
         self._persist(resolved, document)
         return self._work_response(document, chapter_id, request.test_item_id, updated)
+
+    def switch_mode(self, request: InspectionModeSwitchRequest) -> InspectionTestItemNav:
+        """Switch the enabled mode of one test item as a dedicated command.
+
+        Only the mode field changes; existing works of the now-disabled mode are
+        kept untouched, and the first switch to a mode creates blank works without
+        copying or merging anything from the other mode.
+        """
+        resolved, document, standard = self._open(request.path)
+        document, prepared = self._ensure_works(document, standard)
+        _, item = self._require_item(document, standard, request.test_item_id)
+        if len(item.targets) < 2:
+            raise InspectionModeNotApplicableError
+
+        entries = dict(document.inspection_work.test_items)
+        entry = entries[request.test_item_id]
+        mode_changed = entry.mode != request.mode
+        if mode_changed:
+            entries[request.test_item_id] = entry.model_copy(update={"mode": request.mode})
+            document = document.model_copy(
+                update={"inspection_work": InspectionWorkDocument(test_items=entries)}
+            )
+        document, created = self._ensure_works(document, standard)
+        if prepared or mode_changed or created:
+            self._persist(resolved, document)
+        return self._item_nav(item, document.inspection_work.test_items[request.test_item_id])
 
     def _open(self, raw_path: str) -> tuple[Path, ProjectDocument, StandardDocument]:
         resolved, path_issues = resolve_project_path(raw_path)
@@ -176,17 +218,31 @@ class InspectionWorkService:
         test_item_id: str,
         target: WorkTarget,
     ) -> tuple[str, InspectionWorkData]:
+        chapter_id, item = self._require_item(document, standard, test_item_id)
+        if target not in legal_work_targets(item):
+            raise InspectionWorkNotFoundError
+        entry = document.inspection_work.test_items.get(test_item_id)
+        mode = entry.mode if entry is not None else None
+        if target not in active_targets(item, mode):
+            raise InspectionWorkInactiveError
+        work = entry.works.get(target) if entry is not None else None
+        if work is None:
+            raise InspectionWorkNotFoundError
+        return chapter_id, work
+
+    def _require_item(
+        self,
+        document: ProjectDocument,
+        standard: StandardDocument,
+        test_item_id: str,
+    ) -> tuple[str, TestItem]:
         scope = set(document.chapter_ids)
         for chapter in standard.chapters:
             if chapter.chapter_id not in scope:
                 continue
-            if not any(item.test_item_id == test_item_id for item in chapter.test_items):
-                continue
-            entry = document.inspection_work.test_items.get(test_item_id)
-            work = entry.works.get(target) if entry is not None else None
-            if work is None:
-                raise InspectionWorkNotFoundError
-            return chapter.chapter_id, work
+            for item in chapter.test_items:
+                if item.test_item_id == test_item_id:
+                    return chapter.chapter_id, item
         raise InspectionWorkNotFoundError
 
     def _replace_work(
@@ -218,29 +274,7 @@ class InspectionWorkService:
             items: list[InspectionTestItemNav] = []
             for item in chapter.test_items:
                 entry = document.inspection_work.test_items.get(item.test_item_id)
-                works: list[InspectionWorkSummary] = []
-                mode = entry.mode if entry is not None else None
-                if entry is not None:
-                    enabled = set(active_targets(item, mode))
-                    for target, work in entry.works.items():
-                        works.append(
-                            InspectionWorkSummary(
-                                target=target,
-                                work_id=work.work_id,
-                                status=work.status,
-                                revision=work.revision,
-                                is_active=target in enabled,
-                            )
-                        )
-                items.append(
-                    InspectionTestItemNav(
-                        test_item_id=item.test_item_id,
-                        name=item.name,
-                        targets=list(item.targets),
-                        mode=mode,
-                        works=works,
-                    )
-                )
+                items.append(self._item_nav(item, entry))
             chapters.append(
                 InspectionChapterNav(
                     chapter_id=chapter.chapter_id,
@@ -271,6 +305,30 @@ class InspectionWorkService:
             status=work.status,
             revision=work.revision,
             note=work.note,
+        )
+
+    @staticmethod
+    def _item_nav(item: TestItem, entry: InspectionTestItemWork | None) -> InspectionTestItemNav:
+        works: list[InspectionWorkSummary] = []
+        mode = entry.mode if entry is not None else None
+        if entry is not None:
+            enabled = set(active_targets(item, mode))
+            for target, work in entry.works.items():
+                works.append(
+                    InspectionWorkSummary(
+                        target=target,
+                        work_id=work.work_id,
+                        status=work.status,
+                        revision=work.revision,
+                        is_active=target in enabled,
+                    )
+                )
+        return InspectionTestItemNav(
+            test_item_id=item.test_item_id,
+            name=item.name,
+            targets=list(item.targets),
+            mode=mode,
+            works=works,
         )
 
     @staticmethod
