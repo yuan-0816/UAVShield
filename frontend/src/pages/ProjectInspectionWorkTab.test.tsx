@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -152,6 +152,61 @@ describe("檢測作業頁籤", () => {
     });
     expect(await screen.findByText("作業版本 4")).toBeInTheDocument();
     expect(input).toHaveValue("新的紀錄");
+  });
+
+  it("保存請求序列化且慢回應不把較新內容標示為已儲存", async () => {
+    const putBodies: Record<string, unknown>[] = [];
+    const resolvers: Array<(response: Response) => void> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putBodies.push(body);
+        if (putBodies.length <= 2) {
+          return await new Promise<Response>((resolve) => {
+            resolvers.push(resolve);
+          });
+        }
+        return jsonResponse(
+          workBody({ note: String(body["note"]), revision: Number(body["expected_revision"]) + 1 }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+
+    await user.type(input, "甲");
+    await user.tab();
+    expect(await screen.findByText("儲存中")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]).toMatchObject({ expected_revision: 3, note: "甲" });
+
+    await user.clear(input);
+    await user.type(input, "甲乙");
+    await user.tab();
+    expect(await screen.findByText("未儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(1);
+
+    resolvers[0]?.(jsonResponse(workBody({ note: "甲", revision: 4 })));
+    await waitFor(() => expect(putBodies).toHaveLength(2));
+    expect(putBodies[1]).toMatchObject({ expected_revision: 4, note: "甲乙" });
+    expect(screen.getByText("儲存中")).toBeInTheDocument();
+    expect(screen.queryByText("已儲存")).not.toBeInTheDocument();
+
+    resolvers[1]?.(jsonResponse(workBody({ note: "甲乙", revision: 5 })));
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(await screen.findByText("作業版本 5")).toBeInTheDocument();
+    expect(input).toHaveValue("甲乙");
   });
 
   it("保存失敗時保留輸入並顯示可理解原因", async () => {
