@@ -747,6 +747,7 @@ export const zhTW = {
       revision: "作業版本 {{revision}}",
       note: "作業備註",
       notePlaceholder: "輸入本作業的備註",
+      retrySave: "重新儲存",
       saveState: {
         unsaved: "未儲存",
         saving: "儲存中",
