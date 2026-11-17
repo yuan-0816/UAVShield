@@ -268,7 +268,7 @@ def test_work_save_roundtrip_survives_reopen(tmp_path: Path) -> None:
     assert stored["inspection_work"]["test_items"]["6.1.2"]["works"]["GCS"] == {
         "work_id": work_id,
         "target": "GCS",
-        "status": "not_started",
+        "status": "in_progress",
         "revision": 1,
         "note": "第一次 紀錄",
     }
@@ -324,6 +324,90 @@ def test_work_save_rejects_stale_revision(tmp_path: Path) -> None:
     work = stored["test_items"]["6.1.1"]["works"]["UAV"]
     assert work["note"] == "第一次"
     assert work["revision"] == 1
+
+
+def test_first_content_save_marks_work_in_progress_and_status_never_reverts(
+    tmp_path: Path,
+) -> None:
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
+    target = Path(created["path"])
+    # 開啟（空白初始化）本身不開始作業。
+    workspace = client.get("/api/inspection-work/workspace", params={"path": str(target)})
+    assert workspace.status_code == 200, workspace.text
+    assert read_stored_work(target)["test_items"]["6.1.1"]["works"]["UAV"]["status"] == (
+        "not_started"
+    )
+
+    def save(expected_revision: int, note: str) -> Any:
+        response = client.put(
+            "/api/inspection-work/work",
+            json={
+                "path": str(target),
+                "test_item_id": "6.1.1",
+                "target": "UAV",
+                "expected_revision": expected_revision,
+                "note": note,
+            },
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    # 空白備註保存不開始作業。
+    blank = save(0, "")
+    assert blank["status"] == "not_started"
+
+    # 第一次保存實際內容轉為進行中。
+    first = save(blank["revision"], "第一次內容")
+    assert first["status"] == "in_progress"
+    assert first["revision"] == 2
+
+    # 清除內容不會退回未開始。
+    cleared = save(first["revision"], "")
+    assert cleared["status"] == "in_progress"
+
+    stored = read_stored_work(target)["test_items"]["6.1.1"]["works"]["UAV"]
+    assert stored["status"] == "in_progress"
+    assert stored["revision"] == 3
+
+    workspace = client.get("/api/inspection-work/workspace", params={"path": str(target)})
+    summary = workspace.json()["chapters"][0]["test_items"][0]["works"][0]
+    assert summary["status"] == "in_progress"
+
+
+def test_completed_work_stays_completed_on_save(tmp_path: Path) -> None:
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
+    target = Path(created["path"])
+    client.get("/api/inspection-work/workspace", params={"path": str(target)})
+
+    document = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    work = document["inspection_work"]["test_items"]["6.1.1"]["works"]["UAV"]
+    work["status"] = "completed"
+    work["note"] = "完成內容"
+    (target / "project.json").write_text(
+        json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    response = client.put(
+        "/api/inspection-work/work",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": work["revision"],
+            "note": "完成後清除",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "completed"
+    assert read_stored_work(target)["test_items"]["6.1.1"]["works"]["UAV"]["status"] == (
+        "completed"
+    )
 
 
 def test_work_read_and_save_reject_unknown_item_or_illegal_target(tmp_path: Path) -> None:

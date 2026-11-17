@@ -22,6 +22,7 @@ from uavshield.inspection_work.models import (
     InspectionWorkSaveRequest,
     InspectionWorkspaceResponse,
     InspectionWorkSummary,
+    WorkStatus,
     WorkTarget,
 )
 from uavshield.projects.models import ProjectDocument
@@ -68,6 +69,13 @@ def default_mode(item: TestItem) -> InspectionMode | None:
     return "separate" if len(item.targets) > 1 else None
 
 
+def next_status(status: WorkStatus, note: str) -> WorkStatus:
+    """Saving actual content starts a work; deleting content never resets it."""
+    if status == "not_started" and note:
+        return "in_progress"
+    return status
+
+
 def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
     """Works that participate in the current inspection for this test item."""
     if len(item.targets) == 1:
@@ -112,7 +120,13 @@ class InspectionWorkService:
         if request.expected_revision != work.revision:
             raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
-        updated = work.model_copy(update={"note": note, "revision": work.revision + 1})
+        updated = work.model_copy(
+            update={
+                "note": note,
+                "revision": work.revision + 1,
+                "status": next_status(work.status, note),
+            }
+        )
         document = self._replace_work(document, request.test_item_id, request.target, updated)
         self._persist(resolved, document)
         return self._work_response(document, chapter_id, request.test_item_id, updated)
