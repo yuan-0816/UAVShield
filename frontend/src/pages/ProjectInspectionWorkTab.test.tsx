@@ -284,9 +284,7 @@ describe("檢測作業頁籤", () => {
     await user.tab();
 
     expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
-    expect(
-      await screen.findByText("檢測作業儲存失敗，請確認磁碟狀態後重試"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("檢測作業儲存失敗，請確認磁碟狀態後重試")).toBeInTheDocument();
     expect(input).toHaveValue("失敗內容");
 
     await user.click(screen.getByRole("button", { name: "重新儲存" }));
@@ -352,9 +350,7 @@ describe("檢測作業頁籤", () => {
       }
       if (url.includes("/api/inspection-work/work")) {
         if (url.includes("test_item_id=6.1.2")) {
-          return jsonResponse(
-            workBody({ test_item_id: "6.1.2", note: "已完成備註", revision: 5 }),
-          );
+          return jsonResponse(workBody({ test_item_id: "6.1.2", note: "已完成備註", revision: 5 }));
         }
         return jsonResponse(workBody({ note: "", revision: 3 }));
       }

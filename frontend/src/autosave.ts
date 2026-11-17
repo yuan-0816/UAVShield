@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** Unified autosave coordinator: one save state machine per edited work.
 
@@ -58,7 +58,7 @@ export function useAutosave<TBody, TResponse>(
     optionsRef.current = options;
   });
 
-  const flush = useCallback(async (): Promise<void> => {
+  async function flush(): Promise<void> {
     const context = contextRef.current;
     if (context === null || context.inFlight || context.pending === null) {
       return;
@@ -71,7 +71,8 @@ export function useAutosave<TBody, TResponse>(
     try {
       const response = await optionsRef.current.send(context.revision, body);
       context.revision = optionsRef.current.onSaved(response);
-      const hasNewerContent = context.pending !== null || context.editVersion !== context.sentVersion;
+      const hasNewerContent =
+        context.pending !== null || context.editVersion !== context.sentVersion;
       context.inFlight = false;
       if (hasNewerContent) {
         setState({ phase: "unsaved", error: null });
@@ -86,31 +87,28 @@ export function useAutosave<TBody, TResponse>(
       context.inFlight = false;
       setState({ phase: "failed", error });
     }
-  }, []);
+  }
 
-  const schedule = useCallback(
-    (body: TBody) => {
-      const context = contextRef.current;
-      if (context === null) {
-        return;
-      }
-      context.pending = body;
-      context.editVersion += 1;
-      setState({ phase: "unsaved", error: null });
-      if (!context.inFlight) {
-        void flush();
-      }
-    },
-    [flush],
-  );
+  function schedule(body: TBody): void {
+    const context = contextRef.current;
+    if (context === null) {
+      return;
+    }
+    context.pending = body;
+    context.editVersion += 1;
+    setState({ phase: "unsaved", error: null });
+    if (!context.inFlight) {
+      void flush();
+    }
+  }
 
-  const retry = useCallback(() => {
+  function retry(): void {
     const context = contextRef.current;
     if (context === null || context.inFlight || context.pending === null) {
       return;
     }
     void flush();
-  }, [flush]);
+  }
 
   return { state, schedule, retry };
 }

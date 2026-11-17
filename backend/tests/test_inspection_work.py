@@ -334,7 +334,7 @@ def test_first_content_save_marks_work_in_progress_and_status_never_reverts(
     standard = seed_active_standard(client)
     created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
     target = Path(created["path"])
-    # 開啟（空白初始化）本身不開始作業。
+    # 開啟 (空白初始化) 本身不開始作業。
     workspace = client.get("/api/inspection-work/workspace", params={"path": str(target)})
     assert workspace.status_code == 200, workspace.text
     assert read_stored_work(target)["test_items"]["6.1.1"]["works"]["UAV"]["status"] == (
