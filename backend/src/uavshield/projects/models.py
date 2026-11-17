@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from uavshield.inspection_work.models import InspectionWorkDocument
+
 
 class ProjectCreateRequest(BaseModel):
     name: str
@@ -28,6 +30,7 @@ class ProjectDocument(BaseModel):
     values: dict[str, Any] = {}
     photos: dict[str, dict[str, str]] = {}
     declaration: ProjectDeclaration = ProjectDeclaration()
+    inspection_work: InspectionWorkDocument = InspectionWorkDocument()
 
 
 class ProjectCreateResponse(BaseModel):

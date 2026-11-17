@@ -1,0 +1,282 @@
+"""Deep domain module for inspection work: the validation and persistence boundary.
+
+Route handlers only translate HTTP input/output; every rule about which
+inspection target works may exist, how they are addressed, and when project.json
+may be rewritten lives here.
+"""
+
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+from uavshield.inspection_work.models import (
+    MAX_NOTE_LENGTH,
+    InspectionChapterNav,
+    InspectionMode,
+    InspectionTestItemNav,
+    InspectionTestItemWork,
+    InspectionWorkData,
+    InspectionWorkDocument,
+    InspectionWorkResponse,
+    InspectionWorkSaveRequest,
+    InspectionWorkspaceResponse,
+    InspectionWorkSummary,
+    WorkTarget,
+)
+from uavshield.projects.models import ProjectDocument
+from uavshield.projects.service import (
+    ProjectPathInvalidError,
+    ProjectStandardCorruptError,
+    ProjectStandardMissingError,
+    load_project_document,
+    resolve_project_path,
+)
+from uavshield.projects.validation import ProjectIssue, normalize_single_line
+from uavshield.standards.models import StandardDocument, TestItem
+from uavshield.standards.repository import (
+    StandardCorruptError,
+    StandardNotFoundError,
+    StandardsRepository,
+)
+from uavshield.storage import write_json
+
+
+class InspectionWorkNotFoundError(Exception):
+    """The addressed test item or inspection target work does not exist."""
+
+
+class InspectionWorkRevisionConflictError(Exception):
+    def __init__(self, expected: int, actual: int) -> None:
+        super().__init__("inspection work revision is outdated")
+        self.expected = expected
+        self.actual = actual
+
+
+class InspectionWorkInvalidError(Exception):
+    def __init__(self, issues: list[ProjectIssue]) -> None:
+        super().__init__("inspection work payload is invalid")
+        self.issues = issues
+
+
+class InspectionWorkWriteError(Exception):
+    pass
+
+
+def default_mode(item: TestItem) -> InspectionMode | None:
+    """Dual-target test items start with split inspection; single-target items have no mode."""
+    return "separate" if len(item.targets) > 1 else None
+
+
+def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
+    """Works that participate in the current inspection for this test item."""
+    if len(item.targets) == 1:
+        return [item.targets[0]]
+    enabled: InspectionMode = mode or "separate"
+    if enabled == "joint":
+        return ["UAV_GCS"]
+    return ["UAV", "GCS"]
+
+
+class InspectionWorkService:
+    def __init__(self, standards: StandardsRepository) -> None:
+        self._standards = standards
+
+    def workspace(self, raw_path: str) -> InspectionWorkspaceResponse:
+        resolved, document, standard = self._open(raw_path)
+        document, prepared = self._ensure_works(document, standard)
+        if prepared:
+            self._persist(resolved, document)
+        return self._workspace_response(document, standard)
+
+    def read_work(
+        self, raw_path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionWorkResponse:
+        resolved, document, standard = self._open(raw_path)
+        document, prepared = self._ensure_works(document, standard)
+        if prepared:
+            self._persist(resolved, document)
+        chapter_id, work = self._locate(document, standard, test_item_id, target)
+        return self._work_response(document, standard, chapter_id, test_item_id, work)
+
+    def save_work(self, request: InspectionWorkSaveRequest) -> InspectionWorkResponse:
+        resolved, document, standard = self._open(request.path)
+        document, _ = self._ensure_works(document, standard)
+        chapter_id, work = self._locate(document, standard, request.test_item_id, request.target)
+
+        note = normalize_single_line(request.note)
+        if len(note) > MAX_NOTE_LENGTH:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("note", "errors.inspectionWork.noteTooLong")]
+            )
+        if request.expected_revision != work.revision:
+            raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
+
+        updated = work.model_copy(update={"note": note, "revision": work.revision + 1})
+        document = self._replace_work(document, request.test_item_id, request.target, updated)
+        self._persist(resolved, document)
+        return self._work_response(document, standard, chapter_id, request.test_item_id, updated)
+
+    def _open(self, raw_path: str) -> tuple[Path, ProjectDocument, StandardDocument]:
+        resolved, path_issues = resolve_project_path(raw_path)
+        if path_issues or resolved is None:
+            raise ProjectPathInvalidError(path_issues)
+        document = load_project_document(resolved)
+        return resolved, document, self._require_bound_standard(document)
+
+    def _require_bound_standard(self, document: ProjectDocument) -> StandardDocument:
+        try:
+            standard = self._standards.get(document.standard_version_id)
+        except StandardNotFoundError as error:
+            raise ProjectStandardMissingError from error
+        except StandardCorruptError as error:
+            raise ProjectStandardCorruptError from error
+        if (
+            standard.standard_id != document.standard_id
+            or standard.version != document.standard_version
+        ):
+            raise ProjectStandardMissingError
+        return standard
+
+    def _ensure_works(
+        self, document: ProjectDocument, standard: StandardDocument
+    ) -> tuple[ProjectDocument, bool]:
+        """Prepare legal works for every in-scope test item; never deletes existing data."""
+        scope = set(document.chapter_ids)
+        entries = dict(document.inspection_work.test_items)
+        changed = False
+        for chapter in standard.chapters:
+            if chapter.chapter_id not in scope:
+                continue
+            for item in chapter.test_items:
+                entry = entries.get(item.test_item_id)
+                if entry is None:
+                    entry = InspectionTestItemWork(mode=default_mode(item), works={})
+                    entries[item.test_item_id] = entry
+                    changed = True
+                for target in active_targets(item, entry.mode):
+                    if target in entry.works:
+                        continue
+                    entry.works[target] = InspectionWorkData(
+                        work_id=uuid.uuid4().hex,
+                        target=target,
+                    )
+                    changed = True
+        if not changed:
+            return document, False
+        updated = document.model_copy(
+            update={"inspection_work": InspectionWorkDocument(test_items=entries)}
+        )
+        return updated, True
+
+    def _locate(
+        self,
+        document: ProjectDocument,
+        standard: StandardDocument,
+        test_item_id: str,
+        target: WorkTarget,
+    ) -> tuple[str, InspectionWorkData]:
+        scope = set(document.chapter_ids)
+        for chapter in standard.chapters:
+            if chapter.chapter_id not in scope:
+                continue
+            if not any(item.test_item_id == test_item_id for item in chapter.test_items):
+                continue
+            entry = document.inspection_work.test_items.get(test_item_id)
+            work = entry.works.get(target) if entry is not None else None
+            if work is None:
+                raise InspectionWorkNotFoundError
+            return chapter.chapter_id, work
+        raise InspectionWorkNotFoundError
+
+    def _replace_work(
+        self,
+        document: ProjectDocument,
+        test_item_id: str,
+        target: WorkTarget,
+        work: InspectionWorkData,
+    ) -> ProjectDocument:
+        entries = dict(document.inspection_work.test_items)
+        entry = entries.get(test_item_id)
+        if entry is None:
+            raise InspectionWorkNotFoundError
+        works = dict(entry.works)
+        works[target] = work
+        entries[test_item_id] = entry.model_copy(update={"works": works})
+        return document.model_copy(
+            update={"inspection_work": InspectionWorkDocument(test_items=entries)}
+        )
+
+    def _workspace_response(
+        self, document: ProjectDocument, standard: StandardDocument
+    ) -> InspectionWorkspaceResponse:
+        scope = set(document.chapter_ids)
+        chapters: list[InspectionChapterNav] = []
+        for chapter in standard.chapters:
+            if chapter.chapter_id not in scope:
+                continue
+            items: list[InspectionTestItemNav] = []
+            for item in chapter.test_items:
+                entry = document.inspection_work.test_items.get(item.test_item_id)
+                works: list[InspectionWorkSummary] = []
+                mode = entry.mode if entry is not None else None
+                if entry is not None:
+                    enabled = set(active_targets(item, mode))
+                    for target, work in entry.works.items():
+                        works.append(
+                            InspectionWorkSummary(
+                                target=target,
+                                work_id=work.work_id,
+                                status=work.status,
+                                revision=work.revision,
+                                is_active=target in enabled,
+                            )
+                        )
+                items.append(
+                    InspectionTestItemNav(
+                        test_item_id=item.test_item_id,
+                        name=item.name,
+                        targets=list(item.targets),
+                        mode=mode,
+                        works=works,
+                    )
+                )
+            chapters.append(
+                InspectionChapterNav(
+                    chapter_id=chapter.chapter_id,
+                    name=chapter.name,
+                    test_items=items,
+                )
+            )
+        return InspectionWorkspaceResponse(
+            project_id=document.project_id,
+            standard_version_id=document.standard_version_id,
+            chapter_ids=list(document.chapter_ids),
+            chapters=chapters,
+        )
+
+    def _work_response(
+        self,
+        document: ProjectDocument,
+        standard: StandardDocument,
+        chapter_id: str,
+        test_item_id: str,
+        work: InspectionWorkData,
+    ) -> InspectionWorkResponse:
+        return InspectionWorkResponse(
+            project_id=document.project_id,
+            chapter_id=chapter_id,
+            test_item_id=test_item_id,
+            target=work.target,
+            work_id=work.work_id,
+            status=work.status,
+            revision=work.revision,
+            note=work.note,
+        )
+
+    @staticmethod
+    def _persist(resolved: Path, document: ProjectDocument) -> None:
+        try:
+            write_json(resolved / "project.json", document.model_dump(mode="json"))
+        except (OSError, ValueError) as error:
+            raise InspectionWorkWriteError from error

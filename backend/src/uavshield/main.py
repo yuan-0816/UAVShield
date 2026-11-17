@@ -21,6 +21,8 @@ from uavshield.errors import (
 )
 from uavshield.frontend import register_frontend
 from uavshield.health import router as health_router
+from uavshield.inspection_work.router import build_inspection_work_router
+from uavshield.inspection_work.service import InspectionWorkService
 from uavshield.picker.router import build_picker_router
 from uavshield.picker.service import PickerService
 from uavshield.project_information.repository import ProjectInfoRepository
@@ -81,6 +83,10 @@ def create_app(
     )
     app.include_router(
         build_projects_router(ProjectService(standards_repository, catalog_repository)),
+        prefix="/api",
+    )
+    app.include_router(
+        build_inspection_work_router(InspectionWorkService(standards_repository)),
         prefix="/api",
     )
 

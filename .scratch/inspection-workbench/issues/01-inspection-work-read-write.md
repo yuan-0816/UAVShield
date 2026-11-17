@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately.
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 專案建立或第一次載入檢測作業時，依規範適用對象準備合法的 UAV、GCS 或 UAV＋GCS 作業資料，不建立規範未允許的對象。
 - [ ] 後端提供工作區摘要與單一檢測對象作業的正式讀取及保存契約，前端型別由 OpenAPI 產生。

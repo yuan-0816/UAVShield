@@ -330,7 +330,7 @@ REQUIRED_PROJECT_DIRS = (
 REQUIRED_PROJECT_FILES = ("project.json", "reports/index.json")
 
 
-def _resolve_project_path(raw_path: str) -> tuple[Path | None, list[ProjectIssue]]:
+def resolve_project_path(raw_path: str) -> tuple[Path | None, list[ProjectIssue]]:
     candidate = Path(raw_path).expanduser()
     if not candidate.is_absolute():
         return None, [
@@ -365,6 +365,26 @@ def _resolve_project_path(raw_path: str) -> tuple[Path | None, list[ProjectIssue
             )
         ]
     return resolved, []
+
+
+def load_project_document(resolved: Path) -> ProjectDocument:
+    """Load project.json and verify the required project folder layout exists."""
+    config_path = resolved / "project.json"
+    if not config_path.is_file():
+        raise ProjectNotFoundError
+    try:
+        document = ProjectDocument.model_validate(read_json(config_path))
+    except (OSError, json.JSONDecodeError, ValidationError, ValueError) as error:
+        raise ProjectCorruptError from error
+    for relative in REQUIRED_PROJECT_DIRS:
+        if not (resolved / relative).is_dir():
+            raise ProjectIncompleteError(relative)
+    for relative in REQUIRED_PROJECT_FILES:
+        if relative == "project.json":
+            continue
+        if not (resolved / relative).is_file():
+            raise ProjectIncompleteError(relative)
+    return document
 
 
 class ProjectService:
@@ -521,10 +541,10 @@ class ProjectService:
         )
 
     def open_project(self, raw_path: str) -> ProjectOpenResponse:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        document = self._load_open_document(resolved)
+        document = load_project_document(resolved)
         self._require_bound_standard(document)
         return ProjectOpenResponse(
             project_id=document.project_id,
@@ -543,10 +563,10 @@ class ProjectService:
         )
 
     def save_project(self, request: ProjectSaveRequest) -> ProjectOpenResponse:
-        resolved, path_issues = _resolve_project_path(request.path)
+        resolved, path_issues = resolve_project_path(request.path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        document = self._load_open_document(resolved)
+        document = load_project_document(resolved)
         standard = self._require_bound_standard(document)
 
         name_issue = validate_project_name(request.name)
@@ -700,10 +720,10 @@ class ProjectService:
     ) -> DeclarationPreviewResponse:
         from uavshield.declaration_template.scanner import CatalogFieldView
 
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        self._load_open_document(resolved)
+        load_project_document(resolved)
         # Declaration errors come directly from uavshield.projects.declarations
         # (single identity re-exported above); no translation layer.
         source = validate_source_path(source_raw)
@@ -755,10 +775,10 @@ class ProjectService:
         )
 
     def stage_declaration(self, raw_path: str, source_raw: str) -> DeclarationStageResponse:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        document = self._load_open_document(resolved)
+        document = load_project_document(resolved)
         self._require_bound_standard(document)
         source = validate_source_path(source_raw)
         try:
@@ -789,20 +809,20 @@ class ProjectService:
     def discard_staged_declarations(
         self, raw_path: str, staged_ids: list[str]
     ) -> DeclarationDiscardResponse:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        self._load_open_document(resolved)
+        load_project_document(resolved)
         deleted = discard_staged_declarations(resolved, staged_ids or [])
         return DeclarationDiscardResponse(deleted=deleted)
 
     def stage_photo(
         self, raw_path: str, slot_id: str, filename: str, content_base64: str
     ) -> PhotoStageResponse:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        document = self._load_open_document(resolved)
+        document = load_project_document(resolved)
         self._require_bound_standard(document)
 
         try:
@@ -847,10 +867,10 @@ class ProjectService:
         )
 
     def discard_staged_photos(self, raw_path: str, staged_ids: list[str]) -> PhotoDiscardResponse:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        self._load_open_document(resolved)
+        load_project_document(resolved)
         staging_dir = resolved / STAGING_DIR_NAME
         deleted: list[str] = []
         for staged_id in staged_ids:
@@ -866,10 +886,10 @@ class ProjectService:
         return PhotoDiscardResponse(deleted=deleted)
 
     def photo_content_path(self, raw_path: str, slot_id: str) -> tuple[Path, str]:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        document = self._load_open_document(resolved)
+        document = load_project_document(resolved)
         photos = _photos_or_empty(document)
         for group_id, slots in photos.items():
             if slot_id not in slots:
@@ -1103,24 +1123,6 @@ class ProjectService:
         except (OSError, ValueError) as error:
             rollback_files(placed, archive_moves)
             raise ProjectWriteError from error
-
-    def _load_open_document(self, resolved: Path) -> ProjectDocument:
-        config_path = resolved / "project.json"
-        if not config_path.is_file():
-            raise ProjectNotFoundError
-        try:
-            document = ProjectDocument.model_validate(read_json(config_path))
-        except (OSError, json.JSONDecodeError, ValidationError, ValueError) as error:
-            raise ProjectCorruptError from error
-        for relative in REQUIRED_PROJECT_DIRS:
-            if not (resolved / relative).is_dir():
-                raise ProjectIncompleteError(relative)
-        for relative in REQUIRED_PROJECT_FILES:
-            if relative == "project.json":
-                continue
-            if not (resolved / relative).is_file():
-                raise ProjectIncompleteError(relative)
-        return document
 
     def _require_bound_standard(self, document: ProjectDocument):  # type: ignore[no-untyped-def]
         try:
