@@ -106,10 +106,7 @@ const projectToolsBody = {
 
 function renderTab(
   props: {
-    onSelectionChange?: (
-      testItemId: string | null,
-      target: InspectionWorkTarget | null,
-    ) => void;
+    onSelectionChange?: (testItemId: string | null, target: InspectionWorkTarget | null) => void;
   } = {},
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -702,7 +699,9 @@ describe("作業工具選擇", () => {
     const stateGroup = await screen.findByRole("group", { name: "工具狀態" });
     expect(within(stateGroup).getByRole("radio", { name: "尚未確認" })).toBeInTheDocument();
     expect(within(stateGroup).getByRole("radio", { name: "使用工具" })).toBeInTheDocument();
-    expect(within(stateGroup).getByRole("radio", { name: "未使用工具（N/A）" })).toBeInTheDocument();
+    expect(
+      within(stateGroup).getByRole("radio", { name: "未使用工具（N/A）" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /展開/ })).not.toBeInTheDocument();
 
     await user.click(within(stateGroup).getByRole("radio", { name: "使用工具" }));

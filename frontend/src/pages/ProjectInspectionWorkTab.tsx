@@ -206,10 +206,7 @@ export function ProjectInspectionWorkTab({
   onSelectionChange,
 }: {
   projectPath: string;
-  onSelectionChange?: (
-    testItemId: string | null,
-    target: InspectionWorkTarget | null,
-  ) => void;
+  onSelectionChange?: (testItemId: string | null, target: InspectionWorkTarget | null) => void;
 }) {
   const { t } = useTranslation();
   const workspaceQuery = useQuery({

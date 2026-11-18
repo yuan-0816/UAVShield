@@ -45,9 +45,12 @@ export function UploadRealtime({
   const queryClient = useQueryClient();
   const cursorRef = useRef<number | null>(null);
   const viewRef = useRef(view);
-  viewRef.current = view;
   const noticeIdRef = useRef(0);
   const [notice, setNotice] = useState<Notice | null>(null);
+
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
 
   function announce(events: ProjectUploadEvent[]): void {
     const current = viewRef.current;
@@ -72,7 +75,11 @@ export function UploadRealtime({
     }
     const entries = [...groups.values()].filter(
       (entry) =>
-        !(current !== null && current.testItemId === entry.testItemId && current.target === entry.target),
+        !(
+          current !== null &&
+          current.testItemId === entry.testItemId &&
+          current.target === entry.target
+        ),
     );
     if (entries.length === 0) {
       return;
