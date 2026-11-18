@@ -15,11 +15,16 @@ from uavshield.inspection_tools.models import (
     ProjectTool,
     ProjectToolAddRequest,
     ProjectToolsResponse,
+    ProjectToolUpdateRequest,
+    WorkToolReference,
 )
 from uavshield.inspection_tools.project_tools import (
+    ProjectToolCompletedWorksError,
     ProjectToolExistsError,
     ProjectToolInvalidError,
+    ProjectToolNameConflictError,
     ProjectToolsService,
+    ProjectToolUsedError,
     ProjectToolVersionConflictError,
 )
 from uavshield.inspection_tools.repository import (
@@ -59,6 +64,24 @@ def _project_issues(issues: list[ProjectIssue]) -> list[ApiIssue]:
             params=issue.params or {},
         )
         for issue in issues
+    ]
+
+
+# Matches the user-facing target label used by the zh-TW interface.
+_TARGET_DISPLAY = {"UAV": "UAV", "GCS": "GCS", "UAV_GCS": "UAV＋GCS"}  # noqa: RUF001
+
+
+def _work_reference_issues(references: list[WorkToolReference], message_key: str) -> list[ApiIssue]:
+    return [
+        ApiIssue(
+            field_path=f"works.{reference.test_item_id}.{reference.target}",
+            message_key=message_key,
+            params={
+                "testItem": reference.test_item_name,
+                "target": _TARGET_DISPLAY.get(reference.target, reference.target),
+            },
+        )
+        for reference in references
     ]
 
 
@@ -164,6 +187,36 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             "errors.inspectionTools.projectExists",
             params={"name": error.existing.name, "version": error.existing.version},
         )
+    except ProjectToolNameConflictError as error:
+        return error_response(
+            409,
+            "inspection_project_tool_name_conflict",
+            "errors.inspectionTools.projectNameConflict",
+            field_path="name",
+            issues=[
+                ApiIssue(
+                    field_path=f"tools.{error.other.tool_id}",
+                    message_key="errors.inspectionTools.projectVersionReference",
+                    params={"name": error.other.name, "version": error.other.version},
+                )
+            ],
+        )
+    except ProjectToolCompletedWorksError as error:
+        return error_response(
+            409,
+            "inspection_project_tool_completed_works",
+            "errors.inspectionTools.projectCompletedWorks",
+            issues=_work_reference_issues(
+                error.references, "errors.inspectionTools.completedReference"
+            ),
+        )
+    except ProjectToolUsedError as error:
+        return error_response(
+            409,
+            "inspection_project_tool_in_use",
+            "errors.inspectionTools.projectInUse",
+            issues=_work_reference_issues(error.references, "errors.inspectionTools.usedReference"),
+        )
     except ToolCorruptError:
         return error_response(500, "inspection_tool_corrupt", "errors.inspectionTools.corrupt")
     except ToolWriteError:
@@ -224,5 +277,22 @@ def build_inspection_tools_router(
             return JSONResponse(status_code=200, content=tool.model_dump(mode="json"))
 
         return _run(operation)
+
+    @router.put("/inspection-tools/project/{tool_id}", response_model=ProjectTool)
+    def update_project_tool(
+        tool_id: str, request: ProjectToolUpdateRequest
+    ) -> ProjectTool | JSONResponse:
+        return _run(
+            lambda: project_service.update_tool(
+                request.path, tool_id, name=request.name, version=request.version
+            )
+        )
+
+    @router.delete("/inspection-tools/project/{tool_id}", status_code=204, response_model=None)
+    def delete_project_tool(tool_id: str, path: str) -> Response | JSONResponse:
+        result = _run(lambda: project_service.delete_tool(path, tool_id))
+        if isinstance(result, JSONResponse):
+            return result
+        return Response(status_code=204)
 
     return router

@@ -1,5 +1,6 @@
 """Project tool list, editing, and per-work tool selection (ticket 13)."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -224,4 +225,152 @@ def test_add_rejects_invalid_test_item_deactivated_or_unknown_source(
     assert unknown_source.status_code == 404, unknown_source.text
     assert unknown_source.json()["message_key"] == "errors.inspectionTools.notFound"
 
+    assert list_project_tools(client, target) == []
+
+
+def set_work_completed(target: Path, test_item_id: str, work_target: str) -> None:
+    document = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    work = document["inspection_work"]["test_items"][test_item_id]["works"][work_target]
+    work["status"] = "completed"
+    (target / "project.json").write_text(
+        json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def select_tool_on_work(
+    client: TestClient, target: Path, test_item_id: str, work_target: str, tool_id: str
+) -> None:
+    read = client.get(
+        "/api/inspection-work/work",
+        params={"path": str(target), "test_item_id": test_item_id, "target": work_target},
+    )
+    assert read.status_code == 200, read.text
+    saved = client.put(
+        "/api/inspection-work/work",
+        json={
+            "path": str(target),
+            "test_item_id": test_item_id,
+            "target": work_target,
+            "expected_revision": read.json()["revision"],
+            "note": "",
+            "tools_state": "using",
+            "tool_ids": [tool_id],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+
+
+def test_update_renames_all_references_and_blocks_completed_works(tmp_path: Path) -> None:
+    client, target = setup_project(tmp_path)
+    created = client.post(
+        "/api/inspection-tools/project",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "name": "Wireshark",
+            "version": "4.4.5",
+        },
+    )
+    assert created.status_code == 201, created.text
+    tool_id = created.json()["tool_id"]
+    select_tool_on_work(client, target, "6.1.1", "UAV", tool_id)
+
+    # 修改名稱與版本同步更新本專案全部引用。
+    updated = client.put(
+        f"/api/inspection-tools/project/{tool_id}",
+        json={"path": str(target), "name": " Wireshark Pro ", "version": "4.4.6"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["name"] == "Wireshark Pro"
+    assert updated.json()["version"] == "4.4.6"
+    assert updated.json()["tool_id"] == tool_id
+
+    work = client.get(
+        "/api/inspection-work/work",
+        params={"path": str(target), "test_item_id": "6.1.1", "target": "UAV"},
+    )
+    assert work.json()["tool_ids"] == [tool_id], "reference is by id, not by name"
+
+    # 任一受影響作業已完成時阻擋修改, 並列出需重新開啟的作業。
+    set_work_completed(target, "6.1.1", "UAV")
+    blocked = client.put(
+        f"/api/inspection-tools/project/{tool_id}",
+        json={"path": str(target), "name": "Wireshark 5", "version": "5.0"},
+    )
+    assert blocked.status_code == 409, blocked.text
+    payload = blocked.json()
+    assert payload["code"] == "inspection_project_tool_completed_works"
+    assert payload["message_key"] == "errors.inspectionTools.projectCompletedWorks"
+    reference = payload["issues"][0]
+    assert reference["message_key"] == "errors.inspectionTools.completedReference"
+    assert reference["field_path"] == "works.6.1.1.UAV"
+    assert reference["params"] == {"testItem": "機體盤查", "target": "UAV"}
+
+    stored = list_project_tools(client, target)
+    assert stored[0]["name"] == "Wireshark Pro", "blocked update must not change the project"
+
+    # 名稱與另一個專案工具相同時阻擋, 避免同專案兩筆同名資料。
+    other = client.post(
+        "/api/inspection-tools/project",
+        json={"path": str(target), "test_item_id": "6.1.1", "name": "Nmap", "version": "7.95"},
+    )
+    assert other.status_code == 201, other.text
+    conflict = client.put(
+        f"/api/inspection-tools/project/{other.json()['tool_id']}",
+        json={"path": str(target), "name": "wireshark pro", "version": "7.96"},
+    )
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["message_key"] == "errors.inspectionTools.projectNameConflict"
+
+
+def test_delete_blocked_while_referenced_until_selection_removed(tmp_path: Path) -> None:
+    client, target = setup_project(tmp_path)
+    created = client.post(
+        "/api/inspection-tools/project",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "name": "Wireshark",
+            "version": "4.4.5",
+        },
+    )
+    tool_id = created.json()["tool_id"]
+    select_tool_on_work(client, target, "6.1.1", "UAV", tool_id)
+
+    blocked = client.delete(
+        f"/api/inspection-tools/project/{tool_id}", params={"path": str(target)}
+    )
+    assert blocked.status_code == 409, blocked.text
+    payload = blocked.json()
+    assert payload["code"] == "inspection_project_tool_in_use"
+    assert payload["message_key"] == "errors.inspectionTools.projectInUse"
+    reference = payload["issues"][0]
+    assert reference["message_key"] == "errors.inspectionTools.usedReference"
+    assert reference["field_path"] == "works.6.1.1.UAV"
+    assert reference["params"] == {"testItem": "機體盤查", "target": "UAV"}
+    assert len(list_project_tools(client, target)) == 1, "blocked delete must keep the tool"
+
+    # 作業改選 N/A 後解除引用即可刪除。
+    read = client.get(
+        "/api/inspection-work/work",
+        params={"path": str(target), "test_item_id": "6.1.1", "target": "UAV"},
+    )
+    cleared = client.put(
+        "/api/inspection-work/work",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": read.json()["revision"],
+            "note": "",
+            "tools_state": "na",
+            "tool_ids": [],
+        },
+    )
+    assert cleared.status_code == 200, cleared.text
+
+    deleted = client.delete(
+        f"/api/inspection-tools/project/{tool_id}", params={"path": str(target)}
+    )
+    assert deleted.status_code == 204, deleted.text
     assert list_project_tools(client, target) == []

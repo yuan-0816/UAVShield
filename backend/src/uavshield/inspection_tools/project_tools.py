@@ -12,11 +12,16 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from uavshield.inspection_tools.models import ProjectTool, ProjectToolAddRequest
+from uavshield.inspection_tools.models import (
+    ProjectTool,
+    ProjectToolAddRequest,
+    WorkToolReference,
+)
 from uavshield.inspection_tools.repository import (
     MAX_TOOL_NAME_LENGTH,
     MAX_TOOL_VERSION_LENGTH,
     ToolCorruptError,
+    ToolNotFoundError,
     ToolWriteError,
 )
 from uavshield.inspection_tools.service import InspectionToolsService
@@ -61,6 +66,30 @@ class ProjectToolExistsError(Exception):
     def __init__(self, existing: ProjectTool) -> None:
         super().__init__("project tool already joined the test item")
         self.existing = existing
+
+
+class ProjectToolNameConflictError(Exception):
+    """Raised when another project tool already uses the same name."""
+
+    def __init__(self, other: ProjectTool) -> None:
+        super().__init__("another project tool already uses this name")
+        self.other = other
+
+
+class ProjectToolCompletedWorksError(Exception):
+    """Raised while completed works still reference the edited tool."""
+
+    def __init__(self, references: list[WorkToolReference]) -> None:
+        super().__init__("completed works still reference the project tool")
+        self.references = references
+
+
+class ProjectToolUsedError(Exception):
+    """Raised while any work still selects the tool targeted for deletion."""
+
+    def __init__(self, references: list[WorkToolReference]) -> None:
+        super().__init__("works still select the project tool")
+        self.references = references
 
 
 class ProjectToolsService:
@@ -119,6 +148,58 @@ class ProjectToolsService:
             self._persist(resolved, document.model_copy(update={"tools": [*document.tools, tool]}))
             return tool, True
 
+    def update_tool(self, raw_path: str, tool_id: str, *, name: str, version: str) -> ProjectTool:
+        """Rename or re-version one project tool for every reference at once.
+
+        Works reference the tool id, so all of them display the new content
+        immediately; while any referencing work is completed the change is
+        blocked until those works are reopened.
+        """
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document = load_project_document(resolved)
+            standard = self._require_bound_standard(document)
+            existing = self._require_tool(document, tool_id)
+            normalized_name = self._validate_name(name)
+            normalized_version = self._validate_version(version)
+
+            for tool in document.tools:
+                if tool.tool_id != tool_id and tool.name.casefold() == normalized_name.casefold():
+                    raise ProjectToolNameConflictError(tool)
+
+            completed = [
+                reference
+                for reference in self._work_references(document, standard, tool_id)
+                if reference.status == "completed"
+            ]
+            if completed:
+                raise ProjectToolCompletedWorksError(completed)
+
+            updated = existing.model_copy(
+                update={"name": normalized_name, "version": normalized_version}
+            )
+            self._persist(resolved, self._replace_tool(document, updated))
+            return updated
+
+    def delete_tool(self, raw_path: str, tool_id: str) -> None:
+        """Remove an unused project tool; referenced tools stay untouched."""
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document = load_project_document(resolved)
+            standard = self._require_bound_standard(document)
+            self._require_tool(document, tool_id)
+
+            references = self._work_references(document, standard, tool_id)
+            if references:
+                raise ProjectToolUsedError(references)
+
+            self._persist(
+                resolved,
+                document.model_copy(
+                    update={"tools": [tool for tool in document.tools if tool.tool_id != tool_id]}
+                ),
+            )
+
     def _resolve(self, raw_path: str) -> Path:
         resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
@@ -153,6 +234,37 @@ class ProjectToolsService:
         raise ProjectToolInvalidError(
             [ProjectIssue("test_item_id", "errors.inspectionTools.testItemNotFound")]
         )
+
+    @staticmethod
+    def _require_tool(document: ProjectDocument, tool_id: str) -> ProjectTool:
+        for tool in document.tools:
+            if tool.tool_id == tool_id:
+                return tool
+        raise ToolNotFoundError
+
+    @staticmethod
+    def _work_references(
+        document: ProjectDocument, standard: StandardDocument, tool_id: str
+    ) -> list[WorkToolReference]:
+        """Every inspection target work that currently selects the tool."""
+        names = {
+            item.test_item_id: item.name
+            for chapter in standard.chapters
+            for item in chapter.test_items
+        }
+        references: list[WorkToolReference] = []
+        for test_item_id, entry in document.inspection_work.test_items.items():
+            for target, work in entry.works.items():
+                if tool_id in work.tool_ids:
+                    references.append(
+                        WorkToolReference(
+                            test_item_id=test_item_id,
+                            test_item_name=names.get(test_item_id, test_item_id),
+                            target=str(target),
+                            status=str(work.status),
+                        )
+                    )
+        return references
 
     def _resolve_identity(self, request: ProjectToolAddRequest) -> tuple[str, str, str | None]:
         """Resolve name, version, and source id, preferring global truth."""

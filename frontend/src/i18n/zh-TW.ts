@@ -764,6 +764,11 @@ export const zhTW = {
         projectVersionConflict: "同一專案的同一工具只能保存一個版本，請修改既有工具的版本",
         projectVersionReference: "既有工具：{{name}}／{{version}}",
         projectExists: "「{{name}}／{{version}}」已在本案工具清單並加入該測項",
+        projectNameConflict: "本案工具清單已有相同名稱的工具，請改用其他名稱或修改既有工具",
+        projectCompletedWorks: "下列已完成作業仍使用此工具，請先重新開啟這些作業",
+        completedReference: "{{testItem}}／{{target}}",
+        projectInUse: "下列作業仍使用此工具，請先改選其他工具或選擇未使用工具（N/A）",
+        usedReference: "{{testItem}}／{{target}}",
       },
     },
     inspectionWork: {
