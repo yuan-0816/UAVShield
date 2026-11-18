@@ -58,6 +58,35 @@ function listBody(photos: Record<string, unknown>[], files: Record<string, unkno
   };
 }
 
+function trashItem(overrides: RecordOverrides = {}): Record<string, unknown> {
+  return {
+    material_id: "a".repeat(32),
+    kind: "photo",
+    serial: 1,
+    description: "",
+    display_name: "照片_001",
+    original_filename: "截圖.png",
+    stored_filename: "截圖.png",
+    relative_path: "inspection-materials/6.1.1/UAV/trash/2026-11-18/photos/截圖.png",
+    original_relative_path: "inspection-materials/6.1.1/UAV/photos/a.png",
+    size_bytes: 500,
+    content_type: "image/png",
+    presence: "normal",
+    deleted_date: "2026-11-18",
+    deleted_at: "2026-11-18T10:00:00",
+    ...overrides,
+  };
+}
+
+function trashBody(items: Record<string, unknown>[]) {
+  return {
+    project_id: "project-1",
+    test_item_id: "6.1.1",
+    target: "UAV",
+    items,
+  };
+}
+
 function renderMaterials() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -587,5 +616,118 @@ describe("檢測對象素材區", () => {
     expect(await screen.findByText("尚無照片")).toBeInTheDocument();
     expect(screen.queryByText("照片_001")).toBeNull();
     expect(listCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it("回收區依刪除日期與照片檔案分類顯示並可按原始檔名或顯示名稱查找", async () => {
+    const user = userEvent.setup();
+    const trashCalls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        trashCalls.push(url);
+        return jsonResponse(
+          trashBody([
+            trashItem(),
+            trashItem({
+              material_id: "b".repeat(32),
+              kind: "file",
+              serial: 2,
+              display_name: "檔案_002",
+              original_filename: "封包.pcap",
+              stored_filename: "封包.pcap",
+              relative_path: "inspection-materials/6.1.1/UAV/trash/2026-11-18/files/封包.pcap",
+              content_type: "application/octet-stream",
+              deleted_at: "2026-11-18T11:30:00",
+            }),
+            trashItem({
+              material_id: "c".repeat(32),
+              serial: 3,
+              display_name: "照片_003",
+              original_filename: "全景.jpg",
+              stored_filename: "全景.jpg",
+              relative_path: "inspection-materials/6.1.1/UAV/trash/2026-11-17/photos/全景.jpg",
+              content_type: "image/jpeg",
+              deleted_date: "2026-11-17",
+              deleted_at: "2026-11-17T09:00:00",
+            }),
+          ]),
+        );
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        return jsonResponse(listBody([], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    await user.click(await screen.findByText("回收區"));
+
+    expect(await screen.findByText("原始檔名 截圖.png")).toBeInTheDocument();
+    expect(trashCalls[0]).toContain("test_item_id=6.1.1");
+    expect(trashCalls[0]).toContain("target=UAV");
+    expect(screen.getAllByRole("heading", { name: "2026-11-18" })).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { name: "2026-11-17" })).toHaveLength(1);
+    expect(screen.getAllByText("照片")).toHaveLength(2);
+    expect(screen.getByText("檔案")).toBeInTheDocument();
+    expect(screen.getByText("檔案_002")).toBeInTheDocument();
+    expect(screen.getByText("刪除於 2026-11-18T11:30:00")).toBeInTheDocument();
+    expect(screen.queryByText("照片區")).toBeNull();
+
+    const search = screen.getByRole("textbox", { name: "回收素材搜尋" });
+    await user.type(search, "封包");
+    expect(await screen.findByText("原始檔名 封包.pcap")).toBeInTheDocument();
+    expect(screen.queryByText("原始檔名 截圖.png")).toBeNull();
+    expect(screen.queryByText("原始檔名 全景.jpg")).toBeNull();
+
+    await user.clear(search);
+    await user.type(search, "照片_003");
+    expect(await screen.findByText("原始檔名 全景.jpg")).toBeInTheDocument();
+    expect(screen.queryByText("原始檔名 封包.pcap")).toBeNull();
+
+    await user.clear(search);
+    expect(await screen.findByText("原始檔名 截圖.png")).toBeInTheDocument();
+  });
+
+  it("還原回收素材送出還原命令並從回收區移除", async () => {
+    const user = userEvent.setup();
+    const restoreBodies: string[] = [];
+    let trashCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/restore")) {
+        restoreBodies.push(String(init?.body ?? ""));
+        return jsonResponse(photoRecord());
+      }
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        trashCalls += 1;
+        return trashCalls <= 1
+          ? jsonResponse(trashBody([trashItem()]))
+          : jsonResponse(trashBody([]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        return jsonResponse(listBody([], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    await user.click(await screen.findByText("回收區"));
+    const item = (await screen.findByText("照片_001")).closest("li");
+    expect(item).not.toBeNull();
+    await user.click(within(item as HTMLElement).getByRole("button", { name: /還\s*原/ }));
+
+    expect(await screen.findByText("回收區目前沒有素材")).toBeInTheDocument();
+    expect(screen.queryByText("照片_001")).toBeNull();
+    await waitFor(() => expect(restoreBodies).toHaveLength(1));
+    expect(restoreBodies[0]).toContain("a".repeat(32));
+    expect(restoreBodies[0]).toContain("6.1.1");
+    expect(restoreBodies[0]).toContain("UAV");
+    expect(trashCalls).toBeGreaterThanOrEqual(2);
   });
 });
