@@ -1,6 +1,7 @@
 import { createBrowserRouter, type RouteObject } from "react-router-dom";
 
 import { App } from "./App";
+import { ExternalUploadPage } from "./pages/ExternalUploadPage";
 import { HomePage } from "./pages/HomePage";
 import { InspectionToolsPage } from "./pages/InspectionToolsPage";
 import { ProjectCreatePage } from "./pages/ProjectCreatePage";
@@ -12,6 +13,10 @@ import { StandardsPage } from "./pages/StandardsPage";
 import { NotFoundPage } from "./pages/WorkspacePage";
 
 export const appRoutes: RouteObject[] = [
+  {
+    path: "/upload",
+    element: <ExternalUploadPage />,
+  },
   {
     path: "/",
     element: <App />,
