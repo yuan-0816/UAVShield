@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -439,5 +439,87 @@ describe("情境生命週期", () => {
     await waitFor(() =>
       expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).toBeNull(),
     );
+  });
+
+  it("已完成作業停用情境生命週期入口", async () => {
+    const api = mockLifecycleApi({ status: "completed" });
+    api.server.scenarios = [
+      scenarioWithEntry("scenario-1", "USB-A"),
+      { ...scenarioWithEntry("scenario-2", "SD 卡"), excluded: true },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const frame = await waitFor(() => frameOf("scenario-1"));
+    expect(within(frame).getByRole("button", { name: "情境更多操作" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "已移除情境" }));
+    expect(await screen.findByRole("button", { name: "恢復" })).toBeDisabled();
+  });
+
+  it("拖曳情境框標題列送出情境順序命令並讓內節點隨框移動", async () => {
+    const api = mockLifecycleApi();
+    api.server.scenarios = [
+      scenarioWithEntry("scenario-1", "USB-A"),
+      scenarioWithEntry("scenario-2", "SD 卡"),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await waitFor(() => frameOf("scenario-1"));
+
+    const flow = capturedFlow.current as {
+      nodes?: { id: string; position: { x: number; y: number } }[];
+      onNodesChange?: (changes: unknown[]) => void;
+      onNodeDragStop?: (
+        event: unknown,
+        node: { id: string; position: { x: number; y: number } },
+      ) => void;
+    } | null;
+    expect(flow).not.toBeNull();
+    const nodes = flow?.nodes ?? [];
+    const frameBefore = nodes.find((entry) => entry.id === "scenario-1");
+    const innerBefore = nodes.find((entry) => entry.id === "entry-scenario-1");
+    expect(frameBefore).toBeDefined();
+    expect(innerBefore).toBeDefined();
+    const target = {
+      x: frameBefore?.position.x ?? 0,
+      y: (frameBefore?.position.y ?? 0) + 400,
+    };
+
+    act(() => {
+      flow?.onNodesChange?.([
+        { type: "position", id: "scenario-1", position: target, dragging: true },
+      ]);
+    });
+    const innerDuring = (
+      (capturedFlow.current?.nodes ?? []) as {
+        id: string;
+        position: { x: number; y: number };
+      }[]
+    ).find((entry) => entry.id === "entry-scenario-1");
+    expect(innerDuring?.position.y ?? 0).toBeCloseTo((innerBefore?.position.y ?? 0) + 400);
+
+    act(() => {
+      flow?.onNodeDragStop?.(null, { id: "scenario-1", position: target });
+    });
+
+    await waitFor(() =>
+      expect(
+        api.calls.some(
+          (call) =>
+            call.path.includes("/inspection-work/scenario-order") &&
+            JSON.stringify(call.body["scenario_ids"]) ===
+              JSON.stringify(["scenario-2", "scenario-1"]),
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() => {
+      const order = (
+        (capturedFlow.current?.nodes ?? []) as { id: string }[]
+      ).map((entry) => entry.id);
+      expect(order.indexOf("scenario-2")).toBeLessThan(order.indexOf("scenario-1"));
+    });
   });
 });

@@ -16,6 +16,7 @@ import {
   fetchInspectionWork,
   fetchInspectionWorkspace,
   fetchScenarioDeleteImpact,
+  orderInspectionScenarios,
   restoreInspectionScenario,
   saveInspectionScenarioConnection,
   saveInspectionWork,
@@ -572,7 +573,8 @@ function WorkEditor({
   const blocked = !toolsValid || dirty || phase === "saving" || phase === "failed";
   const displayState: SaveState =
     phase === "saving" ? "saving" : phase === "failed" ? "failed" : dirty ? "unsaved" : "saved";
-  const commandsBlocked = phase !== "saved";
+  // Completed works lock scenario lifecycle and canvas edits until reopened.
+  const commandsBlocked = phase !== "saved" || work.status === "completed";
   const failureIssues = translateApiIssues(t, error);
 
   const candidates = projectTools
@@ -647,6 +649,18 @@ function WorkEditor({
 
   function restoreScenario(scenarioId: string): void {
     lifecycleCommand(restoreInspectionScenario, scenarioId);
+  }
+
+  function reorderScenarios(scenarioIds: string[]): void {
+    void runCommand(() =>
+      orderInspectionScenarios({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_ids: scenarioIds,
+      }),
+    );
   }
 
   function applyWorkUpdate(updated: InspectionWorkResponse): void {
@@ -1089,6 +1103,7 @@ function WorkEditor({
         onExcludeScenario={excludeScenario}
         onRestoreScenario={restoreScenario}
         onDeleteScenario={openScenarioDelete}
+        onReorderScenarios={reorderScenarios}
         onAddCommonStep={addCommonStep}
         onDeleteCommonStep={deleteCommonStep}
         onAddFirstStep={addFirstStep}

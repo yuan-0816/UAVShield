@@ -33,6 +33,7 @@ import {
   buildInnerEdges,
   CANVAS_LAYOUT,
   participatingScenarios,
+  scenarioOrderAfterDrag,
   SYSTEM_FINAL_ID,
   SYSTEM_START_ID,
   type CanvasPoint,
@@ -119,6 +120,7 @@ type ScenarioEdgeData = { onDelete: () => void };
 type ScenarioFlowEdge = Edge<ScenarioEdgeData, "scenarioFlow">;
 
 const DRAG_HANDLE_SELECTOR = ".inspection-canvas-node__drag";
+const SCENARIO_DRAG_SELECTOR = ".inspection-canvas-scenario__drag";
 const HANDLE_POSITIONS = {
   top: Position.Top,
   bottom: Position.Bottom,
@@ -258,6 +260,11 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
   return (
     <div className="inspection-canvas-scenario nopan">
       <div className="inspection-canvas-scenario__bar">
+        <div
+          className="inspection-canvas-scenario__grip inspection-canvas-scenario__drag"
+          aria-hidden="true"
+          title={t("inspectionWork.canvas.scenarioDragHandle")}
+        />
         <div className="inspection-canvas-scenario__header nodrag">
           <Input
             size="small"
@@ -468,6 +475,7 @@ export type InspectionWorkCanvasProps = {
   onExcludeScenario: (scenarioId: string) => void;
   onRestoreScenario: (scenarioId: string) => void;
   onDeleteScenario: (scenarioId: string) => void;
+  onReorderScenarios: (scenarioIds: string[]) => void;
   onAddCommonStep: () => void;
   onDeleteCommonStep: (nodeId: string) => void;
   onAddFirstStep: (scenarioId: string) => void;
@@ -513,6 +521,7 @@ function CanvasFlow({
   onExcludeScenario,
   onRestoreScenario,
   onDeleteScenario,
+  onReorderScenarios,
   onAddCommonStep,
   onDeleteCommonStep,
   onAddFirstStep,
@@ -574,6 +583,26 @@ function CanvasFlow({
         positions[change.id] = change.position;
       }
     }
+    // While a scenario frame is dragged by its title bar, its inner nodes
+    // follow with the same offset so the whole frame moves as one piece.
+    for (const [id, position] of Object.entries(positions)) {
+      const scenario = structure.scenarios.find((entry) => entry.scenario_id === id);
+      if (scenario === undefined || scenario.excluded) {
+        continue;
+      }
+      const base = dragPositions[id] ?? layout.scenarios[id];
+      if (base === undefined) {
+        continue;
+      }
+      const delta = { x: position.x - base.x, y: position.y - base.y };
+      for (const node of scenario.nodes) {
+        const innerBase = dragPositions[node.node_id] ?? layout.operations[node.node_id];
+        if (innerBase === undefined) {
+          continue;
+        }
+        positions[node.node_id] = { x: innerBase.x + delta.x, y: innerBase.y + delta.y };
+      }
+    }
     if (Object.keys(positions).length > 0) {
       setDragPositions((previous) => ({ ...previous, ...positions }));
     }
@@ -585,6 +614,29 @@ function CanvasFlow({
   }
 
   function handleNodeDragStop(_event: unknown, node: CanvasFlowNode): void {
+    const frame = structure.scenarios.find(
+      (entry) => entry.scenario_id === node.id && !entry.excluded,
+    );
+    if (frame !== undefined) {
+      // Title-bar drag of a scenario frame: only the explicit order changes.
+      const finalPosition = dragPositions[node.id] ?? node.position;
+      const nextOrder = scenarioOrderAfterDrag(structure.scenarios, layout, node.id, finalPosition);
+      const currentOrder = participatingScenarios(structure.scenarios).map(
+        (entry) => entry.scenario_id,
+      );
+      if (nextOrder.some((id, index) => id !== currentOrder[index])) {
+        onReorderScenarios(nextOrder);
+      }
+      setDragPositions((previous) => {
+        const next = { ...previous };
+        delete next[node.id];
+        for (const inner of frame.nodes) {
+          delete next[inner.node_id];
+        }
+        return next;
+      });
+      return;
+    }
     // Prefer the applied drag state: the store value can lag one render behind.
     const position = dragPositions[node.id] ?? node.position;
     const scenario = scenarioOfNode(structure, node.id);
@@ -698,7 +750,9 @@ function CanvasFlow({
     nodes.push({
       id: scenarioId,
       type: "scenarioFrame",
-      position: layout.scenarios[scenarioId] ?? { x: 0, y: 0 },
+      position: dragPositions[scenarioId] ?? layout.scenarios[scenarioId] ?? { x: 0, y: 0 },
+      dragHandle: SCENARIO_DRAG_SELECTOR,
+      draggable: !commandsBlocked,
       data: {
         index,
         name: scenario.name,
@@ -713,7 +767,6 @@ function CanvasFlow({
       },
       zIndex: 0,
       deletable: false,
-      draggable: false,
       width: layout.scenarioSizes[scenarioId]?.width ?? CANVAS_LAYOUT.scenario.width,
       height: layout.scenarioSizes[scenarioId]?.height ?? CANVAS_LAYOUT.scenario.height,
       style: {

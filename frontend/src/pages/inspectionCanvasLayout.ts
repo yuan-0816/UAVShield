@@ -53,6 +53,41 @@ export function participatingScenarios(scenarios: CanvasScenario[]): CanvasScena
   return scenarios.filter((scenario) => !scenario.excluded);
 }
 
+/** Participating order after a title-bar drag of one scenario frame.
+
+  Frames stack vertically in one column, so the dropped vertical center picks
+  the slot: every visible frame whose center sits above the dropped center
+  keeps its place before the dragged scenario. Moved-out scenarios are not
+  part of the order.
+  */
+export function scenarioOrderAfterDrag(
+  scenarios: CanvasScenario[],
+  layout: CanvasLayout,
+  draggedId: string,
+  dropped: CanvasPoint,
+): string[] {
+  const visible = participatingScenarios(scenarios);
+  const centerOf = (entry: CanvasScenario): number => {
+    const origin = layout.scenarios[entry.scenario_id];
+    const size = layout.scenarioSizes[entry.scenario_id];
+    return (origin?.y ?? 0) + (size?.height ?? CANVAS_LAYOUT.scenario.height) / 2;
+  };
+  const dragged = visible.find((entry) => entry.scenario_id === draggedId);
+  if (dragged === undefined) {
+    return visible.map((entry) => entry.scenario_id);
+  }
+  const droppedCenter =
+    dropped.y + (layout.scenarioSizes[draggedId]?.height ?? CANVAS_LAYOUT.scenario.height) / 2;
+  const others = visible.filter((entry) => entry.scenario_id !== draggedId);
+  const before = others.filter((entry) => centerOf(entry) < droppedCenter);
+  const after = others.filter((entry) => centerOf(entry) >= droppedCenter);
+  return [
+    ...before.map((entry) => entry.scenario_id),
+    draggedId,
+    ...after.map((entry) => entry.scenario_id),
+  ];
+}
+
 export type CanvasPoint = { x: number; y: number };
 
 export type CanvasSize = { width: number; height: number };
