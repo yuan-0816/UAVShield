@@ -11,6 +11,7 @@ export type InspectionModeSwitchRequest = components["schemas"]["InspectionModeS
 export type InspectionMode = InspectionModeSwitchRequest["mode"];
 export type InspectionWorkTarget = InspectionWorkResponse["target"];
 export type InspectionWorkStatus = InspectionWorkResponse["status"];
+export type InspectionWorkToolState = InspectionWorkSaveRequest["tools_state"];
 
 export function fetchInspectionWorkspace(path: string): Promise<InspectionWorkspaceResponse> {
   const params = new URLSearchParams({ path });

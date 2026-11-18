@@ -12,15 +12,37 @@ import {
   type InspectionTestItemNav,
   type InspectionWorkResponse,
   type InspectionWorkTarget,
+  type InspectionWorkToolState,
   type InspectionWorkspaceResponse,
 } from "../api/inspectionWork";
-import { translateApiError } from "../api/messages";
+import { translateApiError, translateApiIssues } from "../api/messages";
+import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
 type Selection = { testItemId: string; target: InspectionWorkTarget };
+
+type WorkDraft = {
+  note: string;
+  toolsState: InspectionWorkToolState;
+  toolIds: string[];
+};
+
+function byNameThenVersion(a: ProjectTool, b: ProjectTool): number {
+  const left = a.name.toLowerCase();
+  const right = b.name.toLowerCase();
+  if (left !== right) {
+    return left < right ? -1 : 1;
+  }
+  const leftVersion = a.version.toLowerCase();
+  const rightVersion = b.version.toLowerCase();
+  if (leftVersion === rightVersion) {
+    return 0;
+  }
+  return leftVersion < rightVersion ? -1 : 1;
+}
 
 function defaultTarget(item: InspectionTestItemNav): InspectionWorkTarget {
   const active = item.works.filter((work) => work.is_active);
@@ -173,6 +195,11 @@ export function ProjectInspectionWorkTab({ projectPath }: { projectPath: string 
     queryFn: () => fetchInspectionWorkspace(projectPath),
     retry: false,
   });
+  const projectToolsQuery = useQuery({
+    queryKey: ["inspection-tools-project", projectPath],
+    queryFn: () => fetchProjectTools(projectPath),
+    retry: false,
+  });
   const [selection, setSelection] = useState<Selection | null>(null);
   const [expandedChapters, setExpandedChapters] = useState<ReadonlySet<string>>(new Set());
   const [blocked, setBlocked] = useState(false);
@@ -285,6 +312,8 @@ export function ProjectInspectionWorkTab({ projectPath }: { projectPath: string 
           projectPath={projectPath}
           item={selectedItem}
           target={selection.target}
+          projectTools={projectToolsQuery.data?.tools ?? []}
+          toolsLoadFailed={projectToolsQuery.isError}
           onTargetChange={(target) =>
             requestSelection({ testItemId: selectedItem.test_item_id, target })
           }
@@ -315,12 +344,16 @@ function WorkPane({
   projectPath,
   item,
   target,
+  projectTools,
+  toolsLoadFailed,
   onTargetChange,
   onBlockedChange,
 }: {
   projectPath: string;
   item: InspectionTestItemNav;
   target: InspectionWorkTarget;
+  projectTools: ProjectTool[];
+  toolsLoadFailed: boolean;
   onTargetChange: (target: InspectionWorkTarget) => void;
   onBlockedChange: (blocked: boolean) => void;
 }) {
@@ -379,6 +412,8 @@ function WorkPane({
           key={workQuery.data.work_id}
           projectPath={projectPath}
           work={workQuery.data}
+          projectTools={projectTools}
+          toolsLoadFailed={toolsLoadFailed}
           onSaved={(updated) => {
             queryClient.setQueryData(queryKey, updated);
             void queryClient.invalidateQueries({
@@ -395,25 +430,35 @@ function WorkPane({
 function WorkEditor({
   projectPath,
   work,
+  projectTools,
+  toolsLoadFailed,
   onSaved,
   onBlockedChange,
 }: {
   projectPath: string;
   work: InspectionWorkResponse;
+  projectTools: ProjectTool[];
+  toolsLoadFailed: boolean;
   onSaved: (work: InspectionWorkResponse) => void;
   onBlockedChange: (blocked: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [note, setNote] = useState(work.note);
-  const autosave = useAutosave<string, InspectionWorkResponse>({
+  const [toolsState, setToolsState] = useState<InspectionWorkToolState>(
+    work.tools_state ?? "unconfirmed",
+  );
+  const [toolIds, setToolIds] = useState<string[]>(work.tool_ids ?? []);
+  const autosave = useAutosave<WorkDraft, InspectionWorkResponse>({
     revision: work.revision,
-    send: (expectedRevision, body) =>
+    send: (expectedRevision, draft) =>
       saveInspectionWork({
         path: projectPath,
         test_item_id: work.test_item_id,
         target: work.target,
         expected_revision: expectedRevision,
-        note: body,
+        note: draft.note,
+        tools_state: draft.toolsState,
+        tool_ids: draft.toolIds,
       }),
     onSaved: (updated) => {
       onSaved(updated);
@@ -422,10 +467,23 @@ function WorkEditor({
   });
 
   const { phase, error } = autosave.state;
-  const dirty = note !== work.note || phase === "unsaved";
-  const blocked = dirty || phase === "saving" || phase === "failed";
+  const workToolIds = new Set(work.tool_ids ?? []);
+  const sameToolSelection =
+    toolIds.length === workToolIds.size && toolIds.every((id) => workToolIds.has(id));
+  const toolsValid = toolsState === "using" ? toolIds.length > 0 : toolIds.length === 0;
+  const dirty =
+    note !== work.note ||
+    toolsState !== (work.tools_state ?? "unconfirmed") ||
+    !sameToolSelection ||
+    phase === "unsaved";
+  const blocked = !toolsValid || dirty || phase === "saving" || phase === "failed";
   const displayState: SaveState =
     phase === "saving" ? "saving" : phase === "failed" ? "failed" : dirty ? "unsaved" : "saved";
+  const failureIssues = translateApiIssues(t, error);
+
+  const candidates = projectTools
+    .filter((tool) => (tool.test_item_ids ?? []).includes(work.test_item_id))
+    .sort(byNameThenVersion);
 
   useEffect(() => {
     onBlockedChange(blocked);
@@ -434,9 +492,45 @@ function WorkEditor({
 
   useUnsavedChanges(blocked);
 
+  function scheduleSnapshot(
+    nextNote: string,
+    nextState: InspectionWorkToolState,
+    nextIds: string[],
+  ): void {
+    const valid = nextState === "using" ? nextIds.length > 0 : nextIds.length === 0;
+    if (!valid) {
+      return;
+    }
+    autosave.schedule({ note: nextNote, toolsState: nextState, toolIds: nextIds });
+  }
+
   function scheduleNote(): void {
     if (note !== work.note) {
-      autosave.schedule(note);
+      scheduleSnapshot(note, toolsState, toolIds);
+    }
+  }
+
+  function handleStateChange(next: InspectionWorkToolState): void {
+    if (next === toolsState) {
+      return;
+    }
+    if (next === "using") {
+      setToolsState("using");
+      if (toolIds.length > 0) {
+        scheduleSnapshot(note, "using", toolIds);
+      }
+      return;
+    }
+    // 未確認與 N/A 都清空工具選擇。
+    setToolsState(next);
+    setToolIds([]);
+    scheduleSnapshot(note, next, []);
+  }
+
+  function handleToolToggle(next: string[]): void {
+    setToolIds(next);
+    if (toolsState === "using" && next.length > 0) {
+      scheduleSnapshot(note, "using", next);
     }
   }
 
@@ -460,6 +554,15 @@ function WorkEditor({
         <Alert
           type="error"
           message={translateApiError(t, error)}
+          description={
+            failureIssues.length > 0 ? (
+              <ul>
+                {failureIssues.map((issue) => (
+                  <li key={issue}>{issue}</li>
+                ))}
+              </ul>
+            ) : undefined
+          }
           showIcon
           action={
             <Button size="small" onClick={() => autosave.retry()}>
@@ -468,6 +571,45 @@ function WorkEditor({
           }
         />
       )}
+      <section aria-label={t("inspectionWork.tools.areaLabel")}>
+        <h4>{t("inspectionWork.tools.title")}</h4>
+        <div role="group" aria-label={t("inspectionWork.tools.stateLabel")}>
+          <Radio.Group
+            name="work-tools-state"
+            value={toolsState}
+            onChange={(event) => handleStateChange(event.target.value as InspectionWorkToolState)}
+            options={[
+              { value: "unconfirmed", label: t("inspectionWork.tools.states.unconfirmed") },
+              { value: "using", label: t("inspectionWork.tools.states.using") },
+              { value: "na", label: t("inspectionWork.tools.states.na") },
+            ]}
+          />
+        </div>
+        {toolsState === "using" && (
+          <div>
+            {toolsLoadFailed ? (
+              <Alert type="error" message={t("inspectionWork.tools.loadFailed")} showIcon />
+            ) : candidates.length === 0 ? (
+              <p role="alert">{t("inspectionWork.tools.noCandidates")}</p>
+            ) : (
+              <Checkbox.Group
+                aria-label={t("inspectionWork.tools.candidatesLabel")}
+                value={toolIds}
+                onChange={(checked) => handleToolToggle(checked as string[])}
+                options={candidates.map((tool) => ({
+                  value: tool.tool_id,
+                  label: `${tool.name}／${tool.version}`,
+                }))}
+              />
+            )}
+            {toolIds.length === 0 && (
+              <p role="alert">{t("inspectionWork.tools.usingRequiresOne")}</p>
+            )}
+          </div>
+        )}
+        {toolsState === "na" && <p>{t("inspectionWork.tools.naHint")}</p>}
+        {toolsState === "unconfirmed" && <p>{t("inspectionWork.tools.unconfirmedHint")}</p>}
+      </section>
       <div data-field-path="note">
         <label>
           <span>{t("inspectionWork.note")}</span>

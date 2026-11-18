@@ -818,6 +818,22 @@ export const zhTW = {
         cancel: "取消",
         failed: "切換檢測方式失敗",
       },
+      tools: {
+        areaLabel: "本作業使用工具",
+        title: "本作業使用工具",
+        stateLabel: "工具狀態",
+        states: {
+          unconfirmed: "尚未確認",
+          using: "使用工具",
+          na: "未使用工具（N/A）",
+        },
+        candidatesLabel: "可選工具",
+        unconfirmedHint: "尚未確認工具狀態，可保存進行中內容，完成檢測前必須確認。",
+        naHint: "本作業不使用任何工具。",
+        usingRequiresOne: "使用工具時至少須勾選一項。",
+        noCandidates: "本案此測項尚無可選工具，請先在「檢測工具」頁籤新增。",
+        loadFailed: "無法載入本案工具清單",
+      },
     },
     inspectionTools: {
       description:
