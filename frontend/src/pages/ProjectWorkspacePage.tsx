@@ -173,6 +173,7 @@ function WorkspaceLoader({
           values: (fallback.values ?? {}) as Record<string, unknown>,
           photos: {},
           declaration: { current_path: null, confirmed_at: null },
+          tools: [],
         }
       : undefined,
   });

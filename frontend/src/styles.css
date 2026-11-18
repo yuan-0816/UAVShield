@@ -544,3 +544,47 @@ body {
 .errata-change-new {
   color: #067647;
 }
+
+.inspection-tools-description {
+  max-width: 72ch;
+  color: #57606a;
+  margin-bottom: 16px;
+}
+
+.inspection-tools-create {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  padding: 16px;
+  margin-bottom: 16px;
+  max-width: 480px;
+}
+
+.inspection-tools-create h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.inspection-tools-create .editor-field {
+  width: 100%;
+}
+
+.inspection-tools-empty {
+  color: #57606a;
+}
+
+.inspection-tools-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+
+.inspection-tools-error-issues {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: #b42318;
+}

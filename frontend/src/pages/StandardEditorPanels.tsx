@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { RocDatePicker } from "../components/RocDatePicker";
 import type { StandardChapter, StandardTestItem } from "../api/standards";
+import type { InspectionTool } from "../api/tools";
 import {
   criteriaLogics,
   inspectionTargets,
@@ -73,7 +74,11 @@ export function EditorField({
       ) : (
         <Input {...shared} type={inputType} />
       )}
-      {hint && <p className="editor-field-hint" id={hintId}>{hint}</p>}
+      {hint && (
+        <p className="editor-field-hint" id={hintId}>
+          {hint}
+        </p>
+      )}
       {error && (
         <p className="editor-field-error" id={errorId} role="alert">
           {error}
@@ -200,10 +205,12 @@ type TestItemPanelProps = {
   saving: boolean;
   mode: EditorMode;
   modified?: boolean;
+  tools?: InspectionTool[];
   fieldError: (path: string) => string | null;
   fieldInvalid: (path: string) => boolean;
   onChange: (changes: Partial<StandardTestItem>) => void;
   onTargetsChange: (values: (string | number | boolean)[]) => void;
+  onToolIdsChange?: (values: (string | number | boolean)[]) => void;
   onLogicChange: (logic: CriteriaLogic) => void;
   onCriterionChange: (index: number, value: string) => void;
   onAddCriterion: () => void;
@@ -221,10 +228,12 @@ export function TestItemPanel({
   saving,
   mode,
   modified = false,
+  tools = [],
   fieldError,
   fieldInvalid,
   onChange,
   onTargetsChange,
+  onToolIdsChange,
   onLogicChange,
   onCriterionChange,
   onAddCriterion,
@@ -244,6 +253,13 @@ export function TestItemPanel({
 
   const targetsError = fieldError("targets");
   const criteriaError = fieldError("criteria");
+  const linkedToolIds = new Set(item.tool_source_ids ?? []);
+  const toolOptions = tools
+    .filter((tool) => tool.active || linkedToolIds.has(tool.tool_id))
+    .map((tool) => ({
+      value: tool.tool_id,
+      label: tool.active ? tool.name : t("standards.editor.toolDisabled", { name: tool.name }),
+    }));
 
   return (
     <>
@@ -291,6 +307,27 @@ export function TestItemPanel({
         {targetsError && (
           <p className="editor-field-error" role="alert">
             {targetsError}
+          </p>
+        )}
+      </div>
+
+      <div className="editor-field">
+        <span className="editor-field-label">{t("standards.editor.tools")}</span>
+        {toolOptions.length === 0 ? (
+          <p className="editor-criteria-empty">{t("standards.editor.toolsEmpty")}</p>
+        ) : (
+          <Checkbox.Group
+            aria-label={t("standards.editor.tools")}
+            disabled={!structureEditable || onToolIdsChange === undefined}
+            options={toolOptions}
+            value={item.tool_source_ids ?? []}
+            onChange={(values) => onToolIdsChange?.(values)}
+          />
+        )}
+        <p className="editor-field-hint">{t("standards.editor.toolsHint")}</p>
+        {fieldError("tool_source_ids") && (
+          <p className="editor-field-error" role="alert">
+            {fieldError("tool_source_ids")}
           </p>
         )}
       </div>

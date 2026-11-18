@@ -70,6 +70,9 @@ function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  // Seed the inspection tools catalog so its fetch does not disturb the
+  // expected fetch call sequences of these draft-editing tests.
+  queryClient.setQueryData(["inspection-tools"], { tools: [] });
 
   return render(
     <QueryClientProvider client={queryClient}>
