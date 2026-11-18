@@ -42,6 +42,7 @@ import {
 } from "./inspectionCanvasLayout";
 import { computeScenarioPath, type PathState, type ScenarioPath } from "./inspectionActivePath";
 import { canConnect, normalizeCandidate, type NormalizedConnection } from "./inspectionConnections";
+import { locateTargets, type FlowProblem } from "./inspectionFlowProblems";
 
 type StartData = Record<string, never>;
 type FinalData = Record<string, never>;
@@ -66,6 +67,8 @@ type TextEditData = {
 
 type StepData = TextEditData & {
   index: number;
+  /** Flow problems drawn on this node while editing (ticket 08). */
+  errors: string[];
   onAddNext: () => void;
   onDelete: () => void;
 };
@@ -76,6 +79,8 @@ type ScenarioData = {
   hasNodes: boolean;
   blocked: boolean;
   fieldError: string | null;
+  /** Flow problems drawn on this frame while editing (ticket 08). */
+  errors: string[];
   onRename: (name: string) => void;
   onCommitRename: () => void;
   onAddFirstStep: () => void;
@@ -86,6 +91,7 @@ type ScenarioData = {
 type OperationData = TextEditData & {
   isEntry: boolean;
   pathState: PathState;
+  errors: string[];
   menuItems: AddMenuItem[];
   onAdd: (key: string) => void;
   onDelete: () => void;
@@ -95,6 +101,7 @@ type ResultData = TextEditData & {
   resultType: InspectionResultType | null;
   referenced: boolean;
   pathState: PathState;
+  errors: string[];
   onDelete: () => void;
 };
 
@@ -145,8 +152,14 @@ type CanvasFlowNode =
   | FinalFlowNode
   | AddEntryFlowNode;
 
-type ScenarioEdgeData = { onDelete: () => void };
+type ScenarioEdgeData = { onDelete: () => void; hasProblem?: boolean };
 type ScenarioFlowEdge = Edge<ScenarioEdgeData, "scenarioFlow">;
+
+/** One locate click on a problem list item; `token` retriggers equal problems. */
+export type FlowProblemLocateRequest = {
+  problem: FlowProblem;
+  token: number;
+};
 
 const DRAG_HANDLE_SELECTOR = ".inspection-canvas-node__drag";
 const SCENARIO_DRAG_SELECTOR = ".inspection-canvas-scenario__drag";
@@ -185,6 +198,22 @@ function PathPendingBadge() {
     <span className="inspection-canvas-node__path-state">
       {t("inspectionWork.canvas.pathPendingBadge")}
     </span>
+  );
+}
+
+/** Flow problems drawn as red dashed border plus readable error text. */
+function NodeErrorList({ errors }: { errors: string[] }) {
+  if (errors.length === 0) {
+    return null;
+  }
+  return (
+    <ul className="inspection-canvas-node__errors">
+      {errors.map((error) => (
+        <li key={error} role="alert">
+          {error}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -265,8 +294,11 @@ function FinalNode() {
 
 function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
   const { t } = useTranslation();
+  const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
   return (
-    <div className="inspection-canvas-node inspection-canvas-node--step nodrag nopan">
+    <div
+      className={`inspection-canvas-node inspection-canvas-node--step nodrag nopan${errorClass}`}
+    >
       <DragGrip />
       <span className="inspection-canvas-node__label">
         {`${t("inspectionWork.canvas.commonStep")} ${data.index + 1}`}
@@ -287,6 +319,7 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
           {t("inspectionWork.canvas.deleteCommonStep")}
         </Button>
       </div>
+      <NodeErrorList errors={data.errors} />
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>
@@ -295,8 +328,9 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
 
 function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
   const { t } = useTranslation();
+  const errorClass = data.errors.length > 0 ? " inspection-canvas-scenario--error" : "";
   return (
-    <div className="inspection-canvas-scenario nopan">
+    <div className={`inspection-canvas-scenario nopan${errorClass}`}>
       <div className="inspection-canvas-scenario__bar">
         <div
           className="inspection-canvas-scenario__grip inspection-canvas-scenario__drag"
@@ -348,6 +382,7 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
           {data.fieldError}
         </p>
       )}
+      <NodeErrorList errors={data.errors} />
       {!data.hasNodes && (
         <div className="inspection-canvas-scenario__body">
           <Button disabled={data.blocked} onClick={data.onAddFirstStep}>
@@ -363,8 +398,9 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
 
 function OperationNode({ data }: NodeProps<OperationFlowNode>) {
   const { t } = useTranslation();
+  const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
   return (
-    <div className="inspection-canvas-node inspection-canvas-node--operation">
+    <div className={`inspection-canvas-node inspection-canvas-node--operation${errorClass}`}>
       <DragGrip />
       {data.pathState === "pending" && <PathPendingBadge />}
       <NodeTextArea
@@ -398,6 +434,7 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
           </Button>
         )}
       </div>
+      <NodeErrorList errors={data.errors} />
       <InnerHandles source />
     </div>
   );
@@ -407,8 +444,9 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
   const { t } = useTranslation();
   const resultLabel =
     data.resultType === null ? "" : t(`inspectionWork.canvas.result.${data.resultType}`);
+  const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
   return (
-    <div className="inspection-canvas-node inspection-canvas-node--result">
+    <div className={`inspection-canvas-node inspection-canvas-node--result${errorClass}`}>
       <DragGrip />
       {data.pathState === "pending" && <PathPendingBadge />}
       <span className="inspection-canvas-node__label">{resultLabel}</span>
@@ -430,6 +468,7 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
           {t("inspectionWork.canvas.deleteNode")}
         </Button>
       </div>
+      <NodeErrorList errors={data.errors} />
       <InnerHandles source={false} />
     </div>
   );
@@ -549,15 +588,7 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
           {t("inspectionWork.canvas.deleteNode")}
         </Button>
       </div>
-      {data.errors.length > 0 && (
-        <ul className="inspection-canvas-node__errors">
-          {data.errors.map((error) => (
-            <li key={error} role="alert">
-              {error}
-            </li>
-          ))}
-        </ul>
-      )}
+      <NodeErrorList errors={data.errors} />
       <InnerHandles source={false} />
     </div>
   );
@@ -599,6 +630,18 @@ function ScenarioEdge({
   return (
     <>
       <BaseEdge id={id} path={path} markerEnd={markerEnd} />
+      {data?.hasProblem === true && (
+        <EdgeLabelRenderer>
+          <div
+            className="inspection-canvas-edge-problem nodrag nopan"
+            style={{
+              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY - 16}px)`,
+            }}
+          >
+            {t("inspectionWork.flow.edgeBadge")}
+          </div>
+        </EdgeLabelRenderer>
+      )}
       {selected === true && data !== undefined && (
         <EdgeLabelRenderer>
           <div
@@ -637,6 +680,11 @@ export type InspectionWorkCanvasProps = {
   commandError: string | null;
   commandsBlocked: boolean;
   focusScenarioId: string | null;
+  /** Live flow problems of the current structure (ticket 08). */
+  flowProblems: FlowProblem[];
+  flowProblemsExpanded: boolean;
+  onToggleFlowProblems: () => void;
+  locateRequest: FlowProblemLocateRequest | null;
   onDismissCommandError: () => void;
   onAddScenario: () => void;
   onRenameScenario: (scenarioId: string, name: string) => void;
@@ -692,6 +740,10 @@ function CanvasFlow({
   commandError,
   commandsBlocked,
   focusScenarioId,
+  flowProblems,
+  flowProblemsExpanded,
+  onToggleFlowProblems,
+  locateRequest,
   onDismissCommandError,
   onAddScenario,
   onRenameScenario,
@@ -734,34 +786,30 @@ function CanvasFlow({
   const emptyPath: ScenarioPath = { nodes: {}, edges: {} };
   const pathOf = (scenarioId: string): ScenarioPath => pathByScenario.get(scenarioId) ?? emptyPath;
 
-  /** Structure errors drawn on the decision node while editing (ticket 07). */
-  const decisionErrors = (question: string, options: { text: string }[]): string[] => {
-    const errors: string[] = [];
-    const clean = (value: string): string => value.trim().replace(/\s+/g, " ");
-    if (clean(question) === "") {
-      errors.push(t("inspectionWork.canvas.decisionErrorQuestionBlank"));
-    }
-    if (options.length < 2) {
-      errors.push(t("inspectionWork.canvas.decisionErrorOptionCount"));
-    }
-    const texts = options.map((option) => clean(option.text));
-    if (texts.some((text) => text === "")) {
-      errors.push(t("inspectionWork.canvas.decisionErrorOptionBlank"));
-    }
-    const seen = new Set<string>();
-    for (const text of texts) {
-      if (text === "") {
-        continue;
+  /** Flow problem messages keyed by the canvas element they mark (ticket 08). */
+  const nodeProblems = new Map<string, string[]>();
+  const scenarioProblems = new Map<string, string[]>();
+  const problemEdgeIds = new Set<string>();
+  for (const flowProblem of flowProblems) {
+    const message = t(flowProblem.message_key, flowProblem.params ?? {});
+    for (const elementId of flowProblem.element_ids ?? []) {
+      if (flowProblem.element_kind === "connection") {
+        problemEdgeIds.add(elementId);
+      } else {
+        const target = flowProblem.element_kind === "scenario" ? scenarioProblems : nodeProblems;
+        target.set(elementId, [...(target.get(elementId) ?? []), message]);
       }
-      const key = text.toLowerCase();
-      if (seen.has(key)) {
-        errors.push(t("inspectionWork.canvas.decisionErrorOptionDuplicate"));
-        break;
-      }
-      seen.add(key);
     }
-    return errors;
-  };
+  }
+
+  const flowRef = useRef(flow);
+  const structureRef = useRef(structure);
+  useEffect(() => {
+    flowRef.current = flow;
+  }, [flow]);
+  useEffect(() => {
+    structureRef.current = structure;
+  }, [structure]);
 
   useEffect(() => {
     if (focusScenarioId === null) {
@@ -769,6 +817,20 @@ function CanvasFlow({
     }
     void flow.fitView({ nodes: [{ id: focusScenarioId }], padding: 0.4, duration: 200 });
   }, [focusScenarioId, flow]);
+
+  /** One locate click: pan and zoom to the problem's elements, then select them. */
+  useEffect(() => {
+    if (locateRequest === null) {
+      return;
+    }
+    const targets = locateTargets(structureRef.current, locateRequest.problem);
+    setSelectedIds(new Set(targets.edges.length > 0 ? targets.edges : targets.nodes));
+    void flowRef.current.fitView({
+      nodes: targets.nodes.map((id) => ({ id })),
+      padding: 0.4,
+      duration: 200,
+    });
+  }, [locateRequest]);
 
   function applySelection(changes: readonly unknown[]): void {
     const selection: { id: string; selected: boolean }[] = [];
@@ -938,6 +1000,7 @@ function CanvasFlow({
         index,
         text: step.text,
         blocked: commandsBlocked,
+        errors: nodeProblems.get(id) ?? [],
         onEdit: (text: string) => onEditText(id, text),
         onCommit: onCommitText,
         onAddNext: onAddCommonStep,
@@ -980,6 +1043,7 @@ function CanvasFlow({
         hasNodes: scenario.nodes.length > 0,
         blocked: commandsBlocked,
         fieldError: fieldErrors[`scenarios.${index}.name`] ?? null,
+        errors: scenarioProblems.get(scenarioId) ?? [],
         onRename: (name: string) => onRenameScenario(scenarioId, name),
         onCommitRename: onCommitScenarioRename,
         onAddFirstStep: () => onAddFirstStep(scenarioId),
@@ -1076,6 +1140,7 @@ function CanvasFlow({
             resultType: node.result_type ?? null,
             referenced: (incomingCounts.get(id) ?? 0) > 0,
             pathState,
+            errors: nodeProblems.get(id) ?? [],
             onEdit: (text: string) => onEditText(id, text),
             onCommit: onCommitText,
             onDelete: () => onDeleteNode(scenarioId, id),
@@ -1093,7 +1158,7 @@ function CanvasFlow({
             options,
             answer: scenario.answers[id] ?? null,
             pathState,
-            errors: decisionErrors(question, options),
+            errors: nodeProblems.get(id) ?? [],
             blocked: commandsBlocked,
             onEditQuestion: (value: string) => onEditQuestion(id, value),
             onEditOption: (optionId: string, value: string) => onEditOption(id, optionId, value),
@@ -1117,6 +1182,7 @@ function CanvasFlow({
             blocked: commandsBlocked,
             isEntry,
             pathState,
+            errors: nodeProblems.get(id) ?? [],
             menuItems: menuItems(id, null),
             onAdd: (key: string) => handleMenuAdd(id, key, null),
             onEdit: (text: string) => onEditText(id, text),
@@ -1156,6 +1222,7 @@ function CanvasFlow({
     const scenarioPath = pathOf(scenario.scenario_id);
     for (const edge of buildInnerEdges(scenario)) {
       const id = edge.id;
+      const hasProblem = problemEdgeIds.has(id);
       edges.push({
         id,
         source: edge.source,
@@ -1163,11 +1230,11 @@ function CanvasFlow({
         sourceHandle: edge.sourceHandle,
         targetHandle: edge.targetHandle,
         type: "scenarioFlow",
-        className: `inspection-path--${scenarioPath.edges[id] ?? "inactive"}`,
+        className: `inspection-path--${scenarioPath.edges[id] ?? "inactive"}${hasProblem ? " inspection-path--error" : ""}`,
         selected: selectedIds.has(id),
         reconnectable: true,
         markerEnd: { type: MarkerType.ArrowClosed },
-        data: { onDelete: () => onDeleteConnection(scenario.scenario_id, id) },
+        data: { onDelete: () => onDeleteConnection(scenario.scenario_id, id), hasProblem },
       });
     }
   }
@@ -1254,6 +1321,13 @@ function CanvasFlow({
         <Button onClick={() => setRemovedOpen(true)}>
           {t("inspectionWork.canvas.removedScenarios")}
         </Button>
+        <Button
+          aria-expanded={flowProblemsExpanded}
+          danger={flowProblems.length > 0}
+          onClick={onToggleFlowProblems}
+        >
+          {t("inspectionWork.flow.countButton", { count: flowProblems.length })}
+        </Button>
       </div>
       {removedOpen && (
         <Modal
@@ -1263,8 +1337,7 @@ function CanvasFlow({
           onCancel={() => setRemovedOpen(false)}
         >
           <p>{t("inspectionWork.canvas.removedScenariosHint")}</p>
-          {participatingScenarios(structure.scenarios).length ===
-            structure.scenarios.length ? (
+          {participatingScenarios(structure.scenarios).length === structure.scenarios.length ? (
             <p>{t("inspectionWork.canvas.removedScenariosEmpty")}</p>
           ) : (
             <ul>

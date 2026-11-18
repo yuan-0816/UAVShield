@@ -40,12 +40,14 @@ import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
-import { InspectionWorkCanvas } from "./InspectionWorkCanvas";
+import { InspectionFlowProblemList } from "./InspectionFlowProblemList";
+import { InspectionWorkCanvas, type FlowProblemLocateRequest } from "./InspectionWorkCanvas";
 import {
   normalizeWorkStructure,
   type CanvasPoint,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
+import { collectFlowProblems, type FlowProblem } from "./inspectionFlowProblems";
 import type { NormalizedConnection } from "./inspectionConnections";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
@@ -556,6 +558,9 @@ function WorkEditor({
   const [toolIds, setToolIds] = useState<string[]>(work.tool_ids ?? []);
   const [commandError, setCommandError] = useState<string | null>(null);
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
+  const [flowProblemsExpanded, setFlowProblemsExpanded] = useState(false);
+  const [locateRequest, setLocateRequest] = useState<FlowProblemLocateRequest | null>(null);
+  const locateTokenRef = useRef(0);
   const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
@@ -570,6 +575,7 @@ function WorkEditor({
   }, [structure]);
 
   const workStructure = normalizeWorkStructure(work);
+  const flowProblems = collectFlowProblems(structure);
 
   const autosave = useAutosave<WorkSnapshot, InspectionWorkResponse>({
     revision: work.revision,
@@ -659,6 +665,12 @@ function WorkEditor({
     if (!sameStructure(structure, workStructure)) {
       scheduleSnapshot(note, structure, toolsState, toolIds);
     }
+  }
+
+  /** Pan, zoom and select the canvas elements of one clicked problem. */
+  function locateFlowProblem(flowProblem: FlowProblem): void {
+    locateTokenRef.current += 1;
+    setLocateRequest({ problem: flowProblem, token: locateTokenRef.current });
   }
 
   function lifecycleCommand(
@@ -1315,6 +1327,10 @@ function WorkEditor({
         commandError={commandError}
         commandsBlocked={commandsBlocked}
         focusScenarioId={focusScenarioId}
+        flowProblems={flowProblems}
+        flowProblemsExpanded={flowProblemsExpanded}
+        onToggleFlowProblems={() => setFlowProblemsExpanded((open) => !open)}
+        locateRequest={locateRequest}
         onDismissCommandError={() => setCommandError(null)}
         onAddScenario={addScenario}
         onRenameScenario={renameScenario}
@@ -1372,7 +1388,9 @@ function WorkEditor({
                 count: deleteImpact.connection_count,
               })}
             </li>
-            <li>{t("inspectionWork.canvas.impactResults", { count: deleteImpact.result_count })}</li>
+            <li>
+              {t("inspectionWork.canvas.impactResults", { count: deleteImpact.result_count })}
+            </li>
             <li>
               {t("inspectionWork.canvas.impactFields", { count: deleteImpact.field_value_count })}
             </li>
@@ -1406,6 +1424,13 @@ function WorkEditor({
           {deleteFailure !== null && <Alert type="error" message={deleteFailure} showIcon />}
         </Modal>
       )}
+      <InspectionFlowProblemList
+        structure={structure}
+        problems={flowProblems}
+        expanded={flowProblemsExpanded}
+        onToggle={() => setFlowProblemsExpanded((open) => !open)}
+        onLocate={locateFlowProblem}
+      />
     </div>
   );
 }

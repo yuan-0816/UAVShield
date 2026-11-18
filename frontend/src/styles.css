@@ -1047,3 +1047,84 @@ body {
 .inspection-work-canvas__legend-line--error {
   border-top: 2px dashed var(--inspection-path-error);
 }
+
+/* --- 流程問題標示與清單（ticket 08） --- */
+
+/* Status uses colour plus a text badge, never colour alone. */
+.react-flow__edge.inspection-path--error .react-flow__edge-path {
+  stroke: var(--inspection-path-error);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
+.inspection-canvas-edge-problem {
+  position: absolute;
+  padding: 0 4px;
+  border: 1px solid var(--inspection-path-error);
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--inspection-path-error);
+  font-size: 11px;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+.inspection-canvas-scenario--error {
+  border-color: var(--inspection-path-error);
+  border-style: dashed;
+}
+
+.inspection-flow-problems {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--inspection-path-error);
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.inspection-flow-problems__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspection-flow-problems__header h4 {
+  margin: 0;
+}
+
+.inspection-flow-problems p {
+  margin: 4px 0;
+  font-size: 13px;
+}
+
+.inspection-flow-problems ul {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inspection-flow-problems__item {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #1f2328;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inspection-flow-problems__item:hover {
+  border-color: var(--inspection-path-error);
+}
+
+.inspection-flow-problems__where {
+  margin-left: auto;
+  color: #57606a;
+  font-size: 12px;
+}
