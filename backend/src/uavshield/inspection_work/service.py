@@ -47,6 +47,7 @@ from uavshield.inspection_work.models import (
     InspectionCanvasCommandRequest,
     InspectionCanvasNode,
     InspectionChapterNav,
+    InspectionChapterProgress,
     InspectionConnection,
     InspectionDecisionOption,
     InspectionFieldCreateRequest,
@@ -75,6 +76,7 @@ from uavshield.inspection_work.models import (
     InspectionMode,
     InspectionModeSwitchRequest,
     InspectionPeriod,
+    InspectionProgressOverview,
     InspectionScenario,
     InspectionScenarioCommandRequest,
     InspectionScenarioConnectionDeleteRequest,
@@ -91,6 +93,7 @@ from uavshield.inspection_work.models import (
     InspectionStatusCommandRequest,
     InspectionStructureCopyImpact,
     InspectionStructureCopyRequest,
+    InspectionTargetProgress,
     InspectionTestItemNav,
     InspectionTestItemWork,
     InspectionWorkData,
@@ -1685,6 +1688,64 @@ def copy_work_structure(
             "not_applicable": False,
         }
     )
+
+
+def build_progress(
+    document: ProjectDocument, standard: StandardDocument
+) -> InspectionProgressOverview:
+    """Overview counts recomputed from the current scope and raw statuses.
+
+    Only currently active works enter a target count: disabled works,
+    out-of-scope chapters and non-applicable targets never touch a
+    numerator or a denominator. Chapters are measured per test item, so a
+    joint work counts once there while it counts toward both targets.
+    Statuses are the only truth: no percentage is read or stored.
+    """
+    scope = set(document.chapter_ids)
+    target_totals: dict[str, dict[str, int]] = {
+        "UAV": {"completed": 0, "total": 0, "in_progress": 0},
+        "GCS": {"completed": 0, "total": 0, "in_progress": 0},
+    }
+    chapters: list[InspectionChapterProgress] = []
+    for chapter in standard.chapters:
+        if chapter.chapter_id not in scope:
+            continue
+        completed = 0
+        in_progress = 0
+        for item in chapter.test_items:
+            entry = document.inspection_work.test_items.get(item.test_item_id)
+            mode = entry.mode if entry is not None else None
+            works = [
+                entry.works[target]
+                for target in active_targets(item, mode)
+                if entry is not None and target in entry.works
+            ]
+            for work in works:
+                contributed = ("UAV", "GCS") if work.target == "UAV_GCS" else (work.target,)
+                for key in contributed:
+                    counts = target_totals[key]
+                    counts["total"] += 1
+                    if work.status == "completed":
+                        counts["completed"] += 1
+                    elif work.status == "in_progress":
+                        counts["in_progress"] += 1
+            if works and all(work.status == "completed" for work in works):
+                completed += 1
+            elif any(work.status == "in_progress" for work in works):
+                in_progress += 1
+        chapters.append(
+            InspectionChapterProgress(
+                chapter_id=chapter.chapter_id,
+                name=chapter.name,
+                completed=completed,
+                total=len(chapter.test_items),
+                in_progress=in_progress,
+            )
+        )
+    targets = [
+        InspectionTargetProgress(target=key, **target_totals[key]) for key in ("UAV", "GCS")
+    ]
+    return InspectionProgressOverview(targets=targets, chapters=chapters)
 
 
 class InspectionWorkService:
@@ -3785,6 +3846,7 @@ class InspectionWorkService:
             standard_version_id=document.standard_version_id,
             chapter_ids=list(document.chapter_ids),
             chapters=chapters,
+            progress=build_progress(document, standard),
         )
 
     def _work_response(

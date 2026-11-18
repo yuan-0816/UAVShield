@@ -253,11 +253,49 @@ class InspectionChapterNav(BaseModel):
     test_items: list[InspectionTestItemNav]
 
 
+class InspectionTargetProgress(BaseModel):
+    """Raw overview counts of one inspection target (ticket 23).
+
+    A joint UAV_GCS work contributes to both UAV and GCS; no percentage
+    field exists, so nothing here can drift from the stored statuses.
+    """
+
+    target: WorkTarget
+    completed: int
+    total: int
+    in_progress: int
+
+
+class InspectionChapterProgress(BaseModel):
+    """Raw overview counts of one in-scope chapter, measured per test item.
+
+    A test item counts once no matter how many of its works are active;
+    its status is derived from the currently enabled works.
+    """
+
+    chapter_id: str
+    name: str
+    completed: int
+    total: int
+    in_progress: int
+
+
+class InspectionProgressOverview(BaseModel):
+    """Project overview projection: raw counts only, never a percentage."""
+
+    targets: list[InspectionTargetProgress] = Field(default_factory=list[InspectionTargetProgress])
+    chapters: list[InspectionChapterProgress] = Field(
+        default_factory=list[InspectionChapterProgress]
+    )
+
+
 class InspectionWorkspaceResponse(BaseModel):
     project_id: str
     standard_version_id: str
     chapter_ids: list[str]
     chapters: list[InspectionChapterNav]
+    # Live overview projection (ticket 23): counts recomputed on every read.
+    progress: InspectionProgressOverview
 
 
 class InspectionWorkResponse(BaseModel):
