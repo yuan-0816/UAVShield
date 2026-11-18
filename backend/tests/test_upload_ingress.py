@@ -615,3 +615,17 @@ def test_openapi_documents_ingress_and_main_contracts_in_the_generated_schema(
     request_ref = upload_post["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"]
     body_schema = document["components"]["schemas"][request_ref.rsplit("/", 1)[-1]]
     assert set(body_schema["properties"]) == {"test_item_id", "target", "file"}
+
+
+def test_session_token_is_never_written_to_disk(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+
+    scanned = 0
+    for candidate in tmp_path.rglob("*"):
+        if not candidate.is_file():
+            continue
+        scanned += 1
+        assert token.encode("ascii") not in candidate.read_bytes(), candidate
+
+    assert scanned > 0
