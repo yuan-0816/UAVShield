@@ -15,7 +15,9 @@ from uavshield.inspection_work.material_storage import (
 from uavshield.inspection_work.models import (
     InspectionCanvasCommandRequest,
     InspectionFieldCreateRequest,
+    InspectionFieldDeleteRequest,
     InspectionFieldsResponse,
+    InspectionFieldUpdateRequest,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
@@ -30,6 +32,7 @@ from uavshield.inspection_work.models import (
     InspectionScenarioConnectionDeleteRequest,
     InspectionScenarioConnectionRequest,
     InspectionScenarioFieldCreateRequest,
+    InspectionScenarioFieldDeleteRequest,
     InspectionScenarioFieldUpdateRequest,
     InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
@@ -41,6 +44,8 @@ from uavshield.inspection_work.models import (
     WorkTarget,
 )
 from uavshield.inspection_work.service import (
+    InspectionFieldConfirmRequiredError,
+    InspectionFieldInUseError,
     InspectionFieldNotFoundError,
     InspectionModeNotApplicableError,
     InspectionWorkInactiveError,
@@ -127,6 +132,28 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
     except InspectionFieldNotFoundError:
         return error_response(
             404, "inspection_field_not_found", "errors.inspectionWork.fieldNotFound"
+        )
+    except InspectionFieldInUseError as error:
+        return error_response(
+            409,
+            "inspection_field_in_use",
+            "errors.inspectionWork.fieldInUse",
+            field_path="field_id",
+            issues=[
+                ApiIssue(
+                    field_path="field_id",
+                    message_key="errors.inspectionWork.fieldInUseLocation",
+                    params={"location": location},
+                )
+                for location in error.locations
+            ],
+        )
+    except InspectionFieldConfirmRequiredError:
+        return error_response(
+            422,
+            "inspection_field_confirm_required",
+            "errors.inspectionWork.fieldConfirmRequired",
+            field_path="confirm",
         )
     except InspectionWorkInactiveError:
         return error_response(409, "inspection_work_inactive", "errors.inspectionWork.inactiveWork")
@@ -304,6 +331,18 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
     ) -> InspectionFieldsResponse | JSONResponse:
         return _run(lambda: service.create_common_field(request))
 
+    @router.patch("/inspection-work/field", response_model=InspectionFieldsResponse)
+    def update_common_field(
+        request: InspectionFieldUpdateRequest,
+    ) -> InspectionFieldsResponse | JSONResponse:
+        return _run(lambda: service.update_common_field(request))
+
+    @router.delete("/inspection-work/field", response_model=InspectionFieldsResponse)
+    def delete_common_field(
+        request: InspectionFieldDeleteRequest,
+    ) -> InspectionFieldsResponse | JSONResponse:
+        return _run(lambda: service.delete_common_field(request))
+
     @router.post("/inspection-work/scenario-field", response_model=InspectionWorkResponse)
     def create_scenario_field(
         request: InspectionScenarioFieldCreateRequest,
@@ -315,6 +354,12 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionScenarioFieldUpdateRequest,
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.update_scenario_field(request))
+
+    @router.delete("/inspection-work/scenario-field", response_model=InspectionWorkResponse)
+    def delete_scenario_field(
+        request: InspectionScenarioFieldDeleteRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.delete_scenario_field(request))
 
     @router.get(
         "/inspection-work/materials",

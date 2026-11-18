@@ -779,6 +779,9 @@ export const zhTW = {
         duplicateFieldName: "欄位名稱重複，請改用不同名稱",
         fieldReferenceUnknown: "文字中的欄位引用不存在或不屬於此作用範圍，請移除後重新插入欄位",
         fieldNotFound: "找不到指定的欄位",
+        fieldInUse: "此欄位仍被引用，無法刪除；引用位置如下",
+        fieldInUseLocation: "引用位置：{{location}}",
+        fieldConfirmRequired: "此欄位仍有值，刪除前必須再次確認",
       },
       inspectionTools: {
         notFound: "找不到檢測工具",

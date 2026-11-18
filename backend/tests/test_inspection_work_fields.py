@@ -500,3 +500,266 @@ def test_scenario_field_names_and_values_are_validated_on_save(tmp_path: Path) -
     scenario = accepted.json()["scenarios"][0]
     assert scenario["fields"]["a"]["name"] == "連接埠 名稱"
     assert scenario["field_values"] == {"a": "USB 3.2"}
+
+
+def rename_common_field(
+    client: TestClient, target: Path, field_id: str, name: str, test_item_id: str = "6.1.1"
+) -> Any:
+    return client.patch(
+        "/api/inspection-work/field",
+        json={
+            "path": str(target),
+            "test_item_id": test_item_id,
+            "target": "UAV",
+            "field_id": field_id,
+            "name": name,
+        },
+    )
+
+
+def delete_common_field(
+    client: TestClient,
+    target: Path,
+    field_id: str,
+    confirm: bool = False,
+    test_item_id: str = "6.1.1",
+) -> Any:
+    return client.request(
+        "DELETE",
+        "/api/inspection-work/field",
+        json={
+            "path": str(target),
+            "test_item_id": test_item_id,
+            "target": "UAV",
+            "field_id": field_id,
+            "confirm": confirm,
+        },
+    )
+
+
+def test_common_field_rename_keeps_existing_references_resolving(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    field_id = create_common_field(client, target, "受測設備型號").json()["common_fields"][0][
+        "field_id"
+    ]
+    token = serialize_field_token(field_id)
+    save_work(
+        client,
+        target,
+        0,
+        common_steps=[{"node_id": "step-1", "kind": "operation", "text": f"查驗 {token}"}],
+    )
+
+    renamed = rename_common_field(client, target, field_id, "  產品型號  ")
+    assert renamed.status_code == 200, renamed.text
+    body = renamed.json()
+    assert body["common_fields"][0]["name"] == "產品型號"
+    assert body["common_fields"][0]["references"][0]["node_id"] == "step-1"
+
+    conflict = create_common_field(client, target, "產品型號")
+    assert conflict.status_code == 422, conflict.text
+    freed = create_common_field(client, target, "受測設備型號")
+    assert freed.status_code == 200, freed.text
+
+    missing = rename_common_field(client, target, "ghost", "名稱")
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["message_key"] == "errors.inspectionWork.fieldNotFound"
+
+    # The stored token still carries the stable id, so the text is untouched.
+    reopened = read_work(client, target)
+    assert reopened.json()["common_steps"][0]["text"] == f"查驗 {token}"
+
+
+def test_common_field_deletion_blocks_references_and_requires_value_confirm(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    field_id = create_common_field(client, target, "受測設備型號", "6.1.2").json()["common_fields"][
+        0
+    ]["field_id"]
+    token = serialize_field_token(field_id)
+    save, _ = dual_target_helpers(target)
+
+    # The GCS work references the field while the UAV work holds the value.
+    assert (
+        save(
+            client,
+            "GCS",
+            0,
+            common_steps=[{"node_id": "step-1", "kind": "operation", "text": f"查驗 {token}"}],
+        ).status_code
+        == 200
+    )
+    assert (
+        save(client, "UAV", 0, common_field_values={field_id: "DJI Matrice 300 RTK"}).status_code
+        == 200
+    )
+
+    blocked = delete_common_field(client, target, field_id, test_item_id="6.1.2")
+    assert blocked.status_code == 409, blocked.text
+    payload = blocked.json()
+    assert payload["code"] == "inspection_field_in_use"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.fieldInUseLocation"
+    assert "GCS" in payload["issues"][0]["params"]["location"]
+
+    # The definition is untouched: fetching test item 6.1.2 still lists it.
+    fields_612 = client.get(
+        "/api/inspection-work/fields",
+        params={"path": str(target), "test_item_id": "6.1.2", "target": "UAV"},
+    ).json()
+    assert [entry["field_id"] for entry in fields_612["common_fields"]] == [field_id]
+
+    # Remove the reference; the value still requires an explicit confirmation.
+    assert (
+        save(
+            client,
+            "GCS",
+            1,
+            common_steps=[{"node_id": "step-1", "kind": "operation", "text": "查驗"}],
+        ).status_code
+        == 200
+    )
+    needs_confirm = delete_common_field(client, target, field_id, test_item_id="6.1.2")
+    assert needs_confirm.status_code == 422, needs_confirm.text
+    assert needs_confirm.json()["field_path"] == "confirm"
+    assert needs_confirm.json()["message_key"] == "errors.inspectionWork.fieldConfirmRequired"
+
+    deleted = delete_common_field(client, target, field_id, confirm=True, test_item_id="6.1.2")
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["common_fields"] == []
+
+    # The value disappears from every work together with the definition.
+    stored = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    works = stored["inspection_work"]["test_items"]["6.1.2"]["works"]
+    assert works["UAV"]["common_field_values"] == {}
+    assert works["GCS"]["common_field_values"] == {}
+
+    # An unreferenced field without a value deletes without confirmation.
+    empty = create_common_field(client, target, "備用欄位", "6.1.2")
+    empty_id = empty.json()["common_fields"][0]["field_id"]
+    removed = delete_common_field(client, target, empty_id, test_item_id="6.1.2")
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["common_fields"] == []
+
+
+def test_scenario_field_deletion_blocks_references_and_requires_value_confirm(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    token = serialize_field_token("sf-1")
+    save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "USB-A",
+                "fields": {"sf-1": {"field_id": "sf-1", "name": "介面名稱"}},
+                "field_values": {"sf-1": "USB-A"},
+                "nodes": [{"node_id": "entry-1", "kind": "operation", "text": f"介面 {token}"}],
+            }
+        ],
+    )
+
+    def delete(expected_revision: int, confirm: bool) -> Any:
+        return client.request(
+            "DELETE",
+            "/api/inspection-work/scenario-field",
+            json={
+                "path": str(target),
+                "test_item_id": "6.1.1",
+                "target": "UAV",
+                "expected_revision": expected_revision,
+                "scenario_id": "scenario-1",
+                "field_id": "sf-1",
+                "confirm": confirm,
+            },
+        )
+
+    blocked = delete(1, False)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["issues"][0]["message_key"] == (
+        "errors.inspectionWork.fieldInUseLocation"
+    )
+    assert "USB-A" in blocked.json()["issues"][0]["params"]["location"]
+
+    assert (
+        save_work(
+            client,
+            target,
+            1,
+            scenarios=[
+                {
+                    "scenario_id": "scenario-1",
+                    "name": "USB-A",
+                    "fields": {"sf-1": {"field_id": "sf-1", "name": "介面名稱"}},
+                    "field_values": {"sf-1": "USB-A"},
+                    "nodes": [{"node_id": "entry-1", "kind": "operation", "text": "介面"}],
+                }
+            ],
+        ).status_code
+        == 200
+    )
+
+    needs_confirm = delete(2, False)
+    assert needs_confirm.status_code == 422, needs_confirm.text
+    assert needs_confirm.json()["message_key"] == "errors.inspectionWork.fieldConfirmRequired"
+
+    deleted = delete(2, True)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["scenarios"][0]["fields"] == {}
+    assert deleted.json()["scenarios"][0]["field_values"] == {}
+    assert deleted.json()["revision"] == 3
+
+    # An unreferenced empty scenario field deletes without confirmation.
+    created = client.post(
+        "/api/inspection-work/scenario-field",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": 3,
+            "scenario_id": "scenario-1",
+            "name": "備用欄位",
+        },
+    )
+    assert created.status_code == 200, created.text
+    removed = client.request(
+        "DELETE",
+        "/api/inspection-work/scenario-field",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": created.json()["revision"],
+            "scenario_id": "scenario-1",
+            "field_id": next(iter(created.json()["scenarios"][0]["fields"])),
+            "confirm": False,
+        },
+    )
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["scenarios"][0]["fields"] == {}
+
+
+def test_field_endpoints_are_in_openapi_schema() -> None:
+    from uavshield.main import create_app
+
+    schema = create_app().openapi()
+
+    assert {"post", "patch", "delete"} <= set(schema["paths"]["/api/inspection-work/field"])
+    assert {"post", "patch", "delete"} <= set(
+        schema["paths"]["/api/inspection-work/scenario-field"]
+    )
+    fields_operation = schema["paths"]["/api/inspection-work/fields"]["get"]
+    assert fields_operation["responses"]["200"]["content"]["application/json"]["schema"][
+        "$ref"
+    ].endswith("InspectionFieldsResponse")
+    create_request = schema["components"]["schemas"]["InspectionFieldCreateRequest"]["properties"]
+    assert {"path", "test_item_id", "target", "name"} <= set(create_request)
+    delete_request = schema["components"]["schemas"]["InspectionFieldDeleteRequest"]["properties"]
+    assert {"field_id", "confirm"} <= set(delete_request)
+    scenario_request = schema["components"]["schemas"]["InspectionScenarioFieldCreateRequest"][
+        "properties"
+    ]
+    assert {"scenario_id", "expected_revision", "name"} <= set(scenario_request)
