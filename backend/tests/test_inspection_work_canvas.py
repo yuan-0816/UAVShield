@@ -172,9 +172,7 @@ def test_scenario_cannot_start_with_non_operation_node(tmp_path: Path) -> None:
     assert read_work(client, target).json()["scenarios"] == []
 
 
-def test_canvas_rejects_decision_nodes_and_non_operation_common_steps(
-    tmp_path: Path,
-) -> None:
+def test_canvas_rejects_non_operation_common_steps(tmp_path: Path) -> None:
     client, target = prepare(tmp_path)
 
     bad_common_step = save_work(
@@ -188,28 +186,6 @@ def test_canvas_rejects_decision_nodes_and_non_operation_common_steps(
         "errors.inspectionWork.invalidNodeKind"
     )
     assert bad_common_step.json()["field_path"] == "common_steps.0.kind"
-
-    bad_inner_node = save_work(
-        client,
-        target,
-        0,
-        scenarios=[
-            {
-                "scenario_id": "scenario-1",
-                "name": "",
-                "nodes": [
-                    {"node_id": "node-1", "kind": "operation", "text": ""},
-                    {"node_id": "node-2", "kind": "decision", "text": ""},
-                ],
-            }
-        ],
-    )
-    assert bad_inner_node.status_code == 422, bad_inner_node.text
-    assert bad_inner_node.json()["issues"][0]["message_key"] == (
-        "errors.inspectionWork.invalidScenarioNodeKind"
-    )
-    assert bad_inner_node.json()["field_path"] == "scenarios.0.nodes.1.kind"
-    assert read_work(client, target).json()["scenarios"] == []
 
 
 def test_canvas_element_ids_are_unique_within_work(tmp_path: Path) -> None:
@@ -426,3 +402,309 @@ def test_omitted_structure_is_preserved_on_note_only_save(tmp_path: Path) -> Non
     work = stored["inspection_work"]["test_items"]["6.1.1"]["works"]["UAV"]
     assert [scenario["name"] for scenario in work["scenarios"]] == ["保留情境"]
     assert work["note"] == "只改備註"
+
+def decision_tree_scenario() -> dict[str, Any]:
+    """Entry -> decision with two options -> operation/result, one answer saved."""
+    return {
+        "scenario_id": "scenario-1",
+        "name": "USB 傳輸情境",
+        "nodes": [
+            {"node_id": "entry-1", "kind": "operation", "text": ""},
+            {
+                "node_id": "decision-1",
+                "kind": "decision",
+                "text": "",
+                "question": "  裝置   處於哪種  模式?  ",
+                "options": [
+                    {"option_id": "option-adb", "text": "  ADB  除錯模式  "},
+                    {"option_id": "option-normal", "text": "一般資料傳輸模式"},
+                ],
+            },
+            {"node_id": "op-1", "kind": "operation", "text": "查驗傳輸"},
+            {"node_id": "result-1", "kind": "result", "text": "", "result_type": "pass"},
+        ],
+        "connections": [
+            {
+                "connection_id": "conn-1",
+                "source_node_id": "entry-1",
+                "target_node_id": "decision-1",
+                "source_handle": "right",
+                "target_handle": "left",
+            },
+            {
+                "connection_id": "conn-2",
+                "source_node_id": "decision-1",
+                "target_node_id": "op-1",
+                "source_handle": "right",
+                "target_handle": "left",
+                "source_option_id": "option-adb",
+            },
+            {
+                "connection_id": "conn-3",
+                "source_node_id": "decision-1",
+                "target_node_id": "result-1",
+                "source_handle": "bottom",
+                "target_handle": "left",
+                "source_option_id": "option-normal",
+            },
+            {
+                "connection_id": "conn-4",
+                "source_node_id": "op-1",
+                "target_node_id": "result-1",
+                "source_handle": "right",
+                "target_handle": "left",
+            },
+        ],
+        "answers": {"decision-1": "option-adb"},
+    }
+
+
+def test_decision_nodes_store_question_options_and_answers_across_reopen(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+
+    saved = save_work(client, target, 0, scenarios=[decision_tree_scenario()])
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    decision = body["scenarios"][0]["nodes"][1]
+    assert decision["kind"] == "decision"
+    assert decision["question"] == "裝置 處於哪種 模式?"
+    assert [option["option_id"] for option in decision["options"]] == [
+        "option-adb",
+        "option-normal",
+    ]
+    assert decision["options"][0]["text"] == "ADB 除錯模式"
+    assert body["scenarios"][0]["answers"] == {"decision-1": "option-adb"}
+    assert body["scenarios"][0]["connections"][1]["source_option_id"] == "option-adb"
+
+    reopened = read_work(client, target)
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["scenarios"] == body["scenarios"]
+
+    stored = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    work = stored["inspection_work"]["test_items"]["6.1.1"]["works"]["UAV"]
+    assert work["scenarios"][0]["answers"] == {"decision-1": "option-adb"}
+    assert work["scenarios"][0]["nodes"][1]["options"][1]["text"] == "一般資料傳輸模式"
+    assert work["scenarios"][0]["connections"][1]["source_option_id"] == "option-adb"
+
+def test_decision_content_fields_are_scoped_to_decision_nodes(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+
+    question_on_operation = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "",
+                "nodes": [
+                    {"node_id": "entry-1", "kind": "operation", "text": "", "question": "問題"}
+                ],
+            }
+        ],
+    )
+    assert question_on_operation.status_code == 422, question_on_operation.text
+    payload = question_on_operation.json()
+    assert payload["field_path"] == "scenarios.0.nodes.0.question"
+    assert payload["issues"][0]["message_key"] == (
+        "errors.inspectionWork.questionOnlyOnDecision"
+    )
+
+    options_on_result = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "",
+                "nodes": [
+                    {"node_id": "entry-1", "kind": "operation", "text": ""},
+                    {
+                        "node_id": "result-1",
+                        "kind": "result",
+                        "text": "",
+                        "result_type": "pass",
+                        "options": [{"option_id": "option-1", "text": ""}],
+                    },
+                ],
+            }
+        ],
+    )
+    assert options_on_result.status_code == 422, options_on_result.text
+    payload = options_on_result.json()
+    assert payload["field_path"] == "scenarios.0.nodes.1.options"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.optionsOnlyOnDecision"
+
+    result_type_on_decision = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "",
+                "nodes": [
+                    {"node_id": "entry-1", "kind": "operation", "text": ""},
+                    {"node_id": "decision-1", "kind": "decision", "text": "", "result_type": "pass"},
+                ],
+            }
+        ],
+    )
+    assert result_type_on_decision.status_code == 422, result_type_on_decision.text
+    payload = result_type_on_decision.json()
+    assert payload["field_path"] == "scenarios.0.nodes.1.result_type"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.resultTypeNotAllowed"
+
+
+def test_option_ids_are_unique_and_answers_must_name_existing_options(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+
+    duplicated_option = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "",
+                "nodes": [
+                    {"node_id": "entry-1", "kind": "operation", "text": ""},
+                    {
+                        "node_id": "decision-1",
+                        "kind": "decision",
+                        "text": "",
+                        "question": "選哪個",
+                        "options": [
+                            {"option_id": "same-option", "text": "甲"},
+                            {"option_id": "same-option", "text": "乙"},
+                        ],
+                    },
+                ],
+            }
+        ],
+    )
+    assert duplicated_option.status_code == 422, duplicated_option.text
+    payload = duplicated_option.json()
+    assert payload["field_path"] == "scenarios.0.nodes.1.options.1.option_id"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.duplicateElementId"
+
+    unknown_answer = save_work(
+        client,
+        target,
+        0,
+        scenarios=[{**decision_tree_scenario(), "answers": {"decision-1": "missing-option"}}],
+    )
+    assert unknown_answer.status_code == 422, unknown_answer.text
+    payload = unknown_answer.json()
+    assert payload["field_path"] == "scenarios.0.answers.decision-1"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.answerOptionInvalid"
+
+    answer_on_operation = save_work(
+        client,
+        target,
+        0,
+        scenarios=[{**decision_tree_scenario(), "answers": {"entry-1": "option-adb"}}],
+    )
+    assert answer_on_operation.status_code == 422, answer_on_operation.text
+    payload = answer_on_operation.json()
+    assert payload["field_path"] == "scenarios.0.answers.entry-1"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.answerNodeInvalid"
+
+
+def test_decision_connections_require_their_own_option(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+
+    def scenario_with(connections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        scenario = decision_tree_scenario()
+        scenario["connections"] = connections
+        return [scenario]
+
+    base = decision_tree_scenario()["connections"]
+    missing_option = save_work(
+        client,
+        target,
+        0,
+        scenarios=scenario_with(
+            [{**base[1], "source_option_id": None}, *base[:1], *base[2:]]
+        ),
+    )
+    assert missing_option.status_code == 422, missing_option.text
+    payload = missing_option.json()
+    assert payload["field_path"] == "scenarios.0.connections.0.source_option_id"
+    assert payload["issues"][0]["message_key"] == (
+        "errors.inspectionWork.sourceOptionRequired"
+    )
+
+    unknown_option = save_work(
+        client,
+        target,
+        0,
+        scenarios=scenario_with(
+            [{**base[1], "source_option_id": "ghost"}, *base[:1], *base[2:]]
+        ),
+    )
+    assert unknown_option.status_code == 422, unknown_option.text
+    assert unknown_option.json()["issues"][0]["message_key"] == (
+        "errors.inspectionWork.sourceOptionInvalid"
+    )
+
+    option_on_operation = save_work(
+        client,
+        target,
+        0,
+        scenarios=scenario_with(
+            [{**base[0], "source_option_id": "option-adb"}, *base[1:]]
+        ),
+    )
+    assert option_on_operation.status_code == 422, option_on_operation.text
+    assert option_on_operation.json()["issues"][0]["message_key"] == (
+        "errors.inspectionWork.sourceOptionNotAllowed"
+    )
+
+    twice_from_one_option = save_work(
+        client,
+        target,
+        0,
+        scenarios=scenario_with(
+            [
+                base[0],
+                base[1],
+                {**base[3], "connection_id": "conn-9"},
+                base[2],
+            ]
+        ),
+    )
+    assert twice_from_one_option.status_code == 422, twice_from_one_option.text
+    assert twice_from_one_option.json()["issues"][0]["message_key"] == (
+        "errors.inspectionWork.duplicateSuccessor"
+    )
+
+    merge_into_decision = save_work(
+        client,
+        target,
+        0,
+        scenarios=scenario_with(
+            [
+                base[0],
+                base[1],
+                base[2],
+                base[3],
+                {
+                    "connection_id": "conn-8",
+                    "source_node_id": "op-1",
+                    "target_node_id": "decision-1",
+                    "source_handle": "right",
+                    "target_handle": "left",
+                },
+            ]
+        ),
+    )
+    assert merge_into_decision.status_code == 422, merge_into_decision.text
+    assert merge_into_decision.json()["issues"][0]["message_key"] == (
+        "errors.inspectionWork.mergeIntoDecision"
+    )

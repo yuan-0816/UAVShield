@@ -229,6 +229,7 @@ def structure_signature(
                 scenario.name,
                 tuple(_node_signature(node) for node in scenario.nodes),
                 tuple(_connection_signature(connection) for connection in scenario.connections),
+                tuple(sorted(scenario.answers.items())),
             )
             for scenario in scenarios
         ),
@@ -237,7 +238,15 @@ def structure_signature(
 
 def _node_signature(node: InspectionCanvasNode) -> tuple[Any, ...]:
     position = None if node.position is None else (node.position.x, node.position.y)
-    return (node.node_id, node.kind, node.text, node.result_type, position)
+    return (
+        node.node_id,
+        node.kind,
+        node.text,
+        node.result_type,
+        node.question,
+        tuple((option.option_id, option.text) for option in node.options),
+        position,
+    )
 
 
 def _connection_signature(connection: InspectionConnection) -> tuple[Any, ...]:
@@ -247,6 +256,7 @@ def _connection_signature(connection: InspectionConnection) -> tuple[Any, ...]:
         connection.target_node_id,
         connection.source_handle,
         connection.target_handle,
+        connection.source_option_id,
     )
 
 
@@ -262,10 +272,15 @@ def validate_canvas(
 
     Scenario names are unique per work after normalization, ignoring case;
     blank names are allowed while editing. Common steps stay operation-only;
-    scenarios accept operation and result nodes (decision nodes arrive with a
-    later ticket), the entry must be an operation, and every connection must
+    scenarios accept operation, decision and result nodes, the entry must be
+    an operation, decision nodes keep their single-line question/options and
+    saved answers pointing at existing options, and every connection must
     keep the decision tree executable: same scenario, no cycles, one successor
-    per node, and no merging into a non-result node.
+    per node or per decision option, and no merging into a non-result node.
+
+    Question and option completeness (non-blank, at least two, no duplicates)
+    is a completion rule; editing may keep those states while the canvas marks
+    them as structural errors.
     """
     issues: list[ProjectIssue] = []
     element_ids: set[str] = set()
@@ -292,6 +307,20 @@ def validate_canvas(
                     "errors.inspectionWork.resultTypeNotAllowed",
                 )
             )
+        if step.question:
+            issues.append(
+                ProjectIssue(
+                    f"common_steps.{index}.question",
+                    "errors.inspectionWork.questionOnlyOnDecision",
+                )
+            )
+        if step.options:
+            issues.append(
+                ProjectIssue(
+                    f"common_steps.{index}.options",
+                    "errors.inspectionWork.optionsOnlyOnDecision",
+                )
+            )
     seen: set[str] = set()
     for index, scenario in enumerate(scenarios):
         claim_id(scenario.scenario_id, f"scenarios.{index}.scenario_id")
@@ -316,20 +345,33 @@ def validate_canvas(
         for position, node in enumerate(scenario.nodes):
             claim_id(node.node_id, f"scenarios.{index}.nodes.{position}.node_id")
             field = f"scenarios.{index}.nodes.{position}"
-            if position > 0 and node.kind not in ("operation", "result"):
-                issues.append(
-                    ProjectIssue(
-                        f"{field}.kind",
-                        "errors.inspectionWork.invalidScenarioNodeKind",
-                    )
-                )
-            if node.kind == "operation" and node.result_type is not None:
+            if node.result_type is not None and node.kind != "result":
                 issues.append(
                     ProjectIssue(
                         f"{field}.result_type",
                         "errors.inspectionWork.resultTypeNotAllowed",
                     )
                 )
+            if node.kind == "decision":
+                for option_position, option in enumerate(node.options):
+                    claim_id(
+                        option.option_id, f"{field}.options.{option_position}.option_id"
+                    )
+            else:
+                if node.question:
+                    issues.append(
+                        ProjectIssue(
+                            f"{field}.question",
+                            "errors.inspectionWork.questionOnlyOnDecision",
+                        )
+                    )
+                if node.options:
+                    issues.append(
+                        ProjectIssue(
+                            f"{field}.options",
+                            "errors.inspectionWork.optionsOnlyOnDecision",
+                        )
+                    )
             if node.kind == "result":
                 if node.result_type is None:
                     issues.append(
@@ -347,7 +389,28 @@ def validate_canvas(
                     )
                 else:
                     seen_result_types.add(node.result_type)
+        issues.extend(_validate_answers(index, scenario))
         issues.extend(_validate_connections(index, scenario, claim_id))
+    return issues
+
+
+def _validate_answers(
+    scenario_index: int, scenario: InspectionScenario
+) -> list[ProjectIssue]:
+    """Saved answers must name an existing option of a decision node."""
+    issues: list[ProjectIssue] = []
+    node_by_id = {node.node_id: node for node in scenario.nodes}
+    for node_id, option_id in scenario.answers.items():
+        field = f"scenarios.{scenario_index}.answers.{node_id}"
+        node = node_by_id.get(node_id)
+        if node is None or node.kind != "decision":
+            issues.append(
+                ProjectIssue(field, "errors.inspectionWork.answerNodeInvalid")
+            )
+        elif option_id not in {option.option_id for option in node.options}:
+            issues.append(
+                ProjectIssue(field, "errors.inspectionWork.answerOptionInvalid")
+            )
     return issues
 
 
@@ -359,7 +422,7 @@ def _validate_connections(
     """Legal in-scenario links: valid endpoints, one successor, no merge, no cycle."""
     issues: list[ProjectIssue] = []
     node_by_id = {node.node_id: node for node in scenario.nodes}
-    outgoing: dict[str, list[tuple[int, InspectionConnection]]] = {}
+    outgoing: dict[tuple[str, str], list[tuple[int, InspectionConnection]]] = {}
     incoming: dict[str, list[tuple[int, InspectionConnection]]] = {}
     graph: dict[str, list[str]] = {}
 
@@ -389,7 +452,32 @@ def _validate_connections(
                 )
             )
             continue
-        outgoing.setdefault(source.node_id, []).append((position, connection))
+        if source.kind == "decision":
+            option_ids = {option.option_id for option in source.options}
+            if connection.source_option_id is None:
+                issues.append(
+                    ProjectIssue(
+                        f"{field}.source_option_id",
+                        "errors.inspectionWork.sourceOptionRequired",
+                    )
+                )
+            elif connection.source_option_id not in option_ids:
+                issues.append(
+                    ProjectIssue(
+                        f"{field}.source_option_id",
+                        "errors.inspectionWork.sourceOptionInvalid",
+                    )
+                )
+        elif connection.source_option_id is not None:
+            issues.append(
+                ProjectIssue(
+                    f"{field}.source_option_id",
+                    "errors.inspectionWork.sourceOptionNotAllowed",
+                )
+            )
+        outgoing.setdefault(
+            (connection.source_node_id, connection.source_option_id or ""), []
+        ).append((position, connection))
         incoming.setdefault(target.node_id, []).append((position, connection))
         graph.setdefault(source.node_id, []).append(target.node_id)
 
@@ -404,12 +492,17 @@ def _validate_connections(
             )
     for node_id, links in incoming.items():
         node = node_by_id.get(node_id)
-        if node is not None and node.kind == "operation" and len(links) > 1:
+        if node is not None and node.kind in ("operation", "decision") and len(links) > 1:
             position = links[1][0]
+            message_key = (
+                "errors.inspectionWork.mergeIntoOperation"
+                if node.kind == "operation"
+                else "errors.inspectionWork.mergeIntoDecision"
+            )
             issues.append(
                 ProjectIssue(
                     f"scenarios.{scenario_index}.connections.{position}.target_node_id",
-                    "errors.inspectionWork.mergeIntoOperation",
+                    message_key,
                 )
             )
     if _has_cycle(graph):
@@ -693,7 +786,20 @@ class InspectionWorkService:
                         update={
                             "name": normalize_single_line(scenario.name),
                             "nodes": [
-                                node.model_copy(update={"text": normalize_node_text(node.text)})
+                                node.model_copy(
+                                    update={
+                                        "text": normalize_node_text(node.text),
+                                        "question": normalize_single_line(node.question),
+                                        "options": [
+                                            option.model_copy(
+                                                update={
+                                                    "text": normalize_single_line(option.text)
+                                                }
+                                            )
+                                            for option in node.options
+                                        ],
+                                    }
+                                )
                                 for node in scenario.nodes
                             ],
                         }

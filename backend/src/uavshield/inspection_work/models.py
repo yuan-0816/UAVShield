@@ -9,7 +9,7 @@ WorkTarget = Literal["UAV", "GCS", "UAV_GCS"]
 WorkStatus = Literal["not_started", "in_progress", "completed"]
 InspectionMode = Literal["separate", "joint"]
 NodeKind = Literal["operation", "decision", "result"]
-ScenarioNodeKind = Literal["operation", "result"]
+ScenarioNodeKind = Literal["operation", "decision", "result"]
 ResultType = Literal["pass", "fail", "not_applicable"]
 HandleSide = Literal["top", "bottom", "left", "right"]
 WorkToolState = Literal["unconfirmed", "using", "na"]
@@ -28,6 +28,13 @@ class CanvasPosition(BaseModel):
     y: float
 
 
+class InspectionDecisionOption(BaseModel):
+    """One named single-choice branch of a decision node (ticket 07)."""
+
+    option_id: str
+    text: str = ""
+
+
 class InspectionCanvasNode(BaseModel):
     """One node inside the shared-step chain or a scenario decision tree."""
 
@@ -36,6 +43,12 @@ class InspectionCanvasNode(BaseModel):
     text: str = ""
     # Required for result nodes, forbidden elsewhere.
     result_type: ResultType | None = None
+    # Decision nodes only: single-line question plus stable-id single-choice
+    # options. Questions and options never carry field references.
+    question: str = ""
+    options: list[InspectionDecisionOption] = Field(
+        default_factory=list[InspectionDecisionOption]
+    )
     position: CanvasPosition | None = None
 
 
@@ -47,6 +60,8 @@ class InspectionConnection(BaseModel):
     target_node_id: str
     source_handle: HandleSide = "right"
     target_handle: HandleSide = "left"
+    # Set only when the source is a decision node: which option owns this branch.
+    source_option_id: str | None = None
 
 
 class InspectionScenario(BaseModel):
@@ -56,6 +71,8 @@ class InspectionScenario(BaseModel):
     name: str = ""
     nodes: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
     connections: list[InspectionConnection] = Field(default_factory=list[InspectionConnection])
+    # Saved decision answers: decision node id -> chosen option id.
+    answers: dict[str, str] = Field(default_factory=dict[str, str])
 
 
 class InspectionWorkData(BaseModel):
