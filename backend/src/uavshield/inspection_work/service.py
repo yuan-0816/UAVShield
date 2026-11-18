@@ -615,6 +615,38 @@ def drop_connection(scenario: InspectionScenario, connection_id: str) -> Inspect
     return scenario.model_copy(update={"connections": connections})
 
 
+def validate_field_references(
+    common_fields: dict[str, InspectionFieldDefinition],
+    common_steps: list[InspectionCanvasNode],
+    scenarios: list[InspectionScenario],
+) -> list[ProjectIssue]:
+    """Every structured token must resolve inside its scope of the test item.
+
+    Shared steps may reference only test-item common fields; a scenario node may
+    reference a common field or a field of its own scenario. Manually braced
+    text carries no token and is never checked.
+    """
+    issues: list[ProjectIssue] = []
+    seen: set[str] = set()
+
+    def claim(field_path: str) -> None:
+        if field_path not in seen:
+            seen.add(field_path)
+            issues.append(ProjectIssue(field_path, "errors.inspectionWork.fieldReferenceUnknown"))
+
+    for index, step in enumerate(common_steps):
+        for field_id in field_ids_in(step.text):
+            if field_id not in common_fields:
+                claim(f"common_steps.{index}.text")
+    for scenario_index, scenario in enumerate(scenarios):
+        allowed = set(common_fields) | set(scenario.fields)
+        for node_index, node in enumerate(scenario.nodes):
+            for field_id in field_ids_in(node.text):
+                if field_id not in allowed:
+                    claim(f"scenarios.{scenario_index}.nodes.{node_index}.text")
+    return issues
+
+
 def validate_field_name(name: str, existing: dict[str, InspectionFieldDefinition]) -> None:
     """Single-line, non-empty, at most 100 chars, unique ignoring case in scope."""
     if not name:
@@ -732,6 +764,9 @@ class InspectionWorkService:
                     for scenario in scenarios
                 ]
                 issues = validate_canvas(common_steps, scenarios)
+                issues.extend(
+                    validate_field_references(entry.common_fields, common_steps, scenarios)
+                )
                 if issues:
                     raise InspectionWorkInvalidError(issues)
                 structure_changed = structure_signature(
@@ -920,7 +955,13 @@ class InspectionWorkService:
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
             updated = change(work)
+            entry = document.inspection_work.test_items[request.test_item_id]
             issues = validate_canvas(updated.common_steps, updated.scenarios)
+            issues.extend(
+                validate_field_references(
+                    entry.common_fields, updated.common_steps, updated.scenarios
+                )
+            )
             if issues:
                 raise InspectionWorkInvalidError(issues)
             updated = updated.model_copy(

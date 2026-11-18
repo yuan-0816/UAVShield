@@ -6,7 +6,8 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from test_inspection_work_canvas import prepare
+from test_inspection_work_canvas import prepare, read_work, save_work
+from uavshield.inspection_work.field_tokens import serialize_field_token
 
 
 def fetch_fields(client: TestClient, target: Path) -> Any:
@@ -96,9 +97,9 @@ def dual_target_helpers(target: Path) -> tuple[Any, Any]:
 
 def test_common_field_values_are_saved_per_target_work(tmp_path: Path) -> None:
     client, target = prepare(tmp_path)
-    field_id = create_common_field(client, target, "受測設備型號", "6.1.2").json()[
-        "common_fields"
-    ][0]["field_id"]
+    field_id = create_common_field(client, target, "受測設備型號", "6.1.2").json()["common_fields"][
+        0
+    ]["field_id"]
     save, read = dual_target_helpers(target)
 
     saved = save(
@@ -137,3 +138,167 @@ def test_common_field_values_are_saved_per_target_work(tmp_path: Path) -> None:
     kept = save(client, "UAV", 2, note="備註")
     assert kept.status_code == 200, kept.text
     assert kept.json()["common_field_values"] == {field_id: "DJI Matrice 300 RTK"}
+
+
+def test_field_tokens_roundtrip_and_manual_braces_stay_plain_text(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    field_id = create_common_field(client, target, "受測設備型號").json()["common_fields"][0][
+        "field_id"
+    ]
+    token = serialize_field_token(field_id)
+
+    saved = save_work(
+        client,
+        target,
+        0,
+        common_steps=[{"node_id": "step-1", "kind": "operation", "text": f"查驗 {token} 是否一致"}],
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "USB-A",
+                "fields": {},
+                "nodes": [
+                    {"node_id": "entry-1", "kind": "operation", "text": f"記錄 {token}"},
+                    {
+                        "node_id": "result-1",
+                        "kind": "result",
+                        "result_type": "pass",
+                        "text": f"通過 型號 {token}",
+                    },
+                ],
+                "connections": [
+                    {
+                        "connection_id": "conn-1",
+                        "source_node_id": "entry-1",
+                        "target_node_id": "result-1",
+                        "source_handle": "right",
+                        "target_handle": "left",
+                    }
+                ],
+            }
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert body["common_steps"][0]["text"] == f"查驗 {token} 是否一致"
+    assert body["scenarios"][0]["nodes"][0]["text"] == f"記錄 {token}"
+    assert body["scenarios"][0]["nodes"][1]["text"] == f"通過 型號 {token}"
+
+    references = fetch_fields(client, target).json()["common_fields"][0]["references"]
+    assert references == [
+        {
+            "work_target": "UAV",
+            "scenario_id": None,
+            "scenario_name": "",
+            "node_id": "step-1",
+            "node_kind": "common_step",
+            "node_index": 0,
+        },
+        {
+            "work_target": "UAV",
+            "scenario_id": "scenario-1",
+            "scenario_name": "USB-A",
+            "node_id": "entry-1",
+            "node_kind": "operation",
+            "node_index": 0,
+        },
+        {
+            "work_target": "UAV",
+            "scenario_id": "scenario-1",
+            "scenario_name": "USB-A",
+            "node_id": "result-1",
+            "node_kind": "result",
+            "node_index": 1,
+        },
+    ]
+
+    manual = save_work(
+        client,
+        target,
+        1,
+        common_steps=[{"node_id": "step-1", "kind": "operation", "text": "查驗 {受測設備型號}"}],
+        scenarios=[],
+    )
+    assert manual.status_code == 200, manual.text
+    assert manual.json()["common_steps"][0]["text"] == "查驗 {受測設備型號}"
+    assert fetch_fields(client, target).json()["common_fields"][0]["references"] == []
+
+
+def test_field_tokens_must_resolve_inside_their_scope(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    create_common_field(client, target, "測項共用")
+
+    unknown = save_work(
+        client,
+        target,
+        0,
+        common_steps=[
+            {
+                "node_id": "step-1",
+                "kind": "operation",
+                "text": f"查驗 {serialize_field_token('missing-field')}",
+            }
+        ],
+    )
+    assert unknown.status_code == 422, unknown.text
+    payload = unknown.json()
+    assert payload["field_path"] == "common_steps.0.text"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.fieldReferenceUnknown"
+
+    scenario_with_field = {
+        "scenario_id": "scenario-1",
+        "name": "USB-A",
+        "fields": {"sf-1": {"field_id": "sf-1", "name": "介面名稱"}},
+        "field_values": {"sf-1": "USB-A"},
+        "nodes": [
+            {
+                "node_id": "entry-1",
+                "kind": "operation",
+                "text": f"介面 {serialize_field_token('sf-1')}",
+            }
+        ],
+    }
+
+    wrong_scope = save_work(
+        client,
+        target,
+        0,
+        common_steps=[
+            {
+                "node_id": "step-1",
+                "kind": "operation",
+                "text": f"介面 {serialize_field_token('sf-1')}",
+            }
+        ],
+        scenarios=[scenario_with_field],
+    )
+    assert wrong_scope.status_code == 422, wrong_scope.text
+    assert wrong_scope.json()["field_path"] == "common_steps.0.text"
+
+    other_scenario = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            scenario_with_field,
+            {
+                "scenario_id": "scenario-2",
+                "name": "SD 卡",
+                "fields": {},
+                "nodes": [
+                    {
+                        "node_id": "entry-2",
+                        "kind": "operation",
+                        "text": f"介面 {serialize_field_token('sf-1')}",
+                    }
+                ],
+            },
+        ],
+    )
+    assert other_scenario.status_code == 422, other_scenario.text
+    assert other_scenario.json()["field_path"] == "scenarios.1.nodes.0.text"
+
+    accepted = save_work(client, target, 0, scenarios=[scenario_with_field])
+    assert accepted.status_code == 200, accepted.text
+    reopened = read_work(client, target)
+    assert reopened.json()["scenarios"][0]["field_values"] == {"sf-1": "USB-A"}

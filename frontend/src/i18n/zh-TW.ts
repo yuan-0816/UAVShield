@@ -777,6 +777,8 @@ export const zhTW = {
         fieldNameRequired: "請填寫欄位名稱",
         fieldNameTooLong: "欄位名稱最多 100 個字元",
         duplicateFieldName: "欄位名稱重複，請改用不同名稱",
+        fieldReferenceUnknown:
+          "文字中的欄位引用不存在或不屬於此作用範圍，請移除後重新插入欄位",
       },
       inspectionTools: {
         notFound: "找不到檢測工具",
