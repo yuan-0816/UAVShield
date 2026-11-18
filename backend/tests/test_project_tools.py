@@ -52,3 +52,176 @@ def test_add_local_project_tool_defaults_to_current_test_item(tmp_path: Path) ->
     global_tools = client.get("/api/tools")
     assert global_tools.status_code == 200, global_tools.text
     assert global_tools.json()["tools"] == []
+
+
+def test_add_from_global_takes_latest_name_and_version_without_write_back(
+    tmp_path: Path,
+) -> None:
+    client, target = setup_project(tmp_path)
+    created_global = client.post("/api/tools", json={"name": "Wireshark", "version": "4.4.5"})
+    assert created_global.status_code == 201, created_global.text
+    source = created_global.json()["tool_id"]
+    bumped = client.put(f"/api/tools/{source}", json={"name": "Wireshark", "version": "4.4.6"})
+    assert bumped.status_code == 200, bumped.text
+
+    # 加入時帶入全域目前最新名稱與版本, 忽略送入的名稱與版本。
+    joined = client.post(
+        "/api/inspection-tools/project",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "source_tool_id": source,
+            "name": "錯誤名稱",
+            "version": "9.9.9",
+        },
+    )
+    assert joined.status_code == 201, joined.text
+    body = joined.json()
+    assert body["source_tool_id"] == source
+    assert body["name"] == "Wireshark"
+    assert body["version"] == "4.4.6", "project keeps the latest global version at join time"
+
+    # 專案內修改不寫回全域, 全域後續更新也不改寫既有專案。
+    global_list = client.get("/api/tools").json()["tools"]
+    assert len(global_list) == 1
+    assert global_list[0]["versions"] == ["4.4.5", "4.4.6"]
+
+    bumped_again = client.put(
+        f"/api/tools/{source}", json={"name": "Wireshark", "version": "4.4.7"}
+    )
+    assert bumped_again.status_code == 200, bumped_again.text
+    stored = list_project_tools(client, target)
+    assert stored[0]["version"] == "4.4.6", "global updates must not rewrite the project"
+
+
+def test_add_same_tool_joins_new_test_item_or_rejects_second_version(
+    tmp_path: Path,
+) -> None:
+    client, target = setup_project(tmp_path)
+    first = client.post(
+        "/api/inspection-tools/project",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "name": " Wireshark ",
+            "version": "4.4.5",
+        },
+    )
+    assert first.status_code == 201, first.text
+    tool_id = first.json()["tool_id"]
+
+    # 相同來源判斷: 無來源 ID 時以整理後、不分大小寫的完整名稱視為同一工具。
+    duplicate = client.post(
+        "/api/inspection-tools/project",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "name": "wireshark",
+            "version": "4.4.5",
+        },
+    )
+    assert duplicate.status_code == 409, duplicate.text
+    assert duplicate.json()["code"] == "inspection_project_tool_exists"
+    assert duplicate.json()["params"]["name"] == "Wireshark"
+
+    # 其他測項明確加入同一工具, 不建立重複資料。
+    joined = client.post(
+        "/api/inspection-tools/project",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.2",
+            "name": "WIRESHARK",
+            "version": "4.4.5",
+        },
+    )
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["tool_id"] == tool_id
+    assert joined.json()["test_item_ids"] == ["6.1.1", "6.1.2"]
+    assert len(list_project_tools(client, target)) == 1
+
+    # 同一工具的另一個版本被阻擋, 並引導修改既有工具。
+    second_version = client.post(
+        "/api/inspection-tools/project",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.2",
+            "name": "Wireshark",
+            "version": "4.4.6",
+        },
+    )
+    assert second_version.status_code == 409, second_version.text
+    payload = second_version.json()
+    assert payload["code"] == "inspection_project_tool_version_conflict"
+    assert payload["message_key"] == "errors.inspectionTools.projectVersionConflict"
+    reference = payload["issues"][0]
+    assert reference["message_key"] == "errors.inspectionTools.projectVersionReference"
+    assert reference["params"] == {"name": "Wireshark", "version": "4.4.5"}
+    assert len(list_project_tools(client, target)) == 1
+
+
+def test_source_id_identity_survives_global_rename(tmp_path: Path) -> None:
+    client, target = setup_project(tmp_path)
+    created_global = client.post("/api/tools", json={"name": "Wireshark", "version": "4.4.5"})
+    source = created_global.json()["tool_id"]
+    first = client.post(
+        "/api/inspection-tools/project",
+        json={"path": str(target), "test_item_id": "6.1.1", "source_tool_id": source},
+    )
+    assert first.status_code == 201, first.text
+    tool_id = first.json()["tool_id"]
+
+    renamed = client.put(f"/api/tools/{source}", json={"name": "Wireshark Pro"})
+    assert renamed.status_code == 200, renamed.text
+
+    joined = client.post(
+        "/api/inspection-tools/project",
+        json={"path": str(target), "test_item_id": "6.1.2", "source_tool_id": source},
+    )
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["tool_id"] == tool_id, "same source id is the same project tool"
+    assert joined.json()["name"] == "Wireshark", "project keeps its own snapshot name"
+    assert joined.json()["test_item_ids"] == ["6.1.1", "6.1.2"]
+    assert len(list_project_tools(client, target)) == 1
+
+
+def test_add_rejects_invalid_test_item_deactivated_or_unknown_source(
+    tmp_path: Path,
+) -> None:
+    client, target = setup_project(tmp_path)
+
+    unknown_item = client.post(
+        "/api/inspection-tools/project",
+        json={"path": str(target), "test_item_id": "9.9.9", "name": "Nmap", "version": "7.95"},
+    )
+    assert unknown_item.status_code == 422, unknown_item.text
+    assert unknown_item.json()["field_path"] == "test_item_id"
+    assert unknown_item.json()["message_key"] == "errors.inspectionTools.testItemNotFound"
+
+    blank_name = client.post(
+        "/api/inspection-tools/project",
+        json={"path": str(target), "test_item_id": "6.1.1", "name": "   ", "version": "1.0"},
+    )
+    assert blank_name.status_code == 422, blank_name.text
+    assert blank_name.json()["field_path"] == "name"
+
+    created_global = client.post("/api/tools", json={"name": "HackRF One", "version": "2.0"})
+    source = created_global.json()["tool_id"]
+    deactivated = client.post(f"/api/tools/{source}/deactivate")
+    assert deactivated.status_code == 200, deactivated.text
+
+    inactive = client.post(
+        "/api/inspection-tools/project",
+        json={"path": str(target), "test_item_id": "6.1.1", "source_tool_id": source},
+    )
+    assert inactive.status_code == 422, inactive.text
+    assert inactive.json()["field_path"] == "source_tool_id"
+    assert inactive.json()["message_key"] == "errors.inspectionTools.projectInactive"
+
+    unknown_source = client.post(
+        "/api/inspection-tools/project",
+        json={"path": str(target), "test_item_id": "6.1.1", "source_tool_id": "missing-tool"},
+    )
+    assert unknown_source.status_code == 404, unknown_source.text
+    assert unknown_source.json()["message_key"] == "errors.inspectionTools.notFound"
+
+    assert list_project_tools(client, target) == []
