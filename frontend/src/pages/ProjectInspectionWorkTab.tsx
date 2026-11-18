@@ -1,14 +1,20 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Input, Modal, Radio, Segmented, Spin, Tag } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ApiRequestError } from "../api/client";
 import {
+  createInspectionCommonStep,
+  createInspectionScenario,
+  createInspectionScenarioStep,
   fetchInspectionWork,
   fetchInspectionWorkspace,
   saveInspectionWork,
   switchInspectionMode,
+  type InspectionCanvasNode,
   type InspectionMode,
+  type InspectionScenario,
   type InspectionTestItemNav,
   type InspectionWorkResponse,
   type InspectionWorkTarget,
@@ -17,6 +23,8 @@ import {
 import { translateApiError } from "../api/messages";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
+import { InspectionWorkCanvas } from "./InspectionWorkCanvas";
+import { normalizeWorkStructure, type WorkStructure } from "./inspectionCanvasLayout";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
@@ -392,6 +400,27 @@ function WorkPane({
   );
 }
 
+type WorkSnapshot = {
+  note: string;
+  common_steps: InspectionCanvasNode[];
+  scenarios: InspectionScenario[];
+};
+
+function buildSnapshot(note: string, structure: WorkStructure): WorkSnapshot {
+  return {
+    note,
+    common_steps: structure.common_steps,
+    scenarios: structure.scenarios,
+  };
+}
+
+function sameStructure(
+  a: { common_steps: InspectionCanvasNode[]; scenarios: InspectionScenario[] },
+  b: { common_steps: InspectionCanvasNode[]; scenarios: InspectionScenario[] },
+): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function WorkEditor({
   projectPath,
   work,
@@ -405,27 +434,50 @@ function WorkEditor({
 }) {
   const { t } = useTranslation();
   const [note, setNote] = useState(work.note);
-  const autosave = useAutosave<string, InspectionWorkResponse>({
+  const [structure, setStructure] = useState<WorkStructure>(() => normalizeWorkStructure(work));
+  const [commandError, setCommandError] = useState<string | null>(null);
+  const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
+  const revisionRef = useRef(work.revision);
+  const structureRef = useRef(structure);
+  const lastSentRef = useRef<WorkSnapshot | null>(null);
+
+  useEffect(() => {
+    structureRef.current = structure;
+  }, [structure]);
+
+  const workStructure = normalizeWorkStructure(work);
+
+  const autosave = useAutosave<WorkSnapshot, InspectionWorkResponse>({
     revision: work.revision,
-    send: (expectedRevision, body) =>
-      saveInspectionWork({
+    send: (expectedRevision, body) => {
+      lastSentRef.current = body;
+      return saveInspectionWork({
         path: projectPath,
         test_item_id: work.test_item_id,
         target: work.target,
         expected_revision: expectedRevision,
-        note: body,
-      }),
+        note: body.note,
+        common_steps: body.common_steps,
+        scenarios: body.scenarios,
+      });
+    },
     onSaved: (updated) => {
+      revisionRef.current = updated.revision;
       onSaved(updated);
+      const sent = lastSentRef.current;
+      if (sent !== null && sameStructure(structureRef.current, sent)) {
+        setStructure(normalizeWorkStructure(updated));
+      }
       return updated.revision;
     },
   });
 
   const { phase, error } = autosave.state;
-  const dirty = note !== work.note || phase === "unsaved";
+  const dirty = note !== work.note || !sameStructure(structure, workStructure);
   const blocked = dirty || phase === "saving" || phase === "failed";
   const displayState: SaveState =
     phase === "saving" ? "saving" : phase === "failed" ? "failed" : dirty ? "unsaved" : "saved";
+  const commandsBlocked = phase !== "saved";
 
   useEffect(() => {
     onBlockedChange(blocked);
@@ -436,7 +488,99 @@ function WorkEditor({
 
   function scheduleNote(): void {
     if (note !== work.note) {
-      autosave.schedule(note);
+      autosave.schedule(buildSnapshot(note, structure));
+    }
+  }
+
+  function renameScenario(scenarioId: string, name: string): void {
+    setStructure((previous) => ({
+      ...previous,
+      scenarios: previous.scenarios.map((scenario) =>
+        scenario.scenario_id === scenarioId ? { ...scenario, name } : scenario,
+      ),
+    }));
+  }
+
+  function commitScenarioRename(): void {
+    if (!sameStructure(structure, workStructure)) {
+      autosave.schedule(buildSnapshot(note, structure));
+    }
+  }
+
+  function deleteCommonStep(nodeId: string): void {
+    const next: WorkStructure = {
+      ...structure,
+      common_steps: structure.common_steps.filter((step) => step.node_id !== nodeId),
+    };
+    setStructure(next);
+    autosave.schedule(buildSnapshot(note, next));
+  }
+
+  async function runCommand(
+    command: () => Promise<InspectionWorkResponse>,
+    onSuccess?: (updated: WorkStructure) => void,
+  ): Promise<void> {
+    setCommandError(null);
+    try {
+      const updated = await command();
+      revisionRef.current = updated.revision;
+      autosave.sync(updated.revision);
+      const next = normalizeWorkStructure(updated);
+      setStructure(next);
+      onSaved(updated);
+      if (onSuccess !== undefined) {
+        onSuccess(next);
+      }
+    } catch (caught) {
+      setCommandError(translateApiError(t, caught));
+    }
+  }
+
+  function addScenario(): void {
+    void runCommand(
+      () =>
+        createInspectionScenario({
+          path: projectPath,
+          test_item_id: work.test_item_id,
+          target: work.target,
+          expected_revision: revisionRef.current,
+        }),
+      (next) => {
+        const created = next.scenarios[next.scenarios.length - 1];
+        setFocusScenarioId(created === undefined ? null : created.scenario_id);
+      },
+    );
+  }
+
+  function addCommonStep(): void {
+    void runCommand(() =>
+      createInspectionCommonStep({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+      }),
+    );
+  }
+
+  function addFirstStep(scenarioId: string): void {
+    void runCommand(() =>
+      createInspectionScenarioStep({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+      }),
+    );
+  }
+
+  const fieldErrors: Record<string, string> = {};
+  if (phase === "failed" && error instanceof ApiRequestError) {
+    for (const issue of error.issues) {
+      if (issue.field_path !== undefined && issue.field_path !== null) {
+        fieldErrors[issue.field_path] = t(issue.message_key, issue.params ?? {});
+      }
     }
   }
 
@@ -480,6 +624,20 @@ function WorkEditor({
           />
         </label>
       </div>
+      <InspectionWorkCanvas
+        structure={structure}
+        fieldErrors={fieldErrors}
+        commandError={commandError}
+        commandsBlocked={commandsBlocked}
+        focusScenarioId={focusScenarioId}
+        onDismissCommandError={() => setCommandError(null)}
+        onAddScenario={addScenario}
+        onRenameScenario={renameScenario}
+        onCommitScenarioRename={commitScenarioRename}
+        onAddCommonStep={addCommonStep}
+        onDeleteCommonStep={deleteCommonStep}
+        onAddFirstStep={addFirstStep}
+      />
     </div>
   );
 }

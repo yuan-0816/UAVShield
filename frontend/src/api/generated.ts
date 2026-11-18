@@ -590,6 +590,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inspection-work/scenario": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Scenario */
+        post: operations["add_scenario_api_inspection_work_scenario_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/common-step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Common Step */
+        post: operations["add_common_step_api_inspection_work_common_step_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/scenario-step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Scenario Step */
+        post: operations["add_scenario_step_api_inspection_work_scenario_step_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inspection-work/mode": {
         parameters: {
             query?: never;
@@ -834,6 +885,45 @@ export interface components {
             /** Version */
             version: string;
         };
+        /**
+         * InspectionCanvasCommandRequest
+         * @description Command that appends canvas elements whose stable IDs the backend mints.
+         *
+         *     `scenario_id` is only used by the scenario entry-step command.
+         */
+        InspectionCanvasCommandRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Scenario Id */
+            scenario_id?: string | null;
+        };
+        /**
+         * InspectionCanvasNode
+         * @description One node inside the shared-step chain or a scenario decision tree.
+         */
+        InspectionCanvasNode: {
+            /** Node Id */
+            node_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "operation" | "decision" | "result";
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+        };
         /** InspectionChapterNav */
         InspectionChapterNav: {
             /** Chapter Id */
@@ -857,6 +947,21 @@ export interface components {
              * @enum {string}
              */
             mode: "separate" | "joint";
+        };
+        /**
+         * InspectionScenario
+         * @description One scenario frame of an inspection target work.
+         */
+        InspectionScenario: {
+            /** Scenario Id */
+            scenario_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Nodes */
+            nodes?: components["schemas"]["InspectionCanvasNode"][];
         };
         /** InspectionTestItemNav */
         InspectionTestItemNav: {
@@ -931,6 +1036,10 @@ export interface components {
             revision: number;
             /** Note */
             note: string;
+            /** Common Steps */
+            common_steps?: components["schemas"]["InspectionCanvasNode"][];
+            /** Scenarios */
+            scenarios?: components["schemas"]["InspectionScenario"][];
         };
         /** InspectionWorkSaveRequest */
         InspectionWorkSaveRequest: {
@@ -950,6 +1059,10 @@ export interface components {
              * @default
              */
             note: string;
+            /** Common Steps */
+            common_steps?: components["schemas"]["InspectionCanvasNode"][] | null;
+            /** Scenarios */
+            scenarios?: components["schemas"]["InspectionScenario"][] | null;
         };
         /** InspectionWorkSummary */
         InspectionWorkSummary: {
@@ -4044,6 +4157,186 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["InspectionWorkSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    add_scenario_api_inspection_work_scenario_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionCanvasCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    add_common_step_api_inspection_work_common_step_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionCanvasCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    add_scenario_step_api_inspection_work_scenario_step_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionCanvasCommandRequest"];
             };
         };
         responses: {
