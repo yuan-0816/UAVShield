@@ -317,6 +317,139 @@ def test_upload_publishes_a_material_event_to_the_in_process_inbox(
     assert event.kind == "file"
 
 
+def upload_events(harness: Harness, path: Path | None = None, after: int | None = None) -> Any:
+    params: dict[str, Any] = {"path": str(path or harness.project)}
+    if after is not None:
+        params["after"] = after
+    return harness.client.get("/api/projects/upload-events", params=params)
+
+
+def test_main_api_streams_upload_events_with_a_cursor(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+
+    # The first call only takes a baseline cursor: no past event replays.
+    baseline = upload_events(harness)
+    assert baseline.status_code == 200, baseline.text
+    assert baseline.json() == {"cursor": 0, "events": []}
+
+    photo = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "6.1.1", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+    assert photo.status_code == 201, photo.text
+    raw = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "8.1.1", "target": "GCS"},
+        files={"file": ("raw.bin", b"raw-bytes", "application/octet-stream")},
+    )
+    assert raw.status_code == 201, raw.text
+
+    polled = upload_events(harness, after=0)
+    assert polled.status_code == 200, polled.text
+    body = polled.json()
+    assert body["cursor"] == 2
+    assert body["events"] == [
+        {
+            "seq": 1,
+            "test_item_id": "6.1.1",
+            "test_item_name": "機體盤查",
+            "target": "UAV",
+            "material_id": photo.json()["material_id"],
+            "kind": "photo",
+        },
+        {
+            "seq": 2,
+            "test_item_id": "8.1.1",
+            "test_item_name": "通行防護",
+            "target": "GCS",
+            "material_id": raw.json()["material_id"],
+            "kind": "file",
+        },
+    ]
+
+    # Already consumed events are never repeated, so a batch is announced once.
+    consumed = upload_events(harness, after=body["cursor"])
+    assert consumed.status_code == 200, consumed.text
+    assert consumed.json() == {"cursor": 2, "events": []}
+
+
+def test_upload_events_are_scoped_to_the_requested_project(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+    first = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "6.1.1", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+    assert first.status_code == 201, first.text
+
+    created = harness.client.post(
+        "/api/projects",
+        json={
+            "name": "另一專案",
+            "parent_path": str(harness.project.parent),
+            "standard_version_id": open_project(harness)["standard_version_id"],
+            "chapter_ids": ["6"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    other = Path(created.json()["path"])
+
+    scoped = upload_events(harness, path=other, after=0)
+    assert scoped.status_code == 200, scoped.text
+    assert scoped.json() == {"cursor": 1, "events": []}
+
+    invalid = upload_events(harness, path=tmp_path / "不存在")
+    assert invalid.status_code == 422, invalid.text
+
+
+def test_close_during_an_in_flight_upload_prevents_registration(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from typing import BinaryIO
+
+    from uavshield.inspection_work.material_storage.storage import MaterialStorage, StagedMaterial
+
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+    project = harness.project
+    original_write_stream = MaterialStorage.write_stream
+
+    def write_stream_then_close(
+        self: MaterialStorage, staged: StagedMaterial, stream: BinaryIO
+    ) -> tuple[int, bytes]:
+        # The project is closed while this file is still being transferred.
+        size_and_head = original_write_stream(self, staged, stream)
+        harness.client.post("/api/projects/close", json={"path": str(project)})
+        return size_and_head
+
+    monkeypatch.setattr(MaterialStorage, "write_stream", write_stream_then_close)
+
+    response = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "6.1.1", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+
+    assert response.status_code == 401, response.text
+    assert response.json()["code"] == "upload_session_invalid"
+    assert material_list(harness).json()["photos"] == []
+
+    target_dir = project / "inspection-materials" / "6.1.1" / "UAV"
+    pending = target_dir / ".pending"
+    assert not pending.exists() or list(pending.iterdir()) == []
+    photos = target_dir / "photos"
+    assert not photos.exists() or list(photos.iterdir()) == []
+    files = target_dir / "files"
+    assert not files.exists() or list(files.iterdir()) == []
+
+
 def test_upload_rejects_missing_wrong_and_revoked_tokens(tmp_path: Path) -> None:
     harness = make_harness(tmp_path)
     token = active_token(harness)
@@ -603,7 +736,14 @@ def test_openapi_documents_ingress_and_main_contracts_in_the_generated_schema(
     assert "/upload/api/destinations" in document["paths"]
     assert "/upload/api/materials" in document["paths"]
     assert "/api/projects/upload-session" in document["paths"]
+    assert "/api/projects/upload-events" in document["paths"]
     assert "/api/projects/close" in document["paths"]
+
+    events_get = document["paths"]["/api/projects/upload-events"]["get"]
+    events_schema = events_get["responses"]["200"]["content"]["application/json"]["schema"]
+    assert events_schema["$ref"].endswith("ProjectUploadEventsResponse")
+    parameters = {param["name"] for param in events_get.get("parameters", [])}
+    assert {"path", "after"} <= parameters
 
     destinations_get = document["paths"]["/upload/api/destinations"]["get"]
     schema = destinations_get["responses"]["200"]["content"]["application/json"]["schema"]

@@ -112,6 +112,7 @@ def create_app(
         build_projects_router(
             ProjectService(standards_repository, catalog_repository, inspection_tools_service),
             upload_sessions,
+            upload_events,
         ),
         prefix="/api",
     )
