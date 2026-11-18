@@ -7,7 +7,6 @@ may be rewritten lives here.
 
 from __future__ import annotations
 
-import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -45,7 +44,9 @@ from uavshield.inspection_work.models import (
     TargetMaterials,
     WorkStatus,
     WorkTarget,
+    WorkToolState,
 )
+from uavshield.project_locks import project_lock
 from uavshield.projects.models import ProjectDocument
 from uavshield.projects.service import (
     ProjectPathInvalidError,
@@ -141,29 +142,24 @@ def sorted_records(
     return [record_response(record, kind) for record in ordered]
 
 
-_PROJECT_LOCKS: dict[str, threading.Lock] = {}
-_PROJECT_LOCKS_GUARD = threading.Lock()
-
-
-def project_lock(resolved: Path) -> threading.Lock:
-    """One serialization lock per project: saves queue instead of racing."""
-    key = str(resolved)
-    with _PROJECT_LOCKS_GUARD:
-        lock = _PROJECT_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _PROJECT_LOCKS[key] = lock
-        return lock
-
-
 def default_mode(item: TestItem) -> InspectionMode | None:
     """Dual-target test items start with split inspection; single-target items have no mode."""
     return "separate" if len(item.targets) > 1 else None
 
 
-def next_status(status: WorkStatus, note: str, structure_changed: bool = False) -> WorkStatus:
-    """Saving actual content or structure starts a work; deleting content never resets it."""
-    if status == "not_started" and (note or structure_changed):
+def next_status(
+    status: WorkStatus,
+    note: str,
+    structure_changed: bool = False,
+    tools_state: WorkToolState = "unconfirmed",
+) -> WorkStatus:
+    """Saving actual content, structure, or tool confirmation starts a work.
+
+    Deleting content never resets it. Confirming tool usage or N/A counts as
+    content as well; staying unconfirmed with a blank note and unchanged
+    structure never starts a work.
+    """
+    if status == "not_started" and (note or structure_changed or tools_state != "unconfirmed"):
         return "in_progress"
     return status
 
@@ -303,6 +299,8 @@ class InspectionWorkService:
                 raise InspectionWorkInvalidError(
                     [ProjectIssue("note", "errors.inspectionWork.noteTooLong")]
                 )
+            tool_ids = list(dict.fromkeys(request.tool_ids))
+            self._validate_tools(document, request.test_item_id, request.tools_state, tool_ids)
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
@@ -328,7 +326,11 @@ class InspectionWorkService:
                 ) != structure_signature(work.common_steps, work.scenarios)
                 update["common_steps"] = common_steps
                 update["scenarios"] = scenarios
-            update["status"] = next_status(work.status, note, structure_changed)
+            update["tools_state"] = request.tools_state
+            update["tool_ids"] = tool_ids
+            update["status"] = next_status(
+                work.status, note, structure_changed, request.tools_state
+            )
             updated = work.model_copy(update=update)
             document = self._replace_work(document, request.test_item_id, request.target, updated)
             self._persist(resolved, document)
@@ -625,6 +627,42 @@ class InspectionWorkService:
             raise ProjectPathInvalidError(path_issues)
         return resolved
 
+    @staticmethod
+    def _validate_tools(
+        document: ProjectDocument,
+        test_item_id: str,
+        tools_state: WorkToolState,
+        tool_ids: list[str],
+    ) -> None:
+        """Enforce the three mutually exclusive tool states of one work.
+
+        Unconfirmed keeps the selection empty, using needs at least one
+        project tool that joined this test item, and N/A forbids any tool.
+        """
+        if tools_state == "using" and not tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tools_state", "errors.inspectionWork.toolsRequired")]
+            )
+        if tools_state == "na" and tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tool_ids", "errors.inspectionWork.toolsNotApplicable")]
+            )
+        if tools_state == "unconfirmed" and tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tools_state", "errors.inspectionWork.toolsUnconfirmed")]
+            )
+        known = {tool.tool_id: tool for tool in document.tools}
+        for tool_id in tool_ids:
+            tool = known.get(tool_id)
+            if tool is None:
+                raise InspectionWorkInvalidError(
+                    [ProjectIssue("tool_ids", "errors.inspectionWork.toolUnknown")]
+                )
+            if test_item_id not in tool.test_item_ids:
+                raise InspectionWorkInvalidError(
+                    [ProjectIssue("tool_ids", "errors.inspectionWork.toolNotAvailable")]
+                )
+
     def _load(self, resolved: Path) -> tuple[ProjectDocument, StandardDocument]:
         document = load_project_document(resolved)
         return document, self._require_bound_standard(document)
@@ -805,6 +843,8 @@ class InspectionWorkService:
             note=work.note,
             common_steps=work.common_steps,
             scenarios=work.scenarios,
+            tools_state=work.tools_state,
+            tool_ids=list(work.tool_ids),
         )
 
     @staticmethod

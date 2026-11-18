@@ -21,6 +21,7 @@ from uavshield.errors import (
 )
 from uavshield.frontend import register_frontend
 from uavshield.health import router as health_router
+from uavshield.inspection_tools.project_tools import ProjectToolsService
 from uavshield.inspection_tools.repository import InspectionToolsRepository
 from uavshield.inspection_tools.router import build_inspection_tools_router
 from uavshield.inspection_tools.service import InspectionToolsService
@@ -73,7 +74,13 @@ def create_app(
     standards_repository.set_draft_validator(inspection_tools_service.validate_draft_links)
     catalog_repository = ProjectInfoRepository(resolved_data_dir)
     app.include_router(build_standards_router(standards_repository), prefix="/api")
-    app.include_router(build_inspection_tools_router(inspection_tools_service), prefix="/api")
+    app.include_router(
+        build_inspection_tools_router(
+            inspection_tools_service,
+            ProjectToolsService(inspection_tools_service, standards_repository),
+        ),
+        prefix="/api",
+    )
     app.include_router(
         build_project_information_router(catalog_repository),
         prefix="/api",

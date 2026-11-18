@@ -16,6 +16,7 @@ export type InspectionCanvasCommandRequest =
 export type InspectionMode = InspectionModeSwitchRequest["mode"];
 export type InspectionWorkTarget = InspectionWorkResponse["target"];
 export type InspectionWorkStatus = InspectionWorkResponse["status"];
+export type InspectionWorkToolState = InspectionWorkSaveRequest["tools_state"];
 export type InspectionMaterialRecord = components["schemas"]["InspectionMaterialRecord"];
 export type InspectionMaterialListResponse =
   components["schemas"]["InspectionMaterialListResponse"];

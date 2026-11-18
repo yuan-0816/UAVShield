@@ -213,6 +213,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inspection-tools/project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Project Tools */
+        get: operations["list_project_tools_api_inspection_tools_project_get"];
+        put?: never;
+        /** Add Project Tool */
+        post: operations["add_project_tool_api_inspection_tools_project_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-tools/project/{tool_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Project Tool */
+        put: operations["update_project_tool_api_inspection_tools_project__tool_id__put"];
+        post?: never;
+        /** Delete Project Tool */
+        delete: operations["delete_project_tool_api_inspection_tools_project__tool_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project-information/catalog": {
         parameters: {
             query?: never;
@@ -1186,8 +1222,19 @@ export interface components {
             common_steps?: components["schemas"]["InspectionCanvasNode"][];
             /** Scenarios */
             scenarios?: components["schemas"]["InspectionScenario"][];
+            /**
+             * Tools State
+             * @default unconfirmed
+             * @enum {string}
+             */
+            tools_state: "unconfirmed" | "using" | "na";
+            /** Tool Ids */
+            tool_ids?: string[];
         };
-        /** InspectionWorkSaveRequest */
+        /**
+         * InspectionWorkSaveRequest
+         * @description Full edit snapshot of one work, guarded by the expected revision.
+         */
         InspectionWorkSaveRequest: {
             /** Path */
             path: string;
@@ -1209,6 +1256,14 @@ export interface components {
             common_steps?: components["schemas"]["InspectionCanvasNode"][] | null;
             /** Scenarios */
             scenarios?: components["schemas"]["InspectionScenario"][] | null;
+            /**
+             * Tools State
+             * @default unconfirmed
+             * @enum {string}
+             */
+            tools_state: "unconfirmed" | "using" | "na";
+            /** Tool Ids */
+            tool_ids?: string[];
         };
         /** InspectionWorkSummary */
         InspectionWorkSummary: {
@@ -1584,6 +1639,43 @@ export interface components {
             version: string;
             /** Test Item Ids */
             test_item_ids?: string[];
+        };
+        /**
+         * ProjectToolAddRequest
+         * @description Add a tool to one project, joining exactly one current test item.
+         *
+         *     Either source_tool_id (import the latest global name and version) or an
+         *     explicit name/version pair (project-local tool) must be provided. Both
+         *     paths only ever modify the current project.
+         */
+        ProjectToolAddRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /** Source Tool Id */
+            source_tool_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Version */
+            version?: string | null;
+        };
+        /** ProjectToolUpdateRequest */
+        ProjectToolUpdateRequest: {
+            /** Path */
+            path: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+        };
+        /**
+         * ProjectToolsResponse
+         * @description Project tool list of one open project, name-sorted.
+         */
+        ProjectToolsResponse: {
+            /** Tools */
+            tools?: components["schemas"]["ProjectTool"][];
         };
         /** StandardCatalog */
         StandardCatalog: {
@@ -2857,6 +2949,244 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InspectionTool"];
                 };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    list_project_tools_api_inspection_tools_project_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectToolsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    add_project_tool_api_inspection_tools_project_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectToolAddRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTool"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_project_tool_api_inspection_tools_project__tool_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectToolUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTool"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_project_tool_api_inspection_tools_project__tool_id__delete: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                tool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not Found */
             404: {

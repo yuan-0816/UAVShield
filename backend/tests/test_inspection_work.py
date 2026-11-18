@@ -273,6 +273,8 @@ def test_work_save_roundtrip_survives_reopen(tmp_path: Path) -> None:
         "note": "第一次 紀錄",
         "common_steps": [],
         "scenarios": [],
+        "tools_state": "unconfirmed",
+        "tool_ids": [],
     }
     assert stored["values"] == {"client.name": "甲公司"}
 
