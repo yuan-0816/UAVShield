@@ -122,8 +122,6 @@ describe("圖號引用 token 解析", () => {
   });
 
   it("手動輸入的 g: 文字不解析為圖號引用", () => {
-    expect(parseFieldText("參照 g:group-1")).toEqual([
-      { type: "text", value: "參照 g:group-1" },
-    ]);
+    expect(parseFieldText("參照 g:group-1")).toEqual([{ type: "text", value: "參照 g:group-1" }]);
   });
 });

@@ -4,7 +4,6 @@ import type { InspectionCanvasNode } from "../api/inspectionWork";
 import type { CanvasScenario, WorkStructure } from "./inspectionCanvasLayout";
 import { activeOperationIds, figureNumbers } from "./inspectionFigureNumbers";
 
-
 function group(
   groupId: string,
   options: { used?: boolean; caption?: string } = {},
@@ -12,6 +11,7 @@ function group(
   const used = options.used ?? true;
   return {
     group_id: groupId,
+    layout: "single",
     caption: options.caption ?? "",
     usages: used ? [{ usage_id: `usage-${groupId}`, material_id: "material-1" }] : [],
   };
@@ -38,46 +38,57 @@ function scenario(partial: Partial<CanvasScenario> & { scenario_id: string }): C
   };
 }
 
+function decisionNode(): InspectionCanvasNode {
+  return {
+    node_id: "decision-1",
+    kind: "decision",
+    text: "",
+    question: "走哪條路",
+    options: [
+      { option_id: "opt-a", text: "A" },
+      { option_id: "opt-b", text: "B" },
+    ],
+  };
+}
+
+function resultNode(nodeId: string, resultType: "pass" | "fail"): InspectionCanvasNode {
+  return { node_id: nodeId, kind: "result", text: "", result_type: resultType };
+}
+
+function link(
+  connectionId: string,
+  source: string,
+  target: string,
+  sourceOptionId?: string,
+): CanvasScenario["connections"][number] {
+  return {
+    connection_id: connectionId,
+    source_node_id: source,
+    target_node_id: target,
+    source_handle: "right",
+    target_handle: "left",
+    ...(sourceOptionId === undefined ? {} : { source_option_id: sourceOptionId }),
+  };
+}
+
 function decisionScenario(): CanvasScenario {
   return scenario({
     scenario_id: "scenario-1",
     name: "第一情境",
     nodes: [
       operation("entry-1", [group("g3")]),
-      {
-        node_id: "decision-1",
-        kind: "decision",
-        question: "走哪條路",
-        options: [
-          { option_id: "opt-a", text: "A" },
-          { option_id: "opt-b", text: "B" },
-        ],
-      },
+      decisionNode(),
       operation("op-a", [group("g4")]),
       operation("op-b", [group("g5")]),
-      { node_id: "result-a", kind: "result", result_type: "pass" },
-      { node_id: "result-b", kind: "result", result_type: "fail" },
+      resultNode("result-a", "pass"),
+      resultNode("result-b", "fail"),
     ],
     connections: [
-      {
-        connection_id: "link-1",
-        source_node_id: "entry-1",
-        target_node_id: "decision-1",
-      },
-      {
-        connection_id: "link-2",
-        source_node_id: "decision-1",
-        target_node_id: "op-a",
-        source_option_id: "opt-a",
-      },
-      {
-        connection_id: "link-3",
-        source_node_id: "decision-1",
-        target_node_id: "op-b",
-        source_option_id: "opt-b",
-      },
-      { connection_id: "link-4", source_node_id: "op-a", target_node_id: "result-a" },
-      { connection_id: "link-5", source_node_id: "op-b", target_node_id: "result-b" },
+      link("link-1", "entry-1", "decision-1"),
+      link("link-2", "decision-1", "op-a", "opt-a"),
+      link("link-3", "decision-1", "op-b", "opt-b"),
+      link("link-4", "op-a", "result-a"),
+      link("link-5", "op-b", "result-b"),
     ],
     answers: { "decision-1": "opt-a" },
   });
@@ -91,8 +102,8 @@ function structure(): WorkStructure {
       scenario({
         scenario_id: "scenario-2",
         name: "第二情境",
-        nodes: [operation("entry-2", [group("g6")]), { node_id: "result-2", kind: "result", result_type: "pass" }],
-        connections: [{ connection_id: "link-6", source_node_id: "entry-2", target_node_id: "result-2" }],
+        nodes: [operation("entry-2", [group("g6")]), resultNode("result-2", "pass")],
+        connections: [link("link-6", "entry-2", "result-2")],
       }),
       scenario({
         scenario_id: "scenario-3",

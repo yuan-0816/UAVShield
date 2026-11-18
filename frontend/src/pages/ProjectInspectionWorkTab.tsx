@@ -9,21 +9,27 @@ import {
   answerInspectionDecision,
   createInspectionCommonField,
   createInspectionCommonStep,
+  createInspectionFigureGroup,
+  createInspectionFigureUsage,
   createInspectionScenario,
   createInspectionScenarioField,
   createInspectionScenarioNode,
   createInspectionScenarioStep,
   deleteInspectionCommonField,
   deleteInspectionDecisionOption,
+  deleteInspectionFigureGroup,
+  deleteInspectionFigureUsage,
   deleteInspectionScenario,
   deleteInspectionScenarioConnection,
   deleteInspectionScenarioField,
   deleteInspectionScenarioNode,
   excludeInspectionScenario,
   fetchInspectionFields,
+  fetchInspectionMaterials,
   fetchInspectionWork,
   fetchInspectionWorkspace,
   fetchScenarioDeleteImpact,
+  inspectionMaterialContentUrl,
   orderInspectionScenarios,
   restoreInspectionScenario,
   saveInspectionScenarioConnection,
@@ -31,7 +37,10 @@ import {
   switchInspectionMode,
   updateInspectionCommonField,
   updateInspectionScenarioField,
+  uploadInspectionMaterial,
   type InspectionCanvasNode,
+  type InspectionFigureGroup,
+  type InspectionFigureUsage,
   type InspectionMode,
   type InspectionPeriod,
   type InspectionResultType,
@@ -59,6 +68,7 @@ import {
 } from "./inspectionCanvasLayout";
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
+import type { FigureActions, FigureTarget } from "./inspectionFigureNumbers";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
@@ -556,6 +566,29 @@ function mergeScenarioAnswers(
   };
 }
 
+/** Re-encode any clipboard image as a PNG file before it is stored.
+
+  The backend keeps exactly the bytes it receives, so non-PNG clipboard
+  content is drawn onto a canvas first; a browser without canvas support
+  reports a conversion failure instead of storing a mislabelled file.
+*/
+async function convertClipboardToPng(file: File): Promise<File> {
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const context = canvas.getContext("2d");
+  if (context === null) {
+    throw new Error("canvas-unavailable");
+  }
+  context.drawImage(bitmap, 0, 0);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (blob === null) {
+    throw new Error("png-encode-failed");
+  }
+  return new File([blob], "clipboard.png", { type: "image/png" });
+}
+
 function WorkEditor({
   projectPath,
   work,
@@ -610,6 +643,13 @@ function WorkEditor({
   const fieldsQuery = useQuery({
     queryKey: fieldsQueryKey,
     queryFn: () => fetchInspectionFields(projectPath, work.test_item_id, work.target),
+    retry: false,
+  });
+  // Same cache key as the material area: usage links refresh 已使用 together.
+  const materialsQueryKey = ["inspection-materials", projectPath, work.test_item_id, work.target];
+  const materialsQuery = useQuery({
+    queryKey: materialsQueryKey,
+    queryFn: () => fetchInspectionMaterials(projectPath, work.test_item_id, work.target),
     retry: false,
   });
   const [fieldPanelOpen, setFieldPanelOpen] = useState(false);
@@ -1418,6 +1458,325 @@ function WorkEditor({
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod);
   }
 
+  /** Rewrite one node's figure groups in place and return the new structure. */
+  function updateFigureGroups(
+    target: FigureTarget,
+    update: (groups: InspectionFigureGroup[]) => InspectionFigureGroup[],
+  ): WorkStructure {
+    const current = structureRef.current;
+    const rewriteNode = (node: InspectionCanvasNode): InspectionCanvasNode =>
+      node.node_id === target.nodeId
+        ? { ...node, figure_groups: update(node.figure_groups ?? []) }
+        : node;
+    const next: WorkStructure = {
+      common_steps:
+        target.scenarioId === null ? current.common_steps.map(rewriteNode) : current.common_steps,
+      scenarios:
+        target.scenarioId === null
+          ? current.scenarios
+          : current.scenarios.map((scenario) =>
+              scenario.scenario_id === target.scenarioId
+                ? { ...scenario, nodes: scenario.nodes.map(rewriteNode) }
+                : scenario,
+            ),
+    };
+    structureRef.current = next;
+    setStructure(next);
+    return next;
+  }
+
+  function scheduleFigureSnapshot(next: WorkStructure): void {
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod);
+  }
+
+  function figureCaptionInput(target: FigureTarget, groupId: string, caption: string): void {
+    updateFigureGroups(target, (groups) =>
+      groups.map((group) => (group.group_id === groupId ? { ...group, caption } : group)),
+    );
+  }
+
+  function figureCaptionCommit(): void {
+    if (!sameStructure(structureRef.current, workStructure)) {
+      scheduleFigureSnapshot(structureRef.current);
+    }
+  }
+
+  function figureLayoutChange(
+    target: FigureTarget,
+    groupId: string,
+    layout: "single" | "double",
+  ): void {
+    const next = updateFigureGroups(target, (groups) =>
+      groups.map((group) => (group.group_id === groupId ? { ...group, layout } : group)),
+    );
+    scheduleFigureSnapshot(next);
+  }
+
+  function moveFigureGroup(target: FigureTarget, groupId: string, direction: -1 | 1): void {
+    const next = updateFigureGroups(target, (groups) => {
+      const index = groups.findIndex((group) => group.group_id === groupId);
+      const swap = index + direction;
+      if (index < 0 || swap < 0 || swap >= groups.length) {
+        return groups;
+      }
+      const reordered = [...groups];
+      const moved = reordered[index];
+      const other = reordered[swap];
+      if (moved === undefined || other === undefined) {
+        return groups;
+      }
+      reordered[index] = other;
+      reordered[swap] = moved;
+      return reordered;
+    });
+    scheduleFigureSnapshot(next);
+  }
+
+  function addFigureGroup(target: FigureTarget): void {
+    void runCommand(() =>
+      createInspectionFigureGroup({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: target.scenarioId,
+        node_id: target.nodeId,
+      }),
+    );
+  }
+
+  function deleteFigureGroup(target: FigureTarget, groupId: string): void {
+    void (async () => {
+      setCommandError(null);
+      try {
+        const updated = await deleteInspectionFigureGroup({
+          path: projectPath,
+          test_item_id: work.test_item_id,
+          target: work.target,
+          expected_revision: revisionRef.current,
+          scenario_id: target.scenarioId,
+          node_id: target.nodeId,
+          group_id: groupId,
+        });
+        applyWorkUpdate(updated);
+        void queryClient.invalidateQueries({ queryKey: materialsQueryKey });
+      } catch (caught) {
+        setCommandError(describeCommandError(caught));
+      }
+    })();
+  }
+
+  function addFigureUsage(target: FigureTarget, groupId: string, materialId: string): void {
+    void (async () => {
+      try {
+        await autosave.waitUntilSaved();
+      } catch {
+        // The save state already shows why local edits are not safe to leave.
+        return;
+      }
+      await runCommand(
+        () =>
+          createInspectionFigureUsage({
+            path: projectPath,
+            test_item_id: work.test_item_id,
+            target: work.target,
+            expected_revision: revisionRef.current,
+            scenario_id: target.scenarioId,
+            node_id: target.nodeId,
+            group_id: groupId,
+            material_id: materialId,
+          }),
+        () => {
+          void queryClient.invalidateQueries({ queryKey: materialsQueryKey });
+        },
+      );
+    })();
+  }
+
+  function removeFigureUsage(_target: FigureTarget, usageId: string): void {
+    void runCommand(
+      () =>
+        deleteInspectionFigureUsage({
+          path: projectPath,
+          test_item_id: work.test_item_id,
+          target: work.target,
+          expected_revision: revisionRef.current,
+          usage_id: usageId,
+        }),
+      () => {
+        void queryClient.invalidateQueries({ queryKey: materialsQueryKey });
+      },
+    );
+  }
+
+  function reorderFigureUsage(
+    target: FigureTarget,
+    groupId: string,
+    usageId: string,
+    direction: -1 | 1,
+  ): void {
+    const next = updateFigureGroups(target, (groups) =>
+      groups.map((group) => {
+        if (group.group_id !== groupId) {
+          return group;
+        }
+        const usages = group.usages ?? [];
+        const index = usages.findIndex((usage) => usage.usage_id === usageId);
+        const swap = index + direction;
+        if (index < 0 || swap < 0 || swap >= usages.length) {
+          return group;
+        }
+        const reordered = [...usages];
+        const moved = reordered[index];
+        const other = reordered[swap];
+        if (moved === undefined || other === undefined) {
+          return group;
+        }
+        reordered[index] = other;
+        reordered[swap] = moved;
+        return { ...group, usages: reordered };
+      }),
+    );
+    scheduleFigureSnapshot(next);
+  }
+
+  /** Move one usage position to another group of the same work, keeping its
+    identity so any future edit state travels with the picture. */
+  function moveFigureUsage(usageId: string, destination: FigureTarget, groupId: string): void {
+    const current = structureRef.current;
+    const holder: { usage: InspectionFigureUsage | null } = { usage: null };
+    let inserted = false;
+    const stripNode = (node: InspectionCanvasNode): InspectionCanvasNode => {
+      let found = false;
+      const groups = (node.figure_groups ?? []).map((group) => {
+        const usages = group.usages ?? [];
+        const index = usages.findIndex((usage) => usage.usage_id === usageId);
+        if (index < 0) {
+          return group;
+        }
+        found = true;
+        holder.usage = usages[index] ?? null;
+        return { ...group, usages: usages.filter((_, position) => position !== index) };
+      });
+      return found ? { ...node, figure_groups: groups } : node;
+    };
+    const stripped: WorkStructure = {
+      common_steps: current.common_steps.map(stripNode),
+      scenarios: current.scenarios.map((scenario) => ({
+        ...scenario,
+        nodes: scenario.nodes.map(stripNode),
+      })),
+    };
+    if (holder.usage === null) {
+      return;
+    }
+    const usage = holder.usage;
+    const insertNode = (node: InspectionCanvasNode): InspectionCanvasNode => {
+      if (node.node_id !== destination.nodeId) {
+        return node;
+      }
+      const groups = (node.figure_groups ?? []).map((group) =>
+        group.group_id === groupId ? { ...group, usages: [...(group.usages ?? []), usage] } : group,
+      );
+      if (!groups.some((group) => group.group_id === groupId)) {
+        return node;
+      }
+      inserted = true;
+      return { ...node, figure_groups: groups };
+    };
+    const next: WorkStructure = {
+      common_steps: stripped.common_steps.map(insertNode),
+      scenarios: stripped.scenarios.map((scenario) => ({
+        ...scenario,
+        nodes: scenario.nodes.map(insertNode),
+      })),
+    };
+    if (!inserted) {
+      return;
+    }
+    structureRef.current = next;
+    setStructure(next);
+    scheduleFigureSnapshot(next);
+  }
+
+  /** Clipboard paste: store the PNG as a photo first, then link it (ticket 17). */
+  function pasteFigureUsage(target: FigureTarget, groupId: string, file: File): void {
+    void (async () => {
+      setCommandError(null);
+      try {
+        await autosave.waitUntilSaved();
+      } catch {
+        return;
+      }
+      let png: File;
+      try {
+        png = file.type === "image/png" ? file : await convertClipboardToPng(file);
+      } catch {
+        setCommandError(t("inspectionWork.figures.pasteConvertFailed"));
+        return;
+      }
+      let materialId: string;
+      try {
+        const record = await uploadInspectionMaterial({
+          path: projectPath,
+          testItemId: work.test_item_id,
+          target: work.target,
+          file: png,
+        });
+        materialId = record.material_id;
+      } catch (caught) {
+        setCommandError(describeCommandError(caught));
+        return;
+      }
+      await runCommand(
+        () =>
+          createInspectionFigureUsage({
+            path: projectPath,
+            test_item_id: work.test_item_id,
+            target: work.target,
+            expected_revision: revisionRef.current,
+            scenario_id: target.scenarioId,
+            node_id: target.nodeId,
+            group_id: groupId,
+            material_id: materialId,
+          }),
+        () => {
+          void queryClient.invalidateQueries({ queryKey: materialsQueryKey });
+        },
+      );
+    })();
+  }
+
+  function describeCommandError(caught: unknown): string {
+    const issues = translateApiIssues(t, caught);
+    return issues.length > 0
+      ? `${translateApiError(t, caught)}：${issues.join("；")}`
+      : translateApiError(t, caught);
+  }
+
+  const figureActions: FigureActions = {
+    contentUrl: (materialId) =>
+      inspectionMaterialContentUrl(projectPath, work.test_item_id, work.target, materialId),
+    materialName: (materialId) => {
+      const record = (materialsQuery.data?.photos ?? []).find(
+        (entry) => entry.material_id === materialId,
+      );
+      return record?.display_name ?? materialId;
+    },
+    blocked: commandsBlocked,
+    onAddGroup: addFigureGroup,
+    onDeleteGroup: deleteFigureGroup,
+    onCaptionInput: figureCaptionInput,
+    onCaptionCommit: figureCaptionCommit,
+    onLayoutChange: figureLayoutChange,
+    onMoveGroup: moveFigureGroup,
+    onAddUsage: addFigureUsage,
+    onRemoveUsage: removeFigureUsage,
+    onReorderUsage: reorderFigureUsage,
+    onMoveUsage: moveFigureUsage,
+    onPasteUsage: pasteFigureUsage,
+  };
+
   const fieldErrors: Record<string, string> = {};
   const deleteUsages = deleteImpact?.material_usages ?? [];
   if (phase === "failed" && error instanceof ApiRequestError) {
@@ -1626,6 +1985,7 @@ function WorkEditor({
         focusScenarioId={focusScenarioId}
         commonFields={fieldsQuery.data?.common_fields ?? []}
         commonFieldValues={commonFieldValues}
+        figureActions={figureActions}
         onDismissCommandError={() => setCommandError(null)}
         onFieldValueInput={fieldValueInput}
         onFieldValueCommit={commitFieldValues}

@@ -22,6 +22,7 @@ import {
   type MaterialTrashRecord,
 } from "../api/inspectionWork";
 import { translateApiError, translateApiIssues } from "../api/messages";
+import { FIGURE_MATERIAL_MIME } from "./inspectionFigureNumbers";
 
 type MaterialsProps = {
   projectPath: string;
@@ -201,6 +202,18 @@ function MaterialRow({
 
   return (
     <li>
+      {kind === "photo" && (
+        <span
+          className="inspection-material-drag"
+          draggable
+          aria-label={t("inspectionWork.materials.dragToFigure")}
+          title={t("inspectionWork.materials.dragToFigure")}
+          onDragStart={(event) => {
+            event.dataTransfer.setData(FIGURE_MATERIAL_MIME, record.material_id);
+            event.dataTransfer.effectAllowed = "copy";
+          }}
+        />
+      )}
       <span>{record.display_name}</span>
       {kind === "photo" && (
         <Tag color={record.used ? "success" : "default"}>

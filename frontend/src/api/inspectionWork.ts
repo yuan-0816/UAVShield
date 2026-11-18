@@ -26,6 +26,16 @@ export type InspectionScenarioFieldUpdateRequest =
   components["schemas"]["InspectionScenarioFieldUpdateRequest"];
 export type InspectionScenarioFieldDeleteRequest =
   components["schemas"]["InspectionScenarioFieldDeleteRequest"];
+export type InspectionFigureGroupCreateRequest =
+  components["schemas"]["InspectionFigureGroupCreateRequest"];
+export type InspectionFigureGroupDeleteRequest =
+  components["schemas"]["InspectionFigureGroupDeleteRequest"];
+export type InspectionFigureUsageCreateRequest =
+  components["schemas"]["InspectionFigureUsageCreateRequest"];
+export type InspectionFigureUsageDeleteRequest =
+  components["schemas"]["InspectionFigureUsageDeleteRequest"];
+export type InspectionFigureGroup = components["schemas"]["InspectionFigureGroup"];
+export type InspectionFigureUsage = components["schemas"]["InspectionFigureUsage"];
 export type InspectionCanvasCommandRequest =
   components["schemas"]["InspectionCanvasCommandRequest"];
 export type InspectionScenarioNodeRequest = components["schemas"]["InspectionScenarioNodeRequest"];
@@ -486,4 +496,36 @@ export function inspectionMaterialContentUrl(
     material_id: materialId,
   });
   return `/api/inspection-work/materials/content?${params.toString()}`;
+}
+
+export function createInspectionFigureGroup(
+  request: InspectionFigureGroupCreateRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/figure-group", request);
+}
+
+export function deleteInspectionFigureGroup(
+  request: InspectionFigureGroupDeleteRequest,
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>("/api/inspection-work/figure-group", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function createInspectionFigureUsage(
+  request: InspectionFigureUsageCreateRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/figure-usage", request);
+}
+
+export function deleteInspectionFigureUsage(
+  request: InspectionFigureUsageDeleteRequest,
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>("/api/inspection-work/figure-usage", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
 }

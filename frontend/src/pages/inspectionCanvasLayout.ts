@@ -117,14 +117,50 @@ export const CANVAS_LAYOUT = {
   decisionFooter: 64,
   nodeGap: 48,
   final: { width: 160, height: 72 },
+  // Report figure blocks inside an operation node or shared step (ticket 17).
+  figureGroupHeader: 26,
+  figureThumbnailRow: 60,
+  figureGroupCaption: 30,
+  figureGroupHint: 20,
+  figureGroupGap: 6,
 } as const;
 
 export const SYSTEM_START_ID = "system-start";
 export const SYSTEM_FINAL_ID = "system-final";
 export const ADD_COMMON_STEP_ID = "system-add-common-step";
 
+/** Extra height one node gains from its report figure groups.
+
+  Every group contributes a header row, one thumbnail row per layout line
+  (an empty group still reserves its drop row), a caption row and the drop
+  hint, so the node box grows exactly with the blocks it must contain.
+*/
+export function figureBlockHeight(node: InspectionCanvasNode): number {
+  const groups = node.figure_groups ?? [];
+  if (groups.length === 0) {
+    return 0;
+  }
+  let height = 0;
+  for (const group of groups) {
+    const columns = group.layout === "double" ? 2 : 1;
+    const slots = Math.max(1, (group.usages ?? []).length);
+    const rows = Math.ceil(slots / columns);
+    height +=
+      CANVAS_LAYOUT.figureGroupHeader +
+      rows * CANVAS_LAYOUT.figureThumbnailRow +
+      CANVAS_LAYOUT.figureGroupCaption +
+      CANVAS_LAYOUT.figureGroupHint +
+      CANVAS_LAYOUT.figureGroupGap;
+  }
+  return height + CANVAS_LAYOUT.figureGroupGap;
+}
+
 /** Fixed size used by layout math for one inner node of the given kind. */
-export function nodeSize(kind: InspectionCanvasNode["kind"], optionCount = 0): CanvasSize {
+export function nodeSize(
+  kind: InspectionCanvasNode["kind"],
+  optionCount = 0,
+  figureHeight = 0,
+): CanvasSize {
   if (kind === "result") {
     return CANVAS_LAYOUT.result;
   }
@@ -137,7 +173,8 @@ export function nodeSize(kind: InspectionCanvasNode["kind"], optionCount = 0): C
         CANVAS_LAYOUT.decisionFooter,
     };
   }
-  return CANVAS_LAYOUT.operation;
+  const base = CANVAS_LAYOUT.operation;
+  return { width: base.width, height: base.height + figureHeight };
 }
 
 /** Default in-frame position for a node without a saved position. */
@@ -194,7 +231,7 @@ function placeScenario(scenario: CanvasScenario): ScenarioPlacement {
   for (const node of scenario.nodes) {
     const { point } = innerNodePosition(scenario.nodes, node.node_id);
     nodes[node.node_id] = point;
-    const size = nodeSize(node.kind, node.options?.length ?? 0);
+    const size = nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node));
     contentRight = Math.max(contentRight, point.x + size.width);
     contentBottom = Math.max(contentBottom, point.y + size.height);
   }

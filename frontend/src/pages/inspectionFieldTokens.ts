@@ -22,15 +22,10 @@ export type FieldSegment =
   | { type: "figure"; groupId: string };
 
 /** Where a field definition lives: shared by the test item or by one scenario. */
-export type FieldValueScope =
-  | { kind: "common" }
-  | { kind: "scenario"; scenarioId: string };
+export type FieldValueScope = { kind: "common" } | { kind: "scenario"; scenarioId: string };
 
 /** One selectable field in an insert menu, in creation order. */
 export type FieldOption = { field_id: string; name: string };
-
-/** One selectable figure group in an insert menu, with its live label. */
-export type FigureOption = { group_id: string; label: string };
 
 /** Field names follow the same limit on both client and server. */
 export const MAX_FIELD_NAME_LENGTH = 100;
@@ -120,10 +115,7 @@ export function removeFieldSegment(segments: FieldSegment[], segmentIndex: numbe
   if (target === undefined || target.type === "text") {
     return segments;
   }
-  return mergeText([
-    ...segments.slice(0, segmentIndex),
-    ...segments.slice(segmentIndex + 1),
-  ]);
+  return mergeText([...segments.slice(0, segmentIndex), ...segments.slice(segmentIndex + 1)]);
 }
 
 /** Replace the text run at `segmentIndex`; tokens around it stay untouched. */

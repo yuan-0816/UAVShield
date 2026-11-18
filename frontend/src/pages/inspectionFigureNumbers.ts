@@ -1,5 +1,52 @@
 import type { InspectionCanvasNode } from "../api/inspectionWork";
 import type { CanvasScenario, WorkStructure } from "./inspectionCanvasLayout";
+import { figureIdsIn } from "./inspectionFieldTokens";
+
+/** Addresses one node that can hold figure groups: a shared step or a
+  scenario operation node. `scenarioId` null means a shared step. */
+export type FigureTarget = { scenarioId: string | null; nodeId: string };
+
+/** One selectable figure group of this work, with its display label. */
+export type FigureGroupOption = {
+  group_id: string;
+  label: string;
+  target: FigureTarget;
+};
+
+/** Figure edits owned by the work editor; the canvas adds live projections. */
+export type FigureActions = {
+  contentUrl: (materialId: string) => string;
+  materialName: (materialId: string) => string;
+  blocked: boolean;
+  onAddGroup: (target: FigureTarget) => void;
+  onDeleteGroup: (target: FigureTarget, groupId: string) => void;
+  onCaptionInput: (target: FigureTarget, groupId: string, caption: string) => void;
+  onCaptionCommit: () => void;
+  onLayoutChange: (target: FigureTarget, groupId: string, layout: "single" | "double") => void;
+  onMoveGroup: (target: FigureTarget, groupId: string, direction: -1 | 1) => void;
+  onAddUsage: (target: FigureTarget, groupId: string, materialId: string) => void;
+  onRemoveUsage: (target: FigureTarget, usageId: string) => void;
+  onReorderUsage: (
+    target: FigureTarget,
+    groupId: string,
+    usageId: string,
+    direction: -1 | 1,
+  ) => void;
+  onMoveUsage: (usageId: string, destination: FigureTarget, groupId: string) => void;
+  onPasteUsage: (target: FigureTarget, groupId: string, file: File) => void;
+};
+
+export type FigureContext = FigureActions & {
+  /** Live figure numbers of the locally edited structure. */
+  numbers: Record<string, string>;
+  /** Every group of this work for insert and move menus. */
+  options: FigureGroupOption[];
+  /** Groups that are missing or still empty: their tokens are unresolved. */
+  unresolved: ReadonlySet<string>;
+};
+
+/** DnD payload key carrying a photo material id from the material area. */
+export const FIGURE_MATERIAL_MIME = "application/x-uavshield-material";
 
 /** Live figure number projection for one work (ticket 17).
 
@@ -52,9 +99,7 @@ export function activeOperationIds(scenario: CanvasScenario): string[] {
     if (answer === undefined) {
       break;
     }
-    const chosen = (outgoing.get(currentId) ?? []).find(
-      (link) => link.source_option_id === answer,
-    );
+    const chosen = (outgoing.get(currentId) ?? []).find((link) => link.source_option_id === answer);
     if (chosen === undefined) {
       break;
     }
@@ -97,21 +142,38 @@ export function figureNumbers(structure: WorkStructure): Record<string, string> 
   return numbers;
 }
 
-/** One group's stored caption, or null when the group no longer exists. */
-export function figureGroupCaption(structure: WorkStructure, groupId: string): string | null {
-  for (const step of structure.common_steps) {
-    const group = (step.figure_groups ?? []).find((entry) => entry.group_id === groupId);
-    if (group !== undefined) {
-      return group.caption ?? "";
+/** Group ids referenced by tokens that point at nothing usable: a group that
+  no longer exists or one that holds no picture yet. */
+export function collectUnresolvedFigureIds(structure: WorkStructure): ReadonlySet<string> {
+  const existing = new Map<string, number>();
+  const consider = (node: InspectionCanvasNode): void => {
+    for (const group of node.figure_groups ?? []) {
+      existing.set(group.group_id, (group.usages ?? []).length);
     }
+  };
+  for (const step of structure.common_steps) {
+    consider(step);
   }
   for (const scenario of structure.scenarios) {
     for (const node of scenario.nodes) {
-      const group = (node.figure_groups ?? []).find((entry) => entry.group_id === groupId);
-      if (group !== undefined) {
-        return group.caption ?? "";
-      }
+      consider(node);
     }
   }
-  return null;
+  const unresolved = new Set<string>();
+  const scan = (node: InspectionCanvasNode): void => {
+    for (const groupId of figureIdsIn(node.text ?? "")) {
+      if ((existing.get(groupId) ?? 0) === 0) {
+        unresolved.add(groupId);
+      }
+    }
+  };
+  for (const step of structure.common_steps) {
+    scan(step);
+  }
+  for (const scenario of structure.scenarios) {
+    for (const node of scenario.nodes) {
+      scan(node);
+    }
+  }
+  return unresolved;
 }

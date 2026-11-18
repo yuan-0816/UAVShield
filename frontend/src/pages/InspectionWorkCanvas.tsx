@@ -29,6 +29,7 @@ import { useTranslation } from "react-i18next";
 import { translateApiError, translateApiIssues } from "../api/messages";
 import type {
   InspectionFieldDefinition,
+  InspectionFigureGroup,
   InspectionHandleSide,
   InspectionResultType,
 } from "../api/inspectionWork";
@@ -38,6 +39,7 @@ import {
   buildCanvasLayout,
   buildInnerEdges,
   CANVAS_LAYOUT,
+  figureBlockHeight,
   nodeSize,
   participatingScenarios,
   scenarioOrderAfterDrag,
@@ -51,6 +53,7 @@ import { computeScenarioPath, type PathState, type ScenarioPath } from "./inspec
 import { canConnect, normalizeCandidate, type NormalizedConnection } from "./inspectionConnections";
 import {
   insertFieldSegment,
+  insertFigureSegment,
   MAX_FIELD_NAME_LENGTH,
   parseFieldText,
   removeFieldSegment,
@@ -58,6 +61,14 @@ import {
   type FieldOption,
   type FieldValueScope,
 } from "./inspectionFieldTokens";
+import {
+  figureNumbers,
+  collectUnresolvedFigureIds,
+  type FigureActions,
+  type FigureContext,
+  type FigureTarget,
+} from "./inspectionFigureNumbers";
+import { NodeFigures } from "./InspectionNodeFigures";
 
 type StartData = Record<string, never>;
 type FinalData = Record<string, never>;
@@ -89,6 +100,8 @@ type TextEditData = {
   onEdit: (text: string) => void;
   onCommit: () => void;
   fieldContext: FieldRenderContext;
+  /** Live figure context; absent where figure references are not allowed. */
+  figureContext?: FigureContext | null;
   onFieldValueInput: (scope: FieldValueScope, fieldId: string, value: string) => void;
   onFieldValueCommit: () => void;
   /** Create one field definition in place and resolve its stable id. */
@@ -97,6 +110,9 @@ type TextEditData = {
 
 type StepData = TextEditData & {
   index: number;
+  figureContext: FigureContext;
+  figureTarget: FigureTarget;
+  figureGroups: InspectionFigureGroup[];
   onAddNext: () => void;
   onDelete: () => void;
 };
@@ -116,6 +132,9 @@ type ScenarioData = {
 
 type OperationData = TextEditData & {
   isEntry: boolean;
+  figureContext: FigureContext;
+  figureTarget: FigureTarget;
+  figureGroups: InspectionFigureGroup[];
   pathState: PathState;
   menuItems: AddMenuItem[];
   onAdd: (key: string) => void;
@@ -227,6 +246,7 @@ function NodeTextArea({
   onEdit,
   onCommit,
   fieldContext,
+  figureContext,
   onFieldValueInput,
   onFieldValueCommit,
   onCreateField,
@@ -279,9 +299,24 @@ function NodeTextArea({
     cursorRef.current = { segmentIndex: cursor.segmentIndex + 2, offset: 0 };
   }
 
+  function insertFigure(groupId: string): void {
+    const cursor = cursorRef.current;
+    const next = insertFigureSegment(segments, cursor.segmentIndex, cursor.offset, groupId);
+    if (next === segments) {
+      return;
+    }
+    onEdit(serializeFieldSegments(next));
+    onCommit();
+    cursorRef.current = { segmentIndex: cursor.segmentIndex + 2, offset: 0 };
+  }
+
   function handleMenuKey(key: string): void {
     if (key.startsWith("field:")) {
       insertField(key.slice("field:".length));
+      return;
+    }
+    if (key.startsWith("figure:")) {
+      insertFigure(key.slice("figure:".length));
       return;
     }
     setCreateName("");
@@ -327,11 +362,25 @@ function NodeTextArea({
     }
   }
 
+  const figureMenuItems = (figureContext?.options ?? []).map((option) => ({
+    key: `figure:${option.group_id}`,
+    label: option.label,
+  }));
   const fieldMenuItems: NonNullable<MenuProps["items"]> = [
     ...fieldContext.options.map((option) => ({
       key: `field:${option.field_id}`,
       label: option.name,
     })),
+    ...(figureMenuItems.length > 0
+      ? [
+          { type: "divider" as const },
+          {
+            type: "group" as const,
+            label: t("inspectionWork.figures.insertReference"),
+            children: figureMenuItems,
+          },
+        ]
+      : []),
     { type: "divider" },
     { key: "create-common", label: t("inspectionWork.fields.createCommon") },
     ...(fieldContext.allowCreateScenario
@@ -366,6 +415,43 @@ function NodeTextArea({
                 className="inspection-field-token__remove nodrag"
                 disabled={blocked}
                 aria-label={t("inspectionWork.fields.removeReference", { name })}
+                onClick={() => {
+                  const next = removeFieldSegment(segments, index);
+                  if (next === segments) {
+                    return;
+                  }
+                  onEdit(serializeFieldSegments(next));
+                  onCommit();
+                }}
+              >
+                ×
+              </Button>
+            </span>
+          );
+        }
+        if (segment.type === "figure") {
+          const number = figureContext?.numbers[segment.groupId];
+          const unresolved = figureContext == null || figureContext.unresolved.has(segment.groupId);
+          return (
+            <span
+              className={`inspection-figure-token${
+                unresolved ? " inspection-figure-token--unresolved" : ""
+              }`}
+              key={`figure-${index}`}
+            >
+              <span className="inspection-figure-token__label">
+                {unresolved
+                  ? t("inspectionWork.figures.unresolved")
+                  : number !== undefined
+                    ? t("inspectionWork.figures.number", { number })
+                    : t("inspectionWork.figures.unnumbered")}
+              </span>
+              <Button
+                size="small"
+                type="text"
+                className="inspection-figure-token__remove nodrag"
+                disabled={blocked}
+                aria-label={t("inspectionWork.figures.removeReference")}
                 onClick={() => {
                   const next = removeFieldSegment(segments, index);
                   if (next === segments) {
@@ -510,9 +596,15 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
         onEdit={data.onEdit}
         onCommit={data.onCommit}
         fieldContext={data.fieldContext}
+        figureContext={data.figureContext}
         onFieldValueInput={data.onFieldValueInput}
         onFieldValueCommit={data.onFieldValueCommit}
         onCreateField={data.onCreateField}
+      />
+      <NodeFigures
+        target={data.figureTarget}
+        groups={data.figureGroups}
+        context={data.figureContext}
       />
       <div className="inspection-canvas-node__actions">
         <Button size="small" disabled={data.blocked} onClick={data.onAddNext}>
@@ -610,9 +702,15 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
         onEdit={data.onEdit}
         onCommit={data.onCommit}
         fieldContext={data.fieldContext}
+        figureContext={data.figureContext}
         onFieldValueInput={data.onFieldValueInput}
         onFieldValueCommit={data.onFieldValueCommit}
         onCreateField={data.onCreateField}
+      />
+      <NodeFigures
+        target={data.figureTarget}
+        groups={data.figureGroups}
+        context={data.figureContext}
       />
       <div className="inspection-canvas-node__actions">
         <Dropdown
@@ -884,6 +982,8 @@ export type InspectionWorkCanvasProps = {
   commonFields: InspectionFieldDefinition[];
   /** Local (possibly unsaved) common field values of this work. */
   commonFieldValues: Record<string, string>;
+  /** Figure group actions owned by the work editor (ticket 17). */
+  figureActions: FigureActions;
   onDismissCommandError: () => void;
   onFieldValueInput: (scope: FieldValueScope, fieldId: string, value: string) => void;
   onFieldValueCommit: () => void;
@@ -944,6 +1044,7 @@ function CanvasFlow({
   focusScenarioId,
   commonFields,
   commonFieldValues,
+  figureActions,
   onDismissCommandError,
   onFieldValueInput,
   onFieldValueCommit,
@@ -988,6 +1089,68 @@ function CanvasFlow({
   );
   const emptyPath: ScenarioPath = { nodes: {}, edges: {} };
   const pathOf = (scenarioId: string): ScenarioPath => pathByScenario.get(scenarioId) ?? emptyPath;
+
+  const figureNumbersMap = figureNumbers(structure);
+
+  function figureOptionLabel(groupId: string): string {
+    const number = figureNumbersMap[groupId];
+    if (number !== undefined) {
+      return t("inspectionWork.figures.number", { number });
+    }
+    for (let index = 0; index < structure.common_steps.length; index += 1) {
+      const groups = structure.common_steps[index]?.figure_groups ?? [];
+      if (groups.some((entry) => entry.group_id === groupId)) {
+        return t("inspectionWork.figures.unnumberedStep", {
+          index: index + 1,
+          group: groups.findIndex((entry) => entry.group_id === groupId) + 1,
+        });
+      }
+    }
+    for (const scenario of structure.scenarios) {
+      for (const node of scenario.nodes) {
+        const groups = node.figure_groups ?? [];
+        if (groups.some((entry) => entry.group_id === groupId)) {
+          return t("inspectionWork.figures.unnumberedScenario", {
+            scenario: scenario.name || scenario.scenario_id,
+            group: groups.findIndex((entry) => entry.group_id === groupId) + 1,
+          });
+        }
+      }
+    }
+    return t("inspectionWork.figures.unnumbered");
+  }
+
+  function figureOptions(): FigureContext["options"] {
+    const options: FigureContext["options"] = [];
+    for (const step of structure.common_steps) {
+      for (const group of step.figure_groups ?? []) {
+        options.push({
+          group_id: group.group_id,
+          label: figureOptionLabel(group.group_id),
+          target: { scenarioId: null, nodeId: step.node_id },
+        });
+      }
+    }
+    for (const scenario of structure.scenarios) {
+      for (const node of scenario.nodes) {
+        for (const group of node.figure_groups ?? []) {
+          options.push({
+            group_id: group.group_id,
+            label: figureOptionLabel(group.group_id),
+            target: { scenarioId: scenario.scenario_id, nodeId: node.node_id },
+          });
+        }
+      }
+    }
+    return options;
+  }
+
+  const figureContext: FigureContext = {
+    ...figureActions,
+    numbers: figureNumbersMap,
+    options: figureOptions(),
+    unresolved: collectUnresolvedFigureIds(structure),
+  };
 
   /** Structure errors drawn on the decision node while editing (ticket 07). */
   const decisionErrors = (question: string, options: { text: string }[]): string[] => {
@@ -1225,14 +1388,20 @@ function CanvasFlow({
         onAddNext: onAddCommonStep,
         onDelete: () => onDeleteCommonStep(id),
         fieldContext: commonStepFieldContext(),
+        figureContext,
+        figureTarget: { scenarioId: null, nodeId: id },
+        figureGroups: step.figure_groups ?? [],
         onFieldValueInput,
         onFieldValueCommit,
         onCreateField,
       },
       zIndex: 1,
       width: CANVAS_LAYOUT.step.width,
-      height: CANVAS_LAYOUT.step.height,
-      style: { width: CANVAS_LAYOUT.step.width, height: CANVAS_LAYOUT.step.height },
+      height: CANVAS_LAYOUT.step.height + figureBlockHeight(step),
+      style: {
+        width: CANVAS_LAYOUT.step.width,
+        height: CANVAS_LAYOUT.step.height + figureBlockHeight(step),
+      },
     });
   });
   if (structure.common_steps.length === 0) {
@@ -1339,7 +1508,7 @@ function CanvasFlow({
     scenario.nodes.forEach((node) => {
       const id = node.node_id;
       const isEntry = scenario.nodes[0]?.node_id === id;
-      const size = nodeSize(node.kind, node.options?.length ?? 0);
+      const size = nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node));
       const pathState: PathState = scenarioPath.nodes[id] ?? "inactive";
       const base = {
         id,
@@ -1413,6 +1582,9 @@ function CanvasFlow({
             onCommit: onCommitText,
             onDelete: () => onDeleteNode(scenarioId, id),
             fieldContext: scenarioFieldContext(scenario),
+            figureContext,
+            figureTarget: { scenarioId, nodeId: id },
+            figureGroups: node.figure_groups ?? [],
             onFieldValueInput,
             onFieldValueCommit,
             onCreateField,
@@ -1557,8 +1729,7 @@ function CanvasFlow({
           onCancel={() => setRemovedOpen(false)}
         >
           <p>{t("inspectionWork.canvas.removedScenariosHint")}</p>
-          {participatingScenarios(structure.scenarios).length ===
-            structure.scenarios.length ? (
+          {participatingScenarios(structure.scenarios).length === structure.scenarios.length ? (
             <p>{t("inspectionWork.canvas.removedScenariosEmpty")}</p>
           ) : (
             <ul>
