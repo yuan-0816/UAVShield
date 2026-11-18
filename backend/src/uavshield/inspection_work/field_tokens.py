@@ -50,6 +50,28 @@ def figure_ids_in(text: str) -> list[str]:
     return _ids_of(text, FIGURE_TOKEN_KIND)
 
 
+def remap_tokens(text: str, field_map: dict[str, str], figure_map: dict[str, str]) -> str:
+    """Rewrite referenced ids to newly minted ones, keeping every other byte.
+
+    A structure copy rebuilds the destination from scratch, so tokens must
+    follow the new field and figure group definitions. Ids absent from a map
+    (a test-item common field, for example) keep pointing where they did.
+    """
+
+    def rewrite(match: re.Match[str]) -> str:
+        kind = match.group("kind")
+        stable_id = match.group("id")
+        mapping = field_map if kind == FIELD_TOKEN_KIND else figure_map
+        minted = mapping.get(stable_id)
+        if minted is None:
+            return match.group(0)
+        if kind == FIELD_TOKEN_KIND:
+            return serialize_field_token(minted)
+        return serialize_figure_token(minted)
+
+    return _TOKEN_PATTERN.sub(rewrite, text)
+
+
 def normalize_node_text(text: str) -> str:
     """Trim only the outer whitespace and erase marker characters outside tokens."""
     stripped = text.strip()

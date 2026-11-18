@@ -9,6 +9,9 @@ export type InspectionWorkSummary = components["schemas"]["InspectionWorkSummary
 export type InspectionWorkResponse = components["schemas"]["InspectionWorkResponse"];
 export type InspectionWorkSaveRequest = components["schemas"]["InspectionWorkSaveRequest"];
 export type InspectionModeSwitchRequest = components["schemas"]["InspectionModeSwitchRequest"];
+export type InspectionStructureCopyRequest =
+  components["schemas"]["InspectionStructureCopyRequest"];
+export type InspectionStructureCopyImpact = components["schemas"]["InspectionStructureCopyImpact"];
 export type InspectionPeriod = components["schemas"]["InspectionPeriod"];
 export type InspectionCanvasNode = components["schemas"]["InspectionCanvasNode"];
 export type InspectionScenario = components["schemas"]["InspectionScenario"];
@@ -155,6 +158,36 @@ export function switchInspectionMode(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
+}
+
+/** Explicit structure copy between two works; an occupied destination needs
+  the confirmed complete overwrite flag (ticket 21). */
+export function copyInspectionStructure(
+  request: InspectionStructureCopyRequest,
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>("/api/inspection-work/structure-copy", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+/** What a complete overwrite would clear, so the dialog can list it first. */
+export function fetchInspectionStructureCopyImpact(
+  path: string,
+  testItemId: string,
+  sourceTarget: InspectionWorkTarget,
+  destinationTarget: InspectionWorkTarget,
+): Promise<InspectionStructureCopyImpact> {
+  const params = new URLSearchParams({
+    path,
+    test_item_id: testItemId,
+    source_target: sourceTarget,
+    destination_target: destinationTarget,
+  });
+  return apiRequest<InspectionStructureCopyImpact>(
+    `/api/inspection-work/structure-copy-impact?${params.toString()}`,
+  );
 }
 
 export function fetchInspectionFields(

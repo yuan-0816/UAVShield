@@ -935,6 +935,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inspection-work/structure-copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy Structure */
+        post: operations["copy_structure_api_inspection_work_structure_copy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/structure-copy-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Structure Copy Impact */
+        get: operations["structure_copy_impact_api_inspection_work_structure_copy_impact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inspection-work/fields": {
         parameters: {
             query?: never;
@@ -2605,6 +2639,87 @@ export interface components {
             target: "UAV" | "GCS" | "UAV_GCS";
             /** Expected Revision */
             expected_revision: number;
+        };
+        /**
+         * InspectionStructureCopyImpact
+         * @description What a complete overwrite would clear on the destination (ticket 21).
+         *
+         *     The confirmation dialog lists these counts before a destination that
+         *     already holds content may be replaced. Physical materials are never
+         *     touched; only their usage links disappear with the old structure.
+         */
+        InspectionStructureCopyImpact: {
+            /**
+             * Source Target
+             * @enum {string}
+             */
+            source_target: "UAV" | "GCS" | "UAV_GCS";
+            /**
+             * Destination Target
+             * @enum {string}
+             */
+            destination_target: "UAV" | "GCS" | "UAV_GCS";
+            /**
+             * Destination Status
+             * @enum {string}
+             */
+            destination_status: "not_started" | "in_progress" | "completed";
+            /** Common Step Count */
+            common_step_count: number;
+            /** Scenario Count */
+            scenario_count: number;
+            /** Node Count */
+            node_count: number;
+            /** Connection Count */
+            connection_count: number;
+            /** Field Value Count */
+            field_value_count: number;
+            /** Tool Count */
+            tool_count: number;
+            /**
+             * Tools State
+             * @enum {string}
+             */
+            tools_state: "unconfirmed" | "using" | "na";
+            /** Answer Count */
+            answer_count: number;
+            /** Result Count */
+            result_count: number;
+            /** Condition Count */
+            condition_count: number;
+            /** Figure Usage Count */
+            figure_usage_count: number;
+            /** Empty */
+            empty: boolean;
+        };
+        /**
+         * InspectionStructureCopyRequest
+         * @description Dedicated command copying flow structure between two works (ticket 21).
+         *
+         *     Both ends are named explicitly, so the backend never guesses a source and
+         *     never merges the two split works: only joint to a single target or a
+         *     single target to joint is a legal direction.
+         */
+        InspectionStructureCopyRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Source Target
+             * @enum {string}
+             */
+            source_target: "UAV" | "GCS" | "UAV_GCS";
+            /**
+             * Destination Target
+             * @enum {string}
+             */
+            destination_target: "UAV" | "GCS" | "UAV_GCS";
+            /**
+             * Overwrite
+             * @default false
+             */
+            overwrite: boolean;
         };
         /** InspectionTestItemNav */
         InspectionTestItemNav: {
@@ -7541,6 +7656,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InspectionTestItemNav"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    copy_structure_api_inspection_work_structure_copy_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionStructureCopyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    structure_copy_impact_api_inspection_work_structure_copy_impact_get: {
+        parameters: {
+            query: {
+                path: string;
+                test_item_id: string;
+                source_target: "UAV" | "GCS" | "UAV_GCS";
+                destination_target: "UAV" | "GCS" | "UAV_GCS";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionStructureCopyImpact"];
                 };
             };
             /** @description Not Found */
