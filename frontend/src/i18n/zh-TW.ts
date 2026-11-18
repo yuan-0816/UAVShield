@@ -739,6 +739,11 @@ export const zhTW = {
         writeFailed: "檢測作業儲存失敗，請確認磁碟狀態後重試",
         inactiveWork: "此作業目前已停用，請先切換檢測方式",
         modeNotApplicable: "此測項只適用單一檢測對象，無法切換檢測方式",
+        toolsRequired: "使用工具時至少須選擇一項工具",
+        toolsNotApplicable: "選擇未使用工具（N/A）時不能同時勾選工具",
+        toolsUnconfirmed: "尚未確認狀態不能保存工具選擇",
+        toolUnknown: "所選工具不在本案工具清單",
+        toolNotAvailable: "所選工具未加入目前測項的可選清單",
       },
       inspectionTools: {
         notFound: "找不到檢測工具",

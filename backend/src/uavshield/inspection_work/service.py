@@ -25,6 +25,7 @@ from uavshield.inspection_work.models import (
     InspectionWorkSummary,
     WorkStatus,
     WorkTarget,
+    WorkToolState,
 )
 from uavshield.project_locks import project_lock
 from uavshield.projects.models import ProjectDocument
@@ -79,9 +80,15 @@ def default_mode(item: TestItem) -> InspectionMode | None:
     return "separate" if len(item.targets) > 1 else None
 
 
-def next_status(status: WorkStatus, note: str) -> WorkStatus:
-    """Saving actual content starts a work; deleting content never resets it."""
-    if status == "not_started" and note:
+def next_status(
+    status: WorkStatus, note: str, tools_state: WorkToolState = "unconfirmed"
+) -> WorkStatus:
+    """Saving actual content starts a work; deleting content never resets it.
+
+    Confirming tool usage or N/A counts as content as well; staying
+    unconfirmed with a blank note never starts a work.
+    """
+    if status == "not_started" and (note or tools_state != "unconfirmed"):
         return "in_progress"
     return status
 
@@ -142,6 +149,8 @@ class InspectionWorkService:
                 raise InspectionWorkInvalidError(
                     [ProjectIssue("note", "errors.inspectionWork.noteTooLong")]
                 )
+            tool_ids = list(dict.fromkeys(request.tool_ids))
+            self._validate_tools(document, request.test_item_id, request.tools_state, tool_ids)
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
@@ -149,7 +158,9 @@ class InspectionWorkService:
                 update={
                     "note": note,
                     "revision": work.revision + 1,
-                    "status": next_status(work.status, note),
+                    "status": next_status(work.status, note, request.tools_state),
+                    "tools_state": request.tools_state,
+                    "tool_ids": tool_ids,
                 }
             )
             document = self._replace_work(document, request.test_item_id, request.target, updated)
@@ -189,6 +200,42 @@ class InspectionWorkService:
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
         return resolved
+
+    @staticmethod
+    def _validate_tools(
+        document: ProjectDocument,
+        test_item_id: str,
+        tools_state: WorkToolState,
+        tool_ids: list[str],
+    ) -> None:
+        """Enforce the three mutually exclusive tool states of one work.
+
+        Unconfirmed keeps the selection empty, using needs at least one
+        project tool that joined this test item, and N/A forbids any tool.
+        """
+        if tools_state == "using" and not tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tools_state", "errors.inspectionWork.toolsRequired")]
+            )
+        if tools_state == "na" and tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tool_ids", "errors.inspectionWork.toolsNotApplicable")]
+            )
+        if tools_state == "unconfirmed" and tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tools_state", "errors.inspectionWork.toolsUnconfirmed")]
+            )
+        known = {tool.tool_id: tool for tool in document.tools}
+        for tool_id in tool_ids:
+            tool = known.get(tool_id)
+            if tool is None:
+                raise InspectionWorkInvalidError(
+                    [ProjectIssue("tool_ids", "errors.inspectionWork.toolUnknown")]
+                )
+            if test_item_id not in tool.test_item_ids:
+                raise InspectionWorkInvalidError(
+                    [ProjectIssue("tool_ids", "errors.inspectionWork.toolNotAvailable")]
+                )
 
     def _load(self, resolved: Path) -> tuple[ProjectDocument, StandardDocument]:
         document = load_project_document(resolved)
@@ -333,6 +380,8 @@ class InspectionWorkService:
             status=work.status,
             revision=work.revision,
             note=work.note,
+            tools_state=work.tools_state,
+            tool_ids=list(work.tool_ids),
         )
 
     @staticmethod

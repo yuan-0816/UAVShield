@@ -8,6 +8,7 @@ StandardTarget = Literal["UAV", "GCS"]
 WorkTarget = Literal["UAV", "GCS", "UAV_GCS"]
 WorkStatus = Literal["not_started", "in_progress", "completed"]
 InspectionMode = Literal["separate", "joint"]
+WorkToolState = Literal["unconfirmed", "using", "na"]
 
 MAX_NOTE_LENGTH = 500
 
@@ -20,6 +21,8 @@ class InspectionWorkData(BaseModel):
     status: WorkStatus = "not_started"
     revision: int = 0
     note: str = ""
+    tools_state: WorkToolState = "unconfirmed"
+    tool_ids: list[str] = Field(default_factory=list[str])
 
 
 class InspectionTestItemWork(BaseModel):
@@ -75,14 +78,20 @@ class InspectionWorkResponse(BaseModel):
     status: WorkStatus
     revision: int
     note: str
+    tools_state: WorkToolState = "unconfirmed"
+    tool_ids: list[str] = Field(default_factory=list[str])
 
 
 class InspectionWorkSaveRequest(BaseModel):
+    """Full edit snapshot of one work, guarded by the expected revision."""
+
     path: str
     test_item_id: str
     target: WorkTarget
     expected_revision: int
     note: str = ""
+    tools_state: WorkToolState = "unconfirmed"
+    tool_ids: list[str] = Field(default_factory=list[str])
 
 
 class InspectionModeSwitchRequest(BaseModel):
