@@ -392,3 +392,258 @@ def test_connection_ids_must_be_unique_within_work(tmp_path: Path) -> None:
     assert duplicated.json()["issues"][0]["message_key"] == (
         "errors.inspectionWork.duplicateElementId"
     )
+
+
+def create_scenario(client: TestClient, target: Path, expected_revision: int) -> str:
+    response = client.post(
+        "/api/inspection-work/scenario",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": expected_revision,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["scenarios"][-1]["scenario_id"]
+
+
+def create_entry(
+    client: TestClient, target: Path, expected_revision: int, scenario_id: str
+) -> str:
+    response = client.post(
+        "/api/inspection-work/scenario-step",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": expected_revision,
+            "scenario_id": scenario_id,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["scenarios"][-1]["nodes"][0]["node_id"]
+
+
+def add_node(
+    client: TestClient, target: Path, payload: dict[str, Any]
+) -> Any:
+    return client.post(
+        "/api/inspection-work/scenario-node",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            **payload,
+        },
+    )
+
+
+def test_add_scenario_node_appends_operation_and_connects(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    scenario_id = create_scenario(client, target, 0)
+    entry_id = create_entry(client, target, 1, scenario_id)
+
+    created = add_node(
+        client,
+        target,
+        {"expected_revision": 2, "scenario_id": scenario_id, "source_node_id": entry_id},
+    )
+
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["revision"] == 3
+    assert body["status"] == "in_progress"
+    nodes = body["scenarios"][0]["nodes"]
+    assert [node["kind"] for node in nodes] == ["operation", "operation"]
+    new_node = nodes[1]
+    assert new_node["node_id"] != entry_id
+    assert len(new_node["node_id"]) == 32
+    assert new_node["text"] == ""
+    assert new_node["position"] is None
+    connections = body["scenarios"][0]["connections"]
+    assert len(connections) == 1
+    assert connections[0]["source_node_id"] == entry_id
+    assert connections[0]["target_node_id"] == new_node["node_id"]
+    assert len(connections[0]["connection_id"]) == 32
+
+    reopened = read_work(client, target)
+    assert len(reopened.json()["scenarios"][0]["connections"]) == 1
+
+
+def test_add_scenario_node_inserts_operation_and_rewires_successor(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    scenario_id = create_scenario(client, target, 0)
+    entry_id = create_entry(client, target, 1, scenario_id)
+    result = add_node(
+        client,
+        target,
+        {
+            "expected_revision": 2,
+            "scenario_id": scenario_id,
+            "source_node_id": entry_id,
+            "kind": "result",
+            "result_type": "pass",
+        },
+    )
+    assert result.status_code == 200, result.text
+    original_connection = result.json()["scenarios"][0]["connections"][0]
+
+    inserted = add_node(
+        client,
+        target,
+        {"expected_revision": 3, "scenario_id": scenario_id, "source_node_id": entry_id},
+    )
+
+    assert inserted.status_code == 200, inserted.text
+    body = inserted.json()
+    nodes = body["scenarios"][0]["nodes"]
+    assert [node["kind"] for node in nodes] == ["operation", "operation", "result"]
+    middle_id = nodes[1]["node_id"]
+    connections = body["scenarios"][0]["connections"]
+    assert len(connections) == 2
+    rewired = next(
+        connection
+        for connection in connections
+        if connection["connection_id"] == original_connection["connection_id"]
+    )
+    assert rewired["source_node_id"] == middle_id
+    assert rewired["target_node_id"] == nodes[2]["node_id"]
+    added = next(
+        connection
+        for connection in connections
+        if connection["connection_id"] != original_connection["connection_id"]
+    )
+    assert added["source_node_id"] == entry_id
+    assert added["target_node_id"] == middle_id
+
+
+def test_add_scenario_node_reuses_existing_result_type(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    saved = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "情境一",
+                "nodes": [
+                    {"node_id": "entry-1", "kind": "operation", "text": ""},
+                    {"node_id": "op-1", "kind": "operation", "text": ""},
+                ],
+            }
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+
+    first = add_node(
+        client,
+        target,
+        {
+            "expected_revision": 1,
+            "scenario_id": "scenario-1",
+            "source_node_id": "op-1",
+            "kind": "result",
+            "result_type": "pass",
+        },
+    )
+    assert first.status_code == 200, first.text
+    body = first.json()
+    result_nodes = [
+        node
+        for node in body["scenarios"][0]["nodes"]
+        if node["kind"] == "result"
+    ]
+    assert len(result_nodes) == 1
+    result_id = result_nodes[0]["node_id"]
+
+    second = add_node(
+        client,
+        target,
+        {
+            "expected_revision": 2,
+            "scenario_id": "scenario-1",
+            "source_node_id": "entry-1",
+            "kind": "result",
+            "result_type": "pass",
+        },
+    )
+
+    assert second.status_code == 200, second.text
+    body = second.json()
+    assert (
+        len([node for node in body["scenarios"][0]["nodes"] if node["kind"] == "result"]) == 1
+    )
+    targets = [
+        connection["target_node_id"]
+        for connection in body["scenarios"][0]["connections"]
+    ]
+    assert targets.count(result_id) == 2
+
+
+def test_add_scenario_node_rejects_illegal_requests(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    scenario_id = create_scenario(client, target, 0)
+    entry_id = create_entry(client, target, 1, scenario_id)
+    with_successor = add_node(
+        client,
+        target,
+        {"expected_revision": 2, "scenario_id": scenario_id, "source_node_id": entry_id},
+    )
+    assert with_successor.status_code == 200, with_successor.text
+    operation_id = with_successor.json()["scenarios"][0]["nodes"][1]["node_id"]
+
+    insert_result = add_node(
+        client,
+        target,
+        {
+            "expected_revision": 3,
+            "scenario_id": scenario_id,
+            "source_node_id": entry_id,
+            "kind": "result",
+            "result_type": "fail",
+        },
+    )
+    assert insert_result.status_code == 422, insert_result.text
+    payload = insert_result.json()
+    assert payload["field_path"] == "source_node_id"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.resultHasSuccessor"
+
+    missing_type = add_node(
+        client,
+        target,
+        {
+            "expected_revision": 3,
+            "scenario_id": scenario_id,
+            "source_node_id": operation_id,
+            "kind": "result",
+        },
+    )
+    assert missing_type.status_code == 422, missing_type.text
+    assert missing_type.json()["field_path"] == "result_type"
+    assert missing_type.json()["issues"][0]["message_key"] == (
+        "errors.inspectionWork.resultTypeRequired"
+    )
+
+    unknown_source = add_node(
+        client,
+        target,
+        {
+            "expected_revision": 3,
+            "scenario_id": scenario_id,
+            "source_node_id": "ghost-node",
+        },
+    )
+    assert unknown_source.status_code == 404
+    assert unknown_source.json()["code"] == "inspection_work_not_found"
+
+    stale = add_node(
+        client,
+        target,
+        {"expected_revision": 1, "scenario_id": scenario_id, "source_node_id": entry_id},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "inspection_work_revision_conflict"

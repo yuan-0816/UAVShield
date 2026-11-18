@@ -18,6 +18,7 @@ from uavshield.inspection_work.models import (
     InspectionMaterialListResponse,
     InspectionMaterialRecord,
     InspectionModeSwitchRequest,
+    InspectionScenarioNodeRequest,
     InspectionTestItemNav,
     InspectionWorkResponse,
     InspectionWorkSaveRequest,
@@ -186,6 +187,12 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionCanvasCommandRequest,
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.add_scenario_step(request))
+
+    @router.post("/inspection-work/scenario-node", response_model=InspectionWorkResponse)
+    def add_scenario_node(
+        request: InspectionScenarioNodeRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.add_scenario_node(request))
 
     @router.post("/inspection-work/mode", response_model=InspectionTestItemNav)
     def switch_mode(

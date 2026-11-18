@@ -34,6 +34,7 @@ from uavshield.inspection_work.models import (
     InspectionMode,
     InspectionModeSwitchRequest,
     InspectionScenario,
+    InspectionScenarioNodeRequest,
     InspectionTestItemNav,
     InspectionTestItemWork,
     InspectionWorkData,
@@ -394,6 +395,88 @@ def _has_cycle(graph: dict[str, list[str]]) -> bool:
     return any(visit(node_id) for node_id in graph)
 
 
+def wire_new_node(
+    scenario: InspectionScenario, request: InspectionScenarioNodeRequest
+) -> InspectionScenario:
+    """Insert the requested node after its source and repair the links."""
+    source_position = next(
+        (
+            position
+            for position, node in enumerate(scenario.nodes)
+            if node.node_id == request.source_node_id
+        ),
+        None,
+    )
+    if source_position is None:
+        raise InspectionWorkNotFoundError
+    source = scenario.nodes[source_position]
+    if source.kind == "result":
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("source_node_id", "errors.inspectionWork.connectionSourceInvalid")]
+        )
+    successor = next(
+        (
+            connection
+            for connection in scenario.connections
+            if connection.source_node_id == source.node_id
+        ),
+        None,
+    )
+    nodes = list(scenario.nodes)
+    connections = list(scenario.connections)
+    source_handle = request.source_handle
+    target_handle = request.target_handle
+
+    if request.kind == "operation":
+        new_node = InspectionCanvasNode(node_id=uuid.uuid4().hex, kind="operation")
+        nodes.insert(source_position + 1, new_node)
+        target_id = new_node.node_id
+        if successor is not None:
+            connections = [
+                connection.model_copy(update={"source_node_id": new_node.node_id})
+                if connection.connection_id == successor.connection_id
+                else connection
+                for connection in connections
+            ]
+    else:
+        result_type = request.result_type
+        if result_type is None:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("result_type", "errors.inspectionWork.resultTypeRequired")]
+            )
+        if successor is not None:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("source_node_id", "errors.inspectionWork.resultHasSuccessor")]
+            )
+        existing = next(
+            (
+                node
+                for node in nodes
+                if node.kind == "result" and node.result_type == result_type
+            ),
+            None,
+        )
+        if existing is None:
+            new_node = InspectionCanvasNode(
+                node_id=uuid.uuid4().hex, kind="result", result_type=result_type
+            )
+            nodes.append(new_node)
+            target_id = new_node.node_id
+        else:
+            target_id = existing.node_id
+
+    connections.append(
+        InspectionConnection(
+            connection_id=uuid.uuid4().hex,
+            source_node_id=source.node_id,
+            target_node_id=target_id,
+            source_handle=source_handle,
+            target_handle=target_handle,
+        )
+    )
+    return scenario.model_copy(update={"nodes": nodes, "connections": connections})
+
+
 def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
     """Works that participate in the current inspection for this test item."""
     if len(item.targets) == 1:
@@ -563,6 +646,33 @@ class InspectionWorkService:
 
         return self._apply_structure_change(request, change)
 
+    def add_scenario_node(self, request: InspectionScenarioNodeRequest) -> InspectionWorkResponse:
+        """Create one operation or result node wired to its source (ticket 06).
+
+        Without a successor the node is appended and connected. With a
+        successor an operation node is inserted and the original connection is
+        rewired through it; result nodes are never inserted, and an existing
+        result type is reused instead of duplicated.
+        """
+        if request.kind == "result" and request.result_type is None:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("result_type", "errors.inspectionWork.resultTypeRequired")]
+            )
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    scenario = wire_new_node(scenario, request)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
     def _apply_structure_change(
         self,
         request: InspectionCanvasCommandRequest,
@@ -579,6 +689,9 @@ class InspectionWorkService:
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
             updated = change(work)
+            issues = validate_canvas(updated.common_steps, updated.scenarios)
+            if issues:
+                raise InspectionWorkInvalidError(issues)
             updated = updated.model_copy(
                 update={
                     "revision": work.revision + 1,
