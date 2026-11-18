@@ -21,7 +21,7 @@ import type {
   NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Alert, Button, Dropdown, Input } from "antd";
+import { Alert, Button, Dropdown, Input, Modal } from "antd";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -32,6 +32,7 @@ import {
   buildCanvasLayout,
   buildInnerEdges,
   CANVAS_LAYOUT,
+  participatingScenarios,
   SYSTEM_FINAL_ID,
   SYSTEM_START_ID,
   type CanvasPoint,
@@ -75,6 +76,7 @@ type ScenarioData = {
   onRename: (name: string) => void;
   onCommitRename: () => void;
   onAddFirstStep: () => void;
+  onExclude: () => void;
 };
 
 type OperationData = TextEditData & {
@@ -253,18 +255,42 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
 function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
   const { t } = useTranslation();
   return (
-    <div className="inspection-canvas-scenario nodrag nopan">
-      <div className="inspection-canvas-scenario__header">
-        <Input
-          size="small"
-          value={data.name}
-          placeholder={t("inspectionWork.canvas.scenarioPlaceholder")}
-          aria-label={t("inspectionWork.canvas.scenarioNameLabel")}
+    <div className="inspection-canvas-scenario nopan">
+      <div className="inspection-canvas-scenario__bar">
+        <div className="inspection-canvas-scenario__header nodrag">
+          <Input
+            size="small"
+            value={data.name}
+            placeholder={t("inspectionWork.canvas.scenarioPlaceholder")}
+            aria-label={t("inspectionWork.canvas.scenarioNameLabel")}
+            disabled={data.blocked}
+            status={data.fieldError === null ? undefined : "error"}
+            onChange={(event) => data.onRename(event.target.value)}
+            onBlur={data.onCommitRename}
+          />
+        </div>
+        <Dropdown
+          trigger={["click"]}
           disabled={data.blocked}
-          status={data.fieldError === null ? undefined : "error"}
-          onChange={(event) => data.onRename(event.target.value)}
-          onBlur={data.onCommitRename}
-        />
+          menu={{
+            items: [{ key: "exclude", label: t("inspectionWork.canvas.excludeScenario") }],
+            onClick: ({ key }) => {
+              if (key === "exclude") {
+                data.onExclude();
+              }
+            },
+          }}
+        >
+          <Button
+            size="small"
+            className="nodrag"
+            disabled={data.blocked}
+            autoInsertSpace={false}
+            aria-label={t("inspectionWork.canvas.scenarioMoreLabel")}
+          >
+            {t("inspectionWork.canvas.scenarioMore")}
+          </Button>
+        </Dropdown>
       </div>
       {data.fieldError !== null && (
         <p className="inspection-canvas-scenario__error" role="alert">
@@ -433,6 +459,8 @@ export type InspectionWorkCanvasProps = {
   onAddScenario: () => void;
   onRenameScenario: (scenarioId: string, name: string) => void;
   onCommitScenarioRename: () => void;
+  onExcludeScenario: (scenarioId: string) => void;
+  onRestoreScenario: (scenarioId: string) => void;
   onAddCommonStep: () => void;
   onDeleteCommonStep: (nodeId: string) => void;
   onAddFirstStep: (scenarioId: string) => void;
@@ -475,6 +503,8 @@ function CanvasFlow({
   onAddScenario,
   onRenameScenario,
   onCommitScenarioRename,
+  onExcludeScenario,
+  onRestoreScenario,
   onAddCommonStep,
   onDeleteCommonStep,
   onAddFirstStep,
@@ -493,6 +523,7 @@ function CanvasFlow({
   const [dragPositions, setDragPositions] = useState<Record<string, CanvasPoint>>({});
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [reconnectId, setReconnectId] = useState<string | null>(null);
+  const [removedOpen, setRemovedOpen] = useState(false);
 
   useEffect(() => {
     if (focusScenarioId === null) {
@@ -652,6 +683,9 @@ function CanvasFlow({
     });
   }
   structure.scenarios.forEach((scenario, index) => {
+    if (scenario.excluded) {
+      return;
+    }
     const scenarioId = scenario.scenario_id;
     nodes.push({
       id: scenarioId,
@@ -666,6 +700,7 @@ function CanvasFlow({
         onRename: (name: string) => onRenameScenario(scenarioId, name),
         onCommitRename: onCommitScenarioRename,
         onAddFirstStep: () => onAddFirstStep(scenarioId),
+        onExclude: () => onExcludeScenario(scenarioId),
       },
       zIndex: 0,
       deletable: false,
@@ -787,6 +822,9 @@ function CanvasFlow({
     markerEnd: { type: MarkerType.ArrowClosed },
   }));
   for (const scenario of structure.scenarios) {
+    if (scenario.excluded) {
+      continue;
+    }
     for (const edge of buildInnerEdges(scenario)) {
       const id = edge.id;
       edges.push({
@@ -825,7 +863,7 @@ function CanvasFlow({
           deleteKeyCode={null}
           aria-label={t("inspectionWork.canvas.canvasLabel")}
         >
-          {structure.scenarios.length === 0 && (
+          {participatingScenarios(structure.scenarios).length === 0 && (
             <Panel position="top-center" className="inspection-work-canvas__hint">
               {t("inspectionWork.canvas.noScenario")}
             </Panel>
@@ -845,7 +883,46 @@ function CanvasFlow({
         <Button disabled={commandsBlocked} onClick={onAddScenario}>
           {t("inspectionWork.canvas.addScenario")}
         </Button>
+        <Button onClick={() => setRemovedOpen(true)}>
+          {t("inspectionWork.canvas.removedScenarios")}
+        </Button>
       </div>
+      {removedOpen && (
+        <Modal
+          open
+          title={t("inspectionWork.canvas.removedScenarios")}
+          footer={null}
+          onCancel={() => setRemovedOpen(false)}
+        >
+          <p>{t("inspectionWork.canvas.removedScenariosHint")}</p>
+          {participatingScenarios(structure.scenarios).length ===
+            structure.scenarios.length ? (
+            <p>{t("inspectionWork.canvas.removedScenariosEmpty")}</p>
+          ) : (
+            <ul>
+              {structure.scenarios
+                .filter((scenario) => scenario.excluded)
+                .map((scenario) => (
+                  <li key={scenario.scenario_id} className="inspection-canvas-scenario__removed">
+                    <span>
+                      {scenario.name.trim() === ""
+                        ? t("inspectionWork.canvas.unnamedScenario")
+                        : scenario.name}
+                    </span>
+                    <Button
+                      size="small"
+                      autoInsertSpace={false}
+                      disabled={commandsBlocked}
+                      onClick={() => onRestoreScenario(scenario.scenario_id)}
+                    >
+                      {t("inspectionWork.canvas.restoreScenario")}
+                    </Button>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </Modal>
+      )}
     </div>
   );
 }

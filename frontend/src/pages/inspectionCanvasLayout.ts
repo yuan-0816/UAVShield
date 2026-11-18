@@ -18,10 +18,15 @@ export type WorkStructure = {
   scenarios: CanvasScenario[];
 };
 
-/** One scenario frame with its node list and connections always present. */
+/** One scenario frame with its node list and connections always present.
+
+  `excluded` marks a scenario moved out of the current inspection: it keeps
+  its stored data and its slot in the scenario array but is not rendered.
+  */
 export type CanvasScenario = {
   scenario_id: string;
   name: string;
+  excluded: boolean;
   nodes: InspectionCanvasNode[];
   connections: InspectionConnection[];
 };
@@ -36,10 +41,16 @@ export function normalizeWorkStructure(raw: {
     scenarios: (raw.scenarios ?? []).map((scenario) => ({
       scenario_id: scenario.scenario_id,
       name: scenario.name,
+      excluded: scenario.excluded ?? false,
       nodes: scenario.nodes ?? [],
       connections: scenario.connections ?? [],
     })),
   };
+}
+
+/** Scenarios currently participating in the inspection, in display order. */
+export function participatingScenarios(scenarios: CanvasScenario[]): CanvasScenario[] {
+  return scenarios.filter((scenario) => !scenario.excluded);
 }
 
 export type CanvasPoint = { x: number; y: number };
@@ -141,7 +152,8 @@ function placeScenario(scenario: CanvasScenario): ScenarioPlacement {
 }
 
 export function buildCanvasLayout(structure: WorkStructure): CanvasLayout {
-  const { common_steps: steps, scenarios } = structure;
+  const { common_steps: steps } = structure;
+  const scenarios = participatingScenarios(structure.scenarios);
   const stepX = (index: number): number =>
     CANVAS_LAYOUT.start.width +
     CANVAS_LAYOUT.columnGap +
@@ -234,15 +246,16 @@ export function buildCanvasEdges(structure: WorkStructure): CanvasOuterEdge[] {
     }
   }
   const last = chain[chain.length - 1] ?? SYSTEM_START_ID;
+  const scenarios = participatingScenarios(structure.scenarios);
 
-  if (structure.scenarios.length === 0) {
+  if (scenarios.length === 0) {
     connect(last, SYSTEM_FINAL_ID);
     return edges;
   }
-  for (const scenario of structure.scenarios) {
+  for (const scenario of scenarios) {
     connect(last, scenario.scenario_id);
   }
-  for (const scenario of structure.scenarios) {
+  for (const scenario of scenarios) {
     connect(scenario.scenario_id, SYSTEM_FINAL_ID);
   }
   return edges;

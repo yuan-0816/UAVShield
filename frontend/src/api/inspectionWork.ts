@@ -20,6 +20,12 @@ export type InspectionScenarioConnectionRequest =
   components["schemas"]["InspectionScenarioConnectionRequest"];
 export type InspectionScenarioConnectionDeleteRequest =
   components["schemas"]["InspectionScenarioConnectionDeleteRequest"];
+export type InspectionScenarioCommandRequest =
+  components["schemas"]["InspectionScenarioCommandRequest"];
+export type InspectionScenarioOrderRequest = components["schemas"]["InspectionScenarioOrderRequest"];
+export type InspectionScenarioDeleteRequest =
+  components["schemas"]["InspectionScenarioDeleteRequest"];
+export type ScenarioDeleteImpact = components["schemas"]["ScenarioDeleteImpact"];
 export type InspectionConnection = components["schemas"]["InspectionConnection"];
 export type InspectionResultType = NonNullable<
   components["schemas"]["InspectionCanvasNode"]["result_type"]
@@ -75,9 +81,11 @@ export function switchInspectionMode(
   });
 }
 
+/** Shared body shape of every canvas command endpoint (ticket 10 added the
+  scenario lifecycle commands, which reuse the same posting style). */
 function postCanvasCommand(
   path: string,
-  request: InspectionCanvasCommandRequest,
+  request: { path: string; test_item_id: string; target: InspectionWorkTarget },
 ): Promise<InspectionWorkResponse> {
   return apiRequest<InspectionWorkResponse>(path, {
     method: "POST",
@@ -134,6 +142,47 @@ export function deleteInspectionScenarioConnection(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
+}
+
+export function excludeInspectionScenario(
+  request: InspectionScenarioCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-exclude", request);
+}
+
+export function restoreInspectionScenario(
+  request: InspectionScenarioCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-restore", request);
+}
+
+export function orderInspectionScenarios(
+  request: InspectionScenarioOrderRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-order", request);
+}
+
+export function fetchScenarioDeleteImpact(
+  path: string,
+  testItemId: string,
+  target: InspectionWorkTarget,
+  scenarioId: string,
+): Promise<ScenarioDeleteImpact> {
+  const params = new URLSearchParams({
+    path,
+    test_item_id: testItemId,
+    target,
+    scenario_id: scenarioId,
+  });
+  return apiRequest<ScenarioDeleteImpact>(
+    `/api/inspection-work/scenario-delete-impact?${params.toString()}`,
+  );
+}
+
+export function deleteInspectionScenario(
+  request: InspectionScenarioDeleteRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-delete", request);
 }
 
 export function fetchInspectionMaterials(

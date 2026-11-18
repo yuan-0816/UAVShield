@@ -70,6 +70,9 @@ const workspaceBody = {
   ],
 };
 
+/** Scenario payloads may omit `excluded`; the backend defaults it to false. */
+type ServerScenario = Omit<InspectionScenario, "excluded"> & { excluded?: boolean };
+
 type ServerWork = {
   project_id: string;
   chapter_id: string;
@@ -80,7 +83,7 @@ type ServerWork = {
   revision: number;
   note: string;
   common_steps: InspectionCanvasNode[];
-  scenarios: InspectionScenario[];
+  scenarios: ServerScenario[];
 };
 
 function initialServerWork(): ServerWork {

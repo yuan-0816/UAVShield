@@ -757,9 +757,24 @@ body {
   background: #ffffff;
 }
 
-.inspection-canvas-scenario__header {
+.inspection-canvas-scenario__bar {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: 6px;
   min-height: 32px;
+}
+
+.inspection-canvas-scenario__header {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.inspection-canvas-scenario__removed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .inspection-canvas-scenario__error {

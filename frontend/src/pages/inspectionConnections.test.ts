@@ -17,7 +17,7 @@ function scenario(
   nodes: InspectionCanvasNode[],
   connections: InspectionScenario["connections"] = [],
 ): InspectionScenario {
-  return { scenario_id: scenarioId, name: scenarioId, nodes, connections };
+  return { scenario_id: scenarioId, name: scenarioId, excluded: false, nodes, connections };
 }
 
 function connection(

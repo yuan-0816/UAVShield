@@ -1,0 +1,366 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../i18n";
+import type {
+  InspectionCanvasNode,
+  InspectionScenario,
+} from "../api/inspectionWork";
+import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
+
+// React Flow rendering makes these interaction tests heavier than average, and
+// the shared machine load pushes the default 5s limit into flake territory.
+vi.setConfig({ testTimeout: 15000 });
+
+// jsdom cannot reproduce pointer geometry, so the engine callbacks that a real
+// drag would invoke are driven directly; everything below them is our code.
+const capturedFlow = vi.hoisted(() => ({
+  current: null as Record<string, unknown> | null,
+}));
+
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@xyflow/react")>();
+  const React = await import("react");
+  return {
+    ...actual,
+    ReactFlow: (props: Record<string, unknown>) => {
+      capturedFlow.current = props;
+      return React.createElement(actual.ReactFlow as never, props as never);
+    },
+  };
+});
+
+function jsonResponse(body: unknown): Response {
+  return { ok: true, status: 200, json: async () => body } as Response;
+}
+
+function errorResponse(status: number, body: unknown): Response {
+  return { ok: false, status, json: async () => body } as Response;
+}
+
+const workspaceBody = {
+  project_id: "project-1",
+  standard_version_id: "standard-1",
+  chapter_ids: ["6"],
+  chapters: [
+    {
+      chapter_id: "6",
+      name: "無人機系統",
+      test_items: [
+        {
+          test_item_id: "6.1.1",
+          name: "機體盤查",
+          targets: ["UAV"],
+          mode: null,
+          works: [
+            {
+              target: "UAV",
+              work_id: "work-1",
+              status: "not_started",
+              revision: 0,
+              is_active: true,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+type ServerWork = {
+  project_id: string;
+  chapter_id: string;
+  test_item_id: string;
+  target: string;
+  work_id: string;
+  status: string;
+  revision: number;
+  note: string;
+  common_steps: InspectionCanvasNode[];
+  scenarios: InspectionScenario[];
+};
+
+type RecordedCall = { path: string; body: Record<string, unknown>; method: string };
+
+function buildImpact(scenario: InspectionScenario): Record<string, unknown> {
+  const nodes = scenario.nodes ?? [];
+  const connections = scenario.connections ?? [];
+  return {
+    scenario_id: scenario.scenario_id,
+    name: scenario.name,
+    node_count: nodes.length,
+    connection_count: connections.length,
+    field_value_count: 0,
+    answer_count: 0,
+    result_count: nodes.filter((node) => node.kind === "result").length,
+    figure_group_count: 0,
+    material_usages: [],
+    empty: nodes.length === 0 && connections.length === 0,
+  };
+}
+
+function applyOrder(server: ServerWork, body: Record<string, unknown>): void {
+  const ids = (body["scenario_ids"] ?? []) as string[];
+  const byId = new Map(server.scenarios.map((scenario) => [scenario.scenario_id, scenario]));
+  let cursor = 0;
+  server.scenarios = server.scenarios.map((scenario) => {
+    if (scenario.excluded === true) {
+      return scenario;
+    }
+    const next = byId.get(ids[cursor] ?? "");
+    cursor += 1;
+    return next ?? scenario;
+  });
+}
+
+function mockLifecycleApi(options: { status?: string } = {}) {
+  const server: ServerWork = {
+    project_id: "project-1",
+    chapter_id: "6",
+    test_item_id: "6.1.1",
+    target: "UAV",
+    work_id: "work-1",
+    status: options.status ?? "not_started",
+    revision: 0,
+    note: "",
+    common_steps: [],
+    scenarios: [],
+  };
+  const calls: RecordedCall[] = [];
+  const puts: Record<string, unknown>[] = [];
+
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url.includes("/api/inspection-work/workspace")) {
+      return jsonResponse(workspaceBody);
+    }
+    if (url.includes("/api/inspection-work/materials")) {
+      return jsonResponse({
+        project_id: "project-1",
+        test_item_id: "6.1.1",
+        target: "UAV",
+        photos: [],
+        files: [],
+      });
+    }
+    if (url.includes("/inspection-work/scenario-delete-impact")) {
+      const scenarioId = new URL(url).searchParams.get("scenario_id") ?? "";
+      const scenario = server.scenarios.find((entry) => entry.scenario_id === scenarioId);
+      if (scenario === undefined) {
+        return errorResponse(404, {
+          code: "inspection_work_not_found",
+          message_key: "errors.inspectionWork.notFound",
+          field_path: null,
+          params: {},
+          issues: [],
+        });
+      }
+      return jsonResponse(buildImpact(scenario));
+    }
+    if (method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      calls.push({ path: url, body, method });
+      const scenarioId = String(body["scenario_id"] ?? "");
+      const scenario = server.scenarios.find((entry) => entry.scenario_id === scenarioId);
+      if (url.includes("/inspection-work/scenario-order")) {
+        applyOrder(server, body);
+        server.revision += 1;
+        return jsonResponse({ ...server });
+      }
+      if (url.includes("/inspection-work/scenario-delete")) {
+        if (scenario === undefined) {
+          return errorResponse(404, {
+            code: "inspection_work_not_found",
+            message_key: "errors.inspectionWork.notFound",
+            field_path: null,
+            params: {},
+            issues: [],
+          });
+        }
+        const impact = buildImpact(scenario);
+        if (impact["empty"] !== true && body["confirm"] !== true) {
+          return errorResponse(422, {
+            code: "scenario_delete_confirm_required",
+            message_key: "errors.inspectionWork.scenarioDeleteConfirmRequired",
+            field_path: "confirm",
+            params: {},
+            issues: [],
+          });
+        }
+        server.scenarios = server.scenarios.filter((entry) => entry !== scenario);
+        server.revision += 1;
+        return jsonResponse({ ...server });
+      }
+      if (scenario !== undefined) {
+        server.revision += 1;
+        if (url.includes("/inspection-work/scenario-exclude")) {
+          server.scenarios = server.scenarios.map((entry) =>
+            entry.scenario_id === scenarioId ? { ...entry, excluded: true } : entry,
+          );
+        } else if (url.includes("/inspection-work/scenario-restore")) {
+          server.scenarios = server.scenarios.map((entry) =>
+            entry.scenario_id === scenarioId ? { ...entry, excluded: false } : entry,
+          );
+        }
+        return jsonResponse({ ...server });
+      }
+      server.revision += 1;
+      return jsonResponse({ ...server });
+    }
+    if (method === "PUT") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      puts.push(body);
+      if (Number(body["expected_revision"]) !== server.revision) {
+        return errorResponse(409, {
+          code: "inspection_work_revision_conflict",
+          message_key: "errors.inspectionWork.revisionConflict",
+          field_path: null,
+          params: {
+            expected: String(body["expected_revision"]),
+            actual: String(server.revision),
+          },
+          issues: [],
+        });
+      }
+      server.revision += 1;
+      server.note = String(body["note"]);
+      if (Array.isArray(body["common_steps"])) {
+        server.common_steps = body["common_steps"] as InspectionCanvasNode[];
+      }
+      if (Array.isArray(body["scenarios"])) {
+        server.scenarios = body["scenarios"] as InspectionScenario[];
+      }
+      return jsonResponse({ ...server });
+    }
+    if (url.includes("/api/inspection-work/work")) {
+      return jsonResponse({ ...server });
+    }
+    throw new Error(`unexpected ${url}`);
+  });
+
+  return { server, calls, puts };
+}
+
+function renderTab() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ProjectInspectionWorkTab projectPath="C:\projects\測試專案" />
+    </QueryClientProvider>,
+  );
+}
+
+async function openWork(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+  await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+}
+
+function frameOf(scenarioId: string): HTMLElement {
+  const frame = document.querySelector(`.react-flow__node[data-id="${scenarioId}"]`);
+  if (!(frame instanceof HTMLElement)) {
+    throw new Error(`scenario frame ${scenarioId} not found`);
+  }
+  return frame;
+}
+
+function scenarioWithEntry(scenarioId: string, name: string): InspectionScenario {
+  const entry: InspectionCanvasNode = {
+    node_id: `entry-${scenarioId}`,
+    kind: "operation",
+    text: "",
+  };
+  return {
+    scenario_id: scenarioId,
+    name,
+    excluded: false,
+    nodes: [entry],
+    connections: [],
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("情境生命週期", () => {
+  it("情境更多選單可把情境移出本次檢測", async () => {
+    const api = mockLifecycleApi();
+    api.server.scenarios = [
+      scenarioWithEntry("scenario-1", "USB-A"),
+      {
+        scenario_id: "scenario-2",
+        name: "SD 卡",
+        excluded: false,
+        nodes: [],
+        connections: [],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const frame = await waitFor(() => frameOf("scenario-1"));
+    await user.click(within(frame).getByRole("button", { name: "情境更多操作" }));
+    await user.click(await screen.findByText("移出本次檢測"));
+
+    await waitFor(() =>
+      expect(
+        api.calls.some(
+          (call) => call.path.includes("scenario-exclude") && call.body["scenario_id"] === "scenario-1",
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).toBeNull(),
+    );
+    expect(api.server.scenarios[0]?.excluded).toBe(true);
+    expect(
+      document.querySelector('.react-flow__node[data-id="scenario-2"]'),
+    ).not.toBeNull();
+  });
+
+  it("已移出情境不上畫布，工具列入口可查看並恢復完整資料", async () => {
+    const api = mockLifecycleApi();
+    api.server.scenarios = [
+      scenarioWithEntry("scenario-1", "USB-A"),
+      { ...scenarioWithEntry("scenario-2", "SD 卡"), excluded: true },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    expect(await waitFor(() => frameOf("scenario-1"))).toBeInTheDocument();
+    expect(document.querySelector('.react-flow__node[data-id="scenario-2"]')).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "已移除情境" }));
+    expect(await screen.findByText("SD 卡")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "恢復" }));
+
+    await waitFor(() =>
+      expect(
+        api.calls.some(
+          (call) =>
+            call.path.includes("scenario-restore") && call.body["scenario_id"] === "scenario-2",
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="scenario-2"]')).not.toBeNull(),
+    );
+    expect(api.server.scenarios[1]?.excluded).toBe(false);
+  });
+
+  it("沒有已移出情境時入口顯示空清單", async () => {
+    mockLifecycleApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await user.click(await screen.findByRole("button", { name: "已移除情境" }));
+    expect(await screen.findByText("目前沒有已移除的情境")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "恢復" })).toBeNull();
+  });
+});

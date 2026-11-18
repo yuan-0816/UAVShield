@@ -11,8 +11,10 @@ import {
   createInspectionScenarioStep,
   deleteInspectionScenarioConnection,
   deleteInspectionScenarioNode,
+  excludeInspectionScenario,
   fetchInspectionWork,
   fetchInspectionWorkspace,
+  restoreInspectionScenario,
   saveInspectionScenarioConnection,
   saveInspectionWork,
   switchInspectionMode,
@@ -612,6 +614,35 @@ function WorkEditor({
     }
   }
 
+  function lifecycleCommand(
+    endpoint: (request: {
+      path: string;
+      test_item_id: string;
+      target: InspectionWorkTarget;
+      expected_revision: number;
+      scenario_id: string;
+    }) => Promise<InspectionWorkResponse>,
+    scenarioId: string,
+  ): void {
+    void runCommand(() =>
+      endpoint({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+      }),
+    );
+  }
+
+  function excludeScenario(scenarioId: string): void {
+    lifecycleCommand(excludeInspectionScenario, scenarioId);
+  }
+
+  function restoreScenario(scenarioId: string): void {
+    lifecycleCommand(restoreInspectionScenario, scenarioId);
+  }
+
   function deleteCommonStep(nodeId: string): void {
     const next: WorkStructure = {
       ...structure,
@@ -984,6 +1015,8 @@ function WorkEditor({
         onAddScenario={addScenario}
         onRenameScenario={renameScenario}
         onCommitScenarioRename={commitScenarioRename}
+        onExcludeScenario={excludeScenario}
+        onRestoreScenario={restoreScenario}
         onAddCommonStep={addCommonStep}
         onDeleteCommonStep={deleteCommonStep}
         onAddFirstStep={addFirstStep}
