@@ -677,6 +677,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inspection-work/scenario-node": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Scenario Node */
+        post: operations["add_scenario_node_api_inspection_work_scenario_node_post"];
+        /** Delete Scenario Node */
+        delete: operations["delete_scenario_node_api_inspection_work_scenario_node_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/scenario-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Scenario Connection */
+        post: operations["save_scenario_connection_api_inspection_work_scenario_connection_post"];
+        /** Delete Scenario Connection */
+        delete: operations["delete_scenario_connection_api_inspection_work_scenario_connection_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inspection-work/mode": {
         parameters: {
             query?: never;
@@ -925,6 +961,16 @@ export interface components {
             /** File */
             file: string;
         };
+        /**
+         * CanvasPosition
+         * @description Saved canvas position; layout only, scenario-relative for inner nodes.
+         */
+        CanvasPosition: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
         /** Chapter */
         Chapter: {
             /** Chapter Id */
@@ -1160,6 +1206,9 @@ export interface components {
              * @default
              */
             text: string;
+            /** Result Type */
+            result_type?: ("pass" | "fail" | "not_applicable") | null;
+            position?: components["schemas"]["CanvasPosition"] | null;
         };
         /** InspectionChapterNav */
         InspectionChapterNav: {
@@ -1169,6 +1218,30 @@ export interface components {
             name: string;
             /** Test Items */
             test_items: components["schemas"]["InspectionTestItemNav"][];
+        };
+        /**
+         * InspectionConnection
+         * @description One manual in-scenario connection between two decision tree nodes.
+         */
+        InspectionConnection: {
+            /** Connection Id */
+            connection_id: string;
+            /** Source Node Id */
+            source_node_id: string;
+            /** Target Node Id */
+            target_node_id: string;
+            /**
+             * Source Handle
+             * @default right
+             * @enum {string}
+             */
+            source_handle: "top" | "bottom" | "left" | "right";
+            /**
+             * Target Handle
+             * @default left
+             * @enum {string}
+             */
+            target_handle: "top" | "bottom" | "left" | "right";
         };
         /** InspectionMaterialConfirmMissingRequest */
         InspectionMaterialConfirmMissingRequest: {
@@ -1384,6 +1457,132 @@ export interface components {
             name: string;
             /** Nodes */
             nodes?: components["schemas"]["InspectionCanvasNode"][];
+            /** Connections */
+            connections?: components["schemas"]["InspectionConnection"][];
+        };
+        /**
+         * InspectionScenarioConnectionDeleteRequest
+         * @description Delete one connection without touching either endpoint node.
+         */
+        InspectionScenarioConnectionDeleteRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Scenario Id */
+            scenario_id: string;
+            /** Connection Id */
+            connection_id: string;
+        };
+        /**
+         * InspectionScenarioConnectionRequest
+         * @description Create (no connection_id) or reconnect (connection_id set) one link.
+         */
+        InspectionScenarioConnectionRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Scenario Id */
+            scenario_id: string;
+            /** Source Node Id */
+            source_node_id: string;
+            /** Target Node Id */
+            target_node_id: string;
+            /** Connection Id */
+            connection_id?: string | null;
+            /**
+             * Source Handle
+             * @default right
+             * @enum {string}
+             */
+            source_handle: "top" | "bottom" | "left" | "right";
+            /**
+             * Target Handle
+             * @default left
+             * @enum {string}
+             */
+            target_handle: "top" | "bottom" | "left" | "right";
+        };
+        /**
+         * InspectionScenarioNodeDeleteRequest
+         * @description Delete one scenario node; a middle operation node may auto-rewire.
+         */
+        InspectionScenarioNodeDeleteRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Scenario Id */
+            scenario_id: string;
+            /** Node Id */
+            node_id: string;
+        };
+        /**
+         * InspectionScenarioNodeRequest
+         * @description Create one operation or result node wired to an existing source node.
+         *
+         *     Without a successor the new node is appended and connected; with a
+         *     successor an operation node is inserted and the original connection is
+         *     rewired through it.
+         */
+        InspectionScenarioNodeRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Scenario Id */
+            scenario_id: string;
+            /** Source Node Id */
+            source_node_id: string;
+            /**
+             * Kind
+             * @default operation
+             * @enum {string}
+             */
+            kind: "operation" | "result";
+            /** Result Type */
+            result_type?: ("pass" | "fail" | "not_applicable") | null;
+            /**
+             * Source Handle
+             * @default right
+             * @enum {string}
+             */
+            source_handle: "top" | "bottom" | "left" | "right";
+            /**
+             * Target Handle
+             * @default left
+             * @enum {string}
+             */
+            target_handle: "top" | "bottom" | "left" | "right";
         };
         /** InspectionTestItemNav */
         InspectionTestItemNav: {
@@ -5101,6 +5300,246 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["InspectionCanvasCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    add_scenario_node_api_inspection_work_scenario_node_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionScenarioNodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_scenario_node_api_inspection_work_scenario_node_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionScenarioNodeDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_scenario_connection_api_inspection_work_scenario_connection_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionScenarioConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_scenario_connection_api_inspection_work_scenario_connection_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionScenarioConnectionDeleteRequest"];
             };
         };
         responses: {

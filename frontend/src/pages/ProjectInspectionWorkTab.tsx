@@ -7,13 +7,18 @@ import { ApiRequestError } from "../api/client";
 import {
   createInspectionCommonStep,
   createInspectionScenario,
+  createInspectionScenarioNode,
   createInspectionScenarioStep,
+  deleteInspectionScenarioConnection,
+  deleteInspectionScenarioNode,
   fetchInspectionWork,
   fetchInspectionWorkspace,
+  saveInspectionScenarioConnection,
   saveInspectionWork,
   switchInspectionMode,
   type InspectionCanvasNode,
   type InspectionMode,
+  type InspectionResultType,
   type InspectionScenario,
   type InspectionTestItemNav,
   type InspectionWorkResponse,
@@ -27,7 +32,12 @@ import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 import { InspectionWorkCanvas } from "./InspectionWorkCanvas";
-import { normalizeWorkStructure, type WorkStructure } from "./inspectionCanvasLayout";
+import {
+  normalizeWorkStructure,
+  type CanvasPoint,
+  type WorkStructure,
+} from "./inspectionCanvasLayout";
+import type { NormalizedConnection } from "./inspectionConnections";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
@@ -670,6 +680,179 @@ function WorkEditor({
     );
   }
 
+  function editNodeText(nodeId: string, text: string): void {
+    setStructure((previous) => ({
+      common_steps: previous.common_steps.map((step) =>
+        step.node_id === nodeId ? { ...step, text } : step,
+      ),
+      scenarios: previous.scenarios.map((scenario) => ({
+        ...scenario,
+        nodes: scenario.nodes.map((node) => (node.node_id === nodeId ? { ...node, text } : node)),
+      })),
+    }));
+  }
+
+  function commitNodeText(): void {
+    if (!sameStructure(structure, workStructure)) {
+      scheduleSnapshot(note, structure, toolsState, toolIds);
+    }
+  }
+
+  function addNode(
+    scenarioId: string,
+    sourceNodeId: string,
+    kind: "operation" | "result",
+    resultType: InspectionResultType | null,
+  ): void {
+    void runCommand(() =>
+      createInspectionScenarioNode({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+        source_node_id: sourceNodeId,
+        kind,
+        result_type: resultType,
+        source_handle: "right",
+        target_handle: "left",
+      }),
+    );
+  }
+
+  function deleteNode(scenarioId: string, nodeId: string): void {
+    const scenario = structure.scenarios.find((entry) => entry.scenario_id === scenarioId);
+    const node = scenario?.nodes.find((entry) => entry.node_id === nodeId);
+    if (scenario === undefined || node === undefined) {
+      return;
+    }
+    const affectedConnections = scenario.connections.filter(
+      (connection) => connection.source_node_id === nodeId || connection.target_node_id === nodeId,
+    ).length;
+    const run = (): void => {
+      void runCommand(() =>
+        deleteInspectionScenarioNode({
+          path: projectPath,
+          test_item_id: work.test_item_id,
+          target: work.target,
+          expected_revision: revisionRef.current,
+          scenario_id: scenarioId,
+          node_id: nodeId,
+        }),
+      );
+    };
+    if (node.text.trim() === "") {
+      run();
+      return;
+    }
+    Modal.confirm({
+      title: t("inspectionWork.canvas.deleteNode"),
+      content: (
+        <ul>
+          <li>{t("inspectionWork.canvas.deleteNodeHasText")}</li>
+          {affectedConnections > 0 && (
+            <li>
+              {t("inspectionWork.canvas.deleteNodeConnections", { count: affectedConnections })}
+            </li>
+          )}
+        </ul>
+      ),
+      okText: t("inspectionWork.canvas.deleteNodeConfirm"),
+      cancelText: t("inspectionWork.canvas.cancel"),
+      onOk: run,
+    });
+  }
+
+  function connectNode(scenarioId: string, candidate: NormalizedConnection): void {
+    void runCommand(() =>
+      saveInspectionScenarioConnection({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+        source_node_id: candidate.source,
+        target_node_id: candidate.target,
+        source_handle: candidate.sourceHandle,
+        target_handle: candidate.targetHandle,
+      }),
+    );
+  }
+
+  function reconnectNode(
+    scenarioId: string,
+    connectionId: string,
+    candidate: NormalizedConnection,
+  ): void {
+    void runCommand(() =>
+      saveInspectionScenarioConnection({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+        connection_id: connectionId,
+        source_node_id: candidate.source,
+        target_node_id: candidate.target,
+        source_handle: candidate.sourceHandle,
+        target_handle: candidate.targetHandle,
+      }),
+    );
+  }
+
+  function deleteConnection(scenarioId: string, connectionId: string): void {
+    void runCommand(() =>
+      deleteInspectionScenarioConnection({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+        connection_id: connectionId,
+      }),
+    );
+  }
+
+  function moveNode(nodeId: string, position: CanvasPoint, scenarioId: string | null): void {
+    const current =
+      scenarioId === null
+        ? structure.common_steps.find((step) => step.node_id === nodeId)?.position
+        : structure.scenarios
+            .find((scenario) => scenario.scenario_id === scenarioId)
+            ?.nodes.find((node) => node.node_id === nodeId)?.position;
+    if (
+      current !== undefined &&
+      current !== null &&
+      current.x === position.x &&
+      current.y === position.y
+    ) {
+      return;
+    }
+    const next: WorkStructure = {
+      common_steps:
+        scenarioId === null
+          ? structure.common_steps.map((step) =>
+              step.node_id === nodeId ? { ...step, position } : step,
+            )
+          : structure.common_steps,
+      scenarios:
+        scenarioId === null
+          ? structure.scenarios
+          : structure.scenarios.map((scenario) =>
+              scenario.scenario_id === scenarioId
+                ? {
+                    ...scenario,
+                    nodes: scenario.nodes.map((node) =>
+                      node.node_id === nodeId ? { ...node, position } : node,
+                    ),
+                  }
+                : scenario,
+            ),
+    };
+    setStructure(next);
+    scheduleSnapshot(note, next, toolsState, toolIds);
+  }
+
   const fieldErrors: Record<string, string> = {};
   if (phase === "failed" && error instanceof ApiRequestError) {
     for (const issue of error.issues) {
@@ -804,6 +987,14 @@ function WorkEditor({
         onAddCommonStep={addCommonStep}
         onDeleteCommonStep={deleteCommonStep}
         onAddFirstStep={addFirstStep}
+        onEditText={editNodeText}
+        onCommitText={commitNodeText}
+        onAddNode={addNode}
+        onDeleteNode={deleteNode}
+        onConnect={connectNode}
+        onReconnect={reconnectNode}
+        onDeleteConnection={deleteConnection}
+        onMoveNode={moveNode}
       />
     </div>
   );

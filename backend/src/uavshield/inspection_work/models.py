@@ -9,12 +9,23 @@ WorkTarget = Literal["UAV", "GCS", "UAV_GCS"]
 WorkStatus = Literal["not_started", "in_progress", "completed"]
 InspectionMode = Literal["separate", "joint"]
 NodeKind = Literal["operation", "decision", "result"]
+ScenarioNodeKind = Literal["operation", "result"]
+ResultType = Literal["pass", "fail", "not_applicable"]
+HandleSide = Literal["top", "bottom", "left", "right"]
 WorkToolState = Literal["unconfirmed", "using", "na"]
 MaterialKind = Literal["photo", "file"]
 MaterialPresence = Literal["normal", "missing", "missing_confirmed"]
 
 MAX_NOTE_LENGTH = 500
 MAX_MATERIAL_DESCRIPTION_LENGTH = 100
+HANDLE_SIDES: tuple[HandleSide, ...] = ("top", "bottom", "left", "right")
+
+
+class CanvasPosition(BaseModel):
+    """Saved canvas position; layout only, scenario-relative for inner nodes."""
+
+    x: float
+    y: float
 
 
 class InspectionCanvasNode(BaseModel):
@@ -23,6 +34,19 @@ class InspectionCanvasNode(BaseModel):
     node_id: str
     kind: NodeKind
     text: str = ""
+    # Required for result nodes, forbidden elsewhere.
+    result_type: ResultType | None = None
+    position: CanvasPosition | None = None
+
+
+class InspectionConnection(BaseModel):
+    """One manual in-scenario connection between two decision tree nodes."""
+
+    connection_id: str
+    source_node_id: str
+    target_node_id: str
+    source_handle: HandleSide = "right"
+    target_handle: HandleSide = "left"
 
 
 class InspectionScenario(BaseModel):
@@ -31,6 +55,7 @@ class InspectionScenario(BaseModel):
     scenario_id: str
     name: str = ""
     nodes: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
+    connections: list[InspectionConnection] = Field(default_factory=list[InspectionConnection])
 
 
 class InspectionWorkData(BaseModel):
@@ -189,6 +214,63 @@ class InspectionCanvasCommandRequest(BaseModel):
     target: WorkTarget
     expected_revision: int
     scenario_id: str | None = None
+
+
+class InspectionScenarioNodeRequest(BaseModel):
+    """Create one operation or result node wired to an existing source node.
+
+    Without a successor the new node is appended and connected; with a
+    successor an operation node is inserted and the original connection is
+    rewired through it.
+    """
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    source_node_id: str
+    kind: ScenarioNodeKind = "operation"
+    result_type: ResultType | None = None
+    source_handle: HandleSide = "right"
+    target_handle: HandleSide = "left"
+
+
+class InspectionScenarioNodeDeleteRequest(BaseModel):
+    """Delete one scenario node; a middle operation node may auto-rewire."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    node_id: str
+
+
+class InspectionScenarioConnectionRequest(BaseModel):
+    """Create (no connection_id) or reconnect (connection_id set) one link."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    source_node_id: str
+    target_node_id: str
+    connection_id: str | None = None
+    source_handle: HandleSide = "right"
+    target_handle: HandleSide = "left"
+
+
+class InspectionScenarioConnectionDeleteRequest(BaseModel):
+    """Delete one connection without touching either endpoint node."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    connection_id: str
 
 
 class InspectionMaterialRecord(BaseModel):

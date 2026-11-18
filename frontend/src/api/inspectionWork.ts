@@ -13,6 +13,18 @@ export type InspectionCanvasNode = components["schemas"]["InspectionCanvasNode"]
 export type InspectionScenario = components["schemas"]["InspectionScenario"];
 export type InspectionCanvasCommandRequest =
   components["schemas"]["InspectionCanvasCommandRequest"];
+export type InspectionScenarioNodeRequest = components["schemas"]["InspectionScenarioNodeRequest"];
+export type InspectionScenarioNodeDeleteRequest =
+  components["schemas"]["InspectionScenarioNodeDeleteRequest"];
+export type InspectionScenarioConnectionRequest =
+  components["schemas"]["InspectionScenarioConnectionRequest"];
+export type InspectionScenarioConnectionDeleteRequest =
+  components["schemas"]["InspectionScenarioConnectionDeleteRequest"];
+export type InspectionConnection = components["schemas"]["InspectionConnection"];
+export type InspectionResultType = NonNullable<
+  components["schemas"]["InspectionCanvasNode"]["result_type"]
+>;
+export type InspectionHandleSide = InspectionConnection["source_handle"];
 export type InspectionMode = InspectionModeSwitchRequest["mode"];
 export type InspectionWorkTarget = InspectionWorkResponse["target"];
 export type InspectionWorkStatus = InspectionWorkResponse["status"];
@@ -90,6 +102,38 @@ export function createInspectionScenarioStep(
   request: InspectionCanvasCommandRequest,
 ): Promise<InspectionWorkResponse> {
   return postCanvasCommand("/api/inspection-work/scenario-step", request);
+}
+
+export function createInspectionScenarioNode(
+  request: InspectionScenarioNodeRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-node", request);
+}
+
+export function deleteInspectionScenarioNode(
+  request: InspectionScenarioNodeDeleteRequest,
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>("/api/inspection-work/scenario-node", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function saveInspectionScenarioConnection(
+  request: InspectionScenarioConnectionRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-connection", request);
+}
+
+export function deleteInspectionScenarioConnection(
+  request: InspectionScenarioConnectionDeleteRequest,
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>("/api/inspection-work/scenario-connection", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
 }
 
 export function fetchInspectionMaterials(
