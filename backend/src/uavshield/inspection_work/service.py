@@ -7,7 +7,6 @@ may be rewritten lives here.
 
 from __future__ import annotations
 
-import threading
 import uuid
 from pathlib import Path
 
@@ -27,6 +26,7 @@ from uavshield.inspection_work.models import (
     WorkStatus,
     WorkTarget,
 )
+from uavshield.project_locks import project_lock
 from uavshield.projects.models import ProjectDocument
 from uavshield.projects.service import (
     ProjectPathInvalidError,
@@ -72,21 +72,6 @@ class InspectionModeNotApplicableError(Exception):
 
 class InspectionWorkWriteError(Exception):
     pass
-
-
-_PROJECT_LOCKS: dict[str, threading.Lock] = {}
-_PROJECT_LOCKS_GUARD = threading.Lock()
-
-
-def project_lock(resolved: Path) -> threading.Lock:
-    """One serialization lock per project: saves queue instead of racing."""
-    key = str(resolved)
-    with _PROJECT_LOCKS_GUARD:
-        lock = _PROJECT_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _PROJECT_LOCKS[key] = lock
-        return lock
 
 
 def default_mode(item: TestItem) -> InspectionMode | None:

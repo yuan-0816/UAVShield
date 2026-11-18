@@ -754,6 +754,11 @@ export const zhTW = {
         writeFailed: "檢測工具儲存失敗，請確認磁碟狀態後重試",
         linkUnknown: "關聯的檢測工具不存在",
         linkInactive: "已停用的檢測工具不能新增關聯",
+        projectInactive: "已停用的檢測工具不能加入專案工具清單",
+        testItemNotFound: "指定的測項不在目前專案檢測範圍",
+        projectVersionConflict: "同一專案的同一工具只能保存一個版本，請修改既有工具的版本",
+        projectVersionReference: "既有工具：{{name}}／{{version}}",
+        projectExists: "「{{name}}／{{version}}」已在本案工具清單並加入該測項",
       },
     },
     inspectionWork: {

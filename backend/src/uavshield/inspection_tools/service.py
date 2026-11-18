@@ -38,6 +38,9 @@ class InspectionToolsService:
     def list_tools(self) -> list[InspectionTool]:
         return self._repository.list()
 
+    def get_tool(self, tool_id: str) -> InspectionTool:
+        return self._repository.get(tool_id)
+
     def create_tool(self, name: str, version: str) -> InspectionTool:
         return self._repository.create(name, version)
 
