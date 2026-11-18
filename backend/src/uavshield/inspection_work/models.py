@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from uavshield.standards.models import CriterionLogic
+
 StandardTarget = Literal["UAV", "GCS"]
 WorkTarget = Literal["UAV", "GCS", "UAV_GCS"]
 WorkStatus = Literal["not_started", "in_progress", "completed"]
@@ -118,6 +120,12 @@ class InspectionWorkData(BaseModel):
     tool_ids: list[str] = Field(default_factory=list[str])
     # One value per common field for this inspection target work only.
     common_field_values: dict[str, str] = Field(default_factory=dict[str, str])
+    # Bound test-item conditions: criterion index as decimal string -> checked.
+    # Kept per target work and retained verbatim while the work is marked
+    # not applicable; nothing ever clears it automatically (ticket 20).
+    condition_values: dict[str, bool] = Field(default_factory=dict[str, bool])
+    # Independent working-time choice, never derived from the conditions.
+    not_applicable: bool = False
 
 
 class InspectionTestItemWork(BaseModel):
@@ -235,6 +243,13 @@ class InspectionWorkResponse(BaseModel):
     tools_state: WorkToolState = "unconfirmed"
     tool_ids: list[str] = Field(default_factory=list[str])
     common_field_values: dict[str, str] = Field(default_factory=dict[str, str])
+    # Judgment inputs projected from the bound standard test item (ticket 20).
+    criteria: list[str] = Field(default_factory=list[str])
+    criteria_logic: CriterionLogic = "AND"
+    condition_values: dict[str, bool] = Field(default_factory=dict[str, bool])
+    not_applicable: bool = False
+    # Live AND/OR working result; the formal result is saved on completion.
+    working_result: ResultType = "fail"
 
 
 class InspectionWorkSaveRequest(BaseModel):
@@ -254,6 +269,9 @@ class InspectionWorkSaveRequest(BaseModel):
     tool_ids: list[str] = Field(default_factory=list[str])
     # Omitted values keep the stored values of this work.
     common_field_values: dict[str, str] | None = None
+    # Full replacement of the saved checkbox state, like tools_state.
+    condition_values: dict[str, bool] = Field(default_factory=dict[str, bool])
+    not_applicable: bool = False
 
 
 class InspectionModeSwitchRequest(BaseModel):

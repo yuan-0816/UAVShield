@@ -16,6 +16,10 @@ from pathlib import Path
 from typing import Any, BinaryIO, Protocol, cast
 
 from uavshield.inspection_work.field_tokens import field_ids_in, normalize_node_text
+from uavshield.inspection_work.judgment import (
+    compute_working_result,
+    validate_condition_values,
+)
 from uavshield.inspection_work.material_storage import (
     MaterialPathInvalidError,
     MaterialStorage,
@@ -261,15 +265,21 @@ def next_status(
     period: InspectionPeriod | None = None,
     structure_changed: bool = False,
     tools_state: WorkToolState = "unconfirmed",
+    judgment_content: bool = False,
 ) -> WorkStatus:
     """Saving actual content, structure, or tool confirmation starts a work.
 
     Deleting content never resets it. A recorded period counts as content;
-    confirming tool usage or N/A counts as content as well; staying
-    unconfirmed with a blank note and unchanged structure never starts a work.
+    confirming tool usage, N/A, a checked condition or the not-applicable
+    choice counts as content as well; staying unconfirmed with a blank note,
+    unchanged structure and untouched judgment never starts a work.
     """
     if status == "not_started" and (
-        note or has_period_values(period) or structure_changed or tools_state != "unconfirmed"
+        note
+        or has_period_values(period)
+        or structure_changed
+        or tools_state != "unconfirmed"
+        or judgment_content
     ):
         return "in_progress"
     return status
@@ -1140,13 +1150,14 @@ class InspectionWorkService:
             if prepared:
                 self._persist(resolved, document)
             chapter_id, work = self._locate(document, standard, test_item_id, target)
-            return self._work_response(document, chapter_id, test_item_id, work)
+            return self._work_response(document, chapter_id, test_item_id, work, standard)
 
     def save_work(self, request: InspectionWorkSaveRequest) -> InspectionWorkResponse:
         resolved = self._resolve(request.path)
         with project_lock(resolved):
             document, standard = self._load(resolved)
             document, _ = self._ensure_works(document, standard)
+            _, item = self._require_item(document, standard, request.test_item_id)
             chapter_id, work = self._locate(
                 document, standard, request.test_item_id, request.target
             )
@@ -1179,6 +1190,9 @@ class InspectionWorkService:
 
             tool_ids = list(dict.fromkeys(request.tool_ids))
             self._validate_tools(document, request.test_item_id, request.tools_state, tool_ids)
+            condition_issues = validate_condition_values(item.criteria, request.condition_values)
+            if condition_issues:
+                raise InspectionWorkInvalidError(condition_issues)
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
@@ -1260,17 +1274,22 @@ class InspectionWorkService:
             values_changed = (
                 common_field_values is not None and common_field_values != work.common_field_values
             )
+            update["condition_values"] = dict(request.condition_values)
+            update["not_applicable"] = request.not_applicable
             update["status"] = next_status(
                 work.status,
                 note,
                 period=period,
                 structure_changed=structure_changed or values_changed,
                 tools_state=request.tools_state,
+                judgment_content=bool(request.condition_values) or request.not_applicable,
             )
             updated = work.model_copy(update=update)
             document = self._replace_work(document, request.test_item_id, request.target, updated)
             self._persist(resolved, document)
-            return self._work_response(document, chapter_id, request.test_item_id, updated)
+            return self._work_response(
+                document, chapter_id, request.test_item_id, updated, standard
+            )
 
     def add_scenario(self, request: InspectionCanvasCommandRequest) -> InspectionWorkResponse:
         """Append one blank scenario frame to the addressed work (ticket 05)."""
@@ -1633,7 +1652,9 @@ class InspectionWorkService:
                 document, request.test_item_id, request.target, scenario
             )
             self._persist(resolved, document)
-            return self._work_response(document, chapter_id, request.test_item_id, updated)
+            return self._work_response(
+                document, chapter_id, request.test_item_id, updated, standard
+            )
 
     def _apply_structure_change(
         self,
@@ -1668,7 +1689,9 @@ class InspectionWorkService:
             )
             document = self._replace_work(document, request.test_item_id, request.target, updated)
             self._persist(resolved, document)
-            return self._work_response(document, chapter_id, request.test_item_id, updated)
+            return self._work_response(
+                document, chapter_id, request.test_item_id, updated, standard
+            )
 
     def switch_mode(self, request: InspectionModeSwitchRequest) -> InspectionTestItemNav:
         """Switch the enabled mode of one test item as a dedicated command.
@@ -2775,7 +2798,9 @@ class InspectionWorkService:
         chapter_id: str,
         test_item_id: str,
         work: InspectionWorkData,
+        standard: StandardDocument,
     ) -> InspectionWorkResponse:
+        _, item = self._require_item(document, standard, test_item_id)
         return InspectionWorkResponse(
             project_id=document.project_id,
             chapter_id=chapter_id,
@@ -2792,6 +2817,16 @@ class InspectionWorkService:
             tools_state=work.tools_state,
             tool_ids=list(work.tool_ids),
             common_field_values=dict(work.common_field_values),
+            criteria=list(item.criteria),
+            criteria_logic=item.criteria_logic,
+            condition_values=dict(work.condition_values),
+            not_applicable=work.not_applicable,
+            working_result=compute_working_result(
+                item.criteria,
+                item.criteria_logic,
+                work.condition_values,
+                work.not_applicable,
+            ),
         )
 
     @staticmethod

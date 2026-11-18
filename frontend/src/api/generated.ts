@@ -2354,6 +2354,29 @@ export interface components {
             common_field_values?: {
                 [key: string]: string;
             };
+            /** Criteria */
+            criteria?: string[];
+            /**
+             * Criteria Logic
+             * @default AND
+             * @enum {string}
+             */
+            criteria_logic: "AND" | "OR";
+            /** Condition Values */
+            condition_values?: {
+                [key: string]: boolean;
+            };
+            /**
+             * Not Applicable
+             * @default false
+             */
+            not_applicable: boolean;
+            /**
+             * Working Result
+             * @default fail
+             * @enum {string}
+             */
+            working_result: "pass" | "fail" | "not_applicable";
         };
         /**
          * InspectionWorkSaveRequest
@@ -2393,6 +2416,15 @@ export interface components {
             common_field_values?: {
                 [key: string]: string;
             } | null;
+            /** Condition Values */
+            condition_values?: {
+                [key: string]: boolean;
+            };
+            /**
+             * Not Applicable
+             * @default false
+             */
+            not_applicable: boolean;
         };
         /** InspectionWorkSummary */
         InspectionWorkSummary: {

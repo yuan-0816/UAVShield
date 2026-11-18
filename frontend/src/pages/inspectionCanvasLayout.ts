@@ -116,7 +116,7 @@ export const CANVAS_LAYOUT = {
   decisionOptionRow: 44,
   decisionFooter: 64,
   nodeGap: 48,
-  final: { width: 160, height: 72 },
+  final: { width: 160, height: 96 },
 } as const;
 
 export const SYSTEM_START_ID = "system-start";

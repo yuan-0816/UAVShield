@@ -60,7 +60,10 @@ import {
 } from "./inspectionFieldTokens";
 
 type StartData = Record<string, never>;
-type FinalData = Record<string, never>;
+type FinalData = {
+  result: InspectionResultType;
+  missing: string[];
+};
 
 /** Node shape with the runtime-supported drag handle selector.
 
@@ -484,12 +487,23 @@ function StartNode() {
   );
 }
 
-function FinalNode() {
+function FinalNode({ data }: NodeProps<FinalFlowNode>) {
   const { t } = useTranslation();
   return (
-    <div className="inspection-canvas-node inspection-canvas-node--final">
+    <div
+      className="inspection-canvas-node inspection-canvas-node--final"
+      title={data.missing.length > 0 ? data.missing.join("\n") : undefined}
+    >
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <span>{t("inspectionWork.canvas.finalResult")}</span>
+      <span className="inspection-canvas-node__final-result">
+        {`${t("inspectionWork.judgment.finalResultLabel")}：${t(`inspectionWork.canvas.result.${data.result}`)}`}
+      </span>
+      <span className="inspection-canvas-node__final-missing">
+        {data.missing.length === 0
+          ? t("inspectionWork.judgment.noMissing")
+          : t("inspectionWork.judgment.missingCount", { count: data.missing.length })}
+      </span>
     </div>
   );
 }
@@ -875,6 +889,8 @@ const edgeTypes = {
 
 export type InspectionWorkCanvasProps = {
   structure: WorkStructure;
+  /** Live working result and missing items drawn on the final node (ticket 20). */
+  judgment: { result: InspectionResultType; missing: string[] };
   /** Validation issues keyed by backend field path, e.g. scenarios.0.name. */
   fieldErrors: Record<string, string>;
   commandError: string | null;
@@ -938,6 +954,7 @@ function scenarioOfNode(structure: WorkStructure, nodeId: string) {
 
 function CanvasFlow({
   structure,
+  judgment,
   fieldErrors,
   commandError,
   commandsBlocked,
@@ -1425,7 +1442,7 @@ function CanvasFlow({
     id: SYSTEM_FINAL_ID,
     type: "systemFinal",
     position: layout.final,
-    data: {},
+    data: { result: judgment.result, missing: judgment.missing },
     zIndex: 1,
     deletable: false,
     draggable: false,
@@ -1557,8 +1574,7 @@ function CanvasFlow({
           onCancel={() => setRemovedOpen(false)}
         >
           <p>{t("inspectionWork.canvas.removedScenariosHint")}</p>
-          {participatingScenarios(structure.scenarios).length ===
-            structure.scenarios.length ? (
+          {participatingScenarios(structure.scenarios).length === structure.scenarios.length ? (
             <p>{t("inspectionWork.canvas.removedScenariosEmpty")}</p>
           ) : (
             <ul>
