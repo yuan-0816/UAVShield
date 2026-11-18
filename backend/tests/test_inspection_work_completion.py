@@ -630,6 +630,62 @@ def test_reopen_keeps_data_clears_lock_and_allows_a_new_completion(
     assert second.json()["formal_result"] == "pass"
 
 
+def test_not_applicable_work_completes_with_a_formal_na_judgment(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    scenario = pass_scenario()
+    scenario["nodes"][1] = result("scenario-1-result", "not_applicable", "本案不測試此項目")
+    saved = save_valid(client, target, not_applicable=True, scenarios=[scenario])
+    assert saved.status_code == 200, saved.text
+
+    response = complete(client, target, saved.json()["revision"])
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "completed"
+    assert body["formal_result"] == "not_applicable"
+    stored = stored_work(target)
+    assert stored["formal_result"] == "not_applicable"
+    assert stored["completed_at"] == body["completed_at"]
+
+
+def test_reopened_work_reloads_as_in_progress_and_editable(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    saved = save_valid(client, target)
+    completed = complete(client, target, saved.json()["revision"])
+    assert completed.status_code == 200, completed.text
+    reopened = reopen(client, target, completed.json()["revision"])
+    assert reopened.status_code == 200, reopened.text
+
+    fresh = TestClient(create_app(data_dir=tmp_path / "shared-data"))
+    body = get_work(fresh, target)
+    assert body["status"] == "in_progress"
+    assert body["formal_result"] is None
+    assert body["completed_at"] is None
+    # The inspection data and the judgment inputs survive the reopen.
+    assert body["condition_values"] == {"0": True}
+    assert body["tools_state"] == "na"
+    assert [scenario["scenario_id"] for scenario in body["scenarios"]] == ["scenario-1"]
+
+    added = fresh.post(
+        "/api/inspection-work/scenario",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": body["revision"],
+        },
+    )
+    assert added.status_code == 200, added.text
+
+    workspace = fresh.get("/api/inspection-work/workspace", params={"path": str(target)}).json()
+    item = next(
+        entry
+        for chapter in workspace["chapters"]
+        for entry in chapter["test_items"]
+        if entry["test_item_id"] == "6.1.1"
+    )
+    assert [work["status"] for work in item["works"]] == ["in_progress"]
+
+
 def test_completion_requires_a_fresh_revision(tmp_path: Path) -> None:
     client, target = prepare(tmp_path)
     saved = save_valid(client, target)
