@@ -30,7 +30,11 @@ import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 import { InspectionWorkCanvas } from "./InspectionWorkCanvas";
-import { normalizeWorkStructure, type CanvasPoint, type WorkStructure } from "./inspectionCanvasLayout";
+import {
+  normalizeWorkStructure,
+  type CanvasPoint,
+  type WorkStructure,
+} from "./inspectionCanvasLayout";
 import type { NormalizedConnection } from "./inspectionConnections";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
@@ -594,9 +598,7 @@ function WorkEditor({
       ),
       scenarios: previous.scenarios.map((scenario) => ({
         ...scenario,
-        nodes: scenario.nodes.map((node) =>
-          node.node_id === nodeId ? { ...node, text } : node,
-        ),
+        nodes: scenario.nodes.map((node) => (node.node_id === nodeId ? { ...node, text } : node)),
       })),
     }));
   }
@@ -636,8 +638,7 @@ function WorkEditor({
       return;
     }
     const affectedConnections = scenario.connections.filter(
-      (connection) =>
-        connection.source_node_id === nodeId || connection.target_node_id === nodeId,
+      (connection) => connection.source_node_id === nodeId || connection.target_node_id === nodeId,
     ).length;
     const run = (): void => {
       void runCommand(() =>

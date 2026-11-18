@@ -47,9 +47,11 @@ describe("情境內連線合法性", () => {
 
   it("拒絕來源已有後續的連線", () => {
     const state = structure(
-      scenario("s1", [operation("entry"), operation("op1"), operation("op2")], [
-        connection("conn-1", "entry", "op1"),
-      ]),
+      scenario(
+        "s1",
+        [operation("entry"), operation("op1"), operation("op2")],
+        [connection("conn-1", "entry", "op1")],
+      ),
     );
 
     expect(canConnect(state, { source: "entry", target: "op2" })).toBe(false);

@@ -74,7 +74,9 @@ export function nodeSize(kind: InspectionCanvasNode["kind"]): CanvasSize {
 /** Default in-frame position for a node without a saved position. */
 export function defaultNodePosition(index: number): CanvasPoint {
   return {
-    x: CANVAS_LAYOUT.scenarioPadding + index * (CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.nodeGap),
+    x:
+      CANVAS_LAYOUT.scenarioPadding +
+      index * (CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.nodeGap),
     y: CANVAS_LAYOUT.scenarioHeader + CANVAS_LAYOUT.scenarioPadding,
   };
 }
@@ -91,7 +93,10 @@ export function innerNodePosition(
   }
   const stored = node.position;
   return {
-    point: stored === null || stored === undefined ? defaultNodePosition(index) : { x: stored.x, y: stored.y },
+    point:
+      stored === null || stored === undefined
+        ? defaultNodePosition(index)
+        : { x: stored.x, y: stored.y },
     index: index < 0 ? 0 : index,
   };
 }

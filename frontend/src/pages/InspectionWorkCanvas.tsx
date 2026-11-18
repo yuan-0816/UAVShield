@@ -37,11 +37,7 @@ import {
   type CanvasPoint,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
-import {
-  canConnect,
-  normalizeCandidate,
-  type NormalizedConnection,
-} from "./inspectionConnections";
+import { canConnect, normalizeCandidate, type NormalizedConnection } from "./inspectionConnections";
 
 type StartData = Record<string, never>;
 type FinalData = Record<string, never>;
@@ -51,10 +47,7 @@ type FinalData = Record<string, never>;
   The published `Node` type does not expose `dragHandle`, but React Flow reads
   it from the node object to restrict dragging to one element inside the node.
 */
-type FlowNode<TData extends Record<string, unknown>, TType extends string> = Node<
-  TData,
-  TType
-> & {
+type FlowNode<TData extends Record<string, unknown>, TType extends string> = Node<TData, TType> & {
   dragHandle?: string;
 };
 
@@ -129,8 +122,17 @@ const HANDLE_POSITIONS = {
   left: Position.Left,
   right: Position.Right,
 } as const;
-const HANDLE_SIDES = ["top", "bottom", "left", "right"] as const satisfies readonly InspectionHandleSide[];
-const RESULT_ORDER = ["pass", "fail", "not_applicable"] as const satisfies readonly InspectionResultType[];
+const HANDLE_SIDES = [
+  "top",
+  "bottom",
+  "left",
+  "right",
+] as const satisfies readonly InspectionHandleSide[];
+const RESULT_ORDER = [
+  "pass",
+  "fail",
+  "not_applicable",
+] as const satisfies readonly InspectionResultType[];
 
 function DragGrip() {
   const { t } = useTranslation();
@@ -172,13 +174,7 @@ function NodeTextArea({
   );
 }
 
-function InnerHandles({
-  source,
-  connectable = true,
-}: {
-  source: boolean;
-  connectable?: boolean;
-}) {
+function InnerHandles({ source, connectable = true }: { source: boolean; connectable?: boolean }) {
   return (
     <>
       {HANDLE_SIDES.map((side) => (
@@ -550,16 +546,18 @@ function CanvasFlow({
   }
 
   function handleNodeDragStop(_event: unknown, node: CanvasFlowNode): void {
+    // Prefer the applied drag state: the store value can lag one render behind.
+    const position = dragPositions[node.id] ?? node.position;
     const scenario = scenarioOfNode(structure, node.id);
     const origin = scenario === undefined ? undefined : layout.scenarios[scenario.scenario_id];
     if (scenario !== undefined && origin !== undefined) {
       onMoveNode(
         node.id,
-        { x: node.position.x - origin.x, y: node.position.y - origin.y },
+        { x: position.x - origin.x, y: position.y - origin.y },
         scenario.scenario_id,
       );
     } else if (structure.common_steps.some((step) => step.node_id === node.id)) {
-      onMoveNode(node.id, node.position, null);
+      onMoveNode(node.id, position, null);
     }
     setDragPositions((previous) => {
       const next = { ...previous };
@@ -712,8 +710,7 @@ function CanvasFlow({
     scenario.nodes.forEach((node) => {
       const id = node.node_id;
       const isEntry = scenario.nodes[0]?.node_id === id;
-      const size =
-        node.kind === "result" ? CANVAS_LAYOUT.result : CANVAS_LAYOUT.operation;
+      const size = node.kind === "result" ? CANVAS_LAYOUT.result : CANVAS_LAYOUT.operation;
       const base = {
         id,
         position: dragPositions[id] ?? layout.operations[id] ?? { x: 0, y: 0 },
@@ -751,7 +748,12 @@ function CanvasFlow({
               if (key === "operation") {
                 onAddNode(scenarioId, id, "operation", null);
               } else if (key.startsWith("result:")) {
-                onAddNode(scenarioId, id, "result", key.slice("result:".length) as InspectionResultType);
+                onAddNode(
+                  scenarioId,
+                  id,
+                  "result",
+                  key.slice("result:".length) as InspectionResultType,
+                );
               }
             },
             onEdit: (text: string) => onEditText(id, text),

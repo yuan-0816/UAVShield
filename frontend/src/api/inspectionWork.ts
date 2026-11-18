@@ -13,8 +13,7 @@ export type InspectionCanvasNode = components["schemas"]["InspectionCanvasNode"]
 export type InspectionScenario = components["schemas"]["InspectionScenario"];
 export type InspectionCanvasCommandRequest =
   components["schemas"]["InspectionCanvasCommandRequest"];
-export type InspectionScenarioNodeRequest =
-  components["schemas"]["InspectionScenarioNodeRequest"];
+export type InspectionScenarioNodeRequest = components["schemas"]["InspectionScenarioNodeRequest"];
 export type InspectionScenarioNodeDeleteRequest =
   components["schemas"]["InspectionScenarioNodeDeleteRequest"];
 export type InspectionScenarioConnectionRequest =
