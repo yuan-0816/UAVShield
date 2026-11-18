@@ -696,10 +696,41 @@ body {
 }
 
 .inspection-canvas-toolbar {
-  display: flex;
-  justify-content: center;
-  gap: 8px;
+  overflow-x: auto;
   padding: 8px 0;
+}
+
+.inspection-canvas-toolbar__row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  margin: 0 auto;
+}
+
+.inspection-canvas-toolbar__group {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.inspection-canvas-toolbar__group + .inspection-canvas-toolbar__group {
+  padding-left: 8px;
+  border-left: 1px solid #d0d7de;
+}
+
+.inspection-canvas-toolbar__zoom {
+  min-width: 56px;
+}
+
+.inspection-canvas-toolbar__hint {
+  margin: 0;
+  padding: 0 4px 8px;
+  color: #57606a;
+  font-size: 13px;
 }
 
 .inspection-canvas-node {
@@ -721,6 +752,18 @@ body {
   border-color: #57606a;
   background: #eaeef2;
   font-weight: 600;
+  text-align: center;
+}
+
+.inspection-canvas-node__final-result {
+  font-size: 13px;
+}
+
+.inspection-canvas-node__final-missing {
+  color: #57606a;
+  font-size: 12px;
+  font-weight: 400;
+  word-break: break-word;
 }
 
 .inspection-canvas-node__label {
@@ -1381,4 +1424,85 @@ body {
 
 .inspection-work-canvas__legend-line--error {
   border-top: 2px dashed var(--inspection-path-error);
+}
+
+/* --- 流程問題標示與清單（ticket 08） --- */
+
+/* Status uses colour plus a text badge, never colour alone. */
+.react-flow__edge.inspection-path--error .react-flow__edge-path {
+  stroke: var(--inspection-path-error);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
+.inspection-canvas-edge-problem {
+  position: absolute;
+  padding: 0 4px;
+  border: 1px solid var(--inspection-path-error);
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--inspection-path-error);
+  font-size: 11px;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+.inspection-canvas-scenario--error {
+  border-color: var(--inspection-path-error);
+  border-style: dashed;
+}
+
+.inspection-flow-problems {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--inspection-path-error);
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.inspection-flow-problems__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspection-flow-problems__header h4 {
+  margin: 0;
+}
+
+.inspection-flow-problems p {
+  margin: 4px 0;
+  font-size: 13px;
+}
+
+.inspection-flow-problems ul {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inspection-flow-problems__item {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #1f2328;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inspection-flow-problems__item:hover {
+  border-color: var(--inspection-path-error);
+}
+
+.inspection-flow-problems__where {
+  margin-left: auto;
+  color: #57606a;
+  font-size: 12px;
 }

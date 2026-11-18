@@ -60,12 +60,42 @@ import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
-import { InspectionWorkCanvas } from "./InspectionWorkCanvas";
+import { InspectionFlowProblemList } from "./InspectionFlowProblemList";
+import {
+  InspectionWorkCanvas,
+  type CanvasNodeMove,
+  type FlowProblemLocateRequest,
+} from "./InspectionWorkCanvas";
+import {
+  applyLayoutPositions,
+  layoutWorkStructure,
+  type AutoLayoutScope,
+} from "./inspectionCanvasAutoLayout";
+import {
+  canRedoCanvasHistory,
+  canUndoCanvasHistory,
+  emptyCanvasHistory,
+  recordCanvasHistory,
+  redoCanvasHistory,
+  undoCanvasHistory,
+  type CanvasHistory,
+} from "./inspectionCanvasHistory";
+import {
+  computeWorkingResult,
+  judgmentMissing,
+  type JudgmentMissing,
+  type WorkJudgment,
+} from "./inspectionJudgment";
 import {
   normalizeWorkStructure,
   type CanvasPoint,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
+import {
+  collectFlowProblems,
+  guardCompletionByFlowProblems,
+  type FlowProblem,
+} from "./inspectionFlowProblems";
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
 import type { FigureActions, FigureTarget } from "./inspectionFigureNumbers";
@@ -500,6 +530,7 @@ type WorkSnapshot = {
   toolsState: InspectionWorkToolState;
   toolIds: string[];
   common_field_values: Record<string, string>;
+  judgment: WorkJudgment;
 };
 
 function buildSnapshot(
@@ -509,6 +540,7 @@ function buildSnapshot(
   toolsState: InspectionWorkToolState,
   toolIds: string[],
   commonFieldValues: Record<string, string>,
+  judgment: WorkJudgment,
 ): WorkSnapshot {
   return {
     note,
@@ -518,7 +550,30 @@ function buildSnapshot(
     toolsState,
     toolIds,
     common_field_values: commonFieldValues,
+    judgment,
   };
+}
+
+/** Compare checkbox state over the bound criteria; missing keys mean unchecked. */
+function sameConditionValues(
+  local: Record<string, boolean>,
+  saved: Record<string, boolean>,
+  criteria: string[],
+): boolean {
+  return criteria.every(
+    (_, index) => (local[String(index)] === true) === (saved[String(index)] === true),
+  );
+}
+
+function sameJudgment(
+  local: WorkJudgment,
+  work: InspectionWorkResponse,
+  criteria: string[],
+): boolean {
+  return (
+    local.notApplicable === (work.not_applicable ?? false) &&
+    sameConditionValues(local.conditionValues, work.condition_values ?? {}, criteria)
+  );
 }
 
 function sameStructure(
@@ -619,8 +674,15 @@ function WorkEditor({
   const [commonFieldValues, setCommonFieldValues] = useState<Record<string, string>>(
     () => work.common_field_values ?? {},
   );
+  const [judgment, setJudgment] = useState<WorkJudgment>(() => ({
+    conditionValues: { ...(work.condition_values ?? {}) },
+    notApplicable: work.not_applicable ?? false,
+  }));
   const [commandError, setCommandError] = useState<string | null>(null);
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
+  const [flowProblemsExpanded, setFlowProblemsExpanded] = useState(false);
+  const [locateRequest, setLocateRequest] = useState<FlowProblemLocateRequest | null>(null);
+  const locateTokenRef = useRef(0);
   const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
@@ -630,6 +692,12 @@ function WorkEditor({
   const commonFieldValuesRef = useRef(commonFieldValues);
   const lastSentRef = useRef<WorkSnapshot | null>(null);
   const answerInFlightRef = useRef(false);
+  // Canvas undo/redo history lives only in this page session: remounting this
+  // editor (work switch, reload, navigation) drops it without touching saved data.
+  const historyRef = useRef<CanvasHistory<WorkStructure>>(emptyCanvasHistory());
+  const [, setHistoryTick] = useState(0);
+  // A typing burst becomes one history entry at its commit boundary.
+  const pendingTextEditRef = useRef<WorkStructure | null>(null);
 
   useEffect(() => {
     structureRef.current = structure;
@@ -666,6 +734,10 @@ function WorkEditor({
   }, [fieldPanelOpen, projectPath, work.test_item_id, work.target, queryClient]);
 
   const workStructure = normalizeWorkStructure(work);
+  // Ticket 22 reuses this payload with guardCompletionByFlowProblems(
+  // flowProblems, () => setFlowProblemsExpanded(true)) to block completion
+  // and auto-expand the list while problems remain.
+  const flowProblems = collectFlowProblems(structure);
 
   const autosave = useAutosave<WorkSnapshot, InspectionWorkResponse>({
     revision: work.revision,
@@ -684,6 +756,8 @@ function WorkEditor({
         tools_state: body.toolsState,
         tool_ids: body.toolIds,
         common_field_values: body.common_field_values,
+        condition_values: body.judgment.conditionValues,
+        not_applicable: body.judgment.notApplicable,
       });
     },
     onSaved: (updated) => {
@@ -718,6 +792,7 @@ function WorkEditor({
     toolsState !== (work.tools_state ?? "unconfirmed") ||
     !sameToolSelection ||
     !sameValues(commonFieldValues, work.common_field_values ?? {}) ||
+    !sameJudgment(judgment, work, work.criteria ?? []) ||
     phase === "unsaved";
   const blocked = !toolsValid || dirty || phase === "saving" || phase === "failed";
   const displayState: SaveState =
@@ -750,7 +825,7 @@ function WorkEditor({
     if (issueForPeriod(nextPeriod) !== null || periodEquals(nextPeriod, work.period ?? null)) {
       return;
     }
-    scheduleSnapshot(note, structure, toolsState, toolIds, nextPeriod);
+    scheduleSnapshot(note, structure, toolsState, toolIds, nextPeriod, judgment);
   }
 
   function scheduleSnapshot(
@@ -759,6 +834,7 @@ function WorkEditor({
     nextState: InspectionWorkToolState,
     nextIds: string[],
     nextPeriod: InspectionPeriod | null,
+    nextJudgment: WorkJudgment,
   ): void {
     const valid = nextState === "using" ? nextIds.length > 0 : nextIds.length === 0;
     if (!valid) {
@@ -776,8 +852,90 @@ function WorkEditor({
         nextState,
         nextIds,
         commonFieldValuesRef.current,
+        nextJudgment,
       ),
     );
+  }
+
+  /** One canvas command becomes one undo entry; equal content is skipped. */
+  function recordCanvasCommand(before: WorkStructure, after: WorkStructure): void {
+    if (before === after || sameStructure(before, after)) {
+      return;
+    }
+    historyRef.current = recordCanvasHistory(historyRef.current, { before, after });
+    setHistoryTick((tick) => tick + 1);
+  }
+
+  /** Restore one snapshot and save it; restoring never records a new entry. */
+  function restoreFromHistory(next: WorkStructure): void {
+    structureRef.current = next;
+    setStructure(next);
+    setHistoryTick((tick) => tick + 1);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
+  }
+
+  function undoCanvasCommand(): void {
+    if (commandsBlocked) {
+      return;
+    }
+    const step = undoCanvasHistory(historyRef.current);
+    if (step === null) {
+      return;
+    }
+    historyRef.current = step.history;
+    restoreFromHistory(step.entry.before);
+  }
+
+  function redoCanvasCommand(): void {
+    if (commandsBlocked) {
+      return;
+    }
+    const step = redoCanvasHistory(historyRef.current);
+    if (step === null) {
+      return;
+    }
+    historyRef.current = step.history;
+    restoreFromHistory(step.entry.after);
+  }
+
+  /** Open a typing burst; its commit later records one history entry. */
+  function markTextEdit(): void {
+    if (pendingTextEditRef.current === null) {
+      pendingTextEditRef.current = structureRef.current;
+    }
+  }
+
+  function commitTextEdit(): void {
+    const before = pendingTextEditRef.current;
+    pendingTextEditRef.current = null;
+    if (before !== null) {
+      recordCanvasCommand(before, structureRef.current);
+    }
+  }
+
+  /** One auto-layout run: positions applied once, saved once, one undo entry. */
+  async function applyAutoLayout(scope: AutoLayoutScope): Promise<void> {
+    if (commandsBlocked) {
+      return;
+    }
+    const before = structureRef.current;
+    const positions = await layoutWorkStructure(before, scope);
+    const next = applyLayoutPositions(before, positions);
+    if (next === before) {
+      return;
+    }
+    structureRef.current = next;
+    setStructure(next);
+    recordCanvasCommand(before, next);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
+  }
+
+  /** Flow problems gate completion; ticket 22 replaces this with the command. */
+  function completeInspection(): void {
+    if (guardCompletionByFlowProblems(flowProblems, () => setFlowProblemsExpanded(true))) {
+      return;
+    }
+    setInfoMessage(t("inspectionWork.complete.pending"));
   }
 
   function applyCommonFieldValues(next: Record<string, string>): void {
@@ -790,6 +948,7 @@ function WorkEditor({
       applyCommonFieldValues({ ...commonFieldValuesRef.current, [fieldId]: value });
       return;
     }
+    markTextEdit();
     setStructure((previous) => ({
       ...previous,
       scenarios: previous.scenarios.map((scenario) =>
@@ -801,11 +960,12 @@ function WorkEditor({
   }
 
   function commitFieldValues(): void {
+    commitTextEdit();
     if (
       !sameStructure(structure, workStructure) ||
       !sameValues(commonFieldValuesRef.current, work.common_field_values ?? {})
     ) {
-      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod);
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
     }
   }
 
@@ -841,6 +1001,7 @@ function WorkEditor({
     revisionRef.current = updated.revision;
     autosave.sync(updated.revision);
     const next = normalizeWorkStructure(updated);
+    recordCanvasCommand(structureRef.current, next);
     // Written synchronously: a token insert in the same tick must keep up.
     structureRef.current = next;
     setStructure(next);
@@ -909,11 +1070,12 @@ function WorkEditor({
 
   function scheduleNote(): void {
     if (note !== work.note) {
-      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod);
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
     }
   }
 
   function renameScenario(scenarioId: string, name: string): void {
+    markTextEdit();
     setStructure((previous) => ({
       ...previous,
       scenarios: previous.scenarios.map((scenario) =>
@@ -923,9 +1085,16 @@ function WorkEditor({
   }
 
   function commitScenarioRename(): void {
+    commitTextEdit();
     if (!sameStructure(structure, workStructure)) {
-      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod);
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
     }
+  }
+
+  /** Pan, zoom and select the canvas elements of one clicked problem. */
+  function locateFlowProblem(flowProblem: FlowProblem): void {
+    locateTokenRef.current += 1;
+    setLocateRequest({ problem: flowProblem, token: locateTokenRef.current });
   }
 
   function lifecycleCommand(
@@ -972,7 +1141,10 @@ function WorkEditor({
   function applyWorkUpdate(updated: InspectionWorkResponse): void {
     revisionRef.current = updated.revision;
     autosave.sync(updated.revision);
-    setStructure(normalizeWorkStructure(updated));
+    const next = normalizeWorkStructure(updated);
+    recordCanvasCommand(structureRef.current, next);
+    structureRef.current = next;
+    setStructure(next);
     onSaved(updated);
   }
 
@@ -1041,8 +1213,9 @@ function WorkEditor({
       ...structure,
       common_steps: structure.common_steps.filter((step) => step.node_id !== nodeId),
     };
+    recordCanvasCommand(structure, next);
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
   async function runCommand(
@@ -1102,6 +1275,7 @@ function WorkEditor({
   }
 
   function editNodeText(nodeId: string, text: string): void {
+    markTextEdit();
     // The ref is written synchronously so an insert can edit and commit in one
     // tick without the commit seeing the pre-edit structure.
     const next: WorkStructure = {
@@ -1118,8 +1292,9 @@ function WorkEditor({
   }
 
   function commitNodeText(): void {
+    commitTextEdit();
     if (!sameStructure(structureRef.current, workStructure)) {
-      scheduleSnapshot(note, structureRef.current, toolsState, toolIds, draftPeriod);
+      scheduleSnapshot(note, structureRef.current, toolsState, toolIds, draftPeriod, judgment);
     }
   }
 
@@ -1248,6 +1423,7 @@ function WorkEditor({
   }
 
   function editQuestion(nodeId: string, question: string): void {
+    markTextEdit();
     setStructure((previous) => ({
       common_steps: previous.common_steps,
       scenarios: previous.scenarios.map((scenario) => ({
@@ -1260,6 +1436,7 @@ function WorkEditor({
   }
 
   function editOptionText(nodeId: string, optionId: string, text: string): void {
+    markTextEdit();
     setStructure((previous) => ({
       common_steps: previous.common_steps,
       scenarios: previous.scenarios.map((scenario) => ({
@@ -1358,8 +1535,9 @@ function WorkEditor({
           : scenario,
       ),
     };
+    recordCanvasCommand(structure, next);
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
   /** Switch the single active path only after local edits are safely saved. */
@@ -1402,9 +1580,14 @@ function WorkEditor({
       onSaved(updated);
       const serverStructure = normalizeWorkStructure(updated);
       if (sameStructure(structureRef.current, before)) {
+        recordCanvasCommand(before, serverStructure);
+        structureRef.current = serverStructure;
         setStructure(serverStructure);
       } else {
-        setStructure((current) => mergeScenarioAnswers(current, serverStructure, scenarioId));
+        const merged = mergeScenarioAnswers(structureRef.current, serverStructure, scenarioId);
+        recordCanvasCommand(before, merged);
+        structureRef.current = merged;
+        setStructure(merged);
       }
       if (previous !== null) {
         setInfoMessage(t("inspectionWork.canvas.pathSwitchHint"));
@@ -1418,11 +1601,17 @@ function WorkEditor({
     }
   }
 
-  function moveNode(nodeId: string, position: CanvasPoint, scenarioId: string | null): void {
+  /** Pure position update for one node; returns the input when unchanged. */
+  function nodeMoved(
+    source: WorkStructure,
+    nodeId: string,
+    position: CanvasPoint,
+    scenarioId: string | null,
+  ): WorkStructure {
     const current =
       scenarioId === null
-        ? structure.common_steps.find((step) => step.node_id === nodeId)?.position
-        : structure.scenarios
+        ? source.common_steps.find((step) => step.node_id === nodeId)?.position
+        : source.scenarios
             .find((scenario) => scenario.scenario_id === scenarioId)
             ?.nodes.find((node) => node.node_id === nodeId)?.position;
     if (
@@ -1431,19 +1620,19 @@ function WorkEditor({
       current.x === position.x &&
       current.y === position.y
     ) {
-      return;
+      return source;
     }
-    const next: WorkStructure = {
+    return {
       common_steps:
         scenarioId === null
-          ? structure.common_steps.map((step) =>
+          ? source.common_steps.map((step) =>
               step.node_id === nodeId ? { ...step, position } : step,
             )
-          : structure.common_steps,
+          : source.common_steps,
       scenarios:
         scenarioId === null
-          ? structure.scenarios
-          : structure.scenarios.map((scenario) =>
+          ? source.scenarios
+          : source.scenarios.map((scenario) =>
               scenario.scenario_id === scenarioId
                 ? {
                     ...scenario,
@@ -1454,8 +1643,25 @@ function WorkEditor({
                 : scenario,
             ),
     };
+  }
+
+  /** One drag gesture, however many nodes it moved: one save, one undo entry. */
+  function moveNodes(moves: readonly CanvasNodeMove[]): void {
+    if (moves.length === 0) {
+      return;
+    }
+    const before = structureRef.current;
+    let next = before;
+    for (const move of moves) {
+      next = nodeMoved(next, move.nodeId, move.position, move.scenarioId);
+    }
+    if (next === before) {
+      return;
+    }
+    recordCanvasCommand(before, next);
+    structureRef.current = next;
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
   /** Rewrite one node's figure groups in place and return the new structure. */
@@ -1486,7 +1692,7 @@ function WorkEditor({
   }
 
   function scheduleFigureSnapshot(next: WorkStructure): void {
-    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
   function figureCaptionInput(target: FigureTarget, groupId: string, caption: string): void {
@@ -1794,26 +2000,91 @@ function WorkEditor({
     if (next === "using") {
       setToolsState("using");
       if (toolIds.length > 0) {
-        scheduleSnapshot(note, structure, "using", toolIds, draftPeriod);
+        scheduleSnapshot(note, structure, "using", toolIds, draftPeriod, judgment);
       }
       return;
     }
     // 未確認與 N/A 都清空工具選擇。
     setToolsState(next);
     setToolIds([]);
-    scheduleSnapshot(note, structure, next, [], draftPeriod);
+    scheduleSnapshot(note, structure, next, [], draftPeriod, judgment);
   }
 
   function handleToolToggle(next: string[]): void {
     setToolIds(next);
     if (toolsState === "using" && next.length > 0) {
-      scheduleSnapshot(note, structure, "using", next, draftPeriod);
+      scheduleSnapshot(note, structure, "using", next, draftPeriod, judgment);
     }
   }
 
   const scenarioFieldValues: Record<string, Record<string, string>> = {};
   for (const scenario of structure.scenarios) {
     scenarioFieldValues[scenario.scenario_id] = scenario.field_values;
+  }
+
+  const criteria = work.criteria ?? [];
+  const criteriaLogic = work.criteria_logic ?? "AND";
+  const workingResult = computeWorkingResult(criteria, criteriaLogic, judgment);
+  const missingItems = judgmentMissing(criteria, criteriaLogic, judgment, structure.scenarios);
+
+  function scenarioLabelOf(scenarioId: string): string {
+    const scenario = structure.scenarios.find((entry) => entry.scenario_id === scenarioId);
+    const name = scenario?.name.trim() ?? "";
+    return name === "" ? t("inspectionWork.canvas.unnamedScenario") : name;
+  }
+
+  function formatMissing(item: JudgmentMissing): string {
+    switch (item.kind) {
+      case "no_scenario":
+        return t("inspectionWork.judgment.naScenarioRequired");
+      case "unchecked_conditions":
+        return t("inspectionWork.judgment.missingConditions", { count: item.count });
+      case "scenario_pending":
+        return t("inspectionWork.judgment.naScenarioPathIncomplete", {
+          name: scenarioLabelOf(item.scenarioId),
+        });
+      case "scenario_other_result":
+        return item.resultType === "fail"
+          ? t("inspectionWork.judgment.naScenarioResultFail", {
+              name: scenarioLabelOf(item.scenarioId),
+            })
+          : t("inspectionWork.judgment.naScenarioResultPass", {
+              name: scenarioLabelOf(item.scenarioId),
+            });
+      case "scenario_blank":
+        return t("inspectionWork.judgment.naScenarioResultBlank", {
+          name: scenarioLabelOf(item.scenarioId),
+        });
+      case "single_mismatch":
+        return t("inspectionWork.judgment.singleScenarioMismatch");
+    }
+  }
+
+  const missingTexts = missingItems.map(formatMissing);
+  // 最終作業結果節點只列尚未到達不適用的原因；條件是否成立由判定區顯示。
+  const canvasMissing = judgment.notApplicable ? missingTexts : [];
+
+  function handleConditionToggle(checked: (string | number | boolean)[]): void {
+    const selected = new Set(checked.map(String));
+    const conditionValues: Record<string, boolean> = {};
+    criteria.forEach((_, index) => {
+      conditionValues[String(index)] = selected.has(String(index));
+    });
+    const nextJudgment: WorkJudgment = {
+      conditionValues,
+      notApplicable: judgment.notApplicable,
+    };
+    setJudgment(nextJudgment);
+    scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, nextJudgment);
+  }
+
+  function handleNotApplicableToggle(checked: boolean): void {
+    const nextJudgment: WorkJudgment = {
+      conditionValues: judgment.conditionValues,
+      notApplicable: checked,
+    };
+    setJudgment(nextJudgment);
+    scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, nextJudgment);
   }
 
   return (
@@ -1891,6 +2162,49 @@ function WorkEditor({
         )}
         {toolsState === "na" && <p>{t("inspectionWork.tools.naHint")}</p>}
         {toolsState === "unconfirmed" && <p>{t("inspectionWork.tools.unconfirmedHint")}</p>}
+      </section>
+      <section aria-label={t("inspectionWork.judgment.areaLabel")}>
+        <h4>{t("inspectionWork.judgment.title")}</h4>
+        <div>
+          <Checkbox
+            checked={judgment.notApplicable}
+            onChange={(event) => handleNotApplicableToggle(event.target.checked)}
+          >
+            {t("inspectionWork.judgment.notApplicable")}
+          </Checkbox>
+        </div>
+        <div role="group" aria-label={t("inspectionWork.judgment.conditionsLabel")}>
+          {criteria.length === 0 ? (
+            <p>{t("inspectionWork.judgment.noCriteria")}</p>
+          ) : (
+            <Checkbox.Group
+              value={criteria
+                .map((_, index) => String(index))
+                .filter((key) => judgment.conditionValues[key] === true)}
+              onChange={(checked) =>
+                handleConditionToggle(checked as (string | number | boolean)[])
+              }
+              disabled={judgment.notApplicable}
+              options={criteria.map((criterion, index) => ({
+                value: String(index),
+                label: criterion,
+              }))}
+            />
+          )}
+        </div>
+        {judgment.notApplicable && <p>{t("inspectionWork.judgment.naHint")}</p>}
+        {missingTexts.length > 0 && (
+          <ul>
+            {missingTexts.map((reason, index) => (
+              <li key={`${index}-${reason}`}>{reason}</li>
+            ))}
+          </ul>
+        )}
+        <p>
+          {t("inspectionWork.judgment.resultLabel")}：
+          {t(`inspectionWork.canvas.result.${workingResult}`)}
+        </p>
+        <p>{t("inspectionWork.judgment.workingHint")}</p>
       </section>
       <div data-field-path="note">
         <label>
@@ -1983,9 +2297,14 @@ function WorkEditor({
         commandError={commandError}
         commandsBlocked={commandsBlocked}
         focusScenarioId={focusScenarioId}
+        flowProblems={flowProblems}
+        flowProblemsExpanded={flowProblemsExpanded}
+        onToggleFlowProblems={() => setFlowProblemsExpanded((open) => !open)}
+        locateRequest={locateRequest}
         commonFields={fieldsQuery.data?.common_fields ?? []}
         commonFieldValues={commonFieldValues}
         figureActions={figureActions}
+        judgment={{ result: workingResult, missing: canvasMissing }}
         onDismissCommandError={() => setCommandError(null)}
         onFieldValueInput={fieldValueInput}
         onFieldValueCommit={commitFieldValues}
@@ -2015,9 +2334,15 @@ function WorkEditor({
         onConnect={connectNode}
         onReconnect={reconnectNode}
         onDeleteConnection={deleteConnection}
-        onMoveNode={moveNode}
+        onMoveNodes={moveNodes}
         infoMessage={infoMessage}
         onDismissInfo={() => setInfoMessage(null)}
+        canUndo={canUndoCanvasHistory(historyRef.current)}
+        canRedo={canRedoCanvasHistory(historyRef.current)}
+        onUndo={undoCanvasCommand}
+        onRedo={redoCanvasCommand}
+        onAutoLayout={(scope) => void applyAutoLayout(scope)}
+        onCompleteInspection={completeInspection}
       />
       {deleteImpact !== null && (
         <Modal
@@ -2082,6 +2407,13 @@ function WorkEditor({
           {deleteFailure !== null && <Alert type="error" message={deleteFailure} showIcon />}
         </Modal>
       )}
+      <InspectionFlowProblemList
+        structure={structure}
+        problems={flowProblems}
+        expanded={flowProblemsExpanded}
+        onToggle={() => setFlowProblemsExpanded((open) => !open)}
+        onLocate={locateFlowProblem}
+      />
     </div>
   );
 }

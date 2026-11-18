@@ -23,6 +23,7 @@ from uavshield.inspection_work.models import (
     InspectionFigureGroupDeleteRequest,
     InspectionFigureUsageCreateRequest,
     InspectionFigureUsageDeleteRequest,
+    InspectionFlowProblemsResponse,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
@@ -334,6 +335,15 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionWorkSaveRequest,
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.save_work(request))
+
+    @router.get(
+        "/inspection-work/flow-problems",
+        response_model=InspectionFlowProblemsResponse,
+    )
+    def flow_problems(
+        path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionFlowProblemsResponse | JSONResponse:
+        return _run(lambda: service.flow_problems(path, test_item_id, target))
 
     @router.post("/inspection-work/scenario", response_model=InspectionWorkResponse)
     def add_scenario(

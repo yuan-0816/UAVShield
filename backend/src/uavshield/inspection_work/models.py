@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from uavshield.standards.models import CriterionLogic
+
 StandardTarget = Literal["UAV", "GCS"]
 WorkTarget = Literal["UAV", "GCS", "UAV_GCS"]
 WorkStatus = Literal["not_started", "in_progress", "completed"]
@@ -147,6 +149,12 @@ class InspectionWorkData(BaseModel):
     tool_ids: list[str] = Field(default_factory=list[str])
     # One value per common field for this inspection target work only.
     common_field_values: dict[str, str] = Field(default_factory=dict[str, str])
+    # Bound test-item conditions: criterion index as decimal string -> checked.
+    # Kept per target work and retained verbatim while the work is marked
+    # not applicable; nothing ever clears it automatically (ticket 20).
+    condition_values: dict[str, bool] = Field(default_factory=dict[str, bool])
+    # Independent working-time choice, never derived from the conditions.
+    not_applicable: bool = False
 
 
 class InspectionTestItemWork(BaseModel):
@@ -264,9 +272,17 @@ class InspectionWorkResponse(BaseModel):
     tools_state: WorkToolState = "unconfirmed"
     tool_ids: list[str] = Field(default_factory=list[str])
     common_field_values: dict[str, str] = Field(default_factory=dict[str, str])
+    common_field_values: dict[str, str] = Field(default_factory=dict[str, str])
     # Live projection: group id -> sequential figure number of non-empty
     # groups along shared steps and each scenario's effective path.
     figure_numbers: dict[str, str] = Field(default_factory=dict[str, str])
+    # Judgment inputs projected from the bound standard test item (ticket 20).
+    criteria: list[str] = Field(default_factory=list[str])
+    criteria_logic: CriterionLogic = "AND"
+    condition_values: dict[str, bool] = Field(default_factory=dict[str, bool])
+    not_applicable: bool = False
+    # Live AND/OR working result; the formal result is saved on completion.
+    working_result: ResultType = "fail"
 
 
 class InspectionWorkSaveRequest(BaseModel):
@@ -286,6 +302,9 @@ class InspectionWorkSaveRequest(BaseModel):
     tool_ids: list[str] = Field(default_factory=list[str])
     # Omitted values keep the stored values of this work.
     common_field_values: dict[str, str] | None = None
+    # Full replacement of the saved checkbox state, like tools_state.
+    condition_values: dict[str, bool] = Field(default_factory=dict[str, bool])
+    not_applicable: bool = False
 
 
 class InspectionModeSwitchRequest(BaseModel):
@@ -546,6 +565,52 @@ class InspectionMaterialTrashListResponse(BaseModel):
     test_item_id: str
     target: WorkTarget
     items: list[MaterialTrashRecord] = Field(default_factory=list[MaterialTrashRecord])
+
+
+FlowProblemType = Literal[
+    "scenario_entry_missing",
+    "operation_blank",
+    "result_missing",
+    "result_unreachable",
+    "connection_cycle",
+    "connection_cross_scenario",
+    "connection_endpoint_invalid",
+    "connection_duplicate_successor",
+    "decision_question_blank",
+    "decision_option_count",
+    "decision_option_blank",
+    "decision_option_duplicate",
+]
+FlowProblemElementKind = Literal["scenario", "node", "connection"]
+
+
+class FlowProblem(BaseModel):
+    """One flow problem of an inspection work with stable locating data (ticket 08).
+
+    `message_key` names an i18n resource; `scenario_id` is the owning
+    participating scenario (null for shared steps); `element_kind` plus
+    `element_ids` locate the canvas element without parsing message text.
+    """
+
+    problem_type: FlowProblemType
+    message_key: str
+    params: dict[str, str] = Field(default_factory=dict[str, str])
+    scenario_id: str | None = None
+    element_kind: FlowProblemElementKind
+    element_ids: list[str] = Field(default_factory=list[str])
+
+
+class InspectionFlowProblemsResponse(BaseModel):
+    """Structured flow problem list of one work; the completion authority (ticket 08)."""
+
+    project_id: str
+    chapter_id: str
+    test_item_id: str
+    target: WorkTarget
+    work_id: str
+    revision: int
+    problems: list[FlowProblem] = Field(default_factory=list[FlowProblem])
+    count: int = 0
 
 
 class InspectionFieldCreateRequest(BaseModel):

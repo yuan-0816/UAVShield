@@ -1,0 +1,709 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../i18n";
+import type { InspectionCanvasNode, InspectionScenario } from "../api/inspectionWork";
+import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
+
+// React Flow rendering makes these interaction tests heavier than average, and
+// the shared machine load pushes the default 5s limit into flake territory.
+vi.setConfig({ testTimeout: 15000 });
+
+const capturedFlow = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
+const fitViewSpy = vi.hoisted(() => vi.fn());
+
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@xyflow/react")>();
+  const React = await import("react");
+  return {
+    ...actual,
+    ReactFlow: (props: Record<string, unknown>) => {
+      capturedFlow.current = props;
+      return React.createElement(actual.ReactFlow as never, props as never);
+    },
+    useReactFlow: () => {
+      const flow = actual.useReactFlow();
+      return new Proxy(flow, {
+        get(target, property, receiver) {
+          if (property === "fitView") {
+            return fitViewSpy;
+          }
+          const value = Reflect.get(target, property, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    },
+  };
+});
+
+function jsonResponse(body: unknown): Response {
+  return { ok: true, status: 200, json: async () => body } as Response;
+}
+
+function errorResponse(status: number, body: unknown): Response {
+  return { ok: false, status, json: async () => body } as Response;
+}
+
+const workspaceBody = {
+  project_id: "project-1",
+  standard_version_id: "standard-1",
+  chapter_ids: ["6"],
+  chapters: [
+    {
+      chapter_id: "6",
+      name: "無人機系統",
+      test_items: [
+        {
+          test_item_id: "6.1.1",
+          name: "機體盤查",
+          targets: ["UAV"],
+          mode: null,
+          works: [
+            {
+              target: "UAV",
+              work_id: "work-1",
+              status: "not_started",
+              revision: 0,
+              is_active: true,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+type ServerWork = {
+  project_id: string;
+  chapter_id: string;
+  test_item_id: string;
+  target: string;
+  work_id: string;
+  status: string;
+  revision: number;
+  note: string;
+  common_steps: InspectionCanvasNode[];
+  scenarios: InspectionScenario[];
+};
+
+type ScenarioConnection = NonNullable<InspectionScenario["connections"]>[number];
+
+function connection(id: string, source: string, target: string): ScenarioConnection {
+  return {
+    connection_id: id,
+    source_node_id: source,
+    target_node_id: target,
+    source_handle: "right",
+    target_handle: "left",
+  };
+}
+
+/** One scenario with reversed stored positions: layout must rebuild the order. */
+function reversedScenario(): InspectionScenario[] {
+  return [
+    {
+      scenario_id: "scenario-1",
+      name: "分支情境",
+      excluded: false,
+      nodes: [
+        { node_id: "entry", kind: "operation", text: "開始執行", position: { x: 600, y: 80 } },
+        { node_id: "mid", kind: "operation", text: "檢查中", position: { x: 300, y: 80 } },
+        {
+          node_id: "done",
+          kind: "result",
+          text: "通過",
+          result_type: "pass",
+          position: { x: 40, y: 80 },
+        },
+      ],
+      connections: [connection("conn-1", "entry", "mid"), connection("conn-2", "mid", "done")],
+      answers: {},
+    },
+  ];
+}
+
+/** Entry plus two blank spare nodes, for selection and delete-key checks. */
+function sparesScenario(): InspectionScenario[] {
+  return [
+    {
+      scenario_id: "scenario-1",
+      name: "測試情境",
+      excluded: false,
+      nodes: [
+        { node_id: "entry", kind: "operation", text: "開始執行" },
+        { node_id: "spare-1", kind: "operation", text: "" },
+        { node_id: "spare-2", kind: "operation", text: "" },
+      ],
+      connections: [
+        connection("conn-1", "entry", "spare-1"),
+        connection("conn-2", "spare-1", "spare-2"),
+      ],
+      answers: {},
+    },
+  ];
+}
+
+/** A blank entry is one flow problem; a filled reachable flow has none. */
+function blankEntryScenario(): InspectionScenario[] {
+  return [
+    {
+      scenario_id: "scenario-1",
+      name: "空白情境",
+      excluded: false,
+      nodes: [
+        { node_id: "entry", kind: "operation", text: "" },
+        { node_id: "done", kind: "result", text: "通過", result_type: "pass" },
+      ],
+      connections: [connection("conn-1", "entry", "done")],
+      answers: {},
+    },
+  ];
+}
+
+function validScenario(): InspectionScenario[] {
+  return [
+    {
+      scenario_id: "scenario-1",
+      name: "正常情境",
+      excluded: false,
+      nodes: [
+        { node_id: "entry", kind: "operation", text: "開始執行" },
+        { node_id: "done", kind: "result", text: "檢查通過", result_type: "pass" },
+      ],
+      connections: [connection("conn-1", "entry", "done")],
+      answers: {},
+    },
+  ];
+}
+
+function mockInspectionApi(initial: { scenarios?: InspectionScenario[] } = {}) {
+  const server: ServerWork = {
+    project_id: "project-1",
+    chapter_id: "6",
+    test_item_id: "6.1.1",
+    target: "UAV",
+    work_id: "work-1",
+    status: "not_started",
+    revision: 0,
+    note: "",
+    common_steps: [],
+    scenarios: initial.scenarios ?? [],
+  };
+  const putBodies: Record<string, unknown>[] = [];
+  const posts: { path: string; body: Record<string, unknown> }[] = [];
+  const deletes: { path: string; body: Record<string, unknown> }[] = [];
+
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body =
+      init?.body === undefined || init.body === null
+        ? {}
+        : (JSON.parse(String(init.body)) as Record<string, unknown>);
+    if (url.includes("/api/inspection-work/workspace")) {
+      return jsonResponse(workspaceBody);
+    }
+    if (url.includes("/api/inspection-work/materials")) {
+      return jsonResponse({
+        project_id: "project-1",
+        test_item_id: "6.1.1",
+        target: "UAV",
+        photos: [],
+        files: [],
+      });
+    }
+    if (method === "DELETE") {
+      deletes.push({ path: url, body });
+      server.revision += 1;
+      if (url.includes("scenario-node")) {
+        const scenarioId = String(body["scenario_id"]);
+        const nodeId = String(body["node_id"]);
+        server.scenarios = server.scenarios.map((entry) =>
+          entry.scenario_id !== scenarioId
+            ? entry
+            : {
+                ...entry,
+                nodes: (entry.nodes ?? []).filter((node) => node.node_id !== nodeId),
+                connections: (entry.connections ?? []).filter(
+                  (link) => link.source_node_id !== nodeId && link.target_node_id !== nodeId,
+                ),
+              },
+        );
+      }
+      return jsonResponse({ ...server });
+    }
+    if (method === "POST") {
+      posts.push({ path: url, body });
+      server.revision += 1;
+      if (url.includes("/inspection-work/scenario-step")) {
+        const scenarioId = String(body["scenario_id"]);
+        server.scenarios = server.scenarios.map((entry) =>
+          entry.scenario_id !== scenarioId
+            ? entry
+            : {
+                ...entry,
+                nodes: [
+                  ...(entry.nodes ?? []),
+                  { node_id: `node-${server.revision}`, kind: "operation", text: "" },
+                ],
+              },
+        );
+      } else if (url.includes("/inspection-work/common-step")) {
+        server.common_steps = [
+          ...server.common_steps,
+          { node_id: `step-${server.revision}`, kind: "operation", text: "" },
+        ];
+      } else if (url.includes("/inspection-work/scenario")) {
+        server.scenarios = [
+          ...server.scenarios,
+          {
+            scenario_id: `scenario-${server.revision}`,
+            name: "",
+            excluded: false,
+            nodes: [],
+            connections: [],
+          },
+        ];
+      }
+      return jsonResponse({ ...server });
+    }
+    if (method === "PUT") {
+      putBodies.push(body);
+      if (Number(body["expected_revision"]) !== server.revision) {
+        return errorResponse(409, {
+          code: "inspection_work_revision_conflict",
+          message_key: "errors.inspectionWork.revisionConflict",
+          field_path: null,
+          params: { expected: String(body["expected_revision"]), actual: String(server.revision) },
+          issues: [],
+        });
+      }
+      server.revision += 1;
+      server.note = String(body["note"] ?? "");
+      if (Array.isArray(body["common_steps"])) {
+        server.common_steps = body["common_steps"] as InspectionCanvasNode[];
+      }
+      if (Array.isArray(body["scenarios"])) {
+        server.scenarios = body["scenarios"] as InspectionScenario[];
+      }
+      return jsonResponse({ ...server });
+    }
+    if (url.includes("/api/inspection-work/work")) {
+      return jsonResponse({ ...server });
+    }
+    throw new Error(`unexpected ${url}`);
+  });
+
+  return { server, putBodies, posts, deletes };
+}
+
+function renderTab() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ProjectInspectionWorkTab projectPath="C:\projects\測試專案" />
+    </QueryClientProvider>,
+  );
+}
+
+async function openWork(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+  await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+}
+
+function toolbarOf(): HTMLElement {
+  return screen.getByRole("toolbar", { name: "畫布工具列" });
+}
+
+function groupOf(name: string): HTMLElement {
+  return within(toolbarOf()).getByRole("group", { name });
+}
+
+function nodeElement(nodeId: string): HTMLElement {
+  const node = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
+  if (!(node instanceof HTMLElement)) {
+    throw new Error(`node ${nodeId} not found`);
+  }
+  return node;
+}
+
+function flowNodeProps(nodeId: string): { selected?: boolean } | undefined {
+  const nodes = capturedFlow.current?.nodes as { id: string; selected?: boolean }[] | undefined;
+  return nodes?.find((node) => node.id === nodeId);
+}
+
+function driveChanges(changes: unknown[]): void {
+  const onNodesChange = capturedFlow.current?.onNodesChange as
+    ((changes: unknown[]) => void) | undefined;
+  expect(onNodesChange).toBeTypeOf("function");
+  act(() => {
+    onNodesChange?.(changes);
+  });
+}
+
+function scenariosOfPut(index: number, putBodies: Record<string, unknown>[]): InspectionScenario[] {
+  return (putBodies[index]?.["scenarios"] ?? []) as InspectionScenario[];
+}
+
+function nodesOfPut(
+  index: number,
+  putBodies: Record<string, unknown>[],
+  scenarioIndex = 0,
+): InspectionCanvasNode[] {
+  return scenariosOfPut(index, putBodies)[scenarioIndex]?.nodes ?? [];
+}
+
+function nodeInPut(
+  index: number,
+  putBodies: Record<string, unknown>[],
+  nodeId: string,
+): InspectionCanvasNode | undefined {
+  return nodesOfPut(index, putBodies).find((node) => node.node_id === nodeId);
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  fitViewSpy.mockReset();
+});
+
+describe("畫布工具列", () => {
+  it("七組依序呈現且完成檢測是最右側主要文字按鈕", async () => {
+    mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const flow = document.querySelector(".inspection-work-canvas__flow");
+    expect(flow).not.toBeNull();
+    const toolbar = toolbarOf();
+    const followsCanvas =
+      flow !== null &&
+      (flow.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(followsCanvas).toBe(true);
+
+    const labels = Array.from(toolbar.querySelectorAll('[role="group"][aria-label]')).map((group) =>
+      group.getAttribute("aria-label"),
+    );
+    expect(labels).toEqual([
+      "選取與拖移",
+      "復原與重做",
+      "縮放與顯示全部",
+      "自動排列",
+      "情境定位與管理",
+      "流程問題",
+      "完成檢測",
+    ]);
+
+    const buttons = within(toolbar).getAllByRole("button");
+    const complete = buttons[buttons.length - 1];
+    expect(complete).toHaveTextContent("完成檢測");
+    expect(complete).toHaveClass("ant-btn-primary");
+    // 沒有任何畫布命令時歷史為空，復原與重做不可按。
+    expect(within(groupOf("復原與重做")).getByRole("button", { name: "復原" })).toBeDisabled();
+    expect(within(groupOf("復原與重做")).getByRole("button", { name: "重做" })).toBeDisabled();
+  });
+
+  it("選取與拖移切換左鍵拖曳、連線與選取行為", async () => {
+    mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    expect(capturedFlow.current?.selectionOnDrag).toBe(true);
+    expect(capturedFlow.current?.panOnDrag).toBe(false);
+    expect(capturedFlow.current?.nodesDraggable).toBe(true);
+
+    await user.click(screen.getByRole("radio", { name: "拖移" }));
+    await waitFor(() => expect(capturedFlow.current?.panOnDrag).toBe(true));
+    expect(capturedFlow.current?.nodesDraggable).toBe(false);
+    expect(capturedFlow.current?.selectionOnDrag).toBe(false);
+    expect(capturedFlow.current?.nodesConnectable).toBe(false);
+    expect(capturedFlow.current?.selectionKeyCode).toBeNull();
+
+    await user.click(screen.getByRole("radio", { name: "選取" }));
+    await waitFor(() => expect(capturedFlow.current?.selectionOnDrag).toBe(true));
+    expect(capturedFlow.current?.panOnDrag).toBe(false);
+    expect(capturedFlow.current?.nodesDraggable).toBe(true);
+    expect(capturedFlow.current?.nodesConnectable).toBe(true);
+  });
+
+  it("縮小與放大改變比例，點擊比例回到 100%", async () => {
+    mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    // 重新進入作業時 React Flow 以 fitView 顯示全部。
+    expect(capturedFlow.current?.fitView).toBe(true);
+
+    const zoomGroup = groupOf("縮放與顯示全部");
+    const percentButton = within(zoomGroup).getByTitle("點擊回到 100%");
+    expect(percentButton).toHaveTextContent("100%");
+
+    await user.click(within(zoomGroup).getByRole("button", { name: "縮小" }));
+    await waitFor(() => expect(percentButton).toHaveTextContent("90%"));
+    await user.click(within(zoomGroup).getByRole("button", { name: "放大" }));
+    await waitFor(() => expect(percentButton).toHaveTextContent("100%"));
+
+    await user.click(percentButton);
+    expect(percentButton).toHaveTextContent("100%");
+    await user.click(within(zoomGroup).getByRole("button", { name: "顯示全部" }));
+    expect(percentButton).toHaveTextContent("100%");
+  });
+
+  it("沒有目前情境時自動排列要求先選擇且不送出保存", async () => {
+    const api = mockInspectionApi({ scenarios: reversedScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await user.click(within(groupOf("自動排列")).getByRole("button", { name: "自動排列" }));
+    expect(
+      await screen.findByText("尚未選擇目前情境，請先在情境定位選擇要排列的情境。"),
+    ).toBeInTheDocument();
+    expect(api.putBodies).toHaveLength(0);
+  });
+
+  it("情境定位只調整視角；排列目前情境保存一次並可一次復原重做", async () => {
+    const api = mockInspectionApi({ scenarios: reversedScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    // 定位：只動視角，不改資料。
+    await user.click(within(groupOf("情境定位與管理")).getByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: "分支情境" }));
+    await waitFor(() =>
+      expect(fitViewSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ nodes: [{ id: "scenario-1" }] }),
+      ),
+    );
+    expect(api.putBodies).toHaveLength(0);
+
+    // 排列：一次保存，入口到結果由左至右。
+    await user.click(within(groupOf("自動排列")).getByRole("button", { name: "自動排列" }));
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const laid = nodesOfPut(0, api.putBodies);
+    const entry = laid.find((node) => node.node_id === "entry");
+    const mid = laid.find((node) => node.node_id === "mid");
+    const done = laid.find((node) => node.node_id === "done");
+    expect(entry?.position?.x ?? 0).toBeLessThan(mid?.position?.x ?? Number.MAX_VALUE);
+    expect(mid?.position?.x ?? 0).toBeLessThan(done?.position?.x ?? Number.MAX_VALUE);
+    // 原本的反向座標被重排取代。
+    expect(entry?.position?.x).not.toBe(600);
+
+    // 復原：回到排列前位置，而且只有一個復原項目。
+    const historyGroup = groupOf("復原與重做");
+    const undoButton = within(historyGroup).getByRole("button", { name: "復原" });
+    const redoButton = within(historyGroup).getByRole("button", { name: "重做" });
+    await waitFor(() => expect(undoButton).toBeEnabled());
+    await user.click(undoButton);
+    await waitFor(() => expect(api.putBodies).toHaveLength(2));
+    expect(nodeInPut(1, api.putBodies, "entry")?.position?.x).toBe(600);
+    expect(nodeInPut(1, api.putBodies, "mid")?.position?.x).toBe(300);
+    expect(nodeInPut(1, api.putBodies, "done")?.position?.x).toBe(40);
+    // 保存完成後歷史只剩重做堆疊，證明排列是單一復原項目。
+    await waitFor(() => expect(redoButton).toBeEnabled());
+    expect(undoButton).toBeDisabled();
+
+    await user.click(redoButton);
+    await waitFor(() => expect(api.putBodies).toHaveLength(3));
+    expect(nodeInPut(2, api.putBodies, "entry")?.position?.x).toBe(
+      nodeInPut(0, api.putBodies, "entry")?.position?.x,
+    );
+  });
+
+  it("新增情境後可復原與重做，復原內容會保存", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await user.click(within(groupOf("情境定位與管理")).getByRole("button", { name: "新增情境" }));
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).not.toBeNull(),
+    );
+
+    const historyGroup = groupOf("復原與重做");
+    const undoButton = within(historyGroup).getByRole("button", { name: "復原" });
+    const redoButton = within(historyGroup).getByRole("button", { name: "重做" });
+    await waitFor(() => expect(undoButton).toBeEnabled());
+
+    await user.click(undoButton);
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(scenariosOfPut(0, api.putBodies)).toHaveLength(0);
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).toBeNull(),
+    );
+
+    await waitFor(() => expect(redoButton).toBeEnabled());
+    await user.click(redoButton);
+    await waitFor(() => expect(api.putBodies).toHaveLength(2));
+    expect(scenariosOfPut(1, api.putBodies)).toHaveLength(1);
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).not.toBeNull(),
+    );
+  });
+
+  it("文字欄位取得焦點時 Ctrl+Z 不復原，回到畫布後才復原", async () => {
+    const api = mockInspectionApi({ scenarios: reversedScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const textarea = nodeElement("entry").querySelector("textarea");
+    expect(textarea).not.toBeNull();
+    await user.click(textarea as HTMLTextAreaElement);
+    await user.type(textarea as HTMLTextAreaElement, "X");
+    const typed = (textarea as HTMLTextAreaElement).value;
+    expect(typed).not.toBe("開始執行");
+
+    const pane = document.querySelector(".react-flow__pane");
+    expect(pane).not.toBeNull();
+    await user.click(pane as Element);
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+
+    // 文字欄位再次取得焦點：所有畫布快捷鍵失效。
+    await user.click(textarea as HTMLTextAreaElement);
+    await user.keyboard("{Control>}z{/Control}");
+    expect(api.putBodies).toHaveLength(1);
+    expect((textarea as HTMLTextAreaElement).value).toBe(typed);
+
+    // 焦點回到畫布後 Ctrl+Z 復原該次文字編輯。
+    await user.click(pane as Element);
+    await waitFor(() =>
+      expect(within(groupOf("復原與重做")).getByRole("button", { name: "復原" })).toBeEnabled(),
+    );
+    await user.keyboard("{Control>}z{/Control}");
+    await waitFor(() => expect(api.putBodies).toHaveLength(2));
+    expect(nodeInPut(1, api.putBodies, "entry")?.text).toBe("開始執行");
+  });
+
+  it("Ctrl+A 選取全部、Esc 清除，Delete 只刪除單一選取項目", async () => {
+    const api = mockInspectionApi({ scenarios: sparesScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    // 單一空白節點可直接用 Delete 刪除。
+    driveChanges([{ type: "select", id: "spare-1", selected: true }]);
+    expect(flowNodeProps("spare-1")?.selected).toBe(true);
+    await user.keyboard("{Delete}");
+    await waitFor(() => expect(api.deletes).toHaveLength(1));
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="spare-1"]')).toBeNull(),
+    );
+
+    // 多選時 Delete 不執行任何批次刪除。
+    driveChanges([
+      { type: "select", id: "entry", selected: true },
+      { type: "select", id: "spare-2", selected: true },
+    ]);
+    expect(flowNodeProps("entry")?.selected).toBe(true);
+    expect(flowNodeProps("spare-2")?.selected).toBe(true);
+    await user.keyboard("{Delete}");
+    expect(api.deletes).toHaveLength(1);
+    expect(document.querySelector('.react-flow__node[data-id="spare-2"]')).not.toBeNull();
+
+    // Ctrl+A 選取目前畫布節點，Esc 清除選取。
+    driveChanges([{ type: "select", id: "entry", selected: false }]);
+    expect(flowNodeProps("entry")?.selected).toBe(false);
+    await user.keyboard("{Control>}a{/Control}");
+    expect(flowNodeProps("entry")?.selected).toBe(true);
+    expect(flowNodeProps("spare-2")?.selected).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(flowNodeProps("entry")?.selected).toBe(false);
+    expect(flowNodeProps("spare-2")?.selected).toBe(false);
+  });
+
+  it("多選拖曳一起移動並只保存一次", async () => {
+    const api = mockInspectionApi({ scenarios: reversedScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    driveChanges([
+      { type: "select", id: "entry", selected: true },
+      { type: "select", id: "mid", selected: true },
+    ]);
+    driveChanges([
+      { type: "position", id: "entry", position: { x: 700, y: 120 }, dragging: true },
+      { type: "position", id: "mid", position: { x: 500, y: 120 }, dragging: true },
+    ]);
+    const onNodeDragStop = capturedFlow.current?.onNodeDragStop as
+      ((event: unknown, node: { id: string }) => void) | undefined;
+    expect(onNodeDragStop).toBeTypeOf("function");
+    act(() => {
+      onNodeDragStop?.(null, { id: "entry" });
+    });
+
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const entry = nodeInPut(0, api.putBodies, "entry");
+    const mid = nodeInPut(0, api.putBodies, "mid");
+    expect(entry?.position).not.toEqual({ x: 600, y: 80 });
+    expect(mid?.position).not.toEqual({ x: 300, y: 80 });
+    expect(api.putBodies).toHaveLength(1);
+  });
+
+  it("重新載入後畫布歷史清除，最後保存的內容保持不變", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    const view = renderTab();
+    await openWork(user);
+
+    await user.click(within(groupOf("情境定位與管理")).getByRole("button", { name: "新增情境" }));
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).not.toBeNull(),
+    );
+    const historyGroup = groupOf("復原與重做");
+    await waitFor(() =>
+      expect(within(historyGroup).getByRole("button", { name: "復原" })).toBeEnabled(),
+    );
+
+    // 離開頁面：歷史不持久化，重新進入時從乾淨狀態開始。
+    view.unmount();
+    renderTab();
+    await openWork(user);
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).not.toBeNull(),
+    );
+    const reloadedHistory = groupOf("復原與重做");
+    expect(within(reloadedHistory).getByRole("button", { name: "復原" })).toBeDisabled();
+    expect(within(reloadedHistory).getByRole("button", { name: "重做" })).toBeDisabled();
+    expect(api.putBodies).toHaveLength(0);
+  });
+
+  it("完成檢測有流程問題時展開清單，沒有問題時顯示尚未啟用提示", async () => {
+    mockInspectionApi({ scenarios: blankEntryScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const toolbar = toolbarOf();
+    const complete = within(toolbar).getByRole("button", { name: "完成檢測" });
+    const countButton = within(toolbar).getByRole("button", { name: /流程問題/ });
+    expect(countButton).toHaveAttribute("aria-expanded", "false");
+    await user.click(complete);
+    await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "true"));
+    expect(
+      screen.queryByText("流程問題已全部排除；完成作業驗證尚未啟用，暫時無法完成檢測。"),
+    ).toBeNull();
+  });
+
+  it("沒有流程問題時完成檢測顯示尚未啟用提示", async () => {
+    mockInspectionApi({ scenarios: validScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const toolbar = toolbarOf();
+    const countButton = within(toolbar).getByRole("button", { name: /流程問題/ });
+    expect(countButton).toHaveTextContent("流程問題 0");
+    await user.click(within(toolbar).getByRole("button", { name: "完成檢測" }));
+    expect(
+      await screen.findByText("流程問題已全部排除；完成作業驗證尚未啟用，暫時無法完成檢測。"),
+    ).toBeInTheDocument();
+    expect(countButton).toHaveAttribute("aria-expanded", "false");
+  });
+});

@@ -116,7 +116,7 @@ export const CANVAS_LAYOUT = {
   decisionOptionRow: 44,
   decisionFooter: 64,
   nodeGap: 48,
-  final: { width: 160, height: 72 },
+  final: { width: 160, height: 96 },
   // Report figure blocks inside an operation node or shared step (ticket 17).
   figureGroupHeader: 26,
   figureThumbnailRow: 60,
