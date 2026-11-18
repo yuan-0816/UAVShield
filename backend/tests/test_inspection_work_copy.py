@@ -4,11 +4,13 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from test_inspection_work_canvas import prepare
 from test_inspection_work_materials import PNG_BYTES, upload
 from test_inspection_work_tools import add_project_tool
+from uavshield.inspection_work import service as service_module
 from uavshield.inspection_work.field_tokens import (
     TOKEN_END,
     TOKEN_START,
@@ -17,6 +19,7 @@ from uavshield.inspection_work.field_tokens import (
     serialize_field_token,
     serialize_figure_token,
 )
+from uavshield.main import create_app
 
 
 def switch_mode(client: TestClient, target: Path, mode: str) -> Any:
@@ -459,3 +462,168 @@ def test_impact_reports_a_blank_destination_as_directly_copyable(
     assert impact["result_count"] == 0
     assert impact["condition_count"] == 0
     assert impact["figure_usage_count"] == 0
+
+
+def stored_inspection(target: Path) -> dict[str, Any]:
+    document = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    return document.get("inspection_work", {})
+
+
+def mark_completed(target: Path, work_target: str) -> None:
+    """Lock one work as completed, the way the completion command will."""
+    document = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    document["inspection_work"]["test_items"]["6.1.2"]["works"][work_target]["status"] = "completed"
+    (target / "project.json").write_text(
+        json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def test_plain_copy_refuses_a_destination_that_already_holds_content(
+    tmp_path: Path,
+) -> None:
+    client, target, _seed = prepare_split_and_joint(tmp_path)
+    before = stored_inspection(target)
+
+    response = copy_structure(client, target, "UAV_GCS", "UAV")
+
+    assert response.status_code == 409, response.text
+    payload = response.json()
+    assert payload["code"] == "inspection_copy_target_occupied"
+    assert payload["message_key"] == "errors.inspectionWork.copyTargetOccupied"
+    assert payload["field_path"] == "overwrite"
+    assert stored_inspection(target) == before
+
+
+def test_complete_overwrite_replaces_structure_and_resets_execution_data(
+    tmp_path: Path,
+) -> None:
+    client, target, seed = prepare_split_and_joint(tmp_path)
+    mark_completed(target, "UAV")
+
+    # Even a completed work needs the explicit overwrite, never a silent copy.
+    refused = copy_structure(client, target, "UAV_GCS", "UAV")
+    assert refused.status_code == 409, refused.text
+
+    response = copy_structure(client, target, "UAV_GCS", "UAV", overwrite=True)
+
+    assert response.status_code == 200, response.text
+    overwritten = response.json()
+    assert overwritten["status"] == "not_started"
+    assert overwritten["revision"] == 2
+    assert [scenario["name"] for scenario in overwritten["scenarios"]] == ["USB 情境"]
+    assert [scenario["scenario_id"] for scenario in overwritten["scenarios"]] != ["uav-scenario"]
+    assert overwritten["scenarios"][0]["field_values"] == {}
+    assert overwritten["scenarios"][0]["answers"] == {}
+    assert overwritten["common_field_values"] == {}
+    assert overwritten["tools_state"] == "unconfirmed"
+    assert overwritten["tool_ids"] == []
+    assert overwritten["condition_values"] == {}
+    assert overwritten["not_applicable"] is False
+    # The work's own note and period are not execution data and survive.
+    assert overwritten["note"] == "UAV 作業備註"
+    assert overwritten["period"] == {
+        "start": "2026-03-05T14:00:00+08:00",
+        "end": "2026-03-05T15:00:00+08:00",
+    }
+
+    # The photo stays in the destination photo area; only its usage link goes.
+    materials = stored_inspection(target)["materials"]["6.1.2"]["UAV"]
+    assert materials["photos"][seed["uav_material_id"]]["usage_ids"] == []
+    photos_dir = target / "inspection-materials" / "6.1.2" / "UAV" / "photos"
+    assert len(list(photos_dir.iterdir())) == 1
+    assert [path for path in (target / "trash").rglob("*") if path.is_file()] == []
+
+    # The source keeps its own structure and status.
+    source = stored_inspection(target)["test_items"]["6.1.2"]["works"]["UAV_GCS"]
+    assert source["revision"] == 1
+    assert source["status"] == "in_progress"
+    assert source["scenarios"][0]["scenario_id"] == "scenario-1"
+
+
+def test_copy_rejects_pairs_outside_the_two_directions(tmp_path: Path) -> None:
+    client, target, _seed = prepare_split_and_joint(tmp_path)
+    before = stored_inspection(target)
+
+    illegal = [("UAV", "GCS"), ("GCS", "UAV"), ("UAV", "UAV"), ("UAV_GCS", "UAV_GCS")]
+    for source, destination in illegal:
+        copied = copy_structure(client, target, source, destination)
+        assert copied.status_code == 422, copied.text
+        payload = copied.json()
+        assert payload["code"] == "inspection_copy_pair_invalid"
+        assert payload["message_key"] == "errors.inspectionWork.copyPairInvalid"
+        assert payload["field_path"] == "source_target"
+        impact = copy_impact(client, target, source, destination)
+        assert impact.status_code == 422, impact.text
+        assert impact.json()["code"] == "inspection_copy_pair_invalid"
+
+    # No rejected command may modify the project.
+    assert stored_inspection(target) == before
+
+
+def test_copy_reports_missing_works_before_touching_anything(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+
+    # Split mode only: the joint work has never been created, so no source.
+    response = copy_structure(client, target, "UAV_GCS", "UAV")
+
+    assert response.status_code == 404, response.text
+    assert response.json()["code"] == "inspection_work_not_found"
+    assert stored_inspection(target) == {}
+
+
+def test_copy_leaves_source_and_destination_independent(tmp_path: Path) -> None:
+    client, target, _seed = prepare_joint_work(tmp_path)
+    copied = copy_structure(client, target, "UAV_GCS", "UAV").json()
+    copied_scenario_id = copied["scenarios"][0]["scenario_id"]
+
+    added = client.post(
+        "/api/inspection-work/scenario",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.2",
+            "target": "UAV_GCS",
+            "expected_revision": 1,
+        },
+    )
+    assert added.status_code == 200, added.text
+
+    # The joint source gained a scenario; the copied UAV work did not follow.
+    works = stored_inspection(target)["test_items"]["6.1.2"]["works"]
+    assert len(works["UAV_GCS"]["scenarios"]) == 2
+    assert works["UAV"]["revision"] == copied["revision"]
+    assert [scenario["scenario_id"] for scenario in works["UAV"]["scenarios"]] == [
+        copied_scenario_id
+    ]
+
+
+def test_failed_save_leaves_the_destination_and_materials_untouched(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, target, seed = prepare_split_and_joint(tmp_path)
+    before = (target / "project.json").read_text(encoding="utf-8")
+
+    def fail_write(path: object, payload: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(service_module, "write_json", fail_write)
+    response = copy_structure(client, target, "UAV_GCS", "UAV", overwrite=True)
+
+    assert response.status_code == 500, response.text
+    assert response.json()["code"] == "inspection_work_write_failed"
+    assert (target / "project.json").read_text(encoding="utf-8") == before
+    materials = stored_inspection(target)["materials"]["6.1.2"]["UAV"]
+    assert materials["photos"][seed["uav_material_id"]]["usage_ids"] == ["uav-usage"]
+
+
+def test_structure_copy_endpoints_are_in_openapi_schema() -> None:
+    schema = create_app().openapi()
+
+    copy_operation = schema["paths"]["/api/inspection-work/structure-copy"]
+    assert set(copy_operation) == {"post"}
+    assert (
+        copy_operation["post"]["operationId"]
+        == "copy_structure_api_inspection_work_structure_copy_post"
+    )
+    impact_operation = schema["paths"]["/api/inspection-work/structure-copy-impact"]
+    assert set(impact_operation) == {"get"}
