@@ -51,7 +51,8 @@ import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
-import { InspectionWorkCanvas } from "./InspectionWorkCanvas";
+import { InspectionFlowProblemList } from "./InspectionFlowProblemList";
+import { InspectionWorkCanvas, type FlowProblemLocateRequest } from "./InspectionWorkCanvas";
 import {
   computeWorkingResult,
   judgmentMissing,
@@ -63,6 +64,7 @@ import {
   type CanvasPoint,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
+import { collectFlowProblems, type FlowProblem } from "./inspectionFlowProblems";
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
 
@@ -623,6 +625,9 @@ function WorkEditor({
   }));
   const [commandError, setCommandError] = useState<string | null>(null);
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
+  const [flowProblemsExpanded, setFlowProblemsExpanded] = useState(false);
+  const [locateRequest, setLocateRequest] = useState<FlowProblemLocateRequest | null>(null);
+  const locateTokenRef = useRef(0);
   const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
@@ -661,6 +666,10 @@ function WorkEditor({
   }, [fieldPanelOpen, projectPath, work.test_item_id, work.target, queryClient]);
 
   const workStructure = normalizeWorkStructure(work);
+  // Ticket 22 reuses this payload with guardCompletionByFlowProblems(
+  // flowProblems, () => setFlowProblemsExpanded(true)) to block completion
+  // and auto-expand the list while problems remain.
+  const flowProblems = collectFlowProblems(structure);
 
   const autosave = useAutosave<WorkSnapshot, InspectionWorkResponse>({
     revision: work.revision,
@@ -926,6 +935,12 @@ function WorkEditor({
     if (!sameStructure(structure, workStructure)) {
       scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
     }
+  }
+
+  /** Pan, zoom and select the canvas elements of one clicked problem. */
+  function locateFlowProblem(flowProblem: FlowProblem): void {
+    locateTokenRef.current += 1;
+    setLocateRequest({ problem: flowProblem, token: locateTokenRef.current });
   }
 
   function lifecycleCommand(
@@ -1772,6 +1787,10 @@ function WorkEditor({
         commandError={commandError}
         commandsBlocked={commandsBlocked}
         focusScenarioId={focusScenarioId}
+        flowProblems={flowProblems}
+        flowProblemsExpanded={flowProblemsExpanded}
+        onToggleFlowProblems={() => setFlowProblemsExpanded((open) => !open)}
+        locateRequest={locateRequest}
         commonFields={fieldsQuery.data?.common_fields ?? []}
         commonFieldValues={commonFieldValues}
         judgment={{ result: workingResult, missing: canvasMissing }}
@@ -1871,6 +1890,13 @@ function WorkEditor({
           {deleteFailure !== null && <Alert type="error" message={deleteFailure} showIcon />}
         </Modal>
       )}
+      <InspectionFlowProblemList
+        structure={structure}
+        problems={flowProblems}
+        expanded={flowProblemsExpanded}
+        onToggle={() => setFlowProblemsExpanded((open) => !open)}
+        onLocate={locateFlowProblem}
+      />
     </div>
   );
 }

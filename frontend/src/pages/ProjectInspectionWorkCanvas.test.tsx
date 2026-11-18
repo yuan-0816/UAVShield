@@ -551,8 +551,9 @@ describe("檢測作業畫布", () => {
     await user.type(input, "重複");
     await user.tab();
 
-    const alert = await within(frame).findByRole("alert");
-    expect(alert).toHaveTextContent("情境名稱重複，請改用不同名稱");
+    // The frame also carries the empty-scenario flow problem, so the field
+    // error is located by its text instead of a unique alert role.
+    expect(await within(frame).findByText("情境名稱重複，請改用不同名稱")).toBeInTheDocument();
     expect(screen.getByText("儲存失敗")).toBeInTheDocument();
     expect(within(frame).getByDisplayValue("重複")).toBeInTheDocument();
   });
