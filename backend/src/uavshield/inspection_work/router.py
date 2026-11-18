@@ -15,9 +15,11 @@ from uavshield.inspection_work.material_storage import (
 from uavshield.inspection_work.models import (
     InspectionCanvasCommandRequest,
     InspectionMaterialConfirmMissingRequest,
+    InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
+    InspectionMaterialPurgeRequest,
     InspectionMaterialRecord,
     InspectionMaterialRestoreRequest,
     InspectionMaterialTargetRequest,
@@ -38,10 +40,13 @@ from uavshield.inspection_work.service import (
     InspectionWorkRevisionConflictError,
     InspectionWorkService,
     InspectionWorkWriteError,
+    MaterialCopySameTargetError,
+    MaterialCopySourceInvalidError,
     MaterialDescriptionInvalidError,
     MaterialInUseError,
     MaterialNotFoundError,
     MaterialNotMissingError,
+    MaterialPurgeConfirmRequiredError,
 )
 from uavshield.projects.service import (
     ProjectCorruptError,
@@ -177,6 +182,27 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             params={"usages": ", ".join(error.usages)},
             issues=_usage_issues(error.usages),
         )
+    except MaterialPurgeConfirmRequiredError:
+        return error_response(
+            422,
+            "material_purge_confirm_required",
+            "errors.inspectionWork.materialPurgeConfirmRequired",
+            field_path="confirm",
+        )
+    except MaterialCopySameTargetError:
+        return error_response(
+            422,
+            "material_copy_same_target",
+            "errors.inspectionWork.materialCopySameTarget",
+            field_path="destination_target",
+        )
+    except MaterialCopySourceInvalidError:
+        return error_response(
+            422,
+            "material_copy_source_missing",
+            "errors.inspectionWork.materialCopySourceMissing",
+            field_path="material_id",
+        )
     except MaterialWriteError:
         return error_response(
             500, "material_write_failed", "errors.inspectionWork.materialWriteFailed"
@@ -284,6 +310,24 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionMaterialRestoreRequest,
     ) -> InspectionMaterialRecord | JSONResponse:
         return _run(lambda: service.restore_material(request))
+
+    @router.post(
+        "/inspection-work/materials/purge",
+        response_model=MaterialTrashRecord,
+    )
+    def purge_material(
+        request: InspectionMaterialPurgeRequest,
+    ) -> MaterialTrashRecord | JSONResponse:
+        return _run(lambda: service.purge_material(request))
+
+    @router.post(
+        "/inspection-work/materials/copy",
+        response_model=InspectionMaterialRecord,
+    )
+    def copy_material(
+        request: InspectionMaterialCopyRequest,
+    ) -> InspectionMaterialRecord | JSONResponse:
+        return _run(lambda: service.copy_material(request))
 
     @router.post(
         "/inspection-work/materials/upload",

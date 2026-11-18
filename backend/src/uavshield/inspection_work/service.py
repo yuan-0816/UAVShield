@@ -33,9 +33,11 @@ from uavshield.inspection_work.models import (
     InspectionCanvasNode,
     InspectionChapterNav,
     InspectionMaterialConfirmMissingRequest,
+    InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
+    InspectionMaterialPurgeRequest,
     InspectionMaterialRecord,
     InspectionMaterialRestoreRequest,
     InspectionMaterialTrashListResponse,
@@ -124,6 +126,18 @@ class MaterialInUseError(Exception):
     def __init__(self, usages: list[str]) -> None:
         super().__init__("material is still referenced")
         self.usages = usages
+
+
+class MaterialPurgeConfirmRequiredError(Exception):
+    """Permanent deletion is only allowed after an explicit confirmation."""
+
+
+class MaterialCopySameTargetError(Exception):
+    """A cross-target copy must name a destination other than the source."""
+
+
+class MaterialCopySourceInvalidError(Exception):
+    """The source material has no physical file, so nothing can be copied."""
 
 
 def format_material_display_name(kind: MaterialKind, serial: int, description: str) -> str:
@@ -898,6 +912,145 @@ class InspectionWorkService:
                         os.replace(destination_dir / restored_name, source)
                 raise MaterialWriteError from error
             return record_response(record, entry.kind)
+
+    def copy_material(self, request: InspectionMaterialCopyRequest) -> InspectionMaterialRecord:
+        """Create an independent material copy in another inspection target.
+
+        The copy gets a new material id, its own physical file, and its own
+        metadata without any usage link, so both materials live separate
+        lifecycles from here on.
+        """
+        if request.source_target == request.destination_target:
+            raise MaterialCopySameTargetError
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, request.test_item_id, request.source_target)
+            self._locate(document, standard, request.test_item_id, request.destination_target)
+
+            source_materials = self._target_materials(
+                document, request.test_item_id, request.source_target
+            )
+            if request.material_id in source_materials.photos:
+                kind: MaterialKind = "photo"
+                source_record = source_materials.photos[request.material_id]
+            elif request.material_id in source_materials.files:
+                kind = "file"
+                source_record = source_materials.files[request.material_id]
+            else:
+                raise MaterialNotFoundError
+
+            storage = MaterialStorage(resolved)
+            if self._existing_material_path(storage, source_record.relative_path) is None:
+                raise MaterialCopySourceInvalidError
+
+            destination_materials = self._target_materials(
+                document, request.test_item_id, request.destination_target
+            )
+            photos = dict(destination_materials.photos)
+            files = dict(destination_materials.files)
+            bucket = photos if kind == "photo" else files
+            serial = next_material_serial(bucket)
+            copy_id = uuid.uuid4().hex
+            suffix = stored_suffix(
+                kind, source_record.content_type, source_record.original_filename
+            )
+            stored_name = f"{copy_id}{suffix}"
+            relative_path = storage.clone_file(
+                source_record.relative_path,
+                request.test_item_id,
+                request.destination_target,
+                kind,
+                stored_name,
+            )
+            record = MaterialRecordData(
+                material_id=copy_id,
+                serial=serial,
+                description=source_record.description,
+                display_name=format_material_display_name(kind, serial, source_record.description),
+                original_filename=source_record.original_filename,
+                stored_filename=stored_name,
+                relative_path=relative_path,
+                size_bytes=source_record.size_bytes,
+                content_type=source_record.content_type,
+                presence="normal",
+                usage_ids=[],
+            )
+            bucket[copy_id] = record
+            updated = destination_materials.model_copy(update={"photos": photos, "files": files})
+            try:
+                self._persist(
+                    resolved,
+                    self._replace_target_materials(
+                        document, request.test_item_id, request.destination_target, updated
+                    ),
+                )
+            except InspectionWorkWriteError as error:
+                storage.remove(relative_path)
+                raise MaterialWriteError from error
+            return record_response(record, kind)
+
+    def purge_material(self, request: InspectionMaterialPurgeRequest) -> MaterialTrashRecord:
+        """Permanently delete one trashed material as a single operation.
+
+        The file is first renamed to a tombstone, then the metadata commit
+        decides the outcome: a failed commit renames the file back, and only
+        a committed metadata removal deletes the tombstone for good, so no
+        half state survives either failure.
+        """
+        if not request.confirm:
+            raise MaterialPurgeConfirmRequiredError
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, request.test_item_id, request.target)
+            materials = self._target_materials(document, request.test_item_id, request.target)
+            trash_bucket = dict(materials.trash)
+            entry = trash_bucket.get(request.material_id)
+            if entry is None:
+                raise MaterialNotFoundError
+
+            storage = MaterialStorage(resolved)
+            source = self._existing_material_path(storage, entry.relative_path)
+            tombstone: Path | None = None
+            if source is not None:
+                tombstone = source.with_name(f".{source.name}.deleting-{uuid.uuid4().hex}")
+                try:
+                    os.replace(source, tombstone)
+                except OSError as error:
+                    raise MaterialWriteError from error
+
+            del trash_bucket[request.material_id]
+            updated = self._replace_target_materials(
+                document,
+                request.test_item_id,
+                request.target,
+                materials.model_copy(update={"trash": trash_bucket}),
+            )
+            try:
+                self._persist(resolved, updated)
+            except InspectionWorkWriteError as error:
+                if tombstone is not None and source is not None:
+                    with contextlib.suppress(OSError):
+                        os.replace(tombstone, source)
+                raise MaterialWriteError from error
+
+            if tombstone is not None and source is not None:
+                try:
+                    tombstone.unlink()
+                except OSError as error:
+                    with contextlib.suppress(InspectionWorkWriteError):
+                        self._persist(resolved, document)
+                    with contextlib.suppress(OSError):
+                        os.replace(tombstone, source)
+                    raise MaterialWriteError from error
+            return entry
 
     def list_material_trash(
         self, raw_path: str, test_item_id: str, target: WorkTarget
