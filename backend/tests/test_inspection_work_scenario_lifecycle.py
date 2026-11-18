@@ -364,3 +364,170 @@ def test_reorder_keeps_excluded_slots_and_blocks_completed_work(tmp_path: Path) 
     )
     assert blocked.status_code == 409, blocked.text
     assert blocked.json()["code"] == "inspection_work_completed"
+
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"ticket10-fake-png-body"
+
+
+def upload_photo(client: TestClient, target: Path) -> dict[str, Any]:
+    response = client.post(
+        "/api/inspection-work/materials/upload",
+        data={"path": str(target), "test_item_id": "6.1.1", "target": "UAV"},
+        files={"file": ("證據.png", PNG_BYTES, "image/png")},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def set_usage_ids(target: Path, material_id: str, usage_ids: list[str]) -> None:
+    stored = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    stored["inspection_work"]["materials"]["6.1.1"]["UAV"]["photos"][material_id][
+        "usage_ids"
+    ] = usage_ids
+    (target / "project.json").write_text(
+        json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def stored_materials(target: Path) -> dict[str, Any]:
+    stored = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    return stored["inspection_work"]["materials"]["6.1.1"]["UAV"]
+
+
+def fetch_impact(client: TestClient, target: Path, scenario_id: str) -> Any:
+    return client.get(
+        "/api/inspection-work/scenario-delete-impact",
+        params={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "scenario_id": scenario_id,
+        },
+    )
+
+
+def delete_scenario(
+    client: TestClient, target: Path, scenario_id: str, expected_revision: int, confirm: bool
+) -> Any:
+    return client.post(
+        "/api/inspection-work/scenario-delete",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": expected_revision,
+            "scenario_id": scenario_id,
+            "confirm": confirm,
+        },
+    )
+
+
+def test_delete_impact_lists_affected_data_and_material_references(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    seed_two_scenarios(client, target)
+    photo = upload_photo(client, target)
+    set_usage_ids(target, photo["material_id"], ["entry-1", "outside-usage"])
+
+    impact = fetch_impact(client, target, "scenario-1")
+    assert impact.status_code == 200, impact.text
+    body = impact.json()
+    assert body["scenario_id"] == "scenario-1"
+    assert body["name"] == "USB-A 情境"
+    assert body["node_count"] == 2
+    assert body["result_count"] == 1
+    assert body["connection_count"] == 1
+    assert body["field_value_count"] == 0
+    assert body["answer_count"] == 0
+    assert body["figure_group_count"] == 0
+    assert body["material_usages"] == [
+        {
+            "material_id": photo["material_id"],
+            "display_name": photo["display_name"],
+            "usage_count": 1,
+        }
+    ]
+    assert body["empty"] is False
+
+    blank = fetch_impact(client, target, "scenario-2")
+    assert blank.status_code == 200, blank.text
+    assert blank.json()["material_usages"] == []
+
+    missing = fetch_impact(client, target, "missing")
+    assert missing.status_code == 404
+
+
+def test_empty_scenario_deletes_directly_without_confirmation(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    seed_two_scenarios(client, target)
+    blanked = save_work(
+        client,
+        target,
+        1,
+        scenarios=[
+            {"scenario_id": "scenario-1", "name": "USB-A 情境", "nodes": []},
+            {
+                "scenario_id": "scenario-2",
+                "name": "SD 卡情境",
+                "nodes": [{"node_id": "entry-2", "kind": "operation", "text": ""}],
+            },
+        ],
+    )
+    assert blanked.status_code == 200, blanked.text
+
+    impact = fetch_impact(client, target, "scenario-1")
+    assert impact.status_code == 200, impact.text
+    assert impact.json()["empty"] is True
+
+    deleted = delete_scenario(client, target, "scenario-1", 2, confirm=False)
+    assert deleted.status_code == 200, deleted.text
+    body = deleted.json()
+    assert body["revision"] == 3
+    assert [entry["scenario_id"] for entry in body["scenarios"]] == ["scenario-2"]
+    assert read_work(client, target).json()["scenarios"][0]["scenario_id"] == "scenario-2"
+
+
+def test_permanent_delete_needs_confirmation_and_only_unlinks_usage_references(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    seed_two_scenarios(client, target)
+    photo = upload_photo(client, target)
+    set_usage_ids(target, photo["material_id"], ["entry-1", "outside-usage"])
+    physical = list((target / "inspection-materials" / "6.1.1" / "UAV" / "photos").iterdir())
+    assert len(physical) == 1
+
+    unconfirmed = delete_scenario(client, target, "scenario-1", 1, confirm=False)
+    assert unconfirmed.status_code == 422, unconfirmed.text
+    payload = unconfirmed.json()
+    assert payload["code"] == "scenario_delete_confirm_required"
+    assert payload["field_path"] == "confirm"
+    assert payload["message_key"] == "errors.inspectionWork.scenarioDeleteConfirmRequired"
+    assert len(read_work(client, target).json()["scenarios"]) == 2
+
+    deleted = delete_scenario(client, target, "scenario-1", 1, confirm=True)
+    assert deleted.status_code == 200, deleted.text
+    body = deleted.json()
+    assert body["revision"] == 2
+    assert [entry["scenario_id"] for entry in body["scenarios"]] == ["scenario-2"]
+
+    materials = stored_materials(target)
+    photo_record = materials["photos"][photo["material_id"]]
+    assert photo_record["usage_ids"] == ["outside-usage"]
+    assert materials["trash"] == {}
+    still_there = list((target / "inspection-materials" / "6.1.1" / "UAV" / "photos").iterdir())
+    assert len(still_there) == 1
+    assert still_there[0] == physical[0]
+
+    reopened = read_work(client, target)
+    assert [entry["scenario_id"] for entry in reopened.json()["scenarios"]] == ["scenario-2"]
+
+
+def test_completed_work_blocks_permanent_delete(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    seed_two_scenarios(client, target)
+    mark_work_completed(target)
+
+    blocked = delete_scenario(client, target, "scenario-1", 1, confirm=True)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["code"] == "inspection_work_completed"
+    assert len(read_work(client, target).json()["scenarios"]) == 2

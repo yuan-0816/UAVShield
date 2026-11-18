@@ -27,15 +27,17 @@ from uavshield.inspection_work.models import (
     InspectionModeSwitchRequest,
     InspectionScenarioCommandRequest,
     InspectionScenarioConnectionDeleteRequest,
-    InspectionScenarioOrderRequest,
     InspectionScenarioConnectionRequest,
+    InspectionScenarioDeleteRequest,
     InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
+    InspectionScenarioOrderRequest,
     InspectionTestItemNav,
     InspectionWorkResponse,
     InspectionWorkSaveRequest,
     InspectionWorkspaceResponse,
     MaterialTrashRecord,
+    ScenarioDeleteImpact,
     WorkTarget,
 )
 from uavshield.inspection_work.service import (
@@ -54,6 +56,7 @@ from uavshield.inspection_work.service import (
     MaterialNotFoundError,
     MaterialNotMissingError,
     MaterialPurgeConfirmRequiredError,
+    ScenarioDeleteConfirmRequiredError,
 )
 from uavshield.projects.service import (
     ProjectCorruptError,
@@ -200,6 +203,13 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             "errors.inspectionWork.materialPurgeConfirmRequired",
             field_path="confirm",
         )
+    except ScenarioDeleteConfirmRequiredError:
+        return error_response(
+            422,
+            "scenario_delete_confirm_required",
+            "errors.inspectionWork.scenarioDeleteConfirmRequired",
+            field_path="confirm",
+        )
     except MaterialCopySameTargetError:
         return error_response(
             422,
@@ -295,6 +305,23 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionScenarioOrderRequest,
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.reorder_scenarios(request))
+
+    @router.get(
+        "/inspection-work/scenario-delete-impact",
+        response_model=ScenarioDeleteImpact,
+    )
+    def scenario_delete_impact(
+        path: str, test_item_id: str, target: WorkTarget, scenario_id: str
+    ) -> ScenarioDeleteImpact | JSONResponse:
+        return _run(
+            lambda: service.scenario_delete_impact(path, test_item_id, target, scenario_id)
+        )
+
+    @router.post("/inspection-work/scenario-delete", response_model=InspectionWorkResponse)
+    def delete_scenario(
+        request: InspectionScenarioDeleteRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.delete_scenario(request))
 
     @router.post("/inspection-work/scenario-restore", response_model=InspectionWorkResponse)
     def restore_scenario(

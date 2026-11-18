@@ -243,6 +243,49 @@ class InspectionScenarioOrderRequest(BaseModel):
     scenario_ids: list[str]
 
 
+class InspectionScenarioDeleteRequest(BaseModel):
+    """Permanently delete one scenario; data-bearing content needs confirmation."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    confirm: bool = False
+
+
+class ScenarioMaterialUsage(BaseModel):
+    """One target material still referenced from the addressed scenario."""
+
+    material_id: str
+    display_name: str
+    usage_count: int
+
+
+class ScenarioDeleteImpact(BaseModel):
+    """Data affected by permanently deleting one scenario (ticket 10).
+
+    The counts cover every category the confirmation dialog lists. Field
+    values, decision answers and report figure groups get their storage from
+    their own tickets; deletion always removes the whole scenario, so those
+    categories leave together with it.
+    """
+
+    scenario_id: str
+    name: str
+    node_count: int
+    connection_count: int
+    field_value_count: int
+    answer_count: int
+    result_count: int
+    figure_group_count: int
+    material_usages: list[ScenarioMaterialUsage] = Field(
+        default_factory=list[ScenarioMaterialUsage]
+    )
+    # No nodes, no connections and no material references: deletable directly.
+    empty: bool
+
+
 class InspectionScenarioNodeRequest(BaseModel):
     """Create one operation or result node wired to an existing source node.
 

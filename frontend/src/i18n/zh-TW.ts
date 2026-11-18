@@ -742,6 +742,7 @@ export const zhTW = {
         scenarioAlreadyExcluded: "此情境已移出本次檢測",
         scenarioNotExcluded: "此情境仍在目前檢測中，無需恢復",
         scenarioOrderInvalid: "情境順序資料與目前參與情境不符，請重新載入後再試",
+        scenarioDeleteConfirmRequired: "此情境仍含資料，請先確認受影響內容再永久刪除",
         modeNotApplicable: "此測項只適用單一檢測對象，無法切換檢測方式",
         duplicateScenarioName: "情境名稱重複，請改用不同名稱",
         entryMustBeOperation: "情境必須以操作節點開始，不能用判斷或結果節點起始",

@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Protocol
+from typing import Any, BinaryIO, Protocol, cast
 
 from uavshield.inspection_work.material_storage import (
     MaterialPathInvalidError,
@@ -48,6 +48,7 @@ from uavshield.inspection_work.models import (
     InspectionScenarioCommandRequest,
     InspectionScenarioConnectionDeleteRequest,
     InspectionScenarioConnectionRequest,
+    InspectionScenarioDeleteRequest,
     InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
     InspectionScenarioOrderRequest,
@@ -63,6 +64,8 @@ from uavshield.inspection_work.models import (
     MaterialRecordData,
     MaterialTrashRecord,
     ResultType,
+    ScenarioDeleteImpact,
+    ScenarioMaterialUsage,
     TargetMaterials,
     WorkStatus,
     WorkTarget,
@@ -151,6 +154,10 @@ class MaterialInUseError(Exception):
 
 class MaterialPurgeConfirmRequiredError(Exception):
     """Permanent deletion is only allowed after an explicit confirmation."""
+
+
+class ScenarioDeleteConfirmRequiredError(Exception):
+    """A data-bearing scenario cannot be deleted without explicit confirmation."""
 
 
 class MaterialCopySameTargetError(Exception):
@@ -645,6 +652,72 @@ def legal_work_targets(item: TestItem) -> list[WorkTarget]:
     return ["UAV", "GCS", "UAV_GCS"]
 
 
+def scenario_content_strings(scenario: InspectionScenario) -> set[str]:
+    """Every string stored inside one scenario's content, dict keys included.
+
+    Image positions keep their material usage id inside the scenario data, so
+    intersecting a material's usage list with this set finds exactly the
+    references owned by this scenario and nothing else.
+    """
+    found: set[str] = set()
+
+    def walk(value: object) -> None:
+        if isinstance(value, str):
+            found.add(value)
+        elif isinstance(value, dict):
+            for key, item in cast(dict[object, object], value).items():
+                found.add(str(key))
+                walk(item)
+        elif isinstance(value, list):
+            for item in cast(list[object], value):
+                walk(item)
+
+    walk(scenario.model_dump(mode="json"))
+    return found
+
+
+def build_scenario_impact(
+    document: ProjectDocument,
+    test_item_id: str,
+    target: WorkTarget,
+    scenario: InspectionScenario,
+) -> ScenarioDeleteImpact:
+    """Count everything a permanent deletion would destroy (ticket 10)."""
+    content = scenario_content_strings(scenario)
+    materials = document.inspection_work.materials.get(test_item_id, {}).get(target)
+    usages: list[ScenarioMaterialUsage] = []
+    if materials is not None:
+        for bucket in (materials.photos, materials.files):
+            for record in sorted(bucket.values(), key=lambda entry: entry.serial):
+                matched = [usage for usage in record.usage_ids if usage in content]
+                if matched:
+                    usages.append(
+                        ScenarioMaterialUsage(
+                            material_id=record.material_id,
+                            display_name=record.display_name,
+                            usage_count=len(matched),
+                        )
+                    )
+    # Field values, decision answers and report figure groups get their
+    # storage from tickets 11, 07 and 17; their counts extend here while the
+    # deletion itself always removes the whole scenario regardless.
+    field_value_count = 0
+    answer_count = 0
+    figure_group_count = 0
+    return ScenarioDeleteImpact(
+        scenario_id=scenario.scenario_id,
+        name=scenario.name,
+        node_count=len(scenario.nodes),
+        connection_count=len(scenario.connections),
+        field_value_count=field_value_count,
+        answer_count=answer_count,
+        result_count=sum(1 for node in scenario.nodes if node.kind == "result"),
+        figure_group_count=figure_group_count,
+        material_usages=usages,
+        empty=not scenario.nodes and not scenario.connections and not usages,
+    )
+
+
 class InspectionWorkService:
     def __init__(self, standards: StandardsRepository) -> None:
         self._standards = standards
@@ -975,6 +1048,67 @@ class InspectionWorkService:
             return work.model_copy(update={"scenarios": scenarios})
 
         return self._apply_structure_change(request, change)
+
+    def scenario_delete_impact(
+        self, raw_path: str, test_item_id: str, target: WorkTarget, scenario_id: str
+    ) -> ScenarioDeleteImpact:
+        """Read-only preview so the dialog can list affected data first (ticket 10)."""
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            _, work = self._locate(document, standard, test_item_id, target)
+            scenario = next(
+                (entry for entry in work.scenarios if entry.scenario_id == scenario_id), None
+            )
+            if scenario is None:
+                raise InspectionWorkNotFoundError
+            return build_scenario_impact(document, test_item_id, target, scenario)
+
+    def delete_scenario(self, request: InspectionScenarioDeleteRequest) -> InspectionWorkResponse:
+        """Permanently remove one scenario and unlink only its material usages (ticket 10).
+
+        Data-bearing content requires an explicit confirmation; an empty frame
+        deletes directly. Material originals, screenshots and raw data are
+        never moved or deleted: only the usage links stored inside the
+        scenario are dropped from the target's materials.
+        """
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            chapter_id, work = self._locate(
+                document, standard, request.test_item_id, request.target
+            )
+            if request.expected_revision != work.revision:
+                raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
+            require_editable(work)
+            scenario = next(
+                (entry for entry in work.scenarios if entry.scenario_id == request.scenario_id),
+                None,
+            )
+            if scenario is None:
+                raise InspectionWorkNotFoundError
+            impact = build_scenario_impact(document, request.test_item_id, request.target, scenario)
+            if not impact.empty and not request.confirm:
+                raise ScenarioDeleteConfirmRequiredError
+            updated = work.model_copy(
+                update={
+                    "scenarios": [
+                        entry
+                        for entry in work.scenarios
+                        if entry.scenario_id != request.scenario_id
+                    ],
+                    "revision": work.revision + 1,
+                    "status": next_status(work.status, "", structure_changed=True),
+                }
+            )
+            document = self._replace_work(document, request.test_item_id, request.target, updated)
+            document = self._unlink_scenario_usages(
+                document, request.test_item_id, request.target, scenario
+            )
+            self._persist(resolved, document)
+            return self._work_response(document, chapter_id, request.test_item_id, updated)
 
     def _apply_structure_change(
         self,
@@ -1823,6 +1957,40 @@ class InspectionWorkService:
                     update={"materials": updated}
                 )
             }
+        )
+
+    @staticmethod
+    def _unlink_scenario_usages(
+        document: ProjectDocument,
+        test_item_id: str,
+        target: WorkTarget,
+        scenario: InspectionScenario,
+    ) -> ProjectDocument:
+        """Drop only the usage links stored inside the scenario (ticket 10).
+
+        The material records and their physical files stay untouched, so a
+        photo referenced only here simply becomes unused.
+        """
+        content = scenario_content_strings(scenario)
+        materials = document.inspection_work.materials.get(test_item_id, {}).get(target)
+        if materials is None:
+            return document
+        photos = dict(materials.photos)
+        files = dict(materials.files)
+        changed = False
+        for bucket in (photos, files):
+            for material_id, record in bucket.items():
+                remaining = [usage for usage in record.usage_ids if usage not in content]
+                if len(remaining) != len(record.usage_ids):
+                    bucket[material_id] = record.model_copy(update={"usage_ids": remaining})
+                    changed = True
+        if not changed:
+            return document
+        return InspectionWorkService._replace_target_materials(
+            document,
+            test_item_id,
+            target,
+            materials.model_copy(update={"photos": photos, "files": files}),
         )
 
     def _workspace_response(
