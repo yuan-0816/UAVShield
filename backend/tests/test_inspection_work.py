@@ -271,6 +271,8 @@ def test_work_save_roundtrip_survives_reopen(tmp_path: Path) -> None:
         "status": "in_progress",
         "revision": 1,
         "note": "第一次 紀錄",
+        # 票 19 起每份作業都保存期間欄位; 沒有覆寫時為 null (沿用專案預設)。
+        "period": None,
         "common_steps": [],
         "scenarios": [],
         "tools_state": "unconfirmed",

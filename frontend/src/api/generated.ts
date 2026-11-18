@@ -1689,6 +1689,16 @@ export interface components {
             mode: "separate" | "joint";
         };
         /**
+         * InspectionPeriod
+         * @description One whole-hour Asia/Taipei period; both ends share presence or absence.
+         */
+        InspectionPeriod: {
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
+        };
+        /**
          * InspectionScenario
          * @description One scenario frame of an inspection target work.
          */
@@ -2024,6 +2034,8 @@ export interface components {
             revision: number;
             /** Note */
             note: string;
+            period?: components["schemas"]["InspectionPeriod"] | null;
+            effective_period?: components["schemas"]["InspectionPeriod"] | null;
             /** Common Steps */
             common_steps?: components["schemas"]["InspectionCanvasNode"][];
             /** Scenarios */
@@ -2081,6 +2093,7 @@ export interface components {
              * @default
              */
             note: string;
+            period?: components["schemas"]["InspectionPeriod"] | null;
             /** Common Steps */
             common_steps?: components["schemas"]["InspectionCanvasNode"][] | null;
             /** Scenarios */
@@ -2484,6 +2497,7 @@ export interface components {
              * @default []
              */
             tools: components["schemas"]["ProjectTool"][];
+            inspection_period?: components["schemas"]["InspectionPeriod"] | null;
         };
         /** ProjectSaveRequest */
         ProjectSaveRequest: {
@@ -2516,6 +2530,7 @@ export interface components {
              * @default false
              */
             declaration_remove: boolean;
+            inspection_period?: components["schemas"]["InspectionPeriod"] | null;
         };
         /**
          * ProjectTool

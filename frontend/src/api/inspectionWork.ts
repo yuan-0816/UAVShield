@@ -9,6 +9,7 @@ export type InspectionWorkSummary = components["schemas"]["InspectionWorkSummary
 export type InspectionWorkResponse = components["schemas"]["InspectionWorkResponse"];
 export type InspectionWorkSaveRequest = components["schemas"]["InspectionWorkSaveRequest"];
 export type InspectionModeSwitchRequest = components["schemas"]["InspectionModeSwitchRequest"];
+export type InspectionPeriod = components["schemas"]["InspectionPeriod"];
 export type InspectionCanvasNode = components["schemas"]["InspectionCanvasNode"];
 export type InspectionScenario = components["schemas"]["InspectionScenario"];
 export type InspectionCanvasCommandRequest =
@@ -22,7 +23,8 @@ export type InspectionScenarioConnectionDeleteRequest =
   components["schemas"]["InspectionScenarioConnectionDeleteRequest"];
 export type InspectionScenarioCommandRequest =
   components["schemas"]["InspectionScenarioCommandRequest"];
-export type InspectionScenarioOrderRequest = components["schemas"]["InspectionScenarioOrderRequest"];
+export type InspectionScenarioOrderRequest =
+  components["schemas"]["InspectionScenarioOrderRequest"];
 export type InspectionScenarioDeleteRequest =
   components["schemas"]["InspectionScenarioDeleteRequest"];
 export type ScenarioDeleteImpact = components["schemas"]["ScenarioDeleteImpact"];

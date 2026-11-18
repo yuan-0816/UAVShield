@@ -50,6 +50,7 @@ from uavshield.inspection_work.models import (
     InspectionMaterialTrashListResponse,
     InspectionMode,
     InspectionModeSwitchRequest,
+    InspectionPeriod,
     InspectionScenario,
     InspectionScenarioCommandRequest,
     InspectionScenarioConnectionDeleteRequest,
@@ -79,6 +80,7 @@ from uavshield.inspection_work.models import (
     WorkTarget,
     WorkToolState,
 )
+from uavshield.inspection_work.period import effective_period, has_period_values
 from uavshield.project_locks import project_lock
 from uavshield.projects.models import ProjectDocument
 from uavshield.projects.service import (
@@ -88,7 +90,11 @@ from uavshield.projects.service import (
     load_project_document,
     resolve_project_path,
 )
-from uavshield.projects.validation import ProjectIssue, normalize_single_line
+from uavshield.projects.validation import (
+    ProjectIssue,
+    normalize_single_line,
+    validate_period,
+)
 from uavshield.standards.models import StandardDocument, TestItem
 from uavshield.standards.repository import (
     StandardCorruptError,
@@ -125,6 +131,10 @@ class InspectionWorkCompletedError(Exception):
 
 class InspectionModeNotApplicableError(Exception):
     """Only test items that apply to both UAV and GCS can switch mode."""
+
+
+class InspectionWorkPeriodLockedError(Exception):
+    """A completed work keeps its period until the work is reopened."""
 
 
 class InspectionWorkWriteError(Exception):
@@ -224,19 +234,24 @@ def default_mode(item: TestItem) -> InspectionMode | None:
 def next_status(
     status: WorkStatus,
     note: str,
+    period: InspectionPeriod | None = None,
     structure_changed: bool = False,
     tools_state: WorkToolState = "unconfirmed",
     judgment_content: bool = False,
 ) -> WorkStatus:
     """Saving actual content, structure, or tool confirmation starts a work.
 
-    Deleting content never resets it. Confirming tool usage or N/A counts as
-    content as well, and so does a checked condition or the not-applicable
-    choice; staying unconfirmed with a blank note, unchanged structure and
-    untouched judgment never starts a work.
+    <    Deleting content never resets it. Confirming tool usage or N/A counts as
+        content as well, and so does a recorded period, a checked condition or
+        the not-applicable choice; staying unconfirmed with a blank note,
+        unchanged structure and untouched judgment never starts a work.
     """
     if status == "not_started" and (
-        note or structure_changed or tools_state != "unconfirmed" or judgment_content
+        note
+        or has_period_values(period)
+        or structure_changed
+        or tools_state != "unconfirmed"
+        or judgment_content
     ):
         return "in_progress"
     return status
@@ -990,6 +1005,27 @@ class InspectionWorkService:
                 raise InspectionWorkInvalidError(
                     [ProjectIssue("note", "errors.inspectionWork.noteTooLong")]
                 )
+            period = work.period
+            if "period" in request.model_fields_set:
+                if request.period is None:
+                    period = None
+                else:
+                    bounds, period_issues = validate_period(
+                        request.period.start, request.period.end, "period"
+                    )
+                    if period_issues:
+                        raise InspectionWorkInvalidError(period_issues)
+                    # Both ends absent pins "no period" explicitly instead of
+                    # inheriting whatever the project default says later.
+                    period = (
+                        InspectionPeriod(start=bounds.start, end=bounds.end)
+                        if bounds is not None
+                        else InspectionPeriod()
+                    )
+            period_changed = "period" in request.model_fields_set and period != work.period
+            if period_changed and work.status == "completed":
+                raise InspectionWorkPeriodLockedError
+
             tool_ids = list(dict.fromkeys(request.tool_ids))
             self._validate_tools(document, request.test_item_id, request.tools_state, tool_ids)
             condition_issues = validate_condition_values(item.criteria, request.condition_values)
@@ -1045,13 +1081,15 @@ class InspectionWorkService:
                 update["scenarios"] = scenarios
             update["tools_state"] = request.tools_state
             update["tool_ids"] = tool_ids
+            update["period"] = period
             update["condition_values"] = dict(request.condition_values)
             update["not_applicable"] = request.not_applicable
             update["status"] = next_status(
                 work.status,
                 note,
-                structure_changed,
-                request.tools_state,
+                period=period,
+                structure_changed=structure_changed,
+                tools_state=request.tools_state,
                 judgment_content=bool(request.condition_values) or request.not_applicable,
             )
             updated = work.model_copy(update=update)
@@ -2355,6 +2393,8 @@ class InspectionWorkService:
             status=work.status,
             revision=work.revision,
             note=work.note,
+            period=work.period,
+            effective_period=effective_period(work.period, document.inspection_period),
             common_steps=work.common_steps,
             scenarios=work.scenarios,
             tools_state=work.tools_state,

@@ -26,6 +26,7 @@ import {
   switchInspectionMode,
   type InspectionCanvasNode,
   type InspectionMode,
+  type InspectionPeriod,
   type InspectionResultType,
   type InspectionScenario,
   type InspectionTestItemNav,
@@ -35,8 +36,10 @@ import {
   type InspectionWorkspaceResponse,
   type ScenarioDeleteImpact,
 } from "../api/inspectionWork";
+import { PeriodFields } from "../components/PeriodFields";
 import { translateApiError, translateApiIssues } from "../api/messages";
 import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
+import { customPeriodIssue, formatPeriod, periodEquals, type PeriodIssue } from "../period";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
@@ -57,6 +60,8 @@ import type { NormalizedConnection } from "./inspectionConnections";
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
 type Selection = { testItemId: string; target: InspectionWorkTarget };
+
+type PeriodMode = "inherit" | "custom";
 
 function byNameThenVersion(a: ProjectTool, b: ProjectTool): number {
   const left = a.name.toLowerCase();
@@ -476,6 +481,7 @@ function WorkPane({
 
 type WorkSnapshot = {
   note: string;
+  period: InspectionPeriod | null;
   common_steps: InspectionCanvasNode[];
   scenarios: InspectionScenario[];
   toolsState: InspectionWorkToolState;
@@ -485,6 +491,7 @@ type WorkSnapshot = {
 
 function buildSnapshot(
   note: string,
+  period: InspectionPeriod | null,
   structure: WorkStructure,
   toolsState: InspectionWorkToolState,
   toolIds: string[],
@@ -492,6 +499,7 @@ function buildSnapshot(
 ): WorkSnapshot {
   return {
     note,
+    period,
     common_steps: structure.common_steps,
     scenarios: structure.scenarios,
     toolsState,
@@ -580,6 +588,10 @@ function WorkEditor({
 }) {
   const { t } = useTranslation();
   const [note, setNote] = useState(work.note);
+  const [mode, setMode] = useState<PeriodMode>(work.period ? "custom" : "inherit");
+  const [periodStart, setPeriodStart] = useState<string | null>(work.period?.start ?? null);
+  const [periodEnd, setPeriodEnd] = useState<string | null>(work.period?.end ?? null);
+  const locked = work.status === "completed";
   const [structure, setStructure] = useState<WorkStructure>(() => normalizeWorkStructure(work));
   const [toolsState, setToolsState] = useState<InspectionWorkToolState>(
     work.tools_state ?? "unconfirmed",
@@ -616,6 +628,8 @@ function WorkEditor({
         target: work.target,
         expected_revision: expectedRevision,
         note: body.note,
+        // Completed works keep their stored period; only notes stay editable.
+        ...(locked ? {} : { period: body.period }),
         common_steps: body.common_steps,
         scenarios: body.scenarios,
         tools_state: body.toolsState,
@@ -636,12 +650,17 @@ function WorkEditor({
   });
 
   const { phase, error } = autosave.state;
+  const draftPeriod: InspectionPeriod | null =
+    mode === "inherit" ? null : { start: periodStart, end: periodEnd };
+  const periodDiffers = !periodEquals(draftPeriod, work.period ?? null);
+  const issue = issueForPeriod(draftPeriod);
   const workToolIds = new Set(work.tool_ids ?? []);
   const sameToolSelection =
     toolIds.length === workToolIds.size && toolIds.every((id) => workToolIds.has(id));
   const toolsValid = toolsState === "using" ? toolIds.length > 0 : toolIds.length === 0;
   const dirty =
     note !== work.note ||
+    periodDiffers ||
     !sameStructure(structure, workStructure) ||
     toolsState !== (work.tools_state ?? "unconfirmed") ||
     !sameToolSelection ||
@@ -665,23 +684,46 @@ function WorkEditor({
 
   useUnsavedChanges(blocked);
 
+  function issueForPeriod(period: InspectionPeriod | null): PeriodIssue | null {
+    if (period === null || periodEquals(period, work.period ?? null)) return null;
+    return customPeriodIssue(period.start ?? null, period.end ?? null);
+  }
+
+  function applyPeriod(next: { mode: PeriodMode; start: string | null; end: string | null }): void {
+    setMode(next.mode);
+    setPeriodStart(next.start);
+    setPeriodEnd(next.end);
+    const nextPeriod = next.mode === "inherit" ? null : { start: next.start, end: next.end };
+    if (issueForPeriod(nextPeriod) !== null || periodEquals(nextPeriod, work.period ?? null)) {
+      return;
+    }
+    scheduleSnapshot(note, structure, toolsState, toolIds, nextPeriod, judgment);
+  }
+
   function scheduleSnapshot(
     nextNote: string,
     nextStructure: WorkStructure,
     nextState: InspectionWorkToolState,
     nextIds: string[],
+    nextPeriod: InspectionPeriod | null,
     nextJudgment: WorkJudgment,
   ): void {
     const valid = nextState === "using" ? nextIds.length > 0 : nextIds.length === 0;
     if (!valid) {
       return;
     }
-    autosave.schedule(buildSnapshot(nextNote, nextStructure, nextState, nextIds, nextJudgment));
+    // An invalid period draft stays local with its inline error until fixed.
+    if (issueForPeriod(nextPeriod) !== null) {
+      return;
+    }
+    autosave.schedule(
+      buildSnapshot(nextNote, nextPeriod, nextStructure, nextState, nextIds, nextJudgment),
+    );
   }
 
   function scheduleNote(): void {
     if (note !== work.note) {
-      scheduleSnapshot(note, structure, toolsState, toolIds, judgment);
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
     }
   }
 
@@ -696,7 +738,7 @@ function WorkEditor({
 
   function commitScenarioRename(): void {
     if (!sameStructure(structure, workStructure)) {
-      scheduleSnapshot(note, structure, toolsState, toolIds, judgment);
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
     }
   }
 
@@ -814,7 +856,7 @@ function WorkEditor({
       common_steps: structure.common_steps.filter((step) => step.node_id !== nodeId),
     };
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds, judgment);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
   async function runCommand(
@@ -887,7 +929,7 @@ function WorkEditor({
 
   function commitNodeText(): void {
     if (!sameStructure(structure, workStructure)) {
-      scheduleSnapshot(note, structure, toolsState, toolIds, judgment);
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
     }
   }
 
@@ -1127,7 +1169,7 @@ function WorkEditor({
       ),
     };
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds, judgment);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
   /** Switch the single active path only after local edits are safely saved. */
@@ -1223,7 +1265,7 @@ function WorkEditor({
             ),
     };
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds, judgment);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
   const fieldErrors: Record<string, string> = {};
@@ -1243,20 +1285,20 @@ function WorkEditor({
     if (next === "using") {
       setToolsState("using");
       if (toolIds.length > 0) {
-        scheduleSnapshot(note, structure, "using", toolIds, judgment);
+        scheduleSnapshot(note, structure, "using", toolIds, draftPeriod, judgment);
       }
       return;
     }
     // 未確認與 N/A 都清空工具選擇。
     setToolsState(next);
     setToolIds([]);
-    scheduleSnapshot(note, structure, next, [], judgment);
+    scheduleSnapshot(note, structure, next, [], draftPeriod, judgment);
   }
 
   function handleToolToggle(next: string[]): void {
     setToolIds(next);
     if (toolsState === "using" && next.length > 0) {
-      scheduleSnapshot(note, structure, "using", next, judgment);
+      scheduleSnapshot(note, structure, "using", next, draftPeriod, judgment);
     }
   }
 
@@ -1313,7 +1355,7 @@ function WorkEditor({
       notApplicable: judgment.notApplicable,
     };
     setJudgment(nextJudgment);
-    scheduleSnapshot(note, structure, toolsState, toolIds, nextJudgment);
+    scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, nextJudgment);
   }
 
   function handleNotApplicableToggle(checked: boolean): void {
@@ -1322,7 +1364,7 @@ function WorkEditor({
       notApplicable: checked,
     };
     setJudgment(nextJudgment);
-    scheduleSnapshot(note, structure, toolsState, toolIds, nextJudgment);
+    scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, nextJudgment);
   }
 
   return (
@@ -1455,6 +1497,51 @@ function WorkEditor({
             status={displayState === "failed" ? "error" : undefined}
           />
         </label>
+      </div>
+      <div data-field-path="period">
+        <h4>{t("inspectionPeriod.workTitle")}</h4>
+        <Checkbox
+          checked={mode === "custom"}
+          onChange={(event) =>
+            applyPeriod({
+              mode: event.target.checked ? "custom" : "inherit",
+              start: null,
+              end: null,
+            })
+          }
+          disabled={locked}
+        >
+          {t("inspectionPeriod.custom")}
+        </Checkbox>
+        {mode === "inherit" ? (
+          <p>
+            {work.effective_period?.start != null && work.effective_period?.end != null
+              ? t("inspectionPeriod.inheritEffective", {
+                  start: formatPeriod(work.effective_period.start),
+                  end: formatPeriod(work.effective_period.end),
+                })
+              : t("inspectionPeriod.inheritMissing")}
+          </p>
+        ) : (
+          <div>
+            <PeriodFields
+              start={periodStart}
+              end={periodEnd}
+              onChange={(start, end) => applyPeriod({ mode: "custom", start, end })}
+              fieldPath="period"
+              disabled={locked}
+              issue={issue}
+            />
+            <Button
+              size="small"
+              onClick={() => applyPeriod({ mode: "inherit", start: null, end: null })}
+              disabled={locked}
+            >
+              {t("inspectionPeriod.restoreDefault")}
+            </Button>
+          </div>
+        )}
+        {locked && <p>{t("inspectionPeriod.locked")}</p>}
       </div>
       <InspectionWorkCanvas
         structure={structure}
