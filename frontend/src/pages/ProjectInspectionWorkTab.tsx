@@ -9,11 +9,13 @@ import {
   createInspectionScenario,
   createInspectionScenarioNode,
   createInspectionScenarioStep,
+  deleteInspectionScenario,
   deleteInspectionScenarioConnection,
   deleteInspectionScenarioNode,
   excludeInspectionScenario,
   fetchInspectionWork,
   fetchInspectionWorkspace,
+  fetchScenarioDeleteImpact,
   restoreInspectionScenario,
   saveInspectionScenarioConnection,
   saveInspectionWork,
@@ -27,6 +29,7 @@ import {
   type InspectionWorkTarget,
   type InspectionWorkToolState,
   type InspectionWorkspaceResponse,
+  type ScenarioDeleteImpact,
 } from "../api/inspectionWork";
 import { translateApiError, translateApiIssues } from "../api/messages";
 import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
@@ -515,6 +518,9 @@ function WorkEditor({
   const [toolIds, setToolIds] = useState<string[]>(work.tool_ids ?? []);
   const [commandError, setCommandError] = useState<string | null>(null);
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
+  const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
   const revisionRef = useRef(work.revision);
   const structureRef = useRef(structure);
   const lastSentRef = useRef<WorkSnapshot | null>(null);
@@ -643,6 +649,73 @@ function WorkEditor({
     lifecycleCommand(restoreInspectionScenario, scenarioId);
   }
 
+  function applyWorkUpdate(updated: InspectionWorkResponse): void {
+    revisionRef.current = updated.revision;
+    autosave.sync(updated.revision);
+    setStructure(normalizeWorkStructure(updated));
+    onSaved(updated);
+  }
+
+  function openScenarioDelete(scenarioId: string): void {
+    setCommandError(null);
+    setDeleteFailure(null);
+    void (async () => {
+      try {
+        const impact = await fetchScenarioDeleteImpact(
+          projectPath,
+          work.test_item_id,
+          work.target,
+          scenarioId,
+        );
+        if (impact.empty) {
+          await runCommand(() =>
+            deleteInspectionScenario({
+              path: projectPath,
+              test_item_id: work.test_item_id,
+              target: work.target,
+              expected_revision: revisionRef.current,
+              scenario_id: scenarioId,
+              confirm: false,
+            }),
+          );
+          return;
+        }
+        setDeleteImpact(impact);
+      } catch (caught) {
+        setCommandError(translateApiError(t, caught));
+      }
+    })();
+  }
+
+  function closeScenarioDelete(): void {
+    setDeleteImpact(null);
+    setDeleteFailure(null);
+  }
+
+  async function confirmScenarioDelete(): Promise<void> {
+    if (deleteImpact === null || deleteSubmitting) {
+      return;
+    }
+    setDeleteSubmitting(true);
+    setDeleteFailure(null);
+    try {
+      const updated = await deleteInspectionScenario({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: deleteImpact.scenario_id,
+        confirm: true,
+      });
+      applyWorkUpdate(updated);
+      setDeleteImpact(null);
+    } catch (caught) {
+      setDeleteFailure(translateApiError(t, caught));
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  }
+
   function deleteCommonStep(nodeId: string): void {
     const next: WorkStructure = {
       ...structure,
@@ -659,11 +732,8 @@ function WorkEditor({
     setCommandError(null);
     try {
       const updated = await command();
-      revisionRef.current = updated.revision;
-      autosave.sync(updated.revision);
+      applyWorkUpdate(updated);
       const next = normalizeWorkStructure(updated);
-      setStructure(next);
-      onSaved(updated);
       if (onSuccess !== undefined) {
         onSuccess(next);
       }
@@ -885,6 +955,7 @@ function WorkEditor({
   }
 
   const fieldErrors: Record<string, string> = {};
+  const deleteUsages = deleteImpact?.material_usages ?? [];
   if (phase === "failed" && error instanceof ApiRequestError) {
     for (const issue of error.issues) {
       if (issue.field_path !== undefined && issue.field_path !== null) {
@@ -1017,6 +1088,7 @@ function WorkEditor({
         onCommitScenarioRename={commitScenarioRename}
         onExcludeScenario={excludeScenario}
         onRestoreScenario={restoreScenario}
+        onDeleteScenario={openScenarioDelete}
         onAddCommonStep={addCommonStep}
         onDeleteCommonStep={deleteCommonStep}
         onAddFirstStep={addFirstStep}
@@ -1029,6 +1101,67 @@ function WorkEditor({
         onDeleteConnection={deleteConnection}
         onMoveNode={moveNode}
       />
+      {deleteImpact !== null && (
+        <Modal
+          open
+          title={t("inspectionWork.canvas.deleteScenarioTitle")}
+          okText={t("inspectionWork.canvas.deleteScenarioConfirm")}
+          cancelText={t("inspectionWork.canvas.deleteScenarioCancel")}
+          okButtonProps={{
+            danger: true,
+            autoInsertSpace: false,
+            loading: deleteSubmitting,
+          }}
+          cancelButtonProps={{ autoInsertSpace: false, disabled: deleteSubmitting }}
+          onOk={() => void confirmScenarioDelete()}
+          onCancel={closeScenarioDelete}
+        >
+          <p>
+            {t("inspectionWork.canvas.deleteScenarioLead", {
+              name: deleteImpact.name,
+            })}
+          </p>
+          <ul>
+            <li>{t("inspectionWork.canvas.impactNodes", { count: deleteImpact.node_count })}</li>
+            <li>
+              {t("inspectionWork.canvas.impactConnections", {
+                count: deleteImpact.connection_count,
+              })}
+            </li>
+            <li>{t("inspectionWork.canvas.impactResults", { count: deleteImpact.result_count })}</li>
+            <li>
+              {t("inspectionWork.canvas.impactFields", { count: deleteImpact.field_value_count })}
+            </li>
+            <li>
+              {t("inspectionWork.canvas.impactAnswers", { count: deleteImpact.answer_count })}
+            </li>
+            <li>
+              {t("inspectionWork.canvas.impactFigureGroups", {
+                count: deleteImpact.figure_group_count,
+              })}
+            </li>
+            <li>
+              {t("inspectionWork.canvas.impactMaterials", {
+                count: deleteUsages.reduce((total, usage) => total + usage.usage_count, 0),
+              })}
+            </li>
+          </ul>
+          {deleteUsages.length > 0 && (
+            <ul>
+              {deleteUsages.map((usage) => (
+                <li key={usage.material_id}>
+                  {t("inspectionWork.canvas.materialUsageRow", {
+                    name: usage.display_name,
+                    count: usage.usage_count,
+                  })}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p>{t("inspectionWork.canvas.deleteScenarioMaterialsNote")}</p>
+          {deleteFailure !== null && <Alert type="error" message={deleteFailure} showIcon />}
+        </Modal>
+      )}
     </div>
   );
 }

@@ -77,6 +77,7 @@ type ScenarioData = {
   onCommitRename: () => void;
   onAddFirstStep: () => void;
   onExclude: () => void;
+  onDelete: () => void;
 };
 
 type OperationData = TextEditData & {
@@ -273,10 +274,15 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
           trigger={["click"]}
           disabled={data.blocked}
           menu={{
-            items: [{ key: "exclude", label: t("inspectionWork.canvas.excludeScenario") }],
+            items: [
+              { key: "exclude", label: t("inspectionWork.canvas.excludeScenario") },
+              { key: "delete", label: t("inspectionWork.canvas.deleteScenario") },
+            ],
             onClick: ({ key }) => {
               if (key === "exclude") {
                 data.onExclude();
+              } else if (key === "delete") {
+                data.onDelete();
               }
             },
           }}
@@ -461,6 +467,7 @@ export type InspectionWorkCanvasProps = {
   onCommitScenarioRename: () => void;
   onExcludeScenario: (scenarioId: string) => void;
   onRestoreScenario: (scenarioId: string) => void;
+  onDeleteScenario: (scenarioId: string) => void;
   onAddCommonStep: () => void;
   onDeleteCommonStep: (nodeId: string) => void;
   onAddFirstStep: (scenarioId: string) => void;
@@ -505,6 +512,7 @@ function CanvasFlow({
   onCommitScenarioRename,
   onExcludeScenario,
   onRestoreScenario,
+  onDeleteScenario,
   onAddCommonStep,
   onDeleteCommonStep,
   onAddFirstStep,
@@ -701,6 +709,7 @@ function CanvasFlow({
         onCommitRename: onCommitScenarioRename,
         onAddFirstStep: () => onAddFirstStep(scenarioId),
         onExclude: () => onExcludeScenario(scenarioId),
+        onDelete: () => onDeleteScenario(scenarioId),
       },
       zIndex: 0,
       deletable: false,

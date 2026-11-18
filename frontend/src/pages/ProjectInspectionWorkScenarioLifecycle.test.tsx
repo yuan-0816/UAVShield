@@ -147,7 +147,8 @@ function mockLifecycleApi(options: { status?: string } = {}) {
       });
     }
     if (url.includes("/inspection-work/scenario-delete-impact")) {
-      const scenarioId = new URL(url).searchParams.get("scenario_id") ?? "";
+      const query = new URLSearchParams(url.split("?")[1] ?? "");
+      const scenarioId = query.get("scenario_id") ?? "";
       const scenario = server.scenarios.find((entry) => entry.scenario_id === scenarioId);
       if (scenario === undefined) {
         return errorResponse(404, {
@@ -362,5 +363,81 @@ describe("情境生命週期", () => {
     await user.click(await screen.findByRole("button", { name: "已移除情境" }));
     expect(await screen.findByText("目前沒有已移除的情境")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "恢復" })).toBeNull();
+  });
+
+  it("含資料情境永久刪除前列出受影響資料並要求確認", async () => {
+    const api = mockLifecycleApi();
+    api.server.scenarios = [scenarioWithEntry("scenario-1", "USB-A")];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const frame = await waitFor(() => frameOf("scenario-1"));
+    await user.click(within(frame).getByRole("button", { name: "情境更多操作" }));
+    await user.click(await screen.findByText("永久刪除"));
+
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText(/USB-A/)).toBeInTheDocument();
+    expect(screen.getByText("節點 1")).toBeInTheDocument();
+    expect(screen.getByText("結果節點 0")).toBeInTheDocument();
+    expect(screen.getByText("連線 0")).toBeInTheDocument();
+    expect(screen.getByText("欄位值 0")).toBeInTheDocument();
+    expect(screen.getByText("判斷答案 0")).toBeInTheDocument();
+    expect(screen.getByText("報告圖組 0")).toBeInTheDocument();
+    expect(screen.getByText("素材引用 0")).toBeInTheDocument();
+    expect(
+      screen.getByText("只解除素材使用關聯；照片、截圖與 Raw data 原檔不會被刪除或移入回收區。"),
+    ).toBeInTheDocument();
+    expect(
+      api.calls.filter((call) => call.path.includes("scenario-delete") && call.method === "POST"),
+    ).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "確認永久刪除" }));
+    await waitFor(() =>
+      expect(
+        api.calls.some(
+          (call) =>
+            call.path.includes("/inspection-work/scenario-delete") &&
+            call.method === "POST" &&
+            call.body["confirm"] === true &&
+            call.body["scenario_id"] === "scenario-1",
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).toBeNull(),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("完全空白情境直接送出刪除且不開影響清單", async () => {
+    const api = mockLifecycleApi();
+    api.server.scenarios = [
+      { scenario_id: "scenario-1", name: "空白情境", excluded: false, nodes: [], connections: [] },
+      scenarioWithEntry("scenario-2", "SD 卡"),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const frame = await waitFor(() => frameOf("scenario-1"));
+    await user.click(within(frame).getByRole("button", { name: "情境更多操作" }));
+    await user.click(await screen.findByText("永久刪除"));
+
+    await waitFor(() =>
+      expect(
+        api.calls.some(
+          (call) =>
+            call.path.includes("/inspection-work/scenario-delete") &&
+            call.method === "POST" &&
+            call.body["confirm"] === false &&
+            call.body["scenario_id"] === "scenario-1",
+        ),
+      ).toBe(true),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).toBeNull(),
+    );
   });
 });
