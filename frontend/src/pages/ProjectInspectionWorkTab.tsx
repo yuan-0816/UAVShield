@@ -23,6 +23,7 @@ import {
 import { translateApiError } from "../api/messages";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
+import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 import { InspectionWorkCanvas } from "./InspectionWorkCanvas";
 import { normalizeWorkStructure, type WorkStructure } from "./inspectionCanvasLayout";
 
@@ -396,6 +397,11 @@ function WorkPane({
           onBlockedChange={onBlockedChange}
         />
       )}
+      <ProjectInspectionWorkMaterials
+        projectPath={projectPath}
+        testItemId={item.test_item_id}
+        target={target}
+      />
     </section>
   );
 }

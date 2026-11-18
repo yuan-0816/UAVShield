@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 — 支援分開檢測與 UAV＋GCS 共同檢測；04 — 建立 revision 保護與統一自動儲存
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 每個檢測對象作業使用一個 React Flow 大畫布，初次進入自動執行顯示全部。
 - [ ] 畫布左側具有固定系統起始點，右側具有目前作業結果，兩者不是可編輯決策樹節點。

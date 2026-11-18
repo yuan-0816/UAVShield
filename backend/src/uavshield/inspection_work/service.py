@@ -11,24 +11,38 @@ import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
+from uavshield.inspection_work.material_storage import (
+    MaterialPathInvalidError,
+    MaterialStorage,
+    MaterialWriteError,
+    classify_upload,
+    media_extension,
+    safe_suffix,
+)
 from uavshield.inspection_work.models import (
+    MAX_MATERIAL_DESCRIPTION_LENGTH,
     MAX_NOTE_LENGTH,
     InspectionCanvasCommandRequest,
     InspectionCanvasNode,
     InspectionChapterNav,
+    InspectionMaterialDescriptionRequest,
+    InspectionMaterialListResponse,
+    InspectionMaterialRecord,
     InspectionMode,
     InspectionModeSwitchRequest,
     InspectionScenario,
     InspectionTestItemNav,
     InspectionTestItemWork,
     InspectionWorkData,
-    InspectionWorkDocument,
     InspectionWorkResponse,
     InspectionWorkSaveRequest,
     InspectionWorkspaceResponse,
     InspectionWorkSummary,
+    MaterialKind,
+    MaterialRecordData,
+    TargetMaterials,
     WorkStatus,
     WorkTarget,
 )
@@ -77,6 +91,54 @@ class InspectionModeNotApplicableError(Exception):
 
 class InspectionWorkWriteError(Exception):
     pass
+
+
+class MaterialNotFoundError(Exception):
+    """The addressed material does not exist for this target work."""
+
+
+class MaterialDescriptionInvalidError(Exception):
+    """The edited material description does not satisfy the naming rules."""
+
+
+def format_material_display_name(kind: MaterialKind, serial: int, description: str) -> str:
+    """Fixed prefix, three digit serial, editable description; no item or target."""
+    prefix = "照片" if kind == "photo" else "檔案"
+    base = f"{prefix}_{serial:03d}"
+    return f"{base}_{description}" if description else base
+
+
+def next_material_serial(bucket: dict[str, MaterialRecordData]) -> int:
+    """Serials increase independently per test item, target, and kind."""
+    return max((record.serial for record in bucket.values()), default=0) + 1
+
+
+def stored_suffix(kind: MaterialKind, media: str, original_filename: str) -> str:
+    if kind == "photo":
+        return media_extension(media)
+    return safe_suffix(original_filename)
+
+
+def record_response(record: MaterialRecordData, kind: MaterialKind) -> InspectionMaterialRecord:
+    return InspectionMaterialRecord(
+        material_id=record.material_id,
+        kind=kind,
+        serial=record.serial,
+        display_name=record.display_name,
+        description=record.description,
+        original_filename=record.original_filename,
+        size_bytes=record.size_bytes,
+        content_type=record.content_type,
+        presence=record.presence,
+        used=bool(record.usage_ids),
+    )
+
+
+def sorted_records(
+    bucket: dict[str, MaterialRecordData], kind: MaterialKind
+) -> list[InspectionMaterialRecord]:
+    ordered = sorted(bucket.values(), key=lambda record: record.serial)
+    return [record_response(record, kind) for record in ordered]
 
 
 _PROJECT_LOCKS: dict[str, threading.Lock] = {}
@@ -387,12 +449,175 @@ class InspectionWorkService:
             if mode_changed:
                 entries[request.test_item_id] = entry.model_copy(update={"mode": request.mode})
                 document = document.model_copy(
-                    update={"inspection_work": InspectionWorkDocument(test_items=entries)}
+                    update={
+                        "inspection_work": document.inspection_work.model_copy(
+                            update={"test_items": entries}
+                        )
+                    }
                 )
             document, created = self._ensure_works(document, standard)
             if prepared or mode_changed or created:
                 self._persist(resolved, document)
             return self._item_nav(item, document.inspection_work.test_items[request.test_item_id])
+
+    def list_materials(
+        self, raw_path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionMaterialListResponse:
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, test_item_id, target)
+            materials = self._target_materials(document, test_item_id, target)
+            return InspectionMaterialListResponse(
+                project_id=document.project_id,
+                test_item_id=test_item_id,
+                target=target,
+                photos=sorted_records(materials.photos, "photo"),
+                files=sorted_records(materials.files, "file"),
+            )
+
+    def upload_material(
+        self,
+        raw_path: str,
+        test_item_id: str,
+        target: WorkTarget,
+        filename: str,
+        content_type: str,
+        stream: BinaryIO,
+    ) -> InspectionMaterialRecord:
+        """Stream one upload into the target folder and register it atomically.
+
+        The unfinished temp file never receives a material id: the id is only
+        assigned after content classification, and a failed metadata commit
+        removes the promoted file again.
+        """
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            try:
+                document, prepared = self._ensure_works(document, standard)
+                if prepared:
+                    self._persist(resolved, document)
+            except InspectionWorkWriteError as error:
+                raise MaterialWriteError from error
+            self._locate(document, standard, test_item_id, target)
+
+            storage = MaterialStorage(resolved)
+            staged = storage.stage(test_item_id, target)
+            try:
+                size, head = storage.write_stream(staged, stream)
+                kind, media = classify_upload(head, filename, content_type)
+                material_id = uuid.uuid4().hex
+                original_filename = Path(filename.replace("\\", "/")).name
+                stored_name = f"{material_id}{stored_suffix(kind, media, original_filename)}"
+                relative_path = storage.relative_path(test_item_id, target, kind, stored_name)
+
+                materials = self._target_materials(document, test_item_id, target)
+                photos = dict(materials.photos)
+                files = dict(materials.files)
+                bucket = photos if kind == "photo" else files
+                serial = next_material_serial(bucket)
+                record = MaterialRecordData(
+                    material_id=material_id,
+                    serial=serial,
+                    display_name=format_material_display_name(kind, serial, ""),
+                    original_filename=original_filename,
+                    stored_filename=stored_name,
+                    relative_path=relative_path,
+                    size_bytes=size,
+                    content_type=media,
+                )
+                bucket[material_id] = record
+
+                storage.promote(staged, kind, stored_name)
+                updated = self._replace_target_materials(
+                    document,
+                    test_item_id,
+                    target,
+                    TargetMaterials(photos=photos, files=files),
+                )
+                try:
+                    self._persist(resolved, updated)
+                except InspectionWorkWriteError as error:
+                    storage.remove(relative_path)
+                    raise MaterialWriteError from error
+                return record_response(record, kind)
+            finally:
+                storage.discard(staged)
+
+    def update_material_description(
+        self, request: InspectionMaterialDescriptionRequest
+    ) -> InspectionMaterialRecord:
+        """Edit only the display description; id and physical file stay stable."""
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, request.test_item_id, request.target)
+
+            description = normalize_single_line(request.description)
+            if len(description) > MAX_MATERIAL_DESCRIPTION_LENGTH:
+                raise MaterialDescriptionInvalidError
+            materials = self._target_materials(document, request.test_item_id, request.target)
+            photos = dict(materials.photos)
+            files = dict(materials.files)
+            if request.material_id in photos:
+                kind: MaterialKind = "photo"
+                bucket = photos
+            elif request.material_id in files:
+                kind = "file"
+                bucket = files
+            else:
+                raise MaterialNotFoundError
+            record = bucket[request.material_id]
+            updated_record = record.model_copy(
+                update={
+                    "description": description,
+                    "display_name": format_material_display_name(kind, record.serial, description),
+                }
+            )
+            bucket[request.material_id] = updated_record
+            updated_document = self._replace_target_materials(
+                document,
+                request.test_item_id,
+                request.target,
+                TargetMaterials(photos=photos, files=files),
+            )
+            self._persist(resolved, updated_document)
+            return record_response(updated_record, kind)
+
+    def material_content(
+        self, raw_path: str, test_item_id: str, target: WorkTarget, material_id: str
+    ) -> tuple[Path, str, MaterialKind, str]:
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, test_item_id, target)
+            materials = self._target_materials(document, test_item_id, target)
+            if material_id in materials.photos:
+                kind: MaterialKind = "photo"
+                record = materials.photos[material_id]
+            elif material_id in materials.files:
+                kind = "file"
+                record = materials.files[material_id]
+            else:
+                raise MaterialNotFoundError
+            storage = MaterialStorage(resolved)
+            try:
+                path = storage.resolve(record.relative_path)
+            except MaterialPathInvalidError as error:
+                raise MaterialNotFoundError from error
+            if not path.is_file():
+                raise MaterialNotFoundError
+            return path, record.content_type, kind, record.original_filename
 
     def _resolve(self, raw_path: str) -> Path:
         resolved, path_issues = resolve_project_path(raw_path)
@@ -445,7 +670,11 @@ class InspectionWorkService:
         if not changed:
             return document, False
         updated = document.model_copy(
-            update={"inspection_work": InspectionWorkDocument(test_items=entries)}
+            update={
+                "inspection_work": document.inspection_work.model_copy(
+                    update={"test_items": entries}
+                )
+            }
         )
         return updated, True
 
@@ -498,7 +727,38 @@ class InspectionWorkService:
         works[target] = work
         entries[test_item_id] = entry.model_copy(update={"works": works})
         return document.model_copy(
-            update={"inspection_work": InspectionWorkDocument(test_items=entries)}
+            update={
+                "inspection_work": document.inspection_work.model_copy(
+                    update={"test_items": entries}
+                )
+            }
+        )
+
+    @staticmethod
+    def _target_materials(
+        document: ProjectDocument, test_item_id: str, target: WorkTarget
+    ) -> TargetMaterials:
+        return document.inspection_work.materials.get(test_item_id, {}).get(
+            target, TargetMaterials()
+        )
+
+    @staticmethod
+    def _replace_target_materials(
+        document: ProjectDocument,
+        test_item_id: str,
+        target: WorkTarget,
+        materials: TargetMaterials,
+    ) -> ProjectDocument:
+        per_item = dict(document.inspection_work.materials.get(test_item_id, {}))
+        per_item[target] = materials
+        updated = dict(document.inspection_work.materials)
+        updated[test_item_id] = per_item
+        return document.model_copy(
+            update={
+                "inspection_work": document.inspection_work.model_copy(
+                    update={"materials": updated}
+                )
+            }
         )
 
     def _workspace_response(

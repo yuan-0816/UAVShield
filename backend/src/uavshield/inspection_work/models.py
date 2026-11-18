@@ -9,8 +9,11 @@ WorkTarget = Literal["UAV", "GCS", "UAV_GCS"]
 WorkStatus = Literal["not_started", "in_progress", "completed"]
 InspectionMode = Literal["separate", "joint"]
 NodeKind = Literal["operation", "decision", "result"]
+MaterialKind = Literal["photo", "file"]
+MaterialPresence = Literal["normal", "missing", "missing_confirmed"]
 
 MAX_NOTE_LENGTH = 500
+MAX_MATERIAL_DESCRIPTION_LENGTH = 100
 
 
 class InspectionCanvasNode(BaseModel):
@@ -50,10 +53,34 @@ class InspectionTestItemWork(BaseModel):
     )
 
 
+class MaterialRecordData(BaseModel):
+    """Stored metadata for one material of a single target work."""
+
+    material_id: str
+    serial: int
+    description: str = ""
+    display_name: str
+    original_filename: str
+    stored_filename: str
+    relative_path: str
+    size_bytes: int
+    content_type: str
+    presence: MaterialPresence = "normal"
+    usage_ids: list[str] = Field(default_factory=list)
+
+
+class TargetMaterials(BaseModel):
+    """Photo area and file room of one test item and inspection target."""
+
+    photos: dict[str, MaterialRecordData] = Field(default_factory=dict)
+    files: dict[str, MaterialRecordData] = Field(default_factory=dict)
+
+
 class InspectionWorkDocument(BaseModel):
     """Inspection work section stored inside project.json."""
 
     test_items: dict[str, InspectionTestItemWork] = Field(default_factory=dict)
+    materials: dict[str, dict[WorkTarget, TargetMaterials]] = Field(default_factory=dict)
 
 
 class InspectionWorkSummary(BaseModel):
@@ -128,3 +155,34 @@ class InspectionCanvasCommandRequest(BaseModel):
     target: WorkTarget
     expected_revision: int
     scenario_id: str | None = None
+
+
+class InspectionMaterialRecord(BaseModel):
+    """One material of the current test item and inspection target."""
+
+    material_id: str
+    kind: MaterialKind
+    serial: int
+    display_name: str
+    description: str
+    original_filename: str
+    size_bytes: int
+    content_type: str
+    presence: MaterialPresence
+    used: bool
+
+
+class InspectionMaterialListResponse(BaseModel):
+    project_id: str
+    test_item_id: str
+    target: WorkTarget
+    photos: list[InspectionMaterialRecord]
+    files: list[InspectionMaterialRecord]
+
+
+class InspectionMaterialDescriptionRequest(BaseModel):
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    material_id: str
+    description: str
