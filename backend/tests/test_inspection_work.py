@@ -275,6 +275,8 @@ def test_work_save_roundtrip_survives_reopen(tmp_path: Path) -> None:
         "scenarios": [],
         "tools_state": "unconfirmed",
         "tool_ids": [],
+        "condition_values": {},
+        "not_applicable": False,
     }
     assert stored["values"] == {"client.name": "甲公司"}
 

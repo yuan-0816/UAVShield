@@ -788,6 +788,13 @@ export const zhTW = {
         toolsUnconfirmed: "尚未確認狀態不能保存工具選擇",
         toolUnknown: "所選工具不在本案工具清單",
         toolNotAvailable: "所選工具未加入目前測項的可選清單",
+        conditionUnknown: "判定條件與規範測項不一致，請重新載入作業後再試",
+        naScenarioRequired: "本作業不適用需要至少一個目前參與情境",
+        naScenarioPathIncomplete: "情境「{{name}}」的有效路徑尚未到達不適用結果",
+        naScenarioResultPass: "情境「{{name}}」到達通過結果",
+        naScenarioResultFail: "情境「{{name}}」到達未通過結果",
+        naScenarioResultBlank: "情境「{{name}}」的不適用結果敘述尚未填寫",
+        singleScenarioMismatch: "唯一情境到達的結果與作業判定不一致",
         imageContentInvalid:
           "檔案內容不是支援的圖片格式（JPEG、PNG、WebP、HEIC、HEIF），未存入照片區",
         materialDestinationInvalid: "上傳目的地無效，請重新選擇測項與檢測對象",
