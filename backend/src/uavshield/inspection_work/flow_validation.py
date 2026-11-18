@@ -105,4 +105,24 @@ def collect_flow_problems(
                         [node.node_id],
                     )
                 )
+        results = [node for node in scenario.nodes if node.kind == "result"]
+        if not any(node.node_id in reachable for node in results):
+            problems.append(
+                _problem(
+                    "result_missing",
+                    scenario.scenario_id,
+                    "scenario",
+                    [scenario.scenario_id],
+                )
+            )
+        for node in results:
+            if node.node_id not in reachable:
+                problems.append(
+                    _problem(
+                        "result_unreachable",
+                        scenario.scenario_id,
+                        "node",
+                        [node.node_id],
+                    )
+                )
     return problems

@@ -87,3 +87,53 @@ def test_blank_operations_and_empty_scenario_report_locatable_problems(tmp_path:
     # Reopening the work keeps the same problems so they can be fixed later.
     assert read_work(client, target).status_code == 200
     assert flow_problems(client, target).json()["count"] == 3
+
+
+def test_missing_and_unreachable_results_report_result_reachability(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+
+    saved = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "未接結果",
+                "nodes": [
+                    {"node_id": "entry-1", "kind": "operation", "text": "查驗文件"},
+                    {"node_id": "op-1", "kind": "operation", "text": "查驗設定"},
+                ],
+                "connections": [
+                    {
+                        "connection_id": "conn-1",
+                        "source_node_id": "entry-1",
+                        "target_node_id": "op-1",
+                    }
+                ],
+            },
+            {
+                "scenario_id": "scenario-2",
+                "name": "孤立結果",
+                "nodes": [
+                    {"node_id": "entry-2", "kind": "operation", "text": "查驗文件"},
+                    {"node_id": "result-2", "kind": "result", "text": "", "result_type": "pass"},
+                ],
+            },
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+
+    problems = flow_problems(client, target).json()["problems"]
+    assert [
+        (problem["problem_type"], problem["scenario_id"], problem["element_ids"])
+        for problem in problems
+    ] == [
+        ("result_missing", "scenario-1", ["scenario-1"]),
+        ("result_missing", "scenario-2", ["scenario-2"]),
+        ("result_unreachable", "scenario-2", ["result-2"]),
+    ]
+    assert problems[0]["message_key"] == "inspectionWork.flow.resultMissing"
+    assert problems[0]["element_kind"] == "scenario"
+    assert problems[2]["message_key"] == "inspectionWork.flow.resultUnreachable"
+    assert problems[2]["element_kind"] == "node"
