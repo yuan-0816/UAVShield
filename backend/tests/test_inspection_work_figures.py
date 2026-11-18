@@ -20,7 +20,7 @@ def stored_work(project: Path) -> dict[str, Any]:
 
 def stored_work_materials(project: Path) -> dict[str, Any]:
     document = json.loads((project / "project.json").read_text(encoding="utf-8"))
-    return document["inspection_work"]["materials"]["6.1.1"]["UAV"]
+    return document.get("inspection_work", {}).get("materials", {}).get("6.1.1", {}).get("UAV", {})
 
 
 def test_figure_groups_round_trip_with_usages_and_live_figure_numbers(
@@ -990,6 +990,38 @@ def test_scenario_and_node_delete_are_blocked_by_surviving_figure_references(
         },
     )
     assert own_reference.status_code == 200, own_reference.text
+
+
+def test_paste_failure_leaves_no_material_or_usage(tmp_path: Path) -> None:
+    """Clipboard paste stores the PNG first; a failed store creates nothing."""
+    client, target = prepare(tmp_path)
+    saved = save_work(
+        client,
+        target,
+        0,
+        common_steps=[
+            {
+                "node_id": "step-1",
+                "kind": "operation",
+                "text": "",
+                "figure_groups": [{"group_id": "group-a"}],
+            }
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+
+    failed = upload(client, target, "貼上.png", b"not-an-image", "image/png")
+    assert failed.status_code == 422, failed.text
+
+    listed = material_list(client, target)
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["photos"] == []
+    materials = stored_work_materials(target)
+    assert materials.get("photos", {}) == {}
+    photos_dir = target / "inspection-materials" / "6.1.1" / "UAV" / "photos"
+    assert not photos_dir.exists() or list(photos_dir.iterdir()) == []
+    # The stored group still has no usage: no reference ever points at a file.
+    assert stored_work(target)["common_steps"][0]["figure_groups"][0]["usages"] == []
 
 
 def test_figure_endpoints_are_in_openapi_schema() -> None:
