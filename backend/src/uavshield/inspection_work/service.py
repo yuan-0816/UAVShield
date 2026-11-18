@@ -44,7 +44,12 @@ from uavshield.inspection_work.models import (
     InspectionFieldsResponse,
     InspectionFieldUpdateRequest,
     InspectionFieldView,
+    InspectionFigureGroup,
+    InspectionFigureGroupCreateRequest,
+    InspectionFigureGroupDeleteRequest,
     InspectionFigureUsage,
+    InspectionFigureUsageCreateRequest,
+    InspectionFigureUsageDeleteRequest,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
@@ -164,6 +169,22 @@ class InspectionFieldInUseError(Exception):
 
 class InspectionFieldConfirmRequiredError(Exception):
     """Deleting a field that still holds a value needs explicit confirmation."""
+
+
+class InspectionFigureGroupNotFoundError(Exception):
+    """The addressed report figure group does not exist in this work."""
+
+
+class InspectionFigureUsageNotFoundError(Exception):
+    """The addressed figure usage position does not exist in this work."""
+
+
+class InspectionFigureGroupInUseError(Exception):
+    """A figure group still referenced by text cannot be deleted (ticket 17)."""
+
+    def __init__(self, locations: list[str]) -> None:
+        super().__init__("figure group is still referenced")
+        self.locations = locations
 
 
 class StructureCommandRequest(Protocol):
@@ -982,6 +1003,116 @@ def validate_figure_references(
     return issues
 
 
+def figure_reference_locations(
+    work: InspectionWorkData,
+    group_ids: set[str],
+    skip_scenario_id: str | None = None,
+    skip_node_id: str | None = None,
+) -> list[str]:
+    """Readable locations of every surviving text that references a group.
+
+    `skip_scenario_id` and `skip_node_id` exclude content that disappears
+    together with the deletion itself, so only references that would be
+    stranded afterwards are reported.
+    """
+    locations: list[str] = []
+    if not group_ids:
+        return locations
+    kind_label = {"operation": "操作節點", "decision": "判斷節點", "result": "結果節點"}
+    for index, step in enumerate(work.common_steps):
+        if group_ids & set(figure_ids_in(step.text)):
+            locations.append(f"共用步驟 {index + 1}")
+    for scenario in work.scenarios:
+        if scenario.scenario_id == skip_scenario_id:
+            continue
+        for index, node in enumerate(scenario.nodes):
+            if node.node_id == skip_node_id:
+                continue
+            if group_ids & set(figure_ids_in(node.text)):
+                name = scenario.name or scenario.scenario_id
+                locations.append(f"{name} / {kind_label[node.kind]} {index + 1}")
+    return locations
+
+
+def usage_locations(work: InspectionWorkData, usage_ids: list[str]) -> list[str]:
+    """One readable location per usage id; an unlocatable id stays as itself."""
+    wanted = set(usage_ids)
+    found: dict[str, str] = {}
+    for index, step in enumerate(work.common_steps):
+        for group_index, group in enumerate(step.figure_groups):
+            for usage in group.usages:
+                if usage.usage_id in wanted:
+                    found[usage.usage_id] = f"共用步驟 {index + 1} / 圖組 {group_index + 1}"
+    for scenario in work.scenarios:
+        for index, node in enumerate(scenario.nodes):
+            for group_index, group in enumerate(node.figure_groups):
+                for usage in group.usages:
+                    if usage.usage_id in wanted:
+                        name = scenario.name or scenario.scenario_id
+                        found[usage.usage_id] = (
+                            f"{name} / 操作節點 {index + 1} / 圖組 {group_index + 1}"
+                        )
+    return [found.get(usage_id, usage_id) for usage_id in usage_ids]
+
+
+def figure_completion_issues(work: InspectionWorkData) -> list[ProjectIssue]:
+    """Completion gaps of figure data: captions and unresolved references.
+
+    Only content that participates in the report is checked: shared steps
+    plus the effective path of every participating scenario. An empty group
+    on its own is never a gap, but a token pointing at an empty group is an
+    unresolved reference, and a non-empty group without a shared caption is
+    a completion gap. Ticket 22 folds these issues into the completion
+    command's full problem list.
+    """
+    issues: list[ProjectIssue] = []
+    groups: dict[str, InspectionFigureGroup] = {}
+
+    def collect(node: InspectionCanvasNode) -> None:
+        for group in node.figure_groups:
+            groups[group.group_id] = group
+
+    for step in work.common_steps:
+        collect(step)
+    for scenario in work.scenarios:
+        for node in scenario.nodes:
+            collect(node)
+
+    def check_node(field_base: str, node: InspectionCanvasNode, text_path: str) -> None:
+        if node.kind == "operation":
+            for group_index, group in enumerate(node.figure_groups):
+                if group.usages and not group.caption.strip():
+                    issues.append(
+                        ProjectIssue(
+                            f"{field_base}.figure_groups.{group_index}.caption",
+                            "errors.inspectionWork.figureCaptionRequired",
+                        )
+                    )
+        for group_id in figure_ids_in(node.text):
+            group = groups.get(group_id)
+            if group is None or not group.usages:
+                issues.append(
+                    ProjectIssue(text_path, "errors.inspectionWork.figureReferenceUnresolved")
+                )
+                break
+
+    for index, step in enumerate(work.common_steps):
+        check_node(f"common_steps.{index}", step, f"common_steps.{index}.text")
+    for scenario_index, scenario in enumerate(work.scenarios):
+        if scenario.excluded:
+            continue
+        active = set(effective_operation_ids(scenario))
+        for node_index, node in enumerate(scenario.nodes):
+            if node.node_id not in active:
+                continue
+            check_node(
+                f"scenarios.{scenario_index}.nodes.{node_index}",
+                node,
+                f"scenarios.{scenario_index}.nodes.{node_index}.text",
+            )
+    return issues
+
+
 def field_reference_locations(
     work: InspectionWorkData, field_id: str
 ) -> list[InspectionFieldReference]:
@@ -1030,6 +1161,55 @@ def scenario_of(work: InspectionWorkData, scenario_id: str) -> InspectionScenari
         if scenario.scenario_id == scenario_id:
             return scenario
     raise InspectionWorkNotFoundError
+
+
+def figure_node_of(
+    work: InspectionWorkData, scenario_id: str | None, node_id: str
+) -> InspectionCanvasNode:
+    """The addressed node: a shared step when no scenario is named."""
+    if scenario_id is None:
+        for step in work.common_steps:
+            if step.node_id == node_id:
+                return step
+        raise InspectionWorkNotFoundError
+    scenario = scenario_of(work, scenario_id)
+    for node in scenario.nodes:
+        if node.node_id == node_id:
+            return node
+    raise InspectionWorkNotFoundError
+
+
+def replace_figure_node(
+    work: InspectionWorkData,
+    scenario_id: str | None,
+    node_id: str,
+    updated: InspectionCanvasNode,
+) -> InspectionWorkData:
+    """Swap one node in place, keeping saved order everywhere else."""
+    if scenario_id is None:
+        return work.model_copy(
+            update={
+                "common_steps": [
+                    step if step.node_id != node_id else updated for step in work.common_steps
+                ]
+            }
+        )
+    return work.model_copy(
+        update={
+            "scenarios": [
+                scenario.model_copy(
+                    update={
+                        "nodes": [
+                            node if node.node_id != node_id else updated for node in scenario.nodes
+                        ]
+                    }
+                )
+                if scenario.scenario_id == scenario_id
+                else scenario
+                for scenario in work.scenarios
+            ]
+        }
+    )
 
 
 def with_scenario(work: InspectionWorkData, scenario: InspectionScenario) -> InspectionWorkData:
@@ -1583,6 +1763,17 @@ class InspectionWorkService:
             for scenario in work.scenarios:
                 if scenario.scenario_id == request.scenario_id:
                     found = True
+                    node = next(
+                        (entry for entry in scenario.nodes if entry.node_id == request.node_id),
+                        None,
+                    )
+                    if node is not None:
+                        group_ids = {group.group_id for group in node.figure_groups}
+                        locations = figure_reference_locations(
+                            work, group_ids, skip_node_id=request.node_id
+                        )
+                        if locations:
+                            raise InspectionFigureGroupInUseError(locations)
                     scenario = remove_scenario_node(scenario, request.node_id)
                 scenarios.append(scenario)
             if not found:
@@ -1819,6 +2010,12 @@ class InspectionWorkService:
             )
             if scenario is None:
                 raise InspectionWorkNotFoundError
+            group_ids = {group.group_id for node in scenario.nodes for group in node.figure_groups}
+            locations = figure_reference_locations(
+                work, group_ids, skip_scenario_id=request.scenario_id
+            )
+            if locations:
+                raise InspectionFigureGroupInUseError(locations)
             impact = build_scenario_impact(document, request.test_item_id, request.target, scenario)
             if not impact.empty and not request.confirm:
                 raise ScenarioDeleteConfirmRequiredError
@@ -1881,6 +2078,132 @@ class InspectionWorkService:
             document = self._replace_work(document, request.test_item_id, request.target, updated)
             self._persist(resolved, document)
             return self._work_response(document, chapter_id, request.test_item_id, updated)
+
+    def add_figure_group(
+        self, request: InspectionFigureGroupCreateRequest
+    ) -> InspectionWorkResponse:
+        """Append one empty report figure group to an operation node (ticket 17)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            node = figure_node_of(work, request.scenario_id, request.node_id)
+            if node.kind != "operation":
+                raise InspectionWorkInvalidError(
+                    [
+                        ProjectIssue(
+                            "node_id",
+                            "errors.inspectionWork.figureGroupsOnlyOnOperation",
+                        )
+                    ]
+                )
+            updated = node.model_copy(
+                update={
+                    "figure_groups": [
+                        *node.figure_groups,
+                        InspectionFigureGroup(group_id=uuid.uuid4().hex),
+                    ]
+                }
+            )
+            return replace_figure_node(work, request.scenario_id, node.node_id, updated)
+
+        return self._apply_structure_change(request, change)
+
+    def delete_figure_group(
+        self, request: InspectionFigureGroupDeleteRequest
+    ) -> InspectionWorkResponse:
+        """Delete one figure group; text still referencing it is refused (ticket 17)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            node = figure_node_of(work, request.scenario_id, request.node_id)
+            if not any(group.group_id == request.group_id for group in node.figure_groups):
+                raise InspectionFigureGroupNotFoundError
+            locations = figure_reference_locations(work, {request.group_id})
+            if locations:
+                raise InspectionFigureGroupInUseError(locations)
+            updated = node.model_copy(
+                update={
+                    "figure_groups": [
+                        group for group in node.figure_groups if group.group_id != request.group_id
+                    ]
+                }
+            )
+            return replace_figure_node(work, request.scenario_id, node.node_id, updated)
+
+        return self._apply_structure_change(request, change)
+
+    def add_figure_usage(
+        self, request: InspectionFigureUsageCreateRequest
+    ) -> InspectionWorkResponse:
+        """Link one photo of this target's photo area into a figure group (ticket 17).
+
+        The material id is validated against this work's own photo area by the
+        shared figure validation, so a usage can never point at another target
+        or at a record that no longer exists.
+        """
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            node = figure_node_of(work, request.scenario_id, request.node_id)
+            group = next(
+                (entry for entry in node.figure_groups if entry.group_id == request.group_id),
+                None,
+            )
+            if group is None:
+                raise InspectionFigureGroupNotFoundError
+            updated_group = group.model_copy(
+                update={
+                    "usages": [
+                        *group.usages,
+                        InspectionFigureUsage(
+                            usage_id=uuid.uuid4().hex,
+                            material_id=request.material_id,
+                        ),
+                    ]
+                }
+            )
+            updated = node.model_copy(
+                update={
+                    "figure_groups": [
+                        updated_group if entry.group_id == request.group_id else entry
+                        for entry in node.figure_groups
+                    ]
+                }
+            )
+            return replace_figure_node(work, request.scenario_id, node.node_id, updated)
+
+        return self._apply_structure_change(request, change)
+
+    def delete_figure_usage(
+        self, request: InspectionFigureUsageDeleteRequest
+    ) -> InspectionWorkResponse:
+        """Unlink one usage position; the original photo material is untouched."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            def strip(node: InspectionCanvasNode) -> InspectionCanvasNode | None:
+                found = False
+                groups: list[InspectionFigureGroup] = []
+                for group in node.figure_groups:
+                    usages = [usage for usage in group.usages if usage.usage_id != request.usage_id]
+                    if len(usages) != len(group.usages):
+                        found = True
+                        group = group.model_copy(update={"usages": usages})
+                    groups.append(group)
+                if not found:
+                    return None
+                return node.model_copy(update={"figure_groups": groups})
+
+            for step in work.common_steps:
+                updated = strip(step)
+                if updated is not None:
+                    return replace_figure_node(work, None, step.node_id, updated)
+            for scenario in work.scenarios:
+                for node in scenario.nodes:
+                    updated = strip(node)
+                    if updated is not None:
+                        return replace_figure_node(
+                            work, scenario.scenario_id, node.node_id, updated
+                        )
+            raise InspectionFigureUsageNotFoundError
+
+        return self._apply_structure_change(request, change)
 
     def switch_mode(self, request: InspectionModeSwitchRequest) -> InspectionTestItemNav:
         """Switch the enabled mode of one test item as a dedicated command.
@@ -2350,7 +2673,7 @@ class InspectionWorkService:
             document, prepared = self._ensure_works(document, standard)
             if prepared:
                 self._persist(resolved, document)
-            self._locate(document, standard, request.test_item_id, request.target)
+            _, work = self._locate(document, standard, request.test_item_id, request.target)
             materials = self._target_materials(document, request.test_item_id, request.target)
             photos = dict(materials.photos)
             files = dict(materials.files)
@@ -2364,7 +2687,7 @@ class InspectionWorkService:
                 raise MaterialNotFoundError
             record = bucket[request.material_id]
             if record.usage_ids:
-                raise MaterialInUseError(list(record.usage_ids))
+                raise MaterialInUseError(usage_locations(work, record.usage_ids))
 
             storage = MaterialStorage(resolved)
             now = datetime.now()

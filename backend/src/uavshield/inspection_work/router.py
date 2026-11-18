@@ -19,6 +19,10 @@ from uavshield.inspection_work.models import (
     InspectionFieldDeleteRequest,
     InspectionFieldsResponse,
     InspectionFieldUpdateRequest,
+    InspectionFigureGroupCreateRequest,
+    InspectionFigureGroupDeleteRequest,
+    InspectionFigureUsageCreateRequest,
+    InspectionFigureUsageDeleteRequest,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
@@ -54,6 +58,9 @@ from uavshield.inspection_work.service import (
     InspectionFieldConfirmRequiredError,
     InspectionFieldInUseError,
     InspectionFieldNotFoundError,
+    InspectionFigureGroupInUseError,
+    InspectionFigureGroupNotFoundError,
+    InspectionFigureUsageNotFoundError,
     InspectionModeNotApplicableError,
     InspectionWorkCompletedError,
     InspectionWorkInactiveError,
@@ -164,6 +171,35 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             "inspection_field_confirm_required",
             "errors.inspectionWork.fieldConfirmRequired",
             field_path="confirm",
+        )
+    except InspectionFigureGroupNotFoundError:
+        return error_response(
+            404,
+            "inspection_figure_group_not_found",
+            "errors.inspectionWork.figureGroupNotFound",
+            field_path="group_id",
+        )
+    except InspectionFigureUsageNotFoundError:
+        return error_response(
+            404,
+            "inspection_figure_usage_not_found",
+            "errors.inspectionWork.figureUsageNotFound",
+            field_path="usage_id",
+        )
+    except InspectionFigureGroupInUseError as error:
+        return error_response(
+            409,
+            "inspection_figure_group_in_use",
+            "errors.inspectionWork.figureGroupInUse",
+            field_path="group_id",
+            issues=[
+                ApiIssue(
+                    field_path="group_id",
+                    message_key="errors.inspectionWork.figureGroupInUseLocation",
+                    params={"location": location},
+                )
+                for location in error.locations
+            ],
         )
     except InspectionWorkInactiveError:
         return error_response(409, "inspection_work_inactive", "errors.inspectionWork.inactiveWork")
@@ -439,6 +475,30 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionScenarioFieldDeleteRequest,
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.delete_scenario_field(request))
+
+    @router.post("/inspection-work/figure-group", response_model=InspectionWorkResponse)
+    def create_figure_group(
+        request: InspectionFigureGroupCreateRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.add_figure_group(request))
+
+    @router.delete("/inspection-work/figure-group", response_model=InspectionWorkResponse)
+    def delete_figure_group(
+        request: InspectionFigureGroupDeleteRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.delete_figure_group(request))
+
+    @router.post("/inspection-work/figure-usage", response_model=InspectionWorkResponse)
+    def create_figure_usage(
+        request: InspectionFigureUsageCreateRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.add_figure_usage(request))
+
+    @router.delete("/inspection-work/figure-usage", response_model=InspectionWorkResponse)
+    def delete_figure_usage(
+        request: InspectionFigureUsageDeleteRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.delete_figure_usage(request))
 
     @router.get(
         "/inspection-work/materials",

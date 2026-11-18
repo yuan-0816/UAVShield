@@ -4,14 +4,23 @@ import json
 from pathlib import Path
 from typing import Any
 
+from fastapi.testclient import TestClient
+
 from test_inspection_work_canvas import prepare, read_work, save_work
 from test_inspection_work_materials import PNG_BYTES, material_list, upload
 from uavshield.inspection_work.field_tokens import serialize_figure_token
+from uavshield.inspection_work.models import InspectionWorkData
+from uavshield.inspection_work.service import figure_completion_issues
 
 
 def stored_work(project: Path) -> dict[str, Any]:
     document = json.loads((project / "project.json").read_text(encoding="utf-8"))
     return document["inspection_work"]["test_items"]["6.1.1"]["works"]["UAV"]
+
+
+def stored_work_materials(project: Path) -> dict[str, Any]:
+    document = json.loads((project / "project.json").read_text(encoding="utf-8"))
+    return document["inspection_work"]["materials"]["6.1.1"]["UAV"]
 
 
 def test_figure_groups_round_trip_with_usages_and_live_figure_numbers(
@@ -484,3 +493,514 @@ def test_figure_references_never_cross_target_works(tmp_path: Path) -> None:
     )
     assert gcs.status_code == 422, gcs.text
     assert gcs.json()["issues"][0]["message_key"] == "errors.inspectionWork.figureReferenceUnknown"
+
+
+def figure_command(
+    client: TestClient,
+    target: Path,
+    expected_revision: int,
+    node_id: str,
+    scenario_id: str | None = None,
+    **extra: Any,
+) -> Any:
+    payload: dict[str, Any] = {
+        "path": str(target),
+        "test_item_id": "6.1.1",
+        "target": "UAV",
+        "expected_revision": expected_revision,
+        "scenario_id": scenario_id,
+        "node_id": node_id,
+    }
+    payload.update(extra)
+    return client.post("/api/inspection-work/figure-group", json=payload)
+
+
+def test_figure_group_commands_create_and_delete_with_reference_protection(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    photo = upload(client, target, "證據.png", PNG_BYTES, "image/png").json()
+    step = save_work(
+        client,
+        target,
+        0,
+        common_steps=[{"node_id": "step-1", "kind": "operation", "text": ""}],
+    )
+    assert step.status_code == 200, step.text
+    revision = step.json()["revision"]
+
+    created = figure_command(client, target, revision, node_id="step-1")
+    assert created.status_code == 200, created.text
+    body = created.json()
+    groups = body["common_steps"][0]["figure_groups"]
+    assert len(groups) == 1
+    group_id = groups[0]["group_id"]
+    assert len(group_id) == 32
+    assert groups[0]["layout"] == "single"
+    assert groups[0]["caption"] == ""
+    assert groups[0]["usages"] == []
+    revision = body["revision"]
+
+    linked = client.post(
+        "/api/inspection-work/figure-usage",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": revision,
+            "scenario_id": None,
+            "node_id": "step-1",
+            "group_id": group_id,
+            "material_id": photo["material_id"],
+        },
+    )
+    assert linked.status_code == 200, linked.text
+    usage = linked.json()["common_steps"][0]["figure_groups"][0]["usages"][0]
+    assert len(usage["usage_id"]) == 32
+    assert usage["material_id"] == photo["material_id"]
+    revision = linked.json()["revision"]
+
+    unknown_material = client.post(
+        "/api/inspection-work/figure-usage",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": revision,
+            "scenario_id": None,
+            "node_id": "step-1",
+            "group_id": group_id,
+            "material_id": "ghost",
+        },
+    )
+    assert unknown_material.status_code == 422, unknown_material.text
+    assert (
+        unknown_material.json()["issues"][0]["message_key"]
+        == "errors.inspectionWork.figureUsageMaterialUnknown"
+    )
+
+    # A figure token in another node's text blocks the group deletion.
+    token = serialize_figure_token(group_id)
+    referenced = save_work(
+        client,
+        target,
+        revision,
+        common_steps=[
+            {
+                "node_id": "step-1",
+                "kind": "operation",
+                "text": "",
+                "figure_groups": [
+                    {
+                        "group_id": group_id,
+                        "usages": [
+                            {"usage_id": usage["usage_id"], "material_id": photo["material_id"]}
+                        ],
+                    }
+                ],
+            },
+            {"node_id": "step-2", "kind": "operation", "text": f"參照 {token}"},
+        ],
+    )
+    assert referenced.status_code == 200, referenced.text
+    revision = referenced.json()["revision"]
+
+    blocked = client.request(
+        "DELETE",
+        "/api/inspection-work/figure-group",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": revision,
+            "scenario_id": None,
+            "node_id": "step-1",
+            "group_id": group_id,
+        },
+    )
+    assert blocked.status_code == 409, blocked.text
+    payload = blocked.json()
+    assert payload["code"] == "inspection_figure_group_in_use"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.figureGroupInUseLocation"
+    assert payload["issues"][0]["params"]["location"] == "共用步驟 2"
+    assert len(read_work(client, target).json()["common_steps"][0]["figure_groups"]) == 1
+
+    # Dropping the reference releases the group; the photo itself survives.
+    unreferenced = save_work(
+        client,
+        target,
+        revision,
+        common_steps=[
+            {
+                "node_id": "step-1",
+                "kind": "operation",
+                "text": "",
+                "figure_groups": [
+                    {
+                        "group_id": group_id,
+                        "usages": [
+                            {"usage_id": usage["usage_id"], "material_id": photo["material_id"]}
+                        ],
+                    }
+                ],
+            },
+            {"node_id": "step-2", "kind": "operation", "text": ""},
+        ],
+    )
+    assert unreferenced.status_code == 200, unreferenced.text
+    deleted = client.request(
+        "DELETE",
+        "/api/inspection-work/figure-group",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": unreferenced.json()["revision"],
+            "scenario_id": None,
+            "node_id": "step-1",
+            "group_id": group_id,
+        },
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["common_steps"][0]["figure_groups"] == []
+
+    materials = stored_work_materials(target)
+    assert materials["photos"][photo["material_id"]]["usage_ids"] == []
+    photos_dir = target / "inspection-materials" / "6.1.1" / "UAV" / "photos"
+    assert list(photos_dir.iterdir()) != []
+
+    missing = client.request(
+        "DELETE",
+        "/api/inspection-work/figure-group",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": deleted.json()["revision"],
+            "scenario_id": None,
+            "node_id": "step-1",
+            "group_id": "no-such-group",
+        },
+    )
+    assert missing.status_code == 404, missing.text
+
+
+def test_figure_usage_delete_unlinks_only_the_usage_position(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    photo = upload(client, target, "證據.png", PNG_BYTES, "image/png").json()
+    saved = save_work(
+        client,
+        target,
+        0,
+        common_steps=[
+            {
+                "node_id": "step-1",
+                "kind": "operation",
+                "text": "",
+                "figure_groups": [
+                    {
+                        "group_id": "group-a",
+                        "usages": [{"usage_id": "usage-a", "material_id": photo["material_id"]}],
+                    },
+                    {
+                        "group_id": "group-b",
+                        "usages": [{"usage_id": "usage-b", "material_id": photo["material_id"]}],
+                    },
+                ],
+            }
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+
+    # Deleting one usage position keeps the other group and the photo itself.
+    unlinked = client.request(
+        "DELETE",
+        "/api/inspection-work/figure-usage",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": saved.json()["revision"],
+            "usage_id": "usage-a",
+        },
+    )
+    assert unlinked.status_code == 200, unlinked.text
+    body = unlinked.json()
+    assert [group["group_id"] for group in body["common_steps"][0]["figure_groups"]] == [
+        "group-a",
+        "group-b",
+    ]
+    assert body["common_steps"][0]["figure_groups"][0]["usages"] == []
+    assert stored_work_materials(target)["photos"][photo["material_id"]]["usage_ids"] == ["usage-b"]
+    assert material_list(client, target).json()["photos"][0]["used"] is True
+    photos_dir = target / "inspection-materials" / "6.1.1" / "UAV" / "photos"
+    assert len(list(photos_dir.iterdir())) == 1
+
+    unknown = client.request(
+        "DELETE",
+        "/api/inspection-work/figure-usage",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": unlinked.json()["revision"],
+            "usage_id": "no-such-usage",
+        },
+    )
+    assert unknown.status_code == 404, unknown.text
+
+
+def test_material_delete_reports_readable_figure_locations(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    photo = upload(client, target, "證據.png", PNG_BYTES, "image/png").json()
+    saved = save_work(
+        client,
+        target,
+        0,
+        common_steps=[
+            {
+                "node_id": "step-1",
+                "kind": "operation",
+                "text": "",
+                "figure_groups": [
+                    {
+                        "group_id": "group-a",
+                        "usages": [{"usage_id": "usage-a", "material_id": photo["material_id"]}],
+                    }
+                ],
+            }
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+
+    blocked = client.post(
+        "/api/inspection-work/materials/delete",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "material_id": photo["material_id"],
+        },
+    )
+    assert blocked.status_code == 409, blocked.text
+    payload = blocked.json()
+    assert payload["params"]["usages"] == "共用步驟 1 / 圖組 1"
+    assert payload["issues"][0]["params"]["location"] == "共用步驟 1 / 圖組 1"
+
+
+def work_from(structure: dict[str, Any]) -> InspectionWorkData:
+    return InspectionWorkData.model_validate({"work_id": "work-1", "target": "UAV", **structure})
+
+
+def test_completion_issues_cover_captions_and_unresolved_references() -> None:
+    token = serialize_figure_token("group-empty")
+    work = work_from(
+        {
+            "common_steps": [
+                {
+                    "node_id": "step-1",
+                    "kind": "operation",
+                    "text": "",
+                    "figure_groups": [
+                        {
+                            "group_id": "group-caption",
+                            "usages": [{"usage_id": "u1", "material_id": "m1"}],
+                        },
+                        {
+                            "group_id": "group-blank",
+                            "caption": "有說明",
+                            "usages": [{"usage_id": "u2", "material_id": "m1"}],
+                        },
+                        {"group_id": "group-empty"},
+                    ],
+                },
+                {
+                    "node_id": "step-2",
+                    "kind": "operation",
+                    "text": f"參照 {token}",
+                },
+            ],
+            "scenarios": [],
+        }
+    )
+    issues = figure_completion_issues(work)
+    paths = {(issue.field_path, issue.message_key) for issue in issues}
+    # An empty group on its own is never a gap; the token pointing at it is.
+    assert (
+        "common_steps.0.figure_groups.0.caption",
+        "errors.inspectionWork.figureCaptionRequired",
+    ) in paths
+    assert (
+        "common_steps.0.figure_groups.1.caption",
+        "errors.inspectionWork.figureCaptionRequired",
+    ) not in paths
+    assert (
+        "common_steps.0.figure_groups.2.caption",
+        "errors.inspectionWork.figureCaptionRequired",
+    ) not in paths
+    assert ("common_steps.1.text", "errors.inspectionWork.figureReferenceUnresolved") in paths
+
+    captioned = work_from(
+        {
+            "common_steps": [
+                {
+                    "node_id": "step-1",
+                    "kind": "operation",
+                    "text": f"參照 {serialize_figure_token('group-ok')}",
+                    "figure_groups": [
+                        {
+                            "group_id": "group-ok",
+                            "caption": "外觀",
+                            "usages": [{"usage_id": "u1", "material_id": "m1"}],
+                        },
+                        {"group_id": "group-empty"},
+                    ],
+                }
+            ],
+            "scenarios": [],
+        }
+    )
+    assert figure_completion_issues(captioned) == []
+
+
+def test_completion_issues_skip_inactive_branches_and_excluded_scenarios() -> None:
+    structure = decision_work_structure("material-1")
+    # The effective path's operation points at the inactive branch's group.
+    token = serialize_figure_token("g5")
+    structure["scenarios"][0]["nodes"][0]["text"] = f"參照 {token}"
+
+    on_branch_a = figure_completion_issues(work_from(structure))
+    paths_a = {issue.field_path for issue in on_branch_a}
+    # g4 is on the answered path and lacks a caption; g5 is not, so neither
+    # its blank caption nor the reference resolving to it blocks completion.
+    assert "scenarios.0.nodes.2.figure_groups.0.caption" in paths_a
+    assert not any(path.startswith("scenarios.0.nodes.3") for path in paths_a)
+    assert "scenarios.0.nodes.0.text" not in paths_a
+    assert not any(path.startswith("scenarios.2") for path in paths_a)
+
+    answered = work_from(
+        {
+            **structure,
+            "scenarios": [
+                {**structure["scenarios"][0], "answers": {"decision-1": "opt-b"}},
+                *structure["scenarios"][1:],
+            ],
+        }
+    )
+    paths_b = {issue.field_path for issue in figure_completion_issues(answered)}
+    # Switching the answer moves the caption gap to branch B and releases A.
+    assert "scenarios.0.nodes.3.figure_groups.0.caption" in paths_b
+    assert not any(path.startswith("scenarios.0.nodes.2") for path in paths_b)
+    assert "scenarios.0.nodes.0.text" not in paths_b
+
+
+def test_scenario_and_node_delete_are_blocked_by_surviving_figure_references(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    photo = upload(client, target, "證據.png", PNG_BYTES, "image/png").json()
+    structure = decision_work_structure(photo["material_id"])
+    structure.pop("common_steps")
+    saved = save_work(client, target, 0, **structure)
+    assert saved.status_code == 200, saved.text
+    revision = saved.json()["revision"]
+
+    token = serialize_figure_token("g3")
+    referenced = save_work(
+        client,
+        target,
+        revision,
+        scenarios=[
+            {**structure["scenarios"][0]},
+            {
+                **structure["scenarios"][1],
+                "nodes": [
+                    {
+                        "node_id": "entry-2",
+                        "kind": "operation",
+                        "text": f"參照 {token}",
+                        "figure_groups": [{"group_id": "g6"}],
+                    },
+                    {"node_id": "result-2", "kind": "result", "result_type": "pass"},
+                ],
+            },
+            structure["scenarios"][2],
+        ],
+    )
+    assert referenced.status_code == 200, referenced.text
+    revision = referenced.json()["revision"]
+
+    blocked_scenario = client.post(
+        "/api/inspection-work/scenario-delete",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": revision,
+            "scenario_id": "scenario-1",
+            "confirm": True,
+        },
+    )
+    assert blocked_scenario.status_code == 409, blocked_scenario.text
+    assert blocked_scenario.json()["issues"][0]["params"]["location"] == "第二情境 / 操作節點 1"
+
+    blocked_node = client.request(
+        "DELETE",
+        "/api/inspection-work/scenario-node",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": revision,
+            "scenario_id": "scenario-1",
+            "node_id": "entry-1",
+        },
+    )
+    assert blocked_node.status_code == 409, blocked_node.text
+    assert blocked_node.json()["issues"][0]["params"]["location"] == "第二情境 / 操作節點 1"
+
+    # Deleting a node whose groups only it references stays allowed.
+    unreferenced = save_work(
+        client,
+        target,
+        revision,
+        scenarios=[
+            {**structure["scenarios"][0]},
+            {
+                **structure["scenarios"][1],
+                "nodes": [
+                    {"node_id": "entry-2", "kind": "operation", "text": ""},
+                    {"node_id": "result-2", "kind": "result", "result_type": "pass"},
+                ],
+            },
+            structure["scenarios"][2],
+        ],
+    )
+    assert unreferenced.status_code == 200, unreferenced.text
+    revision = unreferenced.json()["revision"]
+    own_reference = client.post(
+        "/api/inspection-work/scenario-delete",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": revision,
+            "scenario_id": "scenario-1",
+            "confirm": True,
+        },
+    )
+    assert own_reference.status_code == 200, own_reference.text
+
+
+def test_figure_endpoints_are_in_openapi_schema() -> None:
+    from uavshield.main import create_app
+
+    schema = create_app().openapi()
+    assert "/api/inspection-work/figure-group" in schema["paths"]
+    assert "/api/inspection-work/figure-usage" in schema["paths"]
+    assert {"post", "delete"} <= set(schema["paths"]["/api/inspection-work/figure-group"])
+    assert {"post", "delete"} <= set(schema["paths"]["/api/inspection-work/figure-usage"])
+    properties = schema["components"]["schemas"]["InspectionWorkResponse"]["properties"]
+    assert "figure_numbers" in properties
+    node_properties = schema["components"]["schemas"]["InspectionCanvasNode"]["properties"]
+    assert "figure_groups" in node_properties
