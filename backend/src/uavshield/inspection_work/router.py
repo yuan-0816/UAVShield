@@ -14,6 +14,8 @@ from uavshield.inspection_work.material_storage import (
 )
 from uavshield.inspection_work.models import (
     InspectionCanvasCommandRequest,
+    InspectionFieldCreateRequest,
+    InspectionFieldsResponse,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
@@ -282,6 +284,18 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionModeSwitchRequest,
     ) -> InspectionTestItemNav | JSONResponse:
         return _run(lambda: service.switch_mode(request))
+
+    @router.get("/inspection-work/fields", response_model=InspectionFieldsResponse)
+    def fields(
+        path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionFieldsResponse | JSONResponse:
+        return _run(lambda: service.fields(path, test_item_id, target))
+
+    @router.post("/inspection-work/field", response_model=InspectionFieldsResponse)
+    def create_common_field(
+        request: InspectionFieldCreateRequest,
+    ) -> InspectionFieldsResponse | JSONResponse:
+        return _run(lambda: service.create_common_field(request))
 
     @router.get(
         "/inspection-work/materials",

@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
+from uavshield.inspection_work.field_tokens import field_ids_in, normalize_node_text
 from uavshield.inspection_work.material_storage import (
     MaterialPathInvalidError,
     MaterialStorage,
@@ -27,12 +28,18 @@ from uavshield.inspection_work.material_storage import (
     trash_entry_name,
 )
 from uavshield.inspection_work.models import (
+    MAX_FIELD_NAME_LENGTH,
     MAX_MATERIAL_DESCRIPTION_LENGTH,
     MAX_NOTE_LENGTH,
     InspectionCanvasCommandRequest,
     InspectionCanvasNode,
     InspectionChapterNav,
     InspectionConnection,
+    InspectionFieldCreateRequest,
+    InspectionFieldDefinition,
+    InspectionFieldReference,
+    InspectionFieldsResponse,
+    InspectionFieldView,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
@@ -248,11 +255,6 @@ def _connection_signature(connection: InspectionConnection) -> tuple[Any, ...]:
         connection.source_handle,
         connection.target_handle,
     )
-
-
-def normalize_node_text(text: str) -> str:
-    """Trim only the outer whitespace of an operation/result text block."""
-    return text.strip()
 
 
 def validate_canvas(
@@ -613,6 +615,23 @@ def drop_connection(scenario: InspectionScenario, connection_id: str) -> Inspect
     return scenario.model_copy(update={"connections": connections})
 
 
+def validate_field_name(name: str, existing: dict[str, InspectionFieldDefinition]) -> None:
+    """Single-line, non-empty, at most 100 chars, unique ignoring case in scope."""
+    if not name:
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("name", "errors.inspectionWork.fieldNameRequired")]
+        )
+    if len(name) > MAX_FIELD_NAME_LENGTH:
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("name", "errors.inspectionWork.fieldNameTooLong")]
+        )
+    folded = name.casefold()
+    if any(definition.name.casefold() == folded for definition in existing.values()):
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("name", "errors.inspectionWork.duplicateFieldName")]
+        )
+
+
 def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
     """Works that participate in the current inspection for this test item."""
     if len(item.targets) == 1:
@@ -930,6 +949,37 @@ class InspectionWorkService:
             if prepared or mode_changed or created:
                 self._persist(resolved, document)
             return self._item_nav(item, document.inspection_work.test_items[request.test_item_id])
+
+    def fields(
+        self, raw_path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionFieldsResponse:
+        """Field management panel read model for one test item and work."""
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            return self._fields_response(document, standard, test_item_id, target)
+
+    def create_common_field(
+        self, request: InspectionFieldCreateRequest
+    ) -> InspectionFieldsResponse:
+        """Add one test-item common field definition shared by every work."""
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            self._locate(document, standard, request.test_item_id, request.target)
+            entry = document.inspection_work.test_items[request.test_item_id]
+            name = normalize_single_line(request.name)
+            validate_field_name(name, entry.common_fields)
+            definition = InspectionFieldDefinition(field_id=uuid.uuid4().hex, name=name)
+            document = self._replace_common_fields(
+                document,
+                request.test_item_id,
+                {**entry.common_fields, definition.field_id: definition},
+            )
+            self._persist(resolved, document)
+            return self._fields_response(document, standard, request.test_item_id, request.target)
 
     def list_materials(
         self, raw_path: str, test_item_id: str, target: WorkTarget
@@ -1693,6 +1743,25 @@ class InspectionWorkService:
         )
 
     @staticmethod
+    def _replace_common_fields(
+        document: ProjectDocument,
+        test_item_id: str,
+        common_fields: dict[str, InspectionFieldDefinition],
+    ) -> ProjectDocument:
+        entries = dict(document.inspection_work.test_items)
+        entry = entries.get(test_item_id)
+        if entry is None:
+            raise InspectionWorkNotFoundError
+        entries[test_item_id] = entry.model_copy(update={"common_fields": common_fields})
+        return document.model_copy(
+            update={
+                "inspection_work": document.inspection_work.model_copy(
+                    update={"test_items": entries}
+                )
+            }
+        )
+
+    @staticmethod
     def _target_materials(
         document: ProjectDocument, test_item_id: str, target: WorkTarget
     ) -> TargetMaterials:
@@ -1790,6 +1859,67 @@ class InspectionWorkService:
             mode=mode,
             works=works,
         )
+
+    def _fields_response(
+        self,
+        document: ProjectDocument,
+        standard: StandardDocument,
+        test_item_id: str,
+        target: WorkTarget,
+    ) -> InspectionFieldsResponse:
+        """Panel read model: definitions in creation order, values of this work."""
+        _, work = self._locate(document, standard, test_item_id, target)
+        entry = document.inspection_work.test_items[test_item_id]
+        common_fields = [
+            InspectionFieldView(
+                field_id=definition.field_id,
+                name=definition.name,
+                value=work.common_field_values.get(definition.field_id, ""),
+                references=self._common_field_references(entry, definition.field_id),
+            )
+            for definition in entry.common_fields.values()
+        ]
+        return InspectionFieldsResponse(
+            project_id=document.project_id,
+            test_item_id=test_item_id,
+            target=target,
+            revision=work.revision,
+            common_fields=common_fields,
+        )
+
+    @staticmethod
+    def _common_field_references(
+        entry: InspectionTestItemWork, field_id: str
+    ) -> list[InspectionFieldReference]:
+        """Every token for the field across all works of this test item."""
+        references: list[InspectionFieldReference] = []
+        for work_target, work in entry.works.items():
+            for index, step in enumerate(work.common_steps):
+                if field_id in field_ids_in(step.text):
+                    references.append(
+                        InspectionFieldReference(
+                            work_target=work_target,
+                            node_id=step.node_id,
+                            node_kind="common_step",
+                            node_index=index,
+                        )
+                    )
+            for scenario in work.scenarios:
+                for index, node in enumerate(scenario.nodes):
+                    if node.kind == "decision":
+                        continue
+                    if field_id in field_ids_in(node.text):
+                        references.append(
+                            InspectionFieldReference(
+                                work_target=work_target,
+                                scenario_id=scenario.scenario_id,
+                                scenario_name=scenario.name,
+                                node_id=node.node_id,
+                                node_kind=node.kind,
+                                node_index=index,
+                            )
+                        )
+        return references
 
     @staticmethod
     def _persist(resolved: Path, document: ProjectDocument) -> None:

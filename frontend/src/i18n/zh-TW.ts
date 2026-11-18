@@ -774,6 +774,9 @@ export const zhTW = {
         materialPurgeConfirmRequired: "永久刪除必須再次確認後才能執行",
         materialCopySameTarget: "來源與目標檢測對象相同，請選擇其他檢測對象",
         materialCopySourceMissing: "來源素材檔案不存在，無法複製",
+        fieldNameRequired: "請填寫欄位名稱",
+        fieldNameTooLong: "欄位名稱最多 100 個字元",
+        duplicateFieldName: "欄位名稱重複，請改用不同名稱",
       },
       inspectionTools: {
         notFound: "找不到檢測工具",
