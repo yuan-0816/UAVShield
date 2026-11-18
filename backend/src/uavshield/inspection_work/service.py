@@ -299,15 +299,99 @@ def validate_canvas(
                     )
                 else:
                     seen_result_types.add(node.result_type)
-        issues.extend(_validate_connections(index, scenario))
+        issues.extend(_validate_connections(index, scenario, claim_id))
     return issues
 
 
 def _validate_connections(
-    scenario_index: int, scenario: InspectionScenario
+    scenario_index: int,
+    scenario: InspectionScenario,
+    claim_id: Callable[[str, str], None],
 ) -> list[ProjectIssue]:
-    """Placeholder until the connection rules land with their own tests."""
-    return []
+    """Legal in-scenario links: valid endpoints, one successor, no merge, no cycle."""
+    issues: list[ProjectIssue] = []
+    node_by_id = {node.node_id: node for node in scenario.nodes}
+    outgoing: dict[str, list[tuple[int, InspectionConnection]]] = {}
+    incoming: dict[str, list[tuple[int, InspectionConnection]]] = {}
+    graph: dict[str, list[str]] = {}
+
+    for position, connection in enumerate(scenario.connections):
+        field = f"scenarios.{scenario_index}.connections.{position}"
+        claim_id(connection.connection_id, f"{field}.connection_id")
+        source = node_by_id.get(connection.source_node_id)
+        target = node_by_id.get(connection.target_node_id)
+        if source is None or target is None:
+            endpoint_field = (
+                f"{field}.source_node_id" if source is None else f"{field}.target_node_id"
+            )
+            issues.append(
+                ProjectIssue(endpoint_field, "errors.inspectionWork.connectionEndpointInvalid")
+            )
+            continue
+        if connection.source_node_id == connection.target_node_id:
+            issues.append(
+                ProjectIssue(f"{field}.target_node_id", "errors.inspectionWork.connectionSelf")
+            )
+            continue
+        if source.kind == "result":
+            issues.append(
+                ProjectIssue(
+                    f"{field}.source_node_id",
+                    "errors.inspectionWork.connectionSourceInvalid",
+                )
+            )
+            continue
+        outgoing.setdefault(source.node_id, []).append((position, connection))
+        incoming.setdefault(target.node_id, []).append((position, connection))
+        graph.setdefault(source.node_id, []).append(target.node_id)
+
+    for links in outgoing.values():
+        if len(links) > 1:
+            position = links[1][0]
+            issues.append(
+                ProjectIssue(
+                    f"scenarios.{scenario_index}.connections.{position}.source_node_id",
+                    "errors.inspectionWork.duplicateSuccessor",
+                )
+            )
+    for node_id, links in incoming.items():
+        node = node_by_id.get(node_id)
+        if node is not None and node.kind == "operation" and len(links) > 1:
+            position = links[1][0]
+            issues.append(
+                ProjectIssue(
+                    f"scenarios.{scenario_index}.connections.{position}.target_node_id",
+                    "errors.inspectionWork.mergeIntoOperation",
+                )
+            )
+    if _has_cycle(graph):
+        issues.append(
+            ProjectIssue(
+                f"scenarios.{scenario_index}.connections",
+                "errors.inspectionWork.connectionCycle",
+            )
+        )
+    return issues
+
+
+def _has_cycle(graph: dict[str, list[str]]) -> bool:
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(node_id: str) -> bool:
+        if node_id in visiting:
+            return True
+        if node_id in visited:
+            return False
+        visiting.add(node_id)
+        for successor in graph.get(node_id, []):
+            if visit(successor):
+                return True
+        visiting.discard(node_id)
+        visited.add(node_id)
+        return False
+
+    return any(visit(node_id) for node_id in graph)
 
 
 def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
