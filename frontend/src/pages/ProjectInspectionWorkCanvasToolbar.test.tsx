@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../i18n";
 import type { InspectionCanvasNode, InspectionScenario } from "../api/inspectionWork";
+import { normalizeWorkStructure } from "./inspectionCanvasLayout";
+import { collectFlowProblems } from "./inspectionFlowProblems";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 
 // React Flow rendering makes these interaction tests heavier than average, and
@@ -236,6 +238,32 @@ function mockInspectionApi(initial: { scenarios?: InspectionScenario[] } = {}) {
     }
     if (method === "POST") {
       posts.push({ path: url, body });
+      if (url.includes("/inspection-work/complete")) {
+        // Mini completion backend: flow gaps block with the whole set.
+        const structure = normalizeWorkStructure({
+          common_steps: server.common_steps,
+          scenarios: server.scenarios,
+        });
+        const flow = collectFlowProblems(structure);
+        if (flow.length > 0) {
+          return errorResponse(422, {
+            code: "inspection_work_incomplete",
+            message_key: "errors.inspectionWork.incomplete",
+            field_path: null,
+            params: {},
+            issues: [],
+            problems: flow,
+          });
+        }
+        server.revision += 1;
+        server.status = "completed";
+        return jsonResponse({ ...server });
+      }
+      if (url.includes("/inspection-work/reopen")) {
+        server.revision += 1;
+        server.status = "in_progress";
+        return jsonResponse({ ...server });
+      }
       server.revision += 1;
       if (url.includes("/inspection-work/scenario-step")) {
         const scenarioId = String(body["scenario_id"]);
@@ -674,8 +702,8 @@ describe("畫布工具列", () => {
     expect(api.putBodies).toHaveLength(0);
   });
 
-  it("完成檢測有流程問題時展開清單，沒有問題時顯示尚未啟用提示", async () => {
-    mockInspectionApi({ scenarios: blankEntryScenario() });
+  it("完成檢測有流程問題時回傳問題並自動展開清單", async () => {
+    const api = mockInspectionApi({ scenarios: blankEntryScenario() });
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
@@ -686,13 +714,12 @@ describe("畫布工具列", () => {
     expect(countButton).toHaveAttribute("aria-expanded", "false");
     await user.click(complete);
     await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "true"));
-    expect(
-      screen.queryByText("流程問題已全部排除；完成作業驗證尚未啟用，暫時無法完成檢測。"),
-    ).toBeNull();
+    expect(api.server.status).toBe("not_started");
+    expect(within(toolbarOf()).queryByRole("button", { name: "重新開啟檢測" })).toBeNull();
   });
 
-  it("沒有流程問題時完成檢測顯示尚未啟用提示", async () => {
-    mockInspectionApi({ scenarios: validScenario() });
+  it("完成檢測沒有問題時鎖定作業並可重新開啟", async () => {
+    const api = mockInspectionApi({ scenarios: validScenario() });
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
@@ -701,9 +728,15 @@ describe("畫布工具列", () => {
     const countButton = within(toolbar).getByRole("button", { name: /流程問題/ });
     expect(countButton).toHaveTextContent("流程問題 0");
     await user.click(within(toolbar).getByRole("button", { name: "完成檢測" }));
-    expect(
-      await screen.findByText("流程問題已全部排除；完成作業驗證尚未啟用，暫時無法完成檢測。"),
-    ).toBeInTheDocument();
-    expect(countButton).toHaveAttribute("aria-expanded", "false");
+
+    expect(await screen.findByText("完成檢測成功，本作業已鎖定")).toBeInTheDocument();
+    expect(api.server.status).toBe("completed");
+
+    // The locked work offers reopening in the same toolbar slot.
+    const reopen = within(toolbarOf()).getByRole("button", { name: "重新開啟檢測" });
+    await user.click(reopen);
+    expect(await screen.findByText("已重新開啟檢測，本作業回到進行中")).toBeInTheDocument();
+    expect(api.server.status).toBe("in_progress");
+    expect(within(toolbarOf()).getByRole("button", { name: "完成檢測" })).toBeInTheDocument();
   });
 });

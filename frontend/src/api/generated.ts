@@ -677,6 +677,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inspection-work/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete Work */
+        post: operations["complete_work_api_inspection_work_complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen Work */
+        post: operations["reopen_work_api_inspection_work_reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inspection-work/scenario": {
         parameters: {
             query?: never;
@@ -1288,6 +1322,39 @@ export interface components {
             /** Test Items */
             test_items: components["schemas"]["TestItem"][];
         };
+        /**
+         * CompletionProblem
+         * @description One completion gap with stable locating data (ticket 22).
+         *
+         *     Same shape as `FlowProblem` plus the wider element kinds the completion
+         *     rules need: `figure_group`, `field` and `work` sections. `message_key`
+         *     names an i18n resource, `scenario_id` is the owning participating
+         *     scenario (null for work-level or shared-step problems), and
+         *     `element_kind` plus `element_ids` locate the element without parsing
+         *     the message text.
+         */
+        CompletionProblem: {
+            /**
+             * Problem Type
+             * @enum {string}
+             */
+            problem_type: "scenario_entry_missing" | "operation_blank" | "result_missing" | "result_unreachable" | "connection_cycle" | "connection_cross_scenario" | "connection_endpoint_invalid" | "connection_duplicate_successor" | "decision_question_blank" | "decision_option_count" | "decision_option_blank" | "decision_option_duplicate" | "scenario_missing" | "scenario_name_blank" | "scenario_name_duplicate" | "active_path_incomplete" | "result_description_blank" | "field_value_missing" | "tools_unconfirmed" | "period_missing" | "period_invalid" | "figure_caption_required" | "figure_reference_unresolved" | "judgment_na_scenario_required" | "judgment_na_path_incomplete" | "judgment_na_result_pass" | "judgment_na_result_fail" | "judgment_na_result_blank" | "judgment_single_mismatch";
+            /** Message Key */
+            message_key: string;
+            /** Params */
+            params?: {
+                [key: string]: string;
+            };
+            /** Scenario Id */
+            scenario_id?: string | null;
+            /**
+             * Element Kind
+             * @enum {string}
+             */
+            element_kind: "scenario" | "node" | "connection" | "figure_group" | "field" | "work";
+            /** Element Ids */
+            element_ids?: string[];
+        };
         /** DeclarationDiscardRequest */
         DeclarationDiscardRequest: {
             /** Path */
@@ -1588,6 +1655,26 @@ export interface components {
             name: string;
             /** Test Items */
             test_items: components["schemas"]["InspectionTestItemNav"][];
+        };
+        /**
+         * InspectionCompletionBlocked
+         * @description 422 body of the completion command: the whole gap set at once.
+         */
+        InspectionCompletionBlocked: {
+            /** Code */
+            code: string;
+            /** Message Key */
+            message_key: string;
+            /** Field Path */
+            field_path?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: string;
+            };
+            /** Issues */
+            issues?: components["schemas"]["ApiIssue"][];
+            /** Problems */
+            problems?: components["schemas"]["CompletionProblem"][];
         };
         /**
          * InspectionConnection
@@ -2502,6 +2589,23 @@ export interface components {
             /** Scenario Ids */
             scenario_ids: string[];
         };
+        /**
+         * InspectionStatusCommandRequest
+         * @description Address one work for the explicit complete or reopen command (ticket 22).
+         */
+        InspectionStatusCommandRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+        };
         /** InspectionTestItemNav */
         InspectionTestItemNav: {
             /** Test Item Id */
@@ -2620,6 +2724,10 @@ export interface components {
              * @enum {string}
              */
             working_result: "pass" | "fail" | "not_applicable";
+            /** Formal Result */
+            formal_result?: ("pass" | "fail" | "not_applicable") | null;
+            /** Completed At */
+            completed_at?: string | null;
         };
         /**
          * InspectionWorkSaveRequest
@@ -6352,6 +6460,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InspectionFlowProblemsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    complete_work_api_inspection_work_complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionStatusCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionCompletionBlocked"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    reopen_work_api_inspection_work_reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionStatusCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
                 };
             };
             /** @description Not Found */

@@ -69,7 +69,7 @@ import {
   type FigureTarget,
 } from "./inspectionFigureNumbers";
 import { NodeFigures } from "./InspectionNodeFigures";
-import { locateTargets, type FlowProblem } from "./inspectionFlowProblems";
+import { locateTargets, type FlowProblem, type ProblemLike } from "./inspectionFlowProblems";
 import {
   InspectionCanvasToolbar,
   type CanvasTool,
@@ -216,7 +216,7 @@ type ScenarioFlowEdge = Edge<ScenarioEdgeData, "scenarioFlow">;
 
 /** One locate click on a problem list item; `token` retriggers equal problems. */
 export type FlowProblemLocateRequest = {
-  problem: FlowProblem;
+  problem: ProblemLike;
   token: number;
 };
 
@@ -1129,8 +1129,13 @@ export type InspectionWorkCanvasProps = {
   onRedo: () => void;
   /** One auto-layout run: the parent applies positions once and records once. */
   onAutoLayout: (scope: AutoLayoutScope) => void;
-  /** Rightmost primary button; flow problems gate it until ticket 22 lands. */
+  /** Rightmost primary button; the completion command gates it (ticket 22). */
   onCompleteInspection: () => void;
+  /** A failed save, an invalid draft or a busy request blocks completion. */
+  completionBlocked: boolean;
+  /** A completed work offers reopening instead of completing again. */
+  locked: boolean;
+  onReopenInspection: () => void;
 };
 
 export function InspectionWorkCanvas(props: InspectionWorkCanvasProps) {
@@ -1197,6 +1202,9 @@ function CanvasFlow({
   onRedo,
   onAutoLayout,
   onCompleteInspection,
+  completionBlocked,
+  locked,
+  onReopenInspection,
 }: InspectionWorkCanvasProps) {
   const { t } = useTranslation();
   const flow = useReactFlow();
@@ -1432,6 +1440,9 @@ function CanvasFlow({
       return;
     }
     const targets = locateTargets(structureRef.current, locateRequest.problem);
+    if (targets.nodes.length === 0 && targets.edges.length === 0) {
+      return;
+    }
     setSelectedIds(new Set(targets.edges.length > 0 ? targets.edges : targets.nodes));
     void flowRef.current.fitView({
       nodes: targets.nodes.map((id) => ({ id })),
@@ -2000,6 +2011,9 @@ function CanvasFlow({
         flowProblemsExpanded={flowProblemsExpanded}
         onToggleFlowProblems={onToggleFlowProblems}
         onCompleteInspection={onCompleteInspection}
+        completionBlocked={completionBlocked}
+        locked={locked}
+        onReopenInspection={onReopenInspection}
       />
       {infoMessage !== null && (
         <Alert type="info" message={infoMessage} showIcon closable onClose={onDismissInfo} />

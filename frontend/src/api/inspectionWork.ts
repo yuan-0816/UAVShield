@@ -76,6 +76,9 @@ export type MaterialTrashRecord = components["schemas"]["MaterialTrashRecord"];
 export type InspectionMaterialTrashListResponse =
   components["schemas"]["InspectionMaterialTrashListResponse"];
 export type InspectionMaterialCopyRequest = components["schemas"]["InspectionMaterialCopyRequest"];
+export type CompletionProblem = components["schemas"]["CompletionProblem"];
+export type InspectionStatusCommandRequest =
+  components["schemas"]["InspectionStatusCommandRequest"];
 
 export function fetchInspectionWorkspace(path: string): Promise<InspectionWorkspaceResponse> {
   const params = new URLSearchParams({ path });
@@ -98,6 +101,47 @@ export function saveInspectionWork(
 ): Promise<InspectionWorkResponse> {
   return apiRequest<InspectionWorkResponse>("/api/inspection-work/work", {
     method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+/** The completion command rejected the work: every gap found in one list. */
+export class CompletionBlockedError extends Error {
+  readonly problems: CompletionProblem[];
+
+  constructor(problems: CompletionProblem[]) {
+    super("inspection_work_incomplete");
+    this.name = "CompletionBlockedError";
+    this.problems = problems;
+  }
+}
+
+/** Explicit completion command (ticket 22); the backend re-validates saved data. */
+export async function completeInspectionWork(
+  request: InspectionStatusCommandRequest,
+): Promise<InspectionWorkResponse> {
+  const response = await fetch("/api/inspection-work/complete", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  const payload = (await response.json()) as ApiError & { problems?: CompletionProblem[] };
+  if (!response.ok) {
+    if (payload.code === "inspection_work_incomplete") {
+      throw new CompletionBlockedError(payload.problems ?? []);
+    }
+    throw new ApiRequestError(payload);
+  }
+  return payload as unknown as InspectionWorkResponse;
+}
+
+/** Explicit reopen command (ticket 22): keeps the data, clears the lock. */
+export function reopenInspectionWork(
+  request: InspectionStatusCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>("/api/inspection-work/reopen", {
+    method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });

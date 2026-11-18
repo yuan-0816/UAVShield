@@ -28,6 +28,11 @@ export type InspectionCanvasToolbarProps = {
   flowProblemsExpanded: boolean;
   onToggleFlowProblems: () => void;
   onCompleteInspection: () => void;
+  /** A failed save, an invalid draft or a busy request blocks the command. */
+  completionBlocked: boolean;
+  /** A completed work offers reopening instead of completing again. */
+  locked: boolean;
+  onReopenInspection: () => void;
 };
 
 /** Fixed seven-group toolbar below the canvas (ticket 09).
@@ -189,11 +194,25 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
           <div
             className="inspection-canvas-toolbar__group"
             role="group"
-            aria-label={t("inspectionWork.complete.areaLabel")}
+            aria-label={
+              props.locked
+                ? t("inspectionWork.complete.reopenAreaLabel")
+                : t("inspectionWork.complete.areaLabel")
+            }
           >
-            <Button type="primary" disabled={blocked} onClick={props.onCompleteInspection}>
-              {t("inspectionWork.complete.button")}
-            </Button>
+            {props.locked ? (
+              <Button disabled={props.completionBlocked} onClick={props.onReopenInspection}>
+                {t("inspectionWork.complete.reopen")}
+              </Button>
+            ) : (
+              <Button
+                type="primary"
+                disabled={props.completionBlocked}
+                onClick={props.onCompleteInspection}
+              >
+                {t("inspectionWork.complete.button")}
+              </Button>
+            )}
           </div>
         </div>
       </div>

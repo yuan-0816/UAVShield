@@ -1,5 +1,6 @@
 import type { components } from "../api/generated";
 import type { InspectionConnection } from "../api/inspectionWork";
+import { fieldIdsIn } from "./inspectionFieldTokens";
 import type { CanvasScenario, WorkStructure } from "./inspectionCanvasLayout";
 
 /** Flow problems of one inspection work (ticket 08).
@@ -7,7 +8,7 @@ import type { CanvasScenario, WorkStructure } from "./inspectionCanvasLayout";
   Mirrors `backend/src/uavshield/inspection_work/flow_validation.py` so the
   canvas marks problems live under the same domain rules the backend
   reports. The backend stays the authority: its problem list API and the
-  future completion command re-run these checks on saved data.
+  completion command (ticket 22) re-run these checks on saved data.
 */
 
 export type FlowProblem = components["schemas"]["FlowProblem"];
@@ -238,33 +239,88 @@ export function collectFlowProblems(structure: WorkStructure): FlowProblem[] {
 
 export type LocateTargets = { nodes: string[]; edges: string[] };
 
+/** Structural shape shared by the flow and completion problem lists.
+
+  Both lists carry the same locating fields, so the canvas and the gates
+  accept either without caring which command produced the problem.
+*/
+export type ProblemLike = {
+  problem_type: string;
+  message_key?: string;
+  params?: Record<string, string>;
+  scenario_id?: string | null;
+  element_kind: string;
+  element_ids?: string[];
+};
+
 /** Canvas elements a problem locates: connections fit both endpoint nodes.
 
   Selecting only the edge would leave one end outside the viewport, so a
   connection problem returns every endpoint of every involved connection.
+  A field or figure-group problem resolves to the nodes that carry the
+  reference or the group, and work-level problems have no canvas target.
 */
-export function locateTargets(structure: WorkStructure, flowProblem: FlowProblem): LocateTargets {
-  const elementIds = flowProblem.element_ids ?? [];
-  if (flowProblem.element_kind !== "connection") {
-    return { nodes: [...elementIds], edges: [] };
-  }
-  const edgeIds = new Set(elementIds);
-  const nodes = new Set<string>();
-  for (const scenario of structure.scenarios) {
-    for (const connection of scenario.connections) {
-      if (edgeIds.has(connection.connection_id)) {
-        nodes.add(connection.source_node_id);
-        nodes.add(connection.target_node_id);
+export function locateTargets(structure: WorkStructure, problem: ProblemLike): LocateTargets {
+  const elementIds = problem.element_ids ?? [];
+  if (problem.element_kind === "connection") {
+    const edgeIds = new Set(elementIds);
+    const nodes = new Set<string>();
+    for (const scenario of structure.scenarios) {
+      for (const connection of scenario.connections) {
+        if (edgeIds.has(connection.connection_id)) {
+          nodes.add(connection.source_node_id);
+          nodes.add(connection.target_node_id);
+        }
       }
     }
+    return { nodes: [...nodes], edges: [...elementIds] };
   }
-  return { nodes: [...nodes], edges: [...elementIds] };
+  if (problem.element_kind === "field") {
+    const fieldIds = new Set(elementIds);
+    const nodes = new Set<string>();
+    for (const step of structure.common_steps) {
+      if (fieldIdsIn(step.text).some((fieldId) => fieldIds.has(fieldId))) {
+        nodes.add(step.node_id);
+      }
+    }
+    for (const scenario of structure.scenarios) {
+      for (const node of scenario.nodes) {
+        if (fieldIdsIn(node.text).some((fieldId) => fieldIds.has(fieldId))) {
+          nodes.add(node.node_id);
+        }
+      }
+    }
+    return { nodes: [...nodes], edges: [] };
+  }
+  if (problem.element_kind === "figure_group") {
+    const groupIds = new Set(elementIds);
+    const nodes: string[] = [];
+    for (const step of structure.common_steps) {
+      if ((step.figure_groups ?? []).some((group) => groupIds.has(group.group_id))) {
+        nodes.push(step.node_id);
+      }
+    }
+    for (const scenario of structure.scenarios) {
+      for (const node of scenario.nodes) {
+        if ((node.figure_groups ?? []).some((group) => groupIds.has(group.group_id))) {
+          nodes.push(node.node_id);
+        }
+      }
+    }
+    return { nodes, edges: [] };
+  }
+  if (problem.element_kind === "work") {
+    return { nodes: [], edges: [] };
+  }
+  return { nodes: [...elementIds], edges: [] };
 }
 
 /** Completion gate reused by ticket 22: flow problems block completion and
-  expand the problem list; the backend re-validates saved data on its own. */
+  expand the problem list; the backend re-validates saved data on its own.
+  The parameter stays structural so the completion command can feed the
+  flow-typed subset of its own problem list through the same gate. */
 export function guardCompletionByFlowProblems(
-  problems: FlowProblem[],
+  problems: ReadonlyArray<ProblemLike>,
   expandProblemList: () => void,
 ): boolean {
   if (problems.length > 0) {

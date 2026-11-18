@@ -1501,6 +1501,14 @@ body {
   border-color: var(--inspection-path-error);
 }
 
+.inspection-flow-problems__item--static {
+  cursor: default;
+}
+
+.inspection-flow-problems__item--static:hover {
+  border-color: transparent;
+}
+
 .inspection-flow-problems__where {
   margin-left: auto;
   color: #57606a;
