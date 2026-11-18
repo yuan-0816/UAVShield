@@ -148,6 +148,7 @@ def create_app(
     if ingress_listener_factory is not None:
         upload_sessions.attach_listener(ingress_listener_factory(ingress_app))
     app.state.upload_ingress_app = ingress_app
+    app.state.upload_ingress_router = ingress_app.state.upload_ingress_router
     app.state.upload_sessions = upload_sessions
     app.state.upload_events = upload_events
     return app

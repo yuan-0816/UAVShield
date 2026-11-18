@@ -44,10 +44,9 @@ def build_upload_ingress_app(
         redoc_url=None,
         openapi_url=None,
     )
-    app.include_router(
-        build_upload_ingress_router(UploadIngressService(sessions, inspection, events)),
-        prefix=UPLOAD_API_PREFIX,
-    )
+    router = build_upload_ingress_router(UploadIngressService(sessions, inspection, events))
+    app.include_router(router, prefix=UPLOAD_API_PREFIX)
+    app.state.upload_ingress_router = router
 
     @app.api_route(
         f"{UPLOAD_API_PREFIX}/{{rest:path}}",

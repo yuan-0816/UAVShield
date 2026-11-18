@@ -585,3 +585,33 @@ def test_ingress_serves_only_the_upload_page_and_its_assets(tmp_path: Path) -> N
 
     traversal = harness.ingress.get("/assets/..%2findex.html")
     assert traversal.status_code == 404, traversal.text
+
+
+def test_openapi_documents_ingress_and_main_contracts_in_the_generated_schema(
+    tmp_path: Path,
+) -> None:
+    from uavshield.openapi import build_openapi_document
+
+    harness = make_harness(tmp_path)
+
+    # The live loopback app never advertises the ingress contract.
+    main_document = harness.app.openapi()
+    assert not any(path.startswith("/upload/api") for path in main_document["paths"])
+
+    # The generated document (source of the frontend API types) covers both.
+    document = build_openapi_document()
+    assert "/upload/api/destinations" in document["paths"]
+    assert "/upload/api/materials" in document["paths"]
+    assert "/api/projects/upload-session" in document["paths"]
+    assert "/api/projects/close" in document["paths"]
+
+    destinations_get = document["paths"]["/upload/api/destinations"]["get"]
+    schema = destinations_get["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema["$ref"].endswith("UploadDestinationsResponse")
+    assert "401" in destinations_get["responses"]
+
+    upload_post = document["paths"]["/upload/api/materials"]["post"]
+    assert "201" in upload_post["responses"]
+    request_ref = upload_post["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"]
+    body_schema = document["components"]["schemas"][request_ref.rsplit("/", 1)[-1]]
+    assert set(body_schema["properties"]) == {"test_item_id", "target", "file"}
