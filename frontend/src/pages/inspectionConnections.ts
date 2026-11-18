@@ -83,7 +83,7 @@ export function canConnect(
       return false;
     }
     const optionId = handle.slice(OPTION_HANDLE_PREFIX.length);
-    if (!source.options.some((option) => option.option_id === optionId)) {
+    if (!(source.options ?? []).some((option) => option.option_id === optionId)) {
       return false;
     }
     sourceOptionId = optionId;
@@ -106,8 +106,7 @@ export function canConnect(
     )
   ) {
     return false;
-  }
-  if (
+  }  if (
     target.kind !== "result" &&
     connections.some((connection) => connection.target_node_id === target.node_id)
   ) {

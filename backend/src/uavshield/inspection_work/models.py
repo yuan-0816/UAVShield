@@ -44,8 +44,9 @@ class InspectionCanvasNode(BaseModel):
     # Required for result nodes, forbidden elsewhere.
     result_type: ResultType | None = None
     # Decision nodes only: single-line question plus stable-id single-choice
-    # options. Questions and options never carry field references.
-    question: str = ""
+    # options. Questions and options never carry field references. The question
+    # uses default_factory so the OpenAPI field stays optional for clients.
+    question: str = Field(default_factory=str)
     options: list[InspectionDecisionOption] = Field(default_factory=list[InspectionDecisionOption])
     position: CanvasPosition | None = None
 

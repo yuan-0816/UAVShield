@@ -1269,11 +1269,8 @@ export interface components {
             text: string;
             /** Result Type */
             result_type?: ("pass" | "fail" | "not_applicable") | null;
-            /**
-             * Question
-             * @default
-             */
-            question: string;
+            /** Question */
+            question?: string;
             /** Options */
             options?: components["schemas"]["InspectionDecisionOption"][];
             position?: components["schemas"]["CanvasPosition"] | null;

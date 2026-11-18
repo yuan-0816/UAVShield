@@ -27,7 +27,7 @@ function link(
   source: string,
   target: string,
   sourceOptionId: string | null = null,
-): InspectionScenario["connections"][number] {
+): NonNullable<InspectionScenario["connections"]>[number] {
   return {
     connection_id: connectionId,
     source_node_id: source,
