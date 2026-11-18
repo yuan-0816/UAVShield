@@ -29,10 +29,12 @@ from uavshield.inspection_work.material_storage import (
 from uavshield.inspection_work.models import (
     MAX_MATERIAL_DESCRIPTION_LENGTH,
     MAX_NOTE_LENGTH,
+    InspectionAnswerRequest,
     InspectionCanvasCommandRequest,
     InspectionCanvasNode,
     InspectionChapterNav,
     InspectionConnection,
+    InspectionDecisionOption,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
@@ -49,6 +51,8 @@ from uavshield.inspection_work.models import (
     InspectionScenarioConnectionRequest,
     InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
+    InspectionScenarioOptionDeleteRequest,
+    InspectionScenarioOptionRequest,
     InspectionTestItemNav,
     InspectionTestItemWork,
     InspectionWorkData,
@@ -354,9 +358,7 @@ def validate_canvas(
                 )
             if node.kind == "decision":
                 for option_position, option in enumerate(node.options):
-                    claim_id(
-                        option.option_id, f"{field}.options.{option_position}.option_id"
-                    )
+                    claim_id(option.option_id, f"{field}.options.{option_position}.option_id")
             else:
                 if node.question:
                     issues.append(
@@ -394,9 +396,7 @@ def validate_canvas(
     return issues
 
 
-def _validate_answers(
-    scenario_index: int, scenario: InspectionScenario
-) -> list[ProjectIssue]:
+def _validate_answers(scenario_index: int, scenario: InspectionScenario) -> list[ProjectIssue]:
     """Saved answers must name an existing option of a decision node."""
     issues: list[ProjectIssue] = []
     node_by_id = {node.node_id: node for node in scenario.nodes}
@@ -404,13 +404,9 @@ def _validate_answers(
         field = f"scenarios.{scenario_index}.answers.{node_id}"
         node = node_by_id.get(node_id)
         if node is None or node.kind != "decision":
-            issues.append(
-                ProjectIssue(field, "errors.inspectionWork.answerNodeInvalid")
-            )
+            issues.append(ProjectIssue(field, "errors.inspectionWork.answerNodeInvalid"))
         elif option_id not in {option.option_id for option in node.options}:
-            issues.append(
-                ProjectIssue(field, "errors.inspectionWork.answerOptionInvalid")
-            )
+            issues.append(ProjectIssue(field, "errors.inspectionWork.answerOptionInvalid"))
     return issues
 
 
@@ -538,7 +534,13 @@ def _has_cycle(graph: dict[str, list[str]]) -> bool:
 def wire_new_node(
     scenario: InspectionScenario, request: InspectionScenarioNodeRequest
 ) -> InspectionScenario:
-    """Insert the requested node after its source and repair the links."""
+    """Insert the requested node after its source and repair the links.
+
+    Operation nodes keep the chain by rewiring an existing successor through
+    themselves. A decision node gets two blank options; inserting one only
+    links source to decision and leaves the previous target unconnected for
+    the inspector to place under an option.
+    """
     source_position = next(
         (
             position
@@ -554,11 +556,26 @@ def wire_new_node(
         raise InspectionWorkInvalidError(
             [ProjectIssue("source_node_id", "errors.inspectionWork.connectionSourceInvalid")]
         )
+    if source.kind == "decision":
+        option_ids = {option.option_id for option in source.options}
+        if request.source_option_id is None:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("source_option_id", "errors.inspectionWork.sourceOptionRequired")]
+            )
+        if request.source_option_id not in option_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("source_option_id", "errors.inspectionWork.sourceOptionInvalid")]
+            )
+    elif request.source_option_id is not None:
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("source_option_id", "errors.inspectionWork.sourceOptionNotAllowed")]
+        )
     successor = next(
         (
             connection
             for connection in scenario.connections
             if connection.source_node_id == source.node_id
+            and connection.source_option_id == request.source_option_id
         ),
         None,
     )
@@ -567,18 +584,7 @@ def wire_new_node(
     source_handle = request.source_handle
     target_handle = request.target_handle
 
-    if request.kind == "operation":
-        new_node = InspectionCanvasNode(node_id=uuid.uuid4().hex, kind="operation")
-        nodes.insert(source_position + 1, new_node)
-        target_id = new_node.node_id
-        if successor is not None:
-            connections = [
-                connection.model_copy(update={"source_node_id": new_node.node_id})
-                if connection.connection_id == successor.connection_id
-                else connection
-                for connection in connections
-            ]
-    else:
+    if request.kind == "result":
         result_type = request.result_type
         if result_type is None:
             raise InspectionWorkInvalidError(
@@ -600,6 +606,38 @@ def wire_new_node(
             target_id = new_node.node_id
         else:
             target_id = existing.node_id
+    elif request.kind == "decision":
+        new_node = InspectionCanvasNode(
+            node_id=uuid.uuid4().hex,
+            kind="decision",
+            options=[
+                InspectionDecisionOption(option_id=uuid.uuid4().hex, text=""),
+                InspectionDecisionOption(option_id=uuid.uuid4().hex, text=""),
+            ],
+        )
+        nodes.insert(source_position + 1, new_node)
+        target_id = new_node.node_id
+        if successor is not None:
+            # The old target keeps its data but waits for the inspector to
+            # reconnect it under one of the new decision options.
+            connections = [
+                connection
+                for connection in connections
+                if connection.connection_id != successor.connection_id
+            ]
+    else:
+        new_node = InspectionCanvasNode(node_id=uuid.uuid4().hex, kind="operation")
+        nodes.insert(source_position + 1, new_node)
+        target_id = new_node.node_id
+        if successor is not None:
+            connections = [
+                connection.model_copy(
+                    update={"source_node_id": new_node.node_id, "source_option_id": None}
+                )
+                if connection.connection_id == successor.connection_id
+                else connection
+                for connection in connections
+            ]
 
     connections.append(
         InspectionConnection(
@@ -608,6 +646,7 @@ def wire_new_node(
             target_node_id=target_id,
             source_handle=source_handle,
             target_handle=target_handle,
+            source_option_id=request.source_option_id,
         )
     )
     return scenario.model_copy(update={"nodes": nodes, "connections": connections})
@@ -641,7 +680,9 @@ def remove_scenario_node(scenario: InspectionScenario, node_id: str) -> Inspecti
         for connection in scenario.connections
         if connection.source_node_id != node_id and connection.target_node_id != node_id
     ]
-    if len(incoming) == 1 and len(outgoing) == 1:
+    # Only a plain operation in a linear chain is guessed back together; a
+    # decision node never rewires, because its option branches are ambiguous.
+    if node.kind == "operation" and len(incoming) == 1 and len(outgoing) == 1:
         predecessor = incoming[0].source_node_id
         successor = outgoing[0].target_node_id
         if predecessor != successor:
@@ -652,10 +693,18 @@ def remove_scenario_node(scenario: InspectionScenario, node_id: str) -> Inspecti
                     target_node_id=successor,
                     source_handle=incoming[0].source_handle,
                     target_handle=outgoing[0].target_handle,
+                    source_option_id=incoming[0].source_option_id,
                 )
             )
     nodes = [entry for entry in scenario.nodes if entry.node_id != node_id]
-    return scenario.model_copy(update={"nodes": nodes, "connections": remaining})
+    answers = {
+        chosen_node: option_id
+        for chosen_node, option_id in scenario.answers.items()
+        if chosen_node != node_id
+    }
+    return scenario.model_copy(
+        update={"nodes": nodes, "connections": remaining, "answers": answers}
+    )
 
 
 def apply_connection_change(
@@ -669,6 +718,7 @@ def apply_connection_change(
                 connection_id=uuid.uuid4().hex,
                 source_node_id=request.source_node_id,
                 target_node_id=request.target_node_id,
+                source_option_id=request.source_option_id,
                 source_handle=request.source_handle,
                 target_handle=request.target_handle,
             )
@@ -688,6 +738,7 @@ def apply_connection_change(
             update={
                 "source_node_id": request.source_node_id,
                 "target_node_id": request.target_node_id,
+                "source_option_id": request.source_option_id,
                 "source_handle": request.source_handle,
                 "target_handle": request.target_handle,
             }
@@ -704,6 +755,86 @@ def drop_connection(scenario: InspectionScenario, connection_id: str) -> Inspect
     if len(connections) == len(scenario.connections):
         raise InspectionWorkNotFoundError
     return scenario.model_copy(update={"connections": connections})
+
+
+def require_decision_node(scenario: InspectionScenario, node_id: str) -> InspectionCanvasNode:
+    node = next(
+        (entry for entry in scenario.nodes if entry.node_id == node_id),
+        None,
+    )
+    if node is None:
+        raise InspectionWorkNotFoundError
+    if node.kind != "decision":
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("node_id", "errors.inspectionWork.nodeMustBeDecision")]
+        )
+    return node
+
+
+def replace_node(scenario: InspectionScenario, node: InspectionCanvasNode) -> InspectionScenario:
+    return scenario.model_copy(
+        update={
+            "nodes": [entry if entry.node_id != node.node_id else node for entry in scenario.nodes]
+        }
+    )
+
+
+def append_decision_option(scenario: InspectionScenario, node_id: str) -> InspectionScenario:
+    node = require_decision_node(scenario, node_id)
+    updated = node.model_copy(
+        update={
+            "options": [
+                *node.options,
+                InspectionDecisionOption(option_id=uuid.uuid4().hex, text=""),
+            ]
+        }
+    )
+    return replace_node(scenario, updated)
+
+
+def drop_decision_option(
+    scenario: InspectionScenario, node_id: str, option_id: str
+) -> InspectionScenario:
+    """Remove one option with its branch link, never the downstream node.
+
+    The saved answer that chose this option is cleared too, so the scenario
+    returns to 待選擇 from this decision node instead of keeping a stale path.
+    """
+    node = require_decision_node(scenario, node_id)
+    if option_id not in {option.option_id for option in node.options}:
+        raise InspectionWorkNotFoundError
+    updated = node.model_copy(
+        update={"options": [option for option in node.options if option.option_id != option_id]}
+    )
+    connections = [
+        connection
+        for connection in scenario.connections
+        if not (connection.source_node_id == node_id and connection.source_option_id == option_id)
+    ]
+    answers = dict(scenario.answers)
+    if answers.get(node_id) == option_id:
+        del answers[node_id]
+    return replace_node(scenario, updated).model_copy(
+        update={"connections": connections, "answers": answers}
+    )
+
+
+def record_answer(scenario: InspectionScenario, node_id: str, option_id: str) -> InspectionScenario:
+    node = next(
+        (entry for entry in scenario.nodes if entry.node_id == node_id),
+        None,
+    )
+    if node is None:
+        raise InspectionWorkNotFoundError
+    if node.kind != "decision":
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("option_id", "errors.inspectionWork.answerNodeInvalid")]
+        )
+    if option_id not in {option.option_id for option in node.options}:
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("option_id", "errors.inspectionWork.answerOptionInvalid")]
+        )
+    return scenario.model_copy(update={"answers": {**scenario.answers, node_id: option_id}})
 
 
 def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
@@ -792,9 +923,7 @@ class InspectionWorkService:
                                         "question": normalize_single_line(node.question),
                                         "options": [
                                             option.model_copy(
-                                                update={
-                                                    "text": normalize_single_line(option.text)
-                                                }
+                                                update={"text": normalize_single_line(option.text)}
                                             )
                                             for option in node.options
                                         ],
@@ -969,6 +1098,69 @@ class InspectionWorkService:
                 if scenario.scenario_id == request.scenario_id:
                     found = True
                     scenario = drop_connection(scenario, request.connection_id)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def add_decision_option(
+        self, request: InspectionScenarioOptionRequest
+    ) -> InspectionWorkResponse:
+        """Append one blank option with a backend-minted stable id (ticket 07)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    scenario = append_decision_option(scenario, request.node_id)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def delete_decision_option(
+        self, request: InspectionScenarioOptionDeleteRequest
+    ) -> InspectionWorkResponse:
+        """Drop one option, its branch link and a matching answer (ticket 07).
+
+        Downstream nodes keep their data; the scenario falls back to 待選擇 at
+        this decision when the deleted option held the saved answer.
+        """
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    scenario = drop_decision_option(scenario, request.node_id, request.option_id)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def answer_decision(self, request: InspectionAnswerRequest) -> InspectionWorkResponse:
+        """Persist one single-choice decision answer under revision protection.
+
+        The frontend only redraws the active path after this returns success,
+        so a rejected answer leaves both stored data and screen unchanged.
+        """
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    scenario = record_answer(scenario, request.node_id, request.option_id)
                 scenarios.append(scenario)
             if not found:
                 raise InspectionWorkNotFoundError

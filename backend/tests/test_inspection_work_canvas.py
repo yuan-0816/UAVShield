@@ -403,6 +403,7 @@ def test_omitted_structure_is_preserved_on_note_only_save(tmp_path: Path) -> Non
     assert [scenario["name"] for scenario in work["scenarios"]] == ["保留情境"]
     assert work["note"] == "只改備註"
 
+
 def decision_tree_scenario() -> dict[str, Any]:
     """Entry -> decision with two options -> operation/result, one answer saved."""
     return {
@@ -488,6 +489,7 @@ def test_decision_nodes_store_question_options_and_answers_across_reopen(
     assert work["scenarios"][0]["nodes"][1]["options"][1]["text"] == "一般資料傳輸模式"
     assert work["scenarios"][0]["connections"][1]["source_option_id"] == "option-adb"
 
+
 def test_decision_content_fields_are_scoped_to_decision_nodes(tmp_path: Path) -> None:
     client, target = prepare(tmp_path)
 
@@ -508,9 +510,7 @@ def test_decision_content_fields_are_scoped_to_decision_nodes(tmp_path: Path) ->
     assert question_on_operation.status_code == 422, question_on_operation.text
     payload = question_on_operation.json()
     assert payload["field_path"] == "scenarios.0.nodes.0.question"
-    assert payload["issues"][0]["message_key"] == (
-        "errors.inspectionWork.questionOnlyOnDecision"
-    )
+    assert payload["issues"][0]["message_key"] == ("errors.inspectionWork.questionOnlyOnDecision")
 
     options_on_result = save_work(
         client,
@@ -548,7 +548,12 @@ def test_decision_content_fields_are_scoped_to_decision_nodes(tmp_path: Path) ->
                 "name": "",
                 "nodes": [
                     {"node_id": "entry-1", "kind": "operation", "text": ""},
-                    {"node_id": "decision-1", "kind": "decision", "text": "", "result_type": "pass"},
+                    {
+                        "node_id": "decision-1",
+                        "kind": "decision",
+                        "text": "",
+                        "result_type": "pass",
+                    },
                 ],
             }
         ],
@@ -629,24 +634,18 @@ def test_decision_connections_require_their_own_option(tmp_path: Path) -> None:
         client,
         target,
         0,
-        scenarios=scenario_with(
-            [{**base[1], "source_option_id": None}, *base[:1], *base[2:]]
-        ),
+        scenarios=scenario_with([{**base[1], "source_option_id": None}, *base[:1], *base[2:]]),
     )
     assert missing_option.status_code == 422, missing_option.text
     payload = missing_option.json()
     assert payload["field_path"] == "scenarios.0.connections.0.source_option_id"
-    assert payload["issues"][0]["message_key"] == (
-        "errors.inspectionWork.sourceOptionRequired"
-    )
+    assert payload["issues"][0]["message_key"] == ("errors.inspectionWork.sourceOptionRequired")
 
     unknown_option = save_work(
         client,
         target,
         0,
-        scenarios=scenario_with(
-            [{**base[1], "source_option_id": "ghost"}, *base[:1], *base[2:]]
-        ),
+        scenarios=scenario_with([{**base[1], "source_option_id": "ghost"}, *base[:1], *base[2:]]),
     )
     assert unknown_option.status_code == 422, unknown_option.text
     assert unknown_option.json()["issues"][0]["message_key"] == (
@@ -657,9 +656,7 @@ def test_decision_connections_require_their_own_option(tmp_path: Path) -> None:
         client,
         target,
         0,
-        scenarios=scenario_with(
-            [{**base[0], "source_option_id": "option-adb"}, *base[1:]]
-        ),
+        scenarios=scenario_with([{**base[0], "source_option_id": "option-adb"}, *base[1:]]),
     )
     assert option_on_operation.status_code == 422, option_on_operation.text
     assert option_on_operation.json()["issues"][0]["message_key"] == (
@@ -674,7 +671,7 @@ def test_decision_connections_require_their_own_option(tmp_path: Path) -> None:
             [
                 base[0],
                 base[1],
-                {**base[3], "connection_id": "conn-9"},
+                {**base[2], "connection_id": "conn-9", "source_option_id": "option-adb"},
                 base[2],
             ]
         ),
@@ -684,27 +681,269 @@ def test_decision_connections_require_their_own_option(tmp_path: Path) -> None:
         "errors.inspectionWork.duplicateSuccessor"
     )
 
-    merge_into_decision = save_work(
-        client,
-        target,
-        0,
-        scenarios=scenario_with(
-            [
-                base[0],
-                base[1],
-                base[2],
-                base[3],
-                {
-                    "connection_id": "conn-8",
-                    "source_node_id": "op-1",
-                    "target_node_id": "decision-1",
-                    "source_handle": "right",
-                    "target_handle": "left",
-                },
-            ]
-        ),
-    )
+    merged = decision_tree_scenario()
+    merged["nodes"] = [
+        *merged["nodes"],
+        {"node_id": "op-2", "kind": "operation", "text": ""},
+    ]
+    merged["connections"] = [
+        *base,
+        {
+            "connection_id": "conn-8",
+            "source_node_id": "op-2",
+            "target_node_id": "decision-1",
+            "source_handle": "right",
+            "target_handle": "left",
+        },
+    ]
+    merge_into_decision = save_work(client, target, 0, scenarios=[merged])
     assert merge_into_decision.status_code == 422, merge_into_decision.text
     assert merge_into_decision.json()["issues"][0]["message_key"] == (
         "errors.inspectionWork.mergeIntoDecision"
     )
+
+
+def scenario_with_entry(client: TestClient, target: Path, expected_revision: int) -> Any:
+    created = client.post(
+        "/api/inspection-work/scenario",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": expected_revision,
+        },
+    )
+    assert created.status_code == 200, created.text
+    scenario_id = created.json()["scenarios"][-1]["scenario_id"]
+    entry = client.post(
+        "/api/inspection-work/scenario-step",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": created.json()["revision"],
+            "scenario_id": scenario_id,
+        },
+    )
+    assert entry.status_code == 200, entry.text
+    return (
+        scenario_id,
+        entry.json()["revision"],
+        entry.json()["scenarios"][0]["nodes"][0]["node_id"],
+    )
+
+
+def node_command(
+    client: TestClient,
+    target: Path,
+    expected_revision: int,
+    scenario_id: str,
+    source_node_id: str,
+    kind: str,
+    source_option_id: str | None = None,
+) -> Any:
+    payload: dict[str, Any] = {
+        "path": str(target),
+        "test_item_id": "6.1.1",
+        "target": "UAV",
+        "expected_revision": expected_revision,
+        "scenario_id": scenario_id,
+        "source_node_id": source_node_id,
+        "kind": kind,
+    }
+    if source_option_id is not None:
+        payload["source_option_id"] = source_option_id
+    return client.post("/api/inspection-work/scenario-node", json=payload)
+
+
+def test_add_decision_node_creates_two_blank_options_and_option_branch(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    scenario_id, revision, entry_id = scenario_with_entry(client, target, 0)
+
+    created = node_command(client, target, revision, scenario_id, entry_id, "decision")
+    assert created.status_code == 200, created.text
+    body = created.json()
+    scenario = body["scenarios"][0]
+    decision = scenario["nodes"][1]
+    assert decision["kind"] == "decision"
+    assert decision["question"] == ""
+    assert len(decision["options"]) == 2
+    assert [option["text"] for option in decision["options"]] == ["", ""]
+    assert len(decision["options"][0]["option_id"]) == 32
+    assert decision["options"][0]["option_id"] != decision["options"][1]["option_id"]
+    assert scenario["connections"][-1]["source_node_id"] == entry_id
+    assert scenario["connections"][-1]["target_node_id"] == decision["node_id"]
+    assert scenario["connections"][-1]["source_option_id"] is None
+
+    branch = node_command(
+        client,
+        target,
+        body["revision"],
+        scenario_id,
+        decision["node_id"],
+        "operation",
+        source_option_id=decision["options"][0]["option_id"],
+    )
+    assert branch.status_code == 200, branch.text
+    branch_link = branch.json()["scenarios"][0]["connections"][-1]
+    assert branch_link["source_option_id"] == decision["options"][0]["option_id"]
+    assert branch_link["target_node_id"] != decision["node_id"]
+
+    missing_option = node_command(
+        client,
+        target,
+        branch.json()["revision"],
+        scenario_id,
+        decision["node_id"],
+        "operation",
+    )
+    assert missing_option.status_code == 422, missing_option.text
+    assert missing_option.json()["issues"][0]["message_key"] == (
+        "errors.inspectionWork.sourceOptionRequired"
+    )
+
+
+def test_insert_decision_node_leaves_original_target_unconnected(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    scenario_id, revision, entry_id = scenario_with_entry(client, target, 0)
+    operation = node_command(client, target, revision, scenario_id, entry_id, "operation")
+    assert operation.status_code == 200, operation.text
+    operation_id = operation.json()["scenarios"][0]["nodes"][1]["node_id"]
+
+    inserted = node_command(
+        client,
+        target,
+        operation.json()["revision"],
+        scenario_id,
+        entry_id,
+        "decision",
+    )
+    assert inserted.status_code == 200, inserted.text
+    scenario = inserted.json()["scenarios"][0]
+    decision_id = scenario["nodes"][1]["node_id"]
+    assert scenario["nodes"][1]["kind"] == "decision"
+    links = scenario["connections"]
+    assert len(links) == 1
+    assert links[0]["source_node_id"] == entry_id
+    assert links[0]["target_node_id"] == decision_id
+    assert any(node["node_id"] == operation_id for node in scenario["nodes"])
+
+
+def test_decision_option_commands_add_delete_and_clear_answer(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    saved = save_work(client, target, 0, scenarios=[decision_tree_scenario()])
+    assert saved.status_code == 200, saved.text
+
+    def option_command(expected_revision: int, method: str, payload: dict[str, Any]) -> Any:
+        return client.request(
+            method,
+            "/api/inspection-work/decision-option",
+            json={
+                "path": str(target),
+                "test_item_id": "6.1.1",
+                "target": "UAV",
+                "expected_revision": expected_revision,
+                "scenario_id": "scenario-1",
+                "node_id": "decision-1",
+                **payload,
+            },
+        )
+
+    added = option_command(1, "POST", {})
+    assert added.status_code == 200, added.text
+    body = added.json()
+    options = body["scenarios"][0]["nodes"][1]["options"]
+    assert len(options) == 3
+    assert options[2]["text"] == ""
+    assert len(options[2]["option_id"]) == 32
+
+    removed = option_command(2, "DELETE", {"option_id": "option-adb"})
+    assert removed.status_code == 200, removed.text
+    scenario = removed.json()["scenarios"][0]
+    assert [option["option_id"] for option in scenario["nodes"][1]["options"]] == [
+        "option-normal",
+        options[2]["option_id"],
+    ]
+    assert scenario["answers"] == {}
+    assert all(link["source_option_id"] != "option-adb" for link in scenario["connections"])
+    assert any(node["node_id"] == "op-1" for node in scenario["nodes"])
+    assert any(link["connection_id"] == "conn-4" for link in scenario["connections"]), (
+        "downstream nodes and their own links stay untouched"
+    )
+
+    missing = option_command(3, "DELETE", {"option_id": "ghost"})
+    assert missing.status_code == 404, missing.text
+
+    reopened = read_work(client, target)
+    assert reopened.json()["scenarios"][0]["answers"] == {}
+
+
+def test_answer_command_persists_and_rejects_unknown_options(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    saved = save_work(client, target, 0, scenarios=[decision_tree_scenario()])
+    assert saved.status_code == 200, saved.text
+
+    def answer(expected_revision: int, option_id: str) -> Any:
+        return client.post(
+            "/api/inspection-work/answer",
+            json={
+                "path": str(target),
+                "test_item_id": "6.1.1",
+                "target": "UAV",
+                "expected_revision": expected_revision,
+                "scenario_id": "scenario-1",
+                "node_id": "decision-1",
+                "option_id": option_id,
+            },
+        )
+
+    switched = answer(1, "option-normal")
+    assert switched.status_code == 200, switched.text
+    body = switched.json()
+    assert body["scenarios"][0]["answers"] == {"decision-1": "option-normal"}
+    assert body["revision"] == 2
+
+    unknown = answer(2, "ghost")
+    assert unknown.status_code == 422, unknown.text
+    assert unknown.json()["field_path"] == "option_id"
+    assert unknown.json()["issues"][0]["message_key"] == (
+        "errors.inspectionWork.answerOptionInvalid"
+    )
+
+    stale = answer(1, "option-adb")
+    assert stale.status_code == 409
+
+    reopened = read_work(client, target)
+    assert reopened.json()["scenarios"][0]["answers"] == {"decision-1": "option-normal"}
+
+
+def test_delete_decision_node_skips_auto_rewire_and_clears_answer(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    saved = save_work(client, target, 0, scenarios=[decision_tree_scenario()])
+    assert saved.status_code == 200, saved.text
+
+    deleted = client.request(
+        "DELETE",
+        "/api/inspection-work/scenario-node",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": 1,
+            "scenario_id": "scenario-1",
+            "node_id": "decision-1",
+        },
+    )
+    assert deleted.status_code == 200, deleted.text
+    scenario = deleted.json()["scenarios"][0]
+    assert [node["node_id"] for node in scenario["nodes"]] == [
+        "entry-1",
+        "op-1",
+        "result-1",
+    ]
+    assert scenario["answers"] == {}
+    assert [link["connection_id"] for link in scenario["connections"]] == ["conn-4"]

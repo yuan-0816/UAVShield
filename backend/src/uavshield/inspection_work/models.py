@@ -46,9 +46,7 @@ class InspectionCanvasNode(BaseModel):
     # Decision nodes only: single-line question plus stable-id single-choice
     # options. Questions and options never carry field references.
     question: str = ""
-    options: list[InspectionDecisionOption] = Field(
-        default_factory=list[InspectionDecisionOption]
-    )
+    options: list[InspectionDecisionOption] = Field(default_factory=list[InspectionDecisionOption])
     position: CanvasPosition | None = None
 
 
@@ -249,6 +247,8 @@ class InspectionScenarioNodeRequest(BaseModel):
     source_node_id: str
     kind: ScenarioNodeKind = "operation"
     result_type: ResultType | None = None
+    # Required when the source is a decision node: which option starts the branch.
+    source_option_id: str | None = None
     source_handle: HandleSide = "right"
     target_handle: HandleSide = "left"
 
@@ -275,8 +275,42 @@ class InspectionScenarioConnectionRequest(BaseModel):
     source_node_id: str
     target_node_id: str
     connection_id: str | None = None
+    source_option_id: str | None = None
     source_handle: HandleSide = "right"
     target_handle: HandleSide = "left"
+
+
+class InspectionScenarioOptionRequest(BaseModel):
+    """Address one decision node for an option structure command (ticket 07)."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    node_id: str
+
+
+class InspectionScenarioOptionDeleteRequest(InspectionScenarioOptionRequest):
+    """Remove one option, its branch link, and the answer that chose it."""
+
+    option_id: str
+
+
+class InspectionAnswerRequest(BaseModel):
+    """Persist one single-choice answer of a decision node (ticket 07).
+
+    The active path only changes after this command succeeds, so a failure
+    leaves the stored answer and the drawn path untouched.
+    """
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    node_id: str
+    option_id: str
 
 
 class InspectionScenarioConnectionDeleteRequest(BaseModel):
