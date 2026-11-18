@@ -27,6 +27,7 @@ from uavshield.inspection_work.models import (
     InspectionModeSwitchRequest,
     InspectionScenarioCommandRequest,
     InspectionScenarioConnectionDeleteRequest,
+    InspectionScenarioOrderRequest,
     InspectionScenarioConnectionRequest,
     InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
@@ -288,6 +289,12 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionScenarioCommandRequest,
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.exclude_scenario(request))
+
+    @router.post("/inspection-work/scenario-order", response_model=InspectionWorkResponse)
+    def reorder_scenarios(
+        request: InspectionScenarioOrderRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.reorder_scenarios(request))
 
     @router.post("/inspection-work/scenario-restore", response_model=InspectionWorkResponse)
     def restore_scenario(

@@ -247,3 +247,120 @@ def test_excluded_scenario_may_share_a_name_and_restore_reports_the_conflict(
     assert payload["field_path"] == "scenarios.1.name"
     assert payload["issues"][0]["message_key"] == "errors.inspectionWork.duplicateScenarioName"
     assert read_work(client, target).json()["scenarios"][1]["excluded"] is True
+
+
+def test_reorder_swaps_participating_scenarios_and_keeps_scenario_content(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    seeded = seed_two_scenarios(client, target)
+    original = {entry["scenario_id"]: entry for entry in seeded.json()["scenarios"]}
+
+    reordered = post_command(
+        client,
+        target,
+        "scenario-order",
+        expected_revision=1,
+        scenario_ids=["scenario-2", "scenario-1"],
+    )
+    assert reordered.status_code == 200, reordered.text
+    body = reordered.json()
+    assert body["revision"] == 2
+    assert [entry["scenario_id"] for entry in body["scenarios"]] == [
+        "scenario-2",
+        "scenario-1",
+    ]
+    for entry in body["scenarios"]:
+        expected = original[entry["scenario_id"]]
+        assert entry["name"] == expected["name"]
+        assert entry["nodes"] == expected["nodes"]
+        assert entry["connections"] == expected["connections"]
+
+    reopened = read_work(client, target)
+    assert [entry["scenario_id"] for entry in reopened.json()["scenarios"]] == [
+        "scenario-2",
+        "scenario-1",
+    ]
+
+
+def test_reorder_rejects_id_sets_that_do_not_match_the_participating_scenarios(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    seed_two_scenarios(client, target)
+
+    def order(expected_revision: int, ids: list[str]) -> Any:
+        return post_command(
+            client,
+            target,
+            "scenario-order",
+            expected_revision=expected_revision,
+            scenario_ids=ids,
+        )
+
+    unknown = order(1, ["scenario-1", "missing"])
+    assert unknown.status_code == 422, unknown.text
+    assert unknown.json()["code"] == "inspection_work_invalid"
+    assert unknown.json()["field_path"] == "scenario_ids"
+    assert unknown.json()["issues"][0]["message_key"] == (
+        "errors.inspectionWork.scenarioOrderInvalid"
+    )
+
+    duplicated = order(1, ["scenario-1", "scenario-1"])
+    assert duplicated.status_code == 422, duplicated.text
+
+    incomplete = order(1, ["scenario-1"])
+    assert incomplete.status_code == 422, incomplete.text
+
+    assert read_work(client, target).json()["scenarios"][0]["scenario_id"] == "scenario-1"
+
+
+def test_reorder_keeps_excluded_slots_and_blocks_completed_work(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    saved = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {"scenario_id": "scenario-a", "name": "A", "nodes": []},
+            {"scenario_id": "scenario-b", "name": "B", "excluded": True, "nodes": []},
+            {"scenario_id": "scenario-c", "name": "C", "nodes": []},
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+
+    reordered = post_command(
+        client,
+        target,
+        "scenario-order",
+        expected_revision=1,
+        scenario_ids=["scenario-c", "scenario-a"],
+    )
+    assert reordered.status_code == 200, reordered.text
+    entries = reordered.json()["scenarios"]
+    assert [entry["scenario_id"] for entry in entries] == [
+        "scenario-c",
+        "scenario-b",
+        "scenario-a",
+    ]
+    assert entries[1]["excluded"] is True
+
+    excluded_id = post_command(
+        client,
+        target,
+        "scenario-order",
+        expected_revision=2,
+        scenario_ids=["scenario-c", "scenario-a", "scenario-b"],
+    )
+    assert excluded_id.status_code == 422, excluded_id.text
+
+    mark_work_completed(target)
+    blocked = post_command(
+        client,
+        target,
+        "scenario-order",
+        expected_revision=2,
+        scenario_ids=["scenario-a", "scenario-c"],
+    )
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["code"] == "inspection_work_completed"

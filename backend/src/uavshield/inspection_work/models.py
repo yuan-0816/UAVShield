@@ -229,6 +229,20 @@ class InspectionScenarioCommandRequest(BaseModel):
     scenario_id: str
 
 
+class InspectionScenarioOrderRequest(BaseModel):
+    """New order of every currently participating scenario (ticket 10).
+
+    The list must be a permutation of the participating scenario ids; moved-out
+    scenarios keep their stored slots and are not named here.
+    """
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_ids: list[str]
+
+
 class InspectionScenarioNodeRequest(BaseModel):
     """Create one operation or result node wired to an existing source node.
 

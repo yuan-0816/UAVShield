@@ -50,6 +50,7 @@ from uavshield.inspection_work.models import (
     InspectionScenarioConnectionRequest,
     InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
+    InspectionScenarioOrderRequest,
     InspectionTestItemNav,
     InspectionTestItemWork,
     InspectionWorkData,
@@ -944,6 +945,33 @@ class InspectionWorkService:
                 scenarios.append(scenario)
             if not found:
                 raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def reorder_scenarios(self, request: InspectionScenarioOrderRequest) -> InspectionWorkResponse:
+        """Apply a title-bar drag: only participating scenarios change order (ticket 10).
+
+        Moved-out scenarios keep their array slots, so a later restore returns
+        the scenario to its original position in the ordering semantics.
+        """
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            require_editable(work)
+            participating = [s for s in work.scenarios if not s.excluded]
+            valid = len(request.scenario_ids) == len(set(request.scenario_ids)) and set(
+                request.scenario_ids
+            ) == {s.scenario_id for s in participating}
+            if not valid:
+                raise InspectionWorkInvalidError(
+                    [ProjectIssue("scenario_ids", "errors.inspectionWork.scenarioOrderInvalid")]
+                )
+            ordered = {s.scenario_id: s for s in participating}
+            remaining = iter(request.scenario_ids)
+            scenarios = [
+                scenario if scenario.excluded else ordered[next(remaining)]
+                for scenario in work.scenarios
+            ]
             return work.model_copy(update={"scenarios": scenarios})
 
         return self._apply_structure_change(request, change)
