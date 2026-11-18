@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 describe("系統首頁", () => {
-  it("以繁體中文顯示四個功能入口", () => {
+  it("以繁體中文顯示五個功能入口", () => {
     mockHealth({ ok: true, body: { status: "ok", version: "0.1.0" } });
     renderApp();
 
@@ -44,6 +44,7 @@ describe("系統首頁", () => {
       "開啟專案",
       "檢測規範管理",
       "專案資訊設定",
+      "檢測工具管理",
     ]);
     expect(document.title).toBe("UAVShield");
   });

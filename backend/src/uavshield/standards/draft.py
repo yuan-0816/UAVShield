@@ -18,6 +18,7 @@ def normalize_test_items(test_items: list[TestItem]) -> list[TestItem]:
                 "purpose": item.purpose.strip(),
                 "method": item.method.strip(),
                 "criteria": [normalize_single_line(criterion) for criterion in item.criteria],
+                "tool_source_ids": list(dict.fromkeys(item.tool_source_ids)),
             }
         )
         for item in test_items

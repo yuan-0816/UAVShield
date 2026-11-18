@@ -20,6 +20,7 @@ import {
   type StandardDraftUpdate,
   type StandardTestItem,
 } from "../api/standards";
+import { fetchInspectionTools, type InspectionTool } from "../api/tools";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { errataDraftOf } from "../errata";
 import { formatTaipeiDateTime } from "../format";
@@ -127,9 +128,10 @@ function StandardWorkspace({ title, children }: StandardWorkspaceProps) {
 type DraftEditorProps = {
   standardVersionId: string;
   document: StandardDocument;
+  tools: InspectionTool[];
 };
 
-function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
+function DraftEditor({ standardVersionId, document, tools }: DraftEditorProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -553,6 +555,17 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
     void commitImmediately(withTestItem(draftRef.current, chapterIndex, itemIndex, { targets }));
   }
 
+  function setTestItemToolIds(
+    chapterIndex: number,
+    itemIndex: number,
+    values: (string | number | boolean)[],
+  ): void {
+    const tool_source_ids = values.filter((value): value is string => typeof value === "string");
+    void commitImmediately(
+      withTestItem(draftRef.current, chapterIndex, itemIndex, { tool_source_ids }),
+    );
+  }
+
   function setTestItemLogic(chapterIndex: number, itemIndex: number, logic: CriteriaLogic): void {
     void commitImmediately(
       withTestItem(draftRef.current, chapterIndex, itemIndex, { criteria_logic: logic }),
@@ -879,6 +892,10 @@ function DraftEditor({ standardVersionId, document }: DraftEditorProps) {
               onTargetsChange={(values) =>
                 setTestItemTargets(selection.chapterIndex, selection.itemIndex, values)
               }
+              tools={tools}
+              onToolIdsChange={(values) =>
+                setTestItemToolIds(selection.chapterIndex, selection.itemIndex, values)
+              }
               onLogicChange={(logic) =>
                 setTestItemLogic(selection.chapterIndex, selection.itemIndex, logic)
               }
@@ -957,6 +974,12 @@ export function StandardEditorPage() {
     queryFn: () => fetchStandard(standardVersionId),
     enabled: standardVersionId !== "",
   });
+  const tools = useQuery({
+    queryKey: ["inspection-tools"],
+    queryFn: fetchInspectionTools,
+    retry: false,
+    staleTime: 60_000,
+  });
 
   if (standard.isError) {
     return (
@@ -984,6 +1007,7 @@ export function StandardEditorPage() {
       key={standard.data.standard_version_id}
       standardVersionId={standardVersionId}
       document={standard.data}
+      tools={tools.data?.tools ?? []}
     />
   );
 }

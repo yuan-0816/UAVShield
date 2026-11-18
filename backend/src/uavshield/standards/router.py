@@ -82,6 +82,13 @@ def build_standards_router(repository: StandardsRepository) -> APIRouter:
 
         try:
             return repository.update_draft(standard_version_id, normalized)
+        except DraftFieldError as error:
+            return error_response(
+                422,
+                "standard_draft_invalid",
+                error.message_key,
+                field_path=error.field,
+            )
         except StandardNotFoundError:
             return error_response(404, "standard_not_found", "errors.standards.notFound")
         except StandardNotEditableError:
