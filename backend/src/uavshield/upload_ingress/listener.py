@@ -77,9 +77,7 @@ class ThreadedIngressListener:
                     access_log=False,
                 )
             )
-            thread = threading.Thread(
-                target=server.run, name="upload-ingress", daemon=True
-            )
+            thread = threading.Thread(target=server.run, name="upload-ingress", daemon=True)
             self._server = server
             self._thread = thread
             thread.start()

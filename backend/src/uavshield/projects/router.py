@@ -174,9 +174,7 @@ def build_projects_router(
         upload_sessions.open(Path(response.path), response.project_id)
         return response
 
-    @router.get(
-        "/projects/upload-session", response_model=ProjectUploadSessionResponse
-    )
+    @router.get("/projects/upload-session", response_model=ProjectUploadSessionResponse)
     def upload_session(path: str) -> ProjectUploadSessionResponse | JSONResponse:
         resolved, issues = resolve_project_path(path)
         if issues or resolved is None:

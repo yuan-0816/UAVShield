@@ -142,7 +142,9 @@ def create_app(
     )
     register_frontend(app, resolved_static_dir)
 
-    ingress_app = build_upload_ingress_app(upload_sessions, inspection_work_service, upload_events)
+    ingress_app = build_upload_ingress_app(
+        upload_sessions, inspection_work_service, upload_events, resolved_static_dir
+    )
     if ingress_listener_factory is not None:
         upload_sessions.attach_listener(ingress_listener_factory(ingress_app))
     app.state.upload_ingress_app = ingress_app

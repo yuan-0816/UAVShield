@@ -49,7 +49,9 @@ class UploadIngressService:
         destinations: list[UploadDestination] = []
         for chapter in workspace.chapters:
             for item in chapter.test_items:
-                targets = [summary.target for summary in item.works if summary.is_active]
+                targets: list[WorkTarget] = [
+                    summary.target for summary in item.works if summary.is_active
+                ]
                 if targets:
                     destinations.append(
                         UploadDestination(

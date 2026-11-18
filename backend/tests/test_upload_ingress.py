@@ -48,10 +48,11 @@ class Harness:
     inbox: Any
 
 
-def make_harness(tmp_path: Path) -> Harness:
+def make_harness(tmp_path: Path, static_dir: Path | None = None) -> Harness:
     listener = RecordingListener()
     app = create_app(
         data_dir=tmp_path / "shared-data",
+        static_dir=static_dir,
         ingress_listener_factory=lambda _app: listener,
     )
     client = TestClient(app)
@@ -130,9 +131,7 @@ def test_open_project_mints_upload_session_and_close_revokes_it(tmp_path: Path) 
     assert len(token) == 64
     assert harness.listener.start_calls == 1
 
-    closed = harness.client.post(
-        "/api/projects/close", json={"path": str(harness.project)}
-    )
+    closed = harness.client.post("/api/projects/close", json={"path": str(harness.project)})
     assert closed.status_code == 200, closed.text
     assert closed.json() == {"path": str(harness.project), "upload_session_revoked": True}
     assert harness.listener.stop_calls == 1
@@ -243,9 +242,7 @@ def test_destinations_reject_missing_and_foreign_tokens(tmp_path: Path) -> None:
     assert without_header.status_code == 401, without_header.text
     assert without_header.json()["code"] == "upload_session_invalid"
 
-    wrong_token = harness.ingress.get(
-        "/upload/api/destinations", headers=token_header("f" * 64)
-    )
+    wrong_token = harness.ingress.get("/upload/api/destinations", headers=token_header("f" * 64))
     assert wrong_token.status_code == 401, wrong_token.text
 
     # A revoked token stops working the moment the project is closed.
@@ -283,12 +280,7 @@ def test_valid_token_streams_one_file_and_main_project_reads_it_back(
 
     material_id = record["material_id"]
     stored = (
-        harness.project
-        / "inspection-materials"
-        / "6.1.1"
-        / "UAV"
-        / "photos"
-        / f"{material_id}.png"
+        harness.project / "inspection-materials" / "6.1.1" / "UAV" / "photos" / f"{material_id}.png"
     )
     assert stored.read_bytes() == PNG_BYTES
     pending = harness.project / "inspection-materials" / "6.1.1" / "UAV" / ".pending"
@@ -328,7 +320,7 @@ def test_upload_publishes_a_material_event_to_the_in_process_inbox(
 def test_upload_rejects_missing_wrong_and_revoked_tokens(tmp_path: Path) -> None:
     harness = make_harness(tmp_path)
     token = active_token(harness)
-    payload = {
+    payload: dict[str, Any] = {
         "data": {"test_item_id": "6.1.1", "target": "UAV"},
         "files": {"file": ("截圖.png", PNG_BYTES, "image/png")},
     }
@@ -440,6 +432,9 @@ def test_ingress_offers_no_listing_or_download_of_existing_data(
         "/upload/api/destinations",
         "/upload/api/materials",
         "/upload/api/{rest:path}",
+        "/assets",
+        "/",
+        "/{requested_path:path}",
     }
     assert route_paths(harness.ingress_app) <= allowed_routes
 
@@ -450,7 +445,8 @@ def test_ingress_offers_no_listing_or_download_of_existing_data(
         "/api/inspection-work/materials",
         "/api/projects",
         "/api/standards",
-        "/",
+        "/projects/workspace",
+        "/standards",
     ]
     for probe in probes:
         get_status = harness.ingress.get(probe).status_code
@@ -462,9 +458,7 @@ def test_ingress_offers_no_listing_or_download_of_existing_data(
 
 def test_main_api_does_not_serve_ingress_routes(tmp_path: Path) -> None:
     harness = make_harness(tmp_path)
-    assert not any(
-        path.startswith("/upload/api") for path in route_paths(harness.app)
-    )
+    assert not any(path.startswith("/upload/api") for path in route_paths(harness.app))
 
 
 def free_port() -> int:
@@ -537,9 +531,7 @@ def test_threaded_listener_serves_real_http_and_stops_after_close(tmp_path: Path
     opened = client.post("/api/projects/open", json={"path": str(project)})
     assert opened.status_code == 200, opened.text
     token = session_token(
-        client.get(
-            "/api/projects/upload-session", params={"path": str(project)}
-        ).json()["url"]
+        client.get("/api/projects/upload-session", params={"path": str(project)}).json()["url"]
     )
 
     with httpx2.Client(base_url=f"http://127.0.0.1:{port}", timeout=5.0) as http:
@@ -557,3 +549,39 @@ def test_threaded_listener_serves_real_http_and_stops_after_close(tmp_path: Path
             pass
         else:
             raise AssertionError("ingress listener kept serving after project close")
+
+
+def test_ingress_serves_only_the_upload_page_and_its_assets(tmp_path: Path) -> None:
+    static = tmp_path / "dist"
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text("<!doctype html><title>外部上傳</title>", encoding="utf-8")
+    (static / "assets" / "app.js").write_text("console.log('app');", encoding="utf-8")
+    harness = make_harness(tmp_path, static_dir=static)
+
+    page = harness.ingress.get("/upload")
+    assert page.status_code == 200, page.text
+    assert "外部上傳" in page.text
+    assert page.headers["content-type"].startswith("text/html")
+
+    shell = harness.ingress.get("/")
+    assert shell.status_code == 200, shell.text
+
+    asset = harness.ingress.get("/assets/app.js")
+    assert asset.status_code == 200, asset.text
+    assert "console.log" in asset.text
+
+    # The SPA shell of the main workspace must not be reachable on the LAN.
+    for restricted in (
+        "/projects/workspace",
+        "/projects/open",
+        "/standards",
+        "/inspection-tools",
+        "/api/health",
+        "/api/openapi.json",
+        "/upload/api/openapi.json",
+        "/upload/docs",
+    ):
+        assert harness.ingress.get(restricted).status_code == 404, restricted
+
+    traversal = harness.ingress.get("/assets/..%2findex.html")
+    assert traversal.status_code == 404, traversal.text
