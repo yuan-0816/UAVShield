@@ -188,7 +188,13 @@ function ModeSwitcher({
   );
 }
 
-export function ProjectInspectionWorkTab({ projectPath }: { projectPath: string }) {
+export function ProjectInspectionWorkTab({
+  projectPath,
+  onSelectionChange,
+}: {
+  projectPath: string;
+  onSelectionChange?: (testItemId: string | null) => void;
+}) {
   const { t } = useTranslation();
   const workspaceQuery = useQuery({
     queryKey: ["inspection-workspace", projectPath],
@@ -204,6 +210,11 @@ export function ProjectInspectionWorkTab({ projectPath }: { projectPath: string 
   const [expandedChapters, setExpandedChapters] = useState<ReadonlySet<string>>(new Set());
   const [blocked, setBlocked] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<Selection | null>(null);
+
+  // 專案工具頁籤以目前測項作為新增工具的預設加入測項。
+  useEffect(() => {
+    onSelectionChange?.(selection?.testItemId ?? null);
+  }, [selection, onSelectionChange]);
 
   function toggleChapter(chapterId: string): void {
     setExpandedChapters((previous) => {

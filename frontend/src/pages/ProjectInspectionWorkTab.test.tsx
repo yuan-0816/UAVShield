@@ -103,11 +103,14 @@ const projectToolsBody = {
   ],
 };
 
-function renderTab() {
+function renderTab(props: { onSelectionChange?: (testItemId: string | null) => void } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <ProjectInspectionWorkTab projectPath="C:\projects\測試專案" />
+      <ProjectInspectionWorkTab
+        projectPath="C:\projects\測試專案"
+        onSelectionChange={props.onSelectionChange}
+      />
     </QueryClientProvider>,
   );
 }
@@ -770,5 +773,18 @@ describe("作業工具選擇", () => {
       tool_ids: [],
     });
     expect(screen.getByRole("radio", { name: "尚未確認" })).toBeChecked();
+  });
+
+  it("選擇測項後通知目前測項供專案工具頁籤作為預設加入測項", async () => {
+    const onSelectionChange = vi.fn();
+    mockFetchWithTools([]);
+    const user = userEvent.setup();
+    renderTab({ onSelectionChange });
+
+    expect(onSelectionChange).toHaveBeenCalledWith(null);
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    expect(await screen.findByRole("heading", { name: "測項 6.1.1・UAV" })).toBeInTheDocument();
+    expect(onSelectionChange).toHaveBeenLastCalledWith("6.1.1");
   });
 });
