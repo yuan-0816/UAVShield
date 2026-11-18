@@ -9,7 +9,16 @@ import {
 } from "./inspectionFlowProblems";
 
 function scenario(partial: Partial<CanvasScenario> & { scenario_id: string }): CanvasScenario {
-  return { name: "", excluded: false, nodes: [], connections: [], answers: {}, ...partial };
+  return {
+    name: "",
+    fields: {},
+    field_values: {},
+    excluded: false,
+    nodes: [],
+    connections: [],
+    answers: {},
+    ...partial,
+  };
 }
 
 function operation(nodeId: string, text = ""): InspectionCanvasNode {

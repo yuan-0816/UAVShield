@@ -9,8 +9,23 @@ export type InspectionWorkSummary = components["schemas"]["InspectionWorkSummary
 export type InspectionWorkResponse = components["schemas"]["InspectionWorkResponse"];
 export type InspectionWorkSaveRequest = components["schemas"]["InspectionWorkSaveRequest"];
 export type InspectionModeSwitchRequest = components["schemas"]["InspectionModeSwitchRequest"];
+export type InspectionPeriod = components["schemas"]["InspectionPeriod"];
 export type InspectionCanvasNode = components["schemas"]["InspectionCanvasNode"];
 export type InspectionScenario = components["schemas"]["InspectionScenario"];
+export type InspectionFieldDefinition = components["schemas"]["InspectionFieldDefinition"];
+export type InspectionFieldView = components["schemas"]["InspectionFieldView"];
+export type InspectionFieldReference = components["schemas"]["InspectionFieldReference"];
+export type InspectionFieldsResponse = components["schemas"]["InspectionFieldsResponse"];
+export type InspectionScenarioFieldView = components["schemas"]["InspectionScenarioFieldView"];
+export type InspectionFieldCreateRequest = components["schemas"]["InspectionFieldCreateRequest"];
+export type InspectionFieldUpdateRequest = components["schemas"]["InspectionFieldUpdateRequest"];
+export type InspectionFieldDeleteRequest = components["schemas"]["InspectionFieldDeleteRequest"];
+export type InspectionScenarioFieldCreateRequest =
+  components["schemas"]["InspectionScenarioFieldCreateRequest"];
+export type InspectionScenarioFieldUpdateRequest =
+  components["schemas"]["InspectionScenarioFieldUpdateRequest"];
+export type InspectionScenarioFieldDeleteRequest =
+  components["schemas"]["InspectionScenarioFieldDeleteRequest"];
 export type InspectionCanvasCommandRequest =
   components["schemas"]["InspectionCanvasCommandRequest"];
 export type InspectionScenarioNodeRequest = components["schemas"]["InspectionScenarioNodeRequest"];
@@ -22,7 +37,8 @@ export type InspectionScenarioConnectionDeleteRequest =
   components["schemas"]["InspectionScenarioConnectionDeleteRequest"];
 export type InspectionScenarioCommandRequest =
   components["schemas"]["InspectionScenarioCommandRequest"];
-export type InspectionScenarioOrderRequest = components["schemas"]["InspectionScenarioOrderRequest"];
+export type InspectionScenarioOrderRequest =
+  components["schemas"]["InspectionScenarioOrderRequest"];
 export type InspectionScenarioDeleteRequest =
   components["schemas"]["InspectionScenarioDeleteRequest"];
 export type ScenarioDeleteImpact = components["schemas"]["ScenarioDeleteImpact"];
@@ -85,6 +101,71 @@ export function switchInspectionMode(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
+}
+
+export function fetchInspectionFields(
+  path: string,
+  testItemId: string,
+  target: InspectionWorkTarget,
+): Promise<InspectionFieldsResponse> {
+  const params = new URLSearchParams({ path, test_item_id: testItemId, target });
+  return apiRequest<InspectionFieldsResponse>(`/api/inspection-work/fields?${params.toString()}`);
+}
+
+export function createInspectionCommonField(
+  request: InspectionFieldCreateRequest,
+): Promise<InspectionFieldsResponse> {
+  return apiRequest<InspectionFieldsResponse>("/api/inspection-work/field", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function updateInspectionCommonField(
+  request: InspectionFieldUpdateRequest,
+): Promise<InspectionFieldsResponse> {
+  return apiRequest<InspectionFieldsResponse>("/api/inspection-work/field", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function deleteInspectionCommonField(
+  request: InspectionFieldDeleteRequest,
+): Promise<InspectionFieldsResponse> {
+  return apiRequest<InspectionFieldsResponse>("/api/inspection-work/field", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+function fieldCommand<T>(path: string, method: string, body: unknown): Promise<T> {
+  return apiRequest<T>(path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function createInspectionScenarioField(
+  request: InspectionScenarioFieldCreateRequest,
+): Promise<InspectionWorkResponse> {
+  return fieldCommand("/api/inspection-work/scenario-field", "POST", request);
+}
+
+export function updateInspectionScenarioField(
+  request: InspectionScenarioFieldUpdateRequest,
+): Promise<InspectionWorkResponse> {
+  return fieldCommand("/api/inspection-work/scenario-field", "PATCH", request);
+}
+
+export function deleteInspectionScenarioField(
+  request: InspectionScenarioFieldDeleteRequest,
+): Promise<InspectionWorkResponse> {
+  return fieldCommand("/api/inspection-work/scenario-field", "DELETE", request);
 }
 
 /** Shared body shape of every canvas command endpoint (ticket 10 added the

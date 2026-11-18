@@ -18,6 +18,7 @@ MaterialPresence = Literal["normal", "missing", "missing_confirmed"]
 
 MAX_NOTE_LENGTH = 500
 MAX_MATERIAL_DESCRIPTION_LENGTH = 100
+MAX_FIELD_NAME_LENGTH = 100
 HANDLE_SIDES: tuple[HandleSide, ...] = ("top", "bottom", "left", "right")
 
 
@@ -63,11 +64,27 @@ class InspectionConnection(BaseModel):
     source_option_id: str | None = None
 
 
+class InspectionFieldDefinition(BaseModel):
+    """One named project field with a backend-minted stable id.
+
+    Test-item common fields live on the test item entry; scenario fields live
+    inside their scenario. Display names may change, the id never does.
+    """
+
+    field_id: str
+    name: str = ""
+
+
 class InspectionScenario(BaseModel):
     """One scenario frame of an inspection target work."""
 
     scenario_id: str
     name: str = ""
+    # Scenario-scoped field definitions and this work's values for them.
+    fields: dict[str, InspectionFieldDefinition] = Field(
+        default_factory=dict[str, InspectionFieldDefinition]
+    )
+    field_values: dict[str, str] = Field(default_factory=dict[str, str])
     # Moved out of the current inspection: everything is kept, only excluded
     # from progress and validation until restored.
     excluded: bool = False
@@ -75,6 +92,13 @@ class InspectionScenario(BaseModel):
     connections: list[InspectionConnection] = Field(default_factory=list[InspectionConnection])
     # Saved decision answers: decision node id -> chosen option id.
     answers: dict[str, str] = Field(default_factory=dict[str, str])
+
+
+class InspectionPeriod(BaseModel):
+    """One whole-hour Asia/Taipei period; both ends share presence or absence."""
+
+    start: str | None = None
+    end: str | None = None
 
 
 class InspectionWorkData(BaseModel):
@@ -85,10 +109,15 @@ class InspectionWorkData(BaseModel):
     status: WorkStatus = "not_started"
     revision: int = 0
     note: str = ""
+    # None inherits the project default period; an object is the work's own
+    # override (both ends present, or both absent when frozen empty).
+    period: InspectionPeriod | None = None
     common_steps: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
     scenarios: list[InspectionScenario] = Field(default_factory=list[InspectionScenario])
     tools_state: WorkToolState = "unconfirmed"
     tool_ids: list[str] = Field(default_factory=list[str])
+    # One value per common field for this inspection target work only.
+    common_field_values: dict[str, str] = Field(default_factory=dict[str, str])
 
 
 class InspectionTestItemWork(BaseModel):
@@ -97,6 +126,10 @@ class InspectionTestItemWork(BaseModel):
     mode: InspectionMode | None = None
     works: dict[WorkTarget, InspectionWorkData] = Field(
         default_factory=dict[WorkTarget, InspectionWorkData]
+    )
+    # One shared definition set per test item; each work keeps its own values.
+    common_fields: dict[str, InspectionFieldDefinition] = Field(
+        default_factory=dict[str, InspectionFieldDefinition]
     )
 
 
@@ -193,10 +226,15 @@ class InspectionWorkResponse(BaseModel):
     status: WorkStatus
     revision: int
     note: str
+    # The work's own override (None inherits the project default period).
+    period: InspectionPeriod | None = None
+    # Resolved period: override when present, otherwise the project default.
+    effective_period: InspectionPeriod | None = None
     common_steps: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
     scenarios: list[InspectionScenario] = Field(default_factory=list[InspectionScenario])
     tools_state: WorkToolState = "unconfirmed"
     tool_ids: list[str] = Field(default_factory=list[str])
+    common_field_values: dict[str, str] = Field(default_factory=dict[str, str])
 
 
 class InspectionWorkSaveRequest(BaseModel):
@@ -207,11 +245,15 @@ class InspectionWorkSaveRequest(BaseModel):
     target: WorkTarget
     expected_revision: int
     note: str = ""
+    # Omitted keeps the stored override; null clears it back to inheriting.
+    period: InspectionPeriod | None = None
     # Omitted structure keeps the stored canvas; provided structure replaces it.
     common_steps: list[InspectionCanvasNode] | None = None
     scenarios: list[InspectionScenario] | None = None
     tools_state: WorkToolState = "unconfirmed"
     tool_ids: list[str] = Field(default_factory=list[str])
+    # Omitted values keep the stored values of this work.
+    common_field_values: dict[str, str] | None = None
 
 
 class InspectionModeSwitchRequest(BaseModel):
@@ -518,3 +560,102 @@ class InspectionFlowProblemsResponse(BaseModel):
     revision: int
     problems: list[FlowProblem] = Field(default_factory=list[FlowProblem])
     count: int = 0
+
+
+class InspectionFieldCreateRequest(BaseModel):
+    """Create one test-item common field definition (ticket 11)."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    name: str = ""
+
+
+class InspectionFieldUpdateRequest(BaseModel):
+    """Rename one test-item common field; the stable id never changes."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    field_id: str
+    name: str = ""
+
+
+class InspectionFieldDeleteRequest(BaseModel):
+    """Delete one unreferenced common field; a non-empty value needs confirm."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    field_id: str
+    confirm: bool = False
+
+
+class InspectionFieldReference(BaseModel):
+    """One text location whose structured token points at a field."""
+
+    work_target: WorkTarget
+    scenario_id: str | None = None
+    scenario_name: str = ""
+    node_id: str
+    node_kind: Literal["common_step", "operation", "result"]
+    node_index: int = 0
+
+
+class InspectionFieldView(BaseModel):
+    """Definition, the addressed work's value, and every reference location."""
+
+    field_id: str
+    name: str = ""
+    value: str = ""
+    references: list[InspectionFieldReference] = Field(
+        default_factory=list[InspectionFieldReference]
+    )
+
+
+class InspectionScenarioFieldView(BaseModel):
+    scenario_id: str
+    scenario_name: str = ""
+    fields: list[InspectionFieldView] = Field(default_factory=list[InspectionFieldView])
+
+
+class InspectionFieldsResponse(BaseModel):
+    """Field management panel read model for one test item and work."""
+
+    project_id: str
+    test_item_id: str
+    target: WorkTarget
+    revision: int
+    common_fields: list[InspectionFieldView] = Field(default_factory=list[InspectionFieldView])
+    scenario_fields: list[InspectionScenarioFieldView] = Field(
+        default_factory=list[InspectionScenarioFieldView]
+    )
+
+
+class InspectionScenarioFieldCreateRequest(BaseModel):
+    """Create one scenario-scoped field inside the addressed scenario."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    name: str = ""
+
+
+class InspectionScenarioFieldUpdateRequest(InspectionScenarioFieldCreateRequest):
+    """Rename one scenario-scoped field; the stable id never changes."""
+
+    field_id: str
+
+
+class InspectionScenarioFieldDeleteRequest(BaseModel):
+    """Delete one unreferenced scenario field; a non-empty value needs confirm."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    field_id: str
+    confirm: bool = False

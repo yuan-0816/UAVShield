@@ -5,7 +5,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, model_validator
 
 from uavshield.inspection_tools.models import ProjectTool
-from uavshield.inspection_work.models import InspectionWorkDocument
+from uavshield.inspection_work.models import InspectionPeriod, InspectionWorkDocument
 
 
 class ProjectCreateRequest(BaseModel):
@@ -33,6 +33,9 @@ class ProjectDocument(BaseModel):
     declaration: ProjectDeclaration = ProjectDeclaration()
     inspection_work: InspectionWorkDocument = InspectionWorkDocument()
     tools: list[ProjectTool] = []
+    # Project-wide default inspection period; works without their own
+    # override inherit this. Absent on projects created before ticket 19.
+    inspection_period: InspectionPeriod | None = None
 
     @model_validator(mode="after")
     def validate_tool_identities(self) -> ProjectDocument:
@@ -73,6 +76,7 @@ class ProjectOpenResponse(BaseModel):
     photos: dict[str, dict[str, str]] = {}
     declaration: ProjectDeclaration = ProjectDeclaration()
     tools: list[ProjectTool] = []
+    inspection_period: InspectionPeriod | None = None
 
 
 class DeclarationPreviewRequest(BaseModel):
@@ -143,6 +147,8 @@ class ProjectSaveRequest(BaseModel):
     declaration_staged_id: str | None = None
     declaration_file_name: str | None = None
     declaration_remove: bool = False
+    # Full snapshot like name and values: omitted clears the default period.
+    inspection_period: InspectionPeriod | None = None
 
 
 class PhotoStageRequest(BaseModel):

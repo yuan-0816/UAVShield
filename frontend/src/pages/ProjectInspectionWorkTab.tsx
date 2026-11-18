@@ -7,15 +7,20 @@ import { ApiRequestError } from "../api/client";
 import {
   addInspectionDecisionOption,
   answerInspectionDecision,
+  createInspectionCommonField,
   createInspectionCommonStep,
   createInspectionScenario,
+  createInspectionScenarioField,
   createInspectionScenarioNode,
   createInspectionScenarioStep,
+  deleteInspectionCommonField,
   deleteInspectionDecisionOption,
   deleteInspectionScenario,
   deleteInspectionScenarioConnection,
+  deleteInspectionScenarioField,
   deleteInspectionScenarioNode,
   excludeInspectionScenario,
+  fetchInspectionFields,
   fetchInspectionWork,
   fetchInspectionWorkspace,
   fetchScenarioDeleteImpact,
@@ -24,8 +29,11 @@ import {
   saveInspectionScenarioConnection,
   saveInspectionWork,
   switchInspectionMode,
+  updateInspectionCommonField,
+  updateInspectionScenarioField,
   type InspectionCanvasNode,
   type InspectionMode,
+  type InspectionPeriod,
   type InspectionResultType,
   type InspectionScenario,
   type InspectionTestItemNav,
@@ -35,10 +43,13 @@ import {
   type InspectionWorkspaceResponse,
   type ScenarioDeleteImpact,
 } from "../api/inspectionWork";
+import { PeriodFields } from "../components/PeriodFields";
 import { translateApiError, translateApiIssues } from "../api/messages";
 import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
+import { customPeriodIssue, formatPeriod, periodEquals, type PeriodIssue } from "../period";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
+import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 import { InspectionFlowProblemList } from "./InspectionFlowProblemList";
 import { InspectionWorkCanvas, type FlowProblemLocateRequest } from "./InspectionWorkCanvas";
@@ -49,10 +60,13 @@ import {
 } from "./inspectionCanvasLayout";
 import { collectFlowProblems, type FlowProblem } from "./inspectionFlowProblems";
 import type { NormalizedConnection } from "./inspectionConnections";
+import type { FieldValueScope } from "./inspectionFieldTokens";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
 type Selection = { testItemId: string; target: InspectionWorkTarget };
+
+type PeriodMode = "inherit" | "custom";
 
 function byNameThenVersion(a: ProjectTool, b: ProjectTool): number {
   const left = a.name.toLowerCase();
@@ -472,24 +486,30 @@ function WorkPane({
 
 type WorkSnapshot = {
   note: string;
+  period: InspectionPeriod | null;
   common_steps: InspectionCanvasNode[];
   scenarios: InspectionScenario[];
   toolsState: InspectionWorkToolState;
   toolIds: string[];
+  common_field_values: Record<string, string>;
 };
 
 function buildSnapshot(
   note: string,
+  period: InspectionPeriod | null,
   structure: WorkStructure,
   toolsState: InspectionWorkToolState,
   toolIds: string[],
+  commonFieldValues: Record<string, string>,
 ): WorkSnapshot {
   return {
     note,
+    period,
     common_steps: structure.common_steps,
     scenarios: structure.scenarios,
     toolsState,
     toolIds,
+    common_field_values: commonFieldValues,
   };
 }
 
@@ -497,6 +517,10 @@ function sameStructure(
   a: { common_steps: InspectionCanvasNode[]; scenarios: InspectionScenario[] },
   b: { common_steps: InspectionCanvasNode[]; scenarios: InspectionScenario[] },
 ): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameValues(a: Record<string, string>, b: Record<string, string>): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
@@ -550,12 +574,20 @@ function WorkEditor({
   onBlockedChange: (blocked: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [note, setNote] = useState(work.note);
+  const [mode, setMode] = useState<PeriodMode>(work.period ? "custom" : "inherit");
+  const [periodStart, setPeriodStart] = useState<string | null>(work.period?.start ?? null);
+  const [periodEnd, setPeriodEnd] = useState<string | null>(work.period?.end ?? null);
+  const locked = work.status === "completed";
   const [structure, setStructure] = useState<WorkStructure>(() => normalizeWorkStructure(work));
   const [toolsState, setToolsState] = useState<InspectionWorkToolState>(
     work.tools_state ?? "unconfirmed",
   );
   const [toolIds, setToolIds] = useState<string[]>(work.tool_ids ?? []);
+  const [commonFieldValues, setCommonFieldValues] = useState<Record<string, string>>(
+    () => work.common_field_values ?? {},
+  );
   const [commandError, setCommandError] = useState<string | null>(null);
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
   const [flowProblemsExpanded, setFlowProblemsExpanded] = useState(false);
@@ -567,12 +599,36 @@ function WorkEditor({
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const revisionRef = useRef(work.revision);
   const structureRef = useRef(structure);
+  const commonFieldValuesRef = useRef(commonFieldValues);
   const lastSentRef = useRef<WorkSnapshot | null>(null);
   const answerInFlightRef = useRef(false);
 
   useEffect(() => {
     structureRef.current = structure;
   }, [structure]);
+
+  useEffect(() => {
+    commonFieldValuesRef.current = commonFieldValues;
+  }, [commonFieldValues]);
+
+  const fieldsQueryKey = ["inspection-fields", projectPath, work.test_item_id, work.target];
+  const fieldsQuery = useQuery({
+    queryKey: fieldsQueryKey,
+    queryFn: () => fetchInspectionFields(projectPath, work.test_item_id, work.target),
+    retry: false,
+  });
+  const [fieldPanelOpen, setFieldPanelOpen] = useState(false);
+  const panelTriggerRef = useRef<HTMLElement | null>(null);
+
+  // Reference status must reflect the latest saved text when the panel opens.
+  useEffect(() => {
+    if (!fieldPanelOpen) {
+      return;
+    }
+    void queryClient.invalidateQueries({
+      queryKey: ["inspection-fields", projectPath, work.test_item_id, work.target],
+    });
+  }, [fieldPanelOpen, projectPath, work.test_item_id, work.target, queryClient]);
 
   const workStructure = normalizeWorkStructure(work);
   // Ticket 22 reuses this payload with guardCompletionByFlowProblems(
@@ -590,33 +646,47 @@ function WorkEditor({
         target: work.target,
         expected_revision: expectedRevision,
         note: body.note,
+        // Completed works keep their stored period; only notes stay editable.
+        ...(locked ? {} : { period: body.period }),
         common_steps: body.common_steps,
         scenarios: body.scenarios,
         tools_state: body.toolsState,
         tool_ids: body.toolIds,
+        common_field_values: body.common_field_values,
       });
     },
     onSaved: (updated) => {
       revisionRef.current = updated.revision;
       onSaved(updated);
       const sent = lastSentRef.current;
-      if (sent !== null && sameStructure(structureRef.current, sent)) {
+      if (
+        sent !== null &&
+        sameStructure(structureRef.current, sent) &&
+        sameValues(commonFieldValuesRef.current, sent.common_field_values)
+      ) {
         setStructure(normalizeWorkStructure(updated));
+        applyCommonFieldValues(updated.common_field_values ?? {});
       }
       return updated.revision;
     },
   });
 
   const { phase, error } = autosave.state;
+  const draftPeriod: InspectionPeriod | null =
+    mode === "inherit" ? null : { start: periodStart, end: periodEnd };
+  const periodDiffers = !periodEquals(draftPeriod, work.period ?? null);
+  const issue = issueForPeriod(draftPeriod);
   const workToolIds = new Set(work.tool_ids ?? []);
   const sameToolSelection =
     toolIds.length === workToolIds.size && toolIds.every((id) => workToolIds.has(id));
   const toolsValid = toolsState === "using" ? toolIds.length > 0 : toolIds.length === 0;
   const dirty =
     note !== work.note ||
+    periodDiffers ||
     !sameStructure(structure, workStructure) ||
     toolsState !== (work.tools_state ?? "unconfirmed") ||
     !sameToolSelection ||
+    !sameValues(commonFieldValues, work.common_field_values ?? {}) ||
     phase === "unsaved";
   const blocked = !toolsValid || dirty || phase === "saving" || phase === "failed";
   const displayState: SaveState =
@@ -636,22 +706,179 @@ function WorkEditor({
 
   useUnsavedChanges(blocked);
 
+  function issueForPeriod(period: InspectionPeriod | null): PeriodIssue | null {
+    if (period === null || periodEquals(period, work.period ?? null)) return null;
+    return customPeriodIssue(period.start ?? null, period.end ?? null);
+  }
+
+  function applyPeriod(next: { mode: PeriodMode; start: string | null; end: string | null }): void {
+    setMode(next.mode);
+    setPeriodStart(next.start);
+    setPeriodEnd(next.end);
+    const nextPeriod = next.mode === "inherit" ? null : { start: next.start, end: next.end };
+    if (issueForPeriod(nextPeriod) !== null || periodEquals(nextPeriod, work.period ?? null)) {
+      return;
+    }
+    scheduleSnapshot(note, structure, toolsState, toolIds, nextPeriod);
+  }
+
   function scheduleSnapshot(
     nextNote: string,
     nextStructure: WorkStructure,
     nextState: InspectionWorkToolState,
     nextIds: string[],
+    nextPeriod: InspectionPeriod | null,
   ): void {
     const valid = nextState === "using" ? nextIds.length > 0 : nextIds.length === 0;
     if (!valid) {
       return;
     }
-    autosave.schedule(buildSnapshot(nextNote, nextStructure, nextState, nextIds));
+    // An invalid period draft stays local with its inline error until fixed.
+    if (issueForPeriod(nextPeriod) !== null) {
+      return;
+    }
+    autosave.schedule(
+      buildSnapshot(
+        nextNote,
+        nextPeriod,
+        nextStructure,
+        nextState,
+        nextIds,
+        commonFieldValuesRef.current,
+      ),
+    );
+  }
+
+  function applyCommonFieldValues(next: Record<string, string>): void {
+    commonFieldValuesRef.current = next;
+    setCommonFieldValues(next);
+  }
+
+  function fieldValueInput(scope: FieldValueScope, fieldId: string, value: string): void {
+    if (scope.kind === "common") {
+      applyCommonFieldValues({ ...commonFieldValuesRef.current, [fieldId]: value });
+      return;
+    }
+    setStructure((previous) => ({
+      ...previous,
+      scenarios: previous.scenarios.map((scenario) =>
+        scenario.scenario_id === scope.scenarioId
+          ? { ...scenario, field_values: { ...scenario.field_values, [fieldId]: value } }
+          : scenario,
+      ),
+    }));
+  }
+
+  function commitFieldValues(): void {
+    if (
+      !sameStructure(structure, workStructure) ||
+      !sameValues(commonFieldValuesRef.current, work.common_field_values ?? {})
+    ) {
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod);
+    }
+  }
+
+  async function createField(scope: FieldValueScope, name: string): Promise<string> {
+    if (scope.kind === "common") {
+      const updated = await createInspectionCommonField({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        name,
+      });
+      queryClient.setQueryData(fieldsQueryKey, updated);
+      const created = updated.common_fields?.[updated.common_fields.length - 1];
+      return created?.field_id ?? "";
+    }
+    const updated = await createInspectionScenarioField({
+      path: projectPath,
+      test_item_id: work.test_item_id,
+      target: work.target,
+      expected_revision: revisionRef.current,
+      scenario_id: scope.scenarioId,
+      name,
+    });
+    const next = adoptStructureCommand(updated);
+    void queryClient.invalidateQueries({ queryKey: fieldsQueryKey });
+    const scenario = next.scenarios.find((entry) => entry.scenario_id === scope.scenarioId);
+    const created = Object.keys(scenario?.fields ?? {});
+    return created[created.length - 1] ?? "";
+  }
+
+  /** Apply a structure command response, syncing revision and local structure. */
+  function adoptStructureCommand(updated: InspectionWorkResponse): WorkStructure {
+    revisionRef.current = updated.revision;
+    autosave.sync(updated.revision);
+    const next = normalizeWorkStructure(updated);
+    // Written synchronously: a token insert in the same tick must keep up.
+    structureRef.current = next;
+    setStructure(next);
+    onSaved(updated);
+    return next;
+  }
+
+  async function renameFieldDefinition(
+    scope: FieldValueScope,
+    fieldId: string,
+    name: string,
+  ): Promise<void> {
+    if (scope.kind === "common") {
+      const updated = await updateInspectionCommonField({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        field_id: fieldId,
+        name,
+      });
+      queryClient.setQueryData(fieldsQueryKey, updated);
+      return;
+    }
+    const updated = await updateInspectionScenarioField({
+      path: projectPath,
+      test_item_id: work.test_item_id,
+      target: work.target,
+      expected_revision: revisionRef.current,
+      scenario_id: scope.scenarioId,
+      field_id: fieldId,
+      name,
+    });
+    adoptStructureCommand(updated);
+    void queryClient.invalidateQueries({ queryKey: fieldsQueryKey });
+  }
+
+  async function deleteFieldDefinition(scope: FieldValueScope, fieldId: string): Promise<void> {
+    if (scope.kind === "common") {
+      const updated = await deleteInspectionCommonField({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        field_id: fieldId,
+        confirm: true,
+      });
+      queryClient.setQueryData(fieldsQueryKey, updated);
+      if (fieldId in commonFieldValuesRef.current) {
+        const next = { ...commonFieldValuesRef.current };
+        delete next[fieldId];
+        applyCommonFieldValues(next);
+      }
+      return;
+    }
+    const updated = await deleteInspectionScenarioField({
+      path: projectPath,
+      test_item_id: work.test_item_id,
+      target: work.target,
+      expected_revision: revisionRef.current,
+      scenario_id: scope.scenarioId,
+      field_id: fieldId,
+      confirm: true,
+    });
+    adoptStructureCommand(updated);
+    void queryClient.invalidateQueries({ queryKey: fieldsQueryKey });
   }
 
   function scheduleNote(): void {
     if (note !== work.note) {
-      scheduleSnapshot(note, structure, toolsState, toolIds);
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod);
     }
   }
 
@@ -666,7 +893,7 @@ function WorkEditor({
 
   function commitScenarioRename(): void {
     if (!sameStructure(structure, workStructure)) {
-      scheduleSnapshot(note, structure, toolsState, toolIds);
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod);
     }
   }
 
@@ -790,7 +1017,7 @@ function WorkEditor({
       common_steps: structure.common_steps.filter((step) => step.node_id !== nodeId),
     };
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod);
   }
 
   async function runCommand(
@@ -850,20 +1077,24 @@ function WorkEditor({
   }
 
   function editNodeText(nodeId: string, text: string): void {
-    setStructure((previous) => ({
-      common_steps: previous.common_steps.map((step) =>
+    // The ref is written synchronously so an insert can edit and commit in one
+    // tick without the commit seeing the pre-edit structure.
+    const next: WorkStructure = {
+      common_steps: structureRef.current.common_steps.map((step) =>
         step.node_id === nodeId ? { ...step, text } : step,
       ),
-      scenarios: previous.scenarios.map((scenario) => ({
+      scenarios: structureRef.current.scenarios.map((scenario) => ({
         ...scenario,
         nodes: scenario.nodes.map((node) => (node.node_id === nodeId ? { ...node, text } : node)),
       })),
-    }));
+    };
+    structureRef.current = next;
+    setStructure(next);
   }
 
   function commitNodeText(): void {
-    if (!sameStructure(structure, workStructure)) {
-      scheduleSnapshot(note, structure, toolsState, toolIds);
+    if (!sameStructure(structureRef.current, workStructure)) {
+      scheduleSnapshot(note, structureRef.current, toolsState, toolIds, draftPeriod);
     }
   }
 
@@ -1103,7 +1334,7 @@ function WorkEditor({
       ),
     };
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod);
   }
 
   /** Switch the single active path only after local edits are safely saved. */
@@ -1199,7 +1430,7 @@ function WorkEditor({
             ),
     };
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod);
   }
 
   const fieldErrors: Record<string, string> = {};
@@ -1219,21 +1450,26 @@ function WorkEditor({
     if (next === "using") {
       setToolsState("using");
       if (toolIds.length > 0) {
-        scheduleSnapshot(note, structure, "using", toolIds);
+        scheduleSnapshot(note, structure, "using", toolIds, draftPeriod);
       }
       return;
     }
     // 未確認與 N/A 都清空工具選擇。
     setToolsState(next);
     setToolIds([]);
-    scheduleSnapshot(note, structure, next, []);
+    scheduleSnapshot(note, structure, next, [], draftPeriod);
   }
 
   function handleToolToggle(next: string[]): void {
     setToolIds(next);
     if (toolsState === "using" && next.length > 0) {
-      scheduleSnapshot(note, structure, "using", next);
+      scheduleSnapshot(note, structure, "using", next, draftPeriod);
     }
+  }
+
+  const scenarioFieldValues: Record<string, Record<string, string>> = {};
+  for (const scenario of structure.scenarios) {
+    scenarioFieldValues[scenario.scenario_id] = scenario.field_values;
   }
 
   return (
@@ -1324,6 +1560,79 @@ function WorkEditor({
           />
         </label>
       </div>
+      <div data-field-path="period">
+        <h4>{t("inspectionPeriod.workTitle")}</h4>
+        <Checkbox
+          checked={mode === "custom"}
+          onChange={(event) =>
+            applyPeriod({
+              mode: event.target.checked ? "custom" : "inherit",
+              start: null,
+              end: null,
+            })
+          }
+          disabled={locked}
+        >
+          {t("inspectionPeriod.custom")}
+        </Checkbox>
+        {mode === "inherit" ? (
+          <p>
+            {work.effective_period?.start != null && work.effective_period?.end != null
+              ? t("inspectionPeriod.inheritEffective", {
+                  start: formatPeriod(work.effective_period.start),
+                  end: formatPeriod(work.effective_period.end),
+                })
+              : t("inspectionPeriod.inheritMissing")}
+          </p>
+        ) : (
+          <div>
+            <PeriodFields
+              start={periodStart}
+              end={periodEnd}
+              onChange={(start, end) => applyPeriod({ mode: "custom", start, end })}
+              fieldPath="period"
+              disabled={locked}
+              issue={issue}
+            />
+            <Button
+              size="small"
+              onClick={() => applyPeriod({ mode: "inherit", start: null, end: null })}
+              disabled={locked}
+            >
+              {t("inspectionPeriod.restoreDefault")}
+            </Button>
+          </div>
+        )}
+        {locked && <p>{t("inspectionPeriod.locked")}</p>}
+      </div>
+      <Button
+        onMouseDown={() => {
+          // Captured before the click moves focus into the trigger itself.
+          panelTriggerRef.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onClick={() => setFieldPanelOpen(true)}
+      >
+        {t("inspectionWork.fields.manage")}
+      </Button>
+      <ProjectInspectionWorkFields
+        open={fieldPanelOpen}
+        onClose={() => {
+          setFieldPanelOpen(false);
+          panelTriggerRef.current?.focus();
+        }}
+        fields={fieldsQuery.data}
+        loading={fieldsQuery.isPending}
+        loadFailed={fieldsQuery.isError}
+        blocked={commandsBlocked}
+        commonFieldValues={commonFieldValues}
+        scenarioFieldValues={scenarioFieldValues}
+        onValueInput={fieldValueInput}
+        onValueCommit={commitFieldValues}
+        onCreate={(scope, name) => createField(scope, name).then(() => undefined)}
+        onRename={renameFieldDefinition}
+        onDelete={deleteFieldDefinition}
+      />
       <InspectionWorkCanvas
         structure={structure}
         fieldErrors={fieldErrors}
@@ -1334,7 +1643,12 @@ function WorkEditor({
         flowProblemsExpanded={flowProblemsExpanded}
         onToggleFlowProblems={() => setFlowProblemsExpanded((open) => !open)}
         locateRequest={locateRequest}
+        commonFields={fieldsQuery.data?.common_fields ?? []}
+        commonFieldValues={commonFieldValues}
         onDismissCommandError={() => setCommandError(null)}
+        onFieldValueInput={fieldValueInput}
+        onFieldValueCommit={commitFieldValues}
+        onCreateField={createField}
         onAddScenario={addScenario}
         onRenameScenario={renameScenario}
         onCommitScenarioRename={commitScenarioRename}
