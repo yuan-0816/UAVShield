@@ -5,8 +5,10 @@ import { useTranslation } from "react-i18next";
 
 import { ApiRequestError } from "../api/client";
 import {
+  createInspectionCommonField,
   createInspectionCommonStep,
   createInspectionScenario,
+  createInspectionScenarioField,
   createInspectionScenarioNode,
   createInspectionScenarioStep,
   deleteInspectionScenarioConnection,
@@ -514,6 +516,7 @@ function WorkEditor({
   onBlockedChange: (blocked: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [note, setNote] = useState(work.note);
   const [structure, setStructure] = useState<WorkStructure>(() => normalizeWorkStructure(work));
   const [toolsState, setToolsState] = useState<InspectionWorkToolState>(
@@ -653,6 +656,40 @@ function WorkEditor({
     }
   }
 
+  async function createField(scope: FieldValueScope, name: string): Promise<string> {
+    if (scope.kind === "common") {
+      const updated = await createInspectionCommonField({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        name,
+      });
+      queryClient.setQueryData(fieldsQueryKey, updated);
+      const created = updated.common_fields?.[updated.common_fields.length - 1];
+      return created?.field_id ?? "";
+    }
+    const updated = await createInspectionScenarioField({
+      path: projectPath,
+      test_item_id: work.test_item_id,
+      target: work.target,
+      expected_revision: revisionRef.current,
+      scenario_id: scope.scenarioId,
+      name,
+    });
+    revisionRef.current = updated.revision;
+    autosave.sync(updated.revision);
+    const next = normalizeWorkStructure(updated);
+    // Written synchronously: the token insert that follows edits the structure
+    // in the same tick and must not drop the freshly created definition.
+    structureRef.current = next;
+    setStructure(next);
+    onSaved(updated);
+    void queryClient.invalidateQueries({ queryKey: fieldsQueryKey });
+    const scenario = next.scenarios.find((entry) => entry.scenario_id === scope.scenarioId);
+    const created = Object.keys(scenario?.fields ?? {});
+    return created[created.length - 1] ?? "";
+  }
+
   function scheduleNote(): void {
     if (note !== work.note) {
       scheduleSnapshot(note, structure, toolsState, toolIds);
@@ -743,20 +780,24 @@ function WorkEditor({
   }
 
   function editNodeText(nodeId: string, text: string): void {
-    setStructure((previous) => ({
-      common_steps: previous.common_steps.map((step) =>
+    // The ref is written synchronously so an insert can edit and commit in one
+    // tick without the commit seeing the pre-edit structure.
+    const next: WorkStructure = {
+      common_steps: structureRef.current.common_steps.map((step) =>
         step.node_id === nodeId ? { ...step, text } : step,
       ),
-      scenarios: previous.scenarios.map((scenario) => ({
+      scenarios: structureRef.current.scenarios.map((scenario) => ({
         ...scenario,
         nodes: scenario.nodes.map((node) => (node.node_id === nodeId ? { ...node, text } : node)),
       })),
-    }));
+    };
+    structureRef.current = next;
+    setStructure(next);
   }
 
   function commitNodeText(): void {
-    if (!sameStructure(structure, workStructure)) {
-      scheduleSnapshot(note, structure, toolsState, toolIds);
+    if (!sameStructure(structureRef.current, workStructure)) {
+      scheduleSnapshot(note, structureRef.current, toolsState, toolIds);
     }
   }
 
@@ -1047,6 +1088,7 @@ function WorkEditor({
         onDismissCommandError={() => setCommandError(null)}
         onFieldValueInput={fieldValueInput}
         onFieldValueCommit={commitFieldValues}
+        onCreateField={createField}
         onAddScenario={addScenario}
         onRenameScenario={renameScenario}
         onCommitScenarioRename={commitScenarioRename}

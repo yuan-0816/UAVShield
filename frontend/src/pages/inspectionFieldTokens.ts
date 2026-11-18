@@ -24,6 +24,9 @@ export type FieldValueScope =
 /** One selectable field in an insert menu, in creation order. */
 export type FieldOption = { field_id: string; name: string };
 
+/** Field names follow the same limit on both client and server. */
+export const MAX_FIELD_NAME_LENGTH = 100;
+
 /** Split a stored text into alternating text runs and indivisible tokens.
 
   The result always starts and ends with a text run (possibly empty) so the

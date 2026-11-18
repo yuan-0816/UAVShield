@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -126,12 +126,39 @@ type MockOptions = {
   onPut?: (body: Record<string, unknown>, server: ServerWork) => Response | null;
 };
 
+function invalidResponse(fieldPath: string, messageKey: string): Response {
+  return errorResponse(422, {
+    code: "inspection_work_invalid",
+    message_key: "errors.inspectionWork.invalid",
+    field_path: fieldPath,
+    params: {},
+    issues: [{ field_path: fieldPath, message_key: messageKey, params: {} }],
+  });
+}
+
 function mockInspectionApi(options: MockOptions = {}) {
   const server = initialServerWork();
   const putBodies: Record<string, unknown>[] = [];
+  const posts: { path: string; body: Record<string, unknown> }[] = [];
   const commonFields: FieldRecord[] = [
     { field_id: "field-1", name: "受測設備型號", value: "", references: [] },
+    { field_id: "field-2", name: "序號", value: "", references: [] },
   ];
+  let scenarioFieldCounter = 0;
+
+  function fieldsResponse(): unknown {
+    return {
+      project_id: "project-1",
+      test_item_id: "6.1.1",
+      target: "UAV",
+      revision: server.revision,
+      common_fields: commonFields.map((record) => ({
+        ...record,
+        value: server.common_field_values[record.field_id] ?? "",
+      })),
+      scenario_fields: [],
+    };
+  }
 
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
@@ -149,17 +176,99 @@ function mockInspectionApi(options: MockOptions = {}) {
       });
     }
     if (url.includes("/api/inspection-work/fields")) {
-      return jsonResponse({
-        project_id: "project-1",
-        test_item_id: "6.1.1",
-        target: "UAV",
-        revision: server.revision,
-        common_fields: commonFields.map((record) => ({
-          ...record,
-          value: server.common_field_values[record.field_id] ?? "",
-        })),
-        scenario_fields: [],
-      });
+      return jsonResponse(fieldsResponse());
+    }
+    if (method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      posts.push({ path: url, body });
+      if (url.endsWith("/inspection-work/field")) {
+        const name = String(body["name"] ?? "").trim();
+        if (name === "") {
+          return invalidResponse("name", "errors.inspectionWork.fieldNameRequired");
+        }
+        if (commonFields.some((record) => record.name.toLowerCase() === name.toLowerCase())) {
+          return invalidResponse("name", "errors.inspectionWork.duplicateFieldName");
+        }
+        const fieldId = `field-${commonFields.length + 1}`;
+        commonFields.push({ field_id: fieldId, name, value: "", references: [] });
+        return jsonResponse(fieldsResponse());
+      }
+      if (url.endsWith("/inspection-work/scenario-field")) {
+        if (Number(body["expected_revision"]) !== server.revision) {
+          return errorResponse(409, {
+            code: "inspection_work_revision_conflict",
+            message_key: "errors.inspectionWork.revisionConflict",
+            field_path: null,
+            params: {
+              expected: String(body["expected_revision"]),
+              actual: String(server.revision),
+            },
+            issues: [],
+          });
+        }
+        const scenario = server.scenarios.find(
+          (entry) => entry.scenario_id === String(body["scenario_id"]),
+        );
+        if (scenario === undefined) {
+          return errorResponse(404, {
+            code: "inspection_work_not_found",
+            message_key: "errors.inspectionWork.notFound",
+            field_path: null,
+            params: {},
+            issues: [],
+          });
+        }
+        const name = String(body["name"] ?? "").trim();
+        if (name === "") {
+          return invalidResponse("name", "errors.inspectionWork.fieldNameRequired");
+        }
+        const existing = Object.values(scenario.fields ?? {});
+        if (existing.some((definition) => definition.name.toLowerCase() === name.toLowerCase())) {
+          return invalidResponse("name", "errors.inspectionWork.duplicateFieldName");
+        }
+        scenarioFieldCounter += 1;
+        const fieldId = `sf-new-${scenarioFieldCounter}`;
+        scenario.fields = { ...(scenario.fields ?? {}), [fieldId]: { field_id: fieldId, name } };
+        server.revision += 1;
+        return jsonResponse({ ...server });
+      }
+      server.revision += 1;
+      if (url.includes("/inspection-work/scenario-step")) {
+        const scenarioId = String(body["scenario_id"]);
+        server.scenarios = server.scenarios.map((entry) =>
+          entry.scenario_id === scenarioId
+            ? {
+                ...entry,
+                nodes: [
+                  ...(entry.nodes ?? []),
+                  { node_id: `node-${server.revision}`, kind: "operation", text: "" },
+                ],
+              }
+            : entry,
+        );
+      } else if (url.includes("/inspection-work/common-step")) {
+        server.common_steps = [
+          ...server.common_steps,
+          { node_id: `step-${server.revision}`, kind: "operation", text: "" },
+        ];
+      } else if (url.includes("/inspection-work/scenario-node")) {
+        // Node creation is not exercised in this file; keep the revision bump only.
+      } else if (url.includes("/inspection-work/scenario-connection")) {
+        // Connection commands are not exercised in this file.
+      } else if (url.includes("/inspection-work/scenario")) {
+        server.scenarios = [
+          ...server.scenarios,
+          {
+            scenario_id: `scenario-${server.revision}`,
+            name: "",
+            fields: {},
+            field_values: {},
+            nodes: [],
+            connections: [],
+          },
+        ];
+      }
+      return jsonResponse({ ...server });
     }
     if (method === "PUT") {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
@@ -199,7 +308,7 @@ function mockInspectionApi(options: MockOptions = {}) {
     throw new Error(`unexpected ${url}`);
   });
 
-  return { server, putBodies };
+  return { server, putBodies, posts };
 }
 
 function renderTab() {
@@ -233,8 +342,8 @@ describe("欄位值同步與自動儲存", () => {
       expect(input).toHaveValue("DJI Matrice 300");
     }
 
-    await user.clear(inputs[0] as HTMLElement);
-    await user.type(inputs[0] as HTMLElement, "DJI Matrice 350");
+    await user.clear(inputs[0] as HTMLInputElement);
+    await user.type(inputs[0] as HTMLInputElement, "DJI Matrice 350");
 
     const synced = screen.getAllByLabelText("欄位值：受測設備型號");
     for (const input of synced) {
@@ -260,8 +369,8 @@ describe("欄位值同步與自動儲存", () => {
     expect(inputs[0]).toHaveValue("USB-A");
     expect(inputs[1]).toHaveValue("microSD");
 
-    await user.clear(inputs[0] as HTMLElement);
-    await user.type(inputs[0] as HTMLElement, "USB 3.2");
+    await user.clear(inputs[0] as HTMLInputElement);
+    await user.type(inputs[0] as HTMLInputElement, "USB 3.2");
 
     const after = screen.getAllByLabelText("欄位值：介面名稱");
     expect(after[0]).toHaveValue("USB 3.2");
@@ -291,8 +400,8 @@ describe("欄位值同步與自動儲存", () => {
     await openWork(user);
 
     const inputs = await screen.findAllByLabelText("欄位值：受測設備型號");
-    await user.clear(inputs[0] as HTMLElement);
-    await user.type(inputs[0] as HTMLElement, "未儲存值");
+    await user.clear(inputs[0] as HTMLInputElement);
+    await user.type(inputs[0] as HTMLInputElement, "未儲存值");
     await user.tab();
 
     await waitFor(() => expect(screen.getByText("儲存失敗")).toBeInTheDocument());
@@ -300,5 +409,105 @@ describe("欄位值同步與自動儲存", () => {
     for (const input of shown) {
       expect(input).toHaveValue("未儲存值");
     }
+  });
+});
+
+function nodeOf(nodeId: string): HTMLElement {
+  const node = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
+  if (!(node instanceof HTMLElement)) {
+    throw new Error(`node ${nodeId} not found`);
+  }
+  return node;
+}
+
+describe("插入欄位與就地新增", () => {
+  it("從游標位置插入既有欄位引用並立即保存", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const stepNode = await waitFor(() => nodeOf("step-1"));
+    const textarea = within(stepNode).getAllByPlaceholderText("尚未填寫操作內容")[0] as HTMLTextAreaElement;
+    textarea.focus();
+    textarea.setSelectionRange(3, 3);
+
+    await user.click(within(stepNode).getByRole("button", { name: "插入欄位" }));
+    await user.click(await screen.findByRole("menuitem", { name: "序號" }));
+
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const steps = api.putBodies[0]?.["common_steps"] as InspectionCanvasNode[];
+    expect(steps[0]?.text).toBe(`查驗 ${token("field-2")}${token("field-1")}`);
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(within(stepNode).getAllByLabelText("欄位值：序號")).toHaveLength(1);
+  });
+
+  it("情境節點就地新增情境專用欄位，空白名稱顯示錯誤後成功建立並插入", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const entryNode = await waitFor(() => nodeOf("entry-1"));
+    const textarea = within(entryNode).getAllByPlaceholderText("尚未填寫操作內容")[0] as HTMLTextAreaElement;
+    textarea.focus();
+    textarea.setSelectionRange(0, 0);
+
+    await user.click(within(entryNode).getByRole("button", { name: "插入欄位" }));
+    await user.click(await screen.findByRole("menuitem", { name: "新增情境專用欄位" }));
+
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("欄位名稱"), "   ");
+    await user.click(within(dialog).getByRole("button", { name: "建立" }));
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("請填寫欄位名稱");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    await user.clear(within(dialog).getByLabelText("欄位名稱"));
+    await user.type(within(dialog).getByLabelText("欄位名稱"), "連接埠");
+    await user.click(within(dialog).getByRole("button", { name: "建立" }));
+
+    await waitFor(() =>
+      expect(within(nodeOf("entry-1")).getByLabelText("欄位值：連接埠")).toBeInTheDocument(),
+    );
+    expect(api.posts.some((post) => post.path.endsWith("/inspection-work/scenario-field"))).toBe(
+      true,
+    );
+    await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
+    const scenarios = api.putBodies[api.putBodies.length - 1]?.["scenarios"] as InspectionScenario[];
+    const entry = scenarios[0]?.nodes?.find((node) => node.node_id === "entry-1");
+    expect(entry?.text).toContain(token("sf-new-1"));
+    const created = scenarios[0]?.fields?.["sf-new-1"];
+    expect(created?.name).toBe("連接埠");
+    expect(within(entryNode).getByLabelText("欄位值：連接埠")).toBeInTheDocument();
+  });
+
+  it("共用步驟就地新增測項共用欄位後立即插入引用", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const stepNode = await waitFor(() => nodeOf("step-1"));
+    const textarea = within(stepNode).getAllByPlaceholderText("尚未填寫操作內容")[0] as HTMLTextAreaElement;
+    textarea.focus();
+    textarea.setSelectionRange(0, 0);
+
+    await user.click(within(stepNode).getByRole("button", { name: "插入欄位" }));
+    await user.click(await screen.findByRole("menuitem", { name: "新增測項共用欄位" }));
+
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("欄位名稱"), "測試環境");
+    await user.click(within(dialog).getByRole("button", { name: "建立" }));
+
+    await waitFor(() =>
+      expect(within(nodeOf("step-1")).getByLabelText("欄位值：測試環境")).toBeInTheDocument(),
+    );
+    expect(api.posts.some((post) => post.path.endsWith("/inspection-work/field"))).toBe(true);
+    await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
+    const steps = api.putBodies[api.putBodies.length - 1]?.["common_steps"] as InspectionCanvasNode[];
+    expect(steps[0]?.text).toContain(token("field-3"));
+    expect(within(stepNode).getByLabelText("欄位值：測試環境")).toBeInTheDocument();
   });
 });
