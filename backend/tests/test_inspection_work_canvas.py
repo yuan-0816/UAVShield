@@ -947,3 +947,32 @@ def test_delete_decision_node_skips_auto_rewire_and_clears_answer(
     ]
     assert scenario["answers"] == {}
     assert [link["connection_id"] for link in scenario["connections"]] == ["conn-4"]
+
+
+def test_decision_endpoints_are_in_openapi_schema() -> None:
+    from uavshield.main import create_app
+
+    schema = create_app().openapi()
+
+    assert "post" in schema["paths"]["/api/inspection-work/answer"]
+    assert "post" in schema["paths"]["/api/inspection-work/decision-option"]
+    assert "delete" in schema["paths"]["/api/inspection-work/decision-option"]
+    for method in ("post", "delete"):
+        ref = schema["paths"]["/api/inspection-work/decision-option"][method]["responses"]["200"][
+            "content"
+        ]["application/json"]["schema"]["$ref"]
+        assert ref.endswith("InspectionWorkResponse")
+    answer_ref = schema["paths"]["/api/inspection-work/answer"]["post"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]["$ref"]
+    assert answer_ref.endswith("InspectionWorkResponse")
+
+    answer_properties = schema["components"]["schemas"]["InspectionAnswerRequest"]["properties"]
+    assert {"scenario_id", "node_id", "option_id"} <= set(answer_properties)
+    node_properties = schema["components"]["schemas"]["InspectionCanvasNode"]["properties"]
+    assert "question" in node_properties
+    assert "options" in node_properties
+    connection_properties = schema["components"]["schemas"]["InspectionConnection"]["properties"]
+    assert "source_option_id" in connection_properties
+    scenario_properties = schema["components"]["schemas"]["InspectionScenario"]["properties"]
+    assert "answers" in scenario_properties
