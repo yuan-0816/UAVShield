@@ -1,5 +1,6 @@
 """Restricted QR upload ingress (ticket 24)."""
 
+import socket
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -464,3 +465,95 @@ def test_main_api_does_not_serve_ingress_routes(tmp_path: Path) -> None:
     assert not any(
         path.startswith("/upload/api") for path in route_paths(harness.app)
     )
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+def test_serve_binds_the_main_server_to_loopback_only(monkeypatch: Any) -> None:
+    from uavshield.main import serve
+    from uavshield.settings import Settings
+
+    captured: dict[str, Any] = {}
+    args: list[Any] = []
+
+    def fake_run(*run_args: Any, **kwargs: Any) -> None:
+        args.extend(run_args)
+        captured.update(kwargs)
+
+    monkeypatch.setenv("UAVSHIELD_INGRESS_PORT", "8124")
+    monkeypatch.setattr("uavshield.main.uvicorn.run", fake_run)
+
+    serve(Settings(port=8123))
+
+    assert args[0] == "uavshield.main:create_app_with_ingress"
+    assert captured["factory"] is True
+    assert captured["host"] == "127.0.0.1"
+    assert captured["port"] == 8123
+    assert captured["workers"] == 1
+
+
+def test_ingress_port_follows_the_main_port(monkeypatch: Any) -> None:
+    from uavshield.settings import DEFAULT_PORT, ingress_port_from_environment
+
+    monkeypatch.delenv("UAVSHIELD_INGRESS_PORT", raising=False)
+    assert ingress_port_from_environment() == DEFAULT_PORT + 1
+
+    monkeypatch.setenv("UAVSHIELD_INGRESS_PORT", "9123")
+    assert ingress_port_from_environment() == 9123
+
+
+def test_lan_ip_detection_returns_an_ipv4_literal() -> None:
+    from uavshield.upload_ingress.listener import detect_lan_ip
+
+    address = detect_lan_ip()
+    socket.inet_aton(address)
+
+
+def test_threaded_listener_serves_real_http_and_stops_after_close(tmp_path: Path) -> None:
+    import httpx2
+
+    from uavshield.upload_ingress.listener import ThreadedIngressListener
+
+    port = free_port()
+
+    def factory(app: FastAPI) -> ThreadedIngressListener:
+        return ThreadedIngressListener("127.0.0.1", port, app)
+
+    listener_app = create_app(
+        data_dir=tmp_path / "shared-data",
+        ingress_listener_factory=factory,
+    )
+    client = TestClient(listener_app)
+    parent = tmp_path / "projects-parent"
+    parent.mkdir(exist_ok=True)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
+    project = Path(created["path"])
+    opened = client.post("/api/projects/open", json={"path": str(project)})
+    assert opened.status_code == 200, opened.text
+    token = session_token(
+        client.get(
+            "/api/projects/upload-session", params={"path": str(project)}
+        ).json()["url"]
+    )
+
+    with httpx2.Client(base_url=f"http://127.0.0.1:{port}", timeout=5.0) as http:
+        listed = http.get("/upload/api/destinations", headers=token_header(token))
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["destinations"][0]["test_item_id"] == "6.1.1"
+
+    closed = client.post("/api/projects/close", json={"path": str(project)})
+    assert closed.status_code == 200, closed.text
+
+    with httpx2.Client(base_url=f"http://127.0.0.1:{port}", timeout=5.0) as http:
+        try:
+            http.get("/upload/api/destinations", headers=token_header(token))
+        except httpx2.ConnectError:
+            pass
+        else:
+            raise AssertionError("ingress listener kept serving after project close")

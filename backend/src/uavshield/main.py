@@ -1,5 +1,6 @@
 """FastAPI application factory."""
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -37,6 +38,7 @@ from uavshield.settings import (
     LOOPBACK_HOST,
     Settings,
     data_dir_from_environment,
+    ingress_port_from_environment,
     static_dir_from_environment,
 )
 from uavshield.standards.repository import StandardsRepository
@@ -47,6 +49,7 @@ from uavshield.upload_ingress import (
     build_upload_ingress_app,
 )
 from uavshield.upload_ingress.events import UploadEventInbox
+from uavshield.upload_ingress.listener import ThreadedIngressListener, detect_lan_ip
 
 GRACEFUL_SHUTDOWN_SECONDS = 5
 
@@ -148,9 +151,23 @@ def create_app(
     return app
 
 
+def create_app_with_ingress() -> FastAPI:
+    """Uvicorn factory that also runs the restricted LAN upload ingress."""
+
+    port = ingress_port_from_environment()
+
+    def listener_factory(app: FastAPI) -> IngressListener:
+        return ThreadedIngressListener(detect_lan_ip(), port, app)
+
+    return create_app(ingress_listener_factory=listener_factory)
+
+
 def serve(settings: Settings, *, reload: bool = False) -> None:
+    # The reload child process re-imports this module, so the ingress port
+    # travels through the environment instead of a function argument.
+    os.environ["UAVSHIELD_INGRESS_PORT"] = str(settings.port + 1)
     uvicorn.run(
-        "uavshield.main:create_app",
+        "uavshield.main:create_app_with_ingress",
         factory=True,
         host=LOOPBACK_HOST,
         port=settings.port,
