@@ -20,6 +20,7 @@ from uavshield.inspection_work.service import (
     InspectionWorkInactiveError,
     InspectionWorkInvalidError,
     InspectionWorkNotFoundError,
+    InspectionWorkPeriodLockedError,
     InspectionWorkRevisionConflictError,
     InspectionWorkService,
     InspectionWorkWriteError,
@@ -81,6 +82,13 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         return error_response(404, "inspection_work_not_found", "errors.inspectionWork.notFound")
     except InspectionWorkInactiveError:
         return error_response(409, "inspection_work_inactive", "errors.inspectionWork.inactiveWork")
+    except InspectionWorkPeriodLockedError:
+        return error_response(
+            409,
+            "inspection_work_period_locked",
+            "errors.inspectionPeriod.locked",
+            field_path="period",
+        )
     except InspectionModeNotApplicableError:
         return error_response(
             422,

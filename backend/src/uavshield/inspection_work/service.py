@@ -16,6 +16,7 @@ from uavshield.inspection_work.models import (
     InspectionChapterNav,
     InspectionMode,
     InspectionModeSwitchRequest,
+    InspectionPeriod,
     InspectionTestItemNav,
     InspectionTestItemWork,
     InspectionWorkData,
@@ -27,6 +28,7 @@ from uavshield.inspection_work.models import (
     WorkStatus,
     WorkTarget,
 )
+from uavshield.inspection_work.period import effective_period, has_period_values
 from uavshield.projects.models import ProjectDocument
 from uavshield.projects.service import (
     ProjectPathInvalidError,
@@ -35,7 +37,11 @@ from uavshield.projects.service import (
     load_project_document,
     resolve_project_path,
 )
-from uavshield.projects.validation import ProjectIssue, normalize_single_line
+from uavshield.projects.validation import (
+    ProjectIssue,
+    normalize_single_line,
+    validate_period,
+)
 from uavshield.standards.models import StandardDocument, TestItem
 from uavshield.standards.repository import (
     StandardCorruptError,
@@ -70,6 +76,10 @@ class InspectionModeNotApplicableError(Exception):
     """Only test items that apply to both UAV and GCS can switch mode."""
 
 
+class InspectionWorkPeriodLockedError(Exception):
+    """A completed work keeps its period until the work is reopened."""
+
+
 class InspectionWorkWriteError(Exception):
     pass
 
@@ -94,9 +104,11 @@ def default_mode(item: TestItem) -> InspectionMode | None:
     return "separate" if len(item.targets) > 1 else None
 
 
-def next_status(status: WorkStatus, note: str) -> WorkStatus:
+def next_status(
+    status: WorkStatus, note: str, period: InspectionPeriod | None = None
+) -> WorkStatus:
     """Saving actual content starts a work; deleting content never resets it."""
-    if status == "not_started" and note:
+    if status == "not_started" and (note or has_period_values(period)):
         return "in_progress"
     return status
 
@@ -157,6 +169,28 @@ class InspectionWorkService:
                 raise InspectionWorkInvalidError(
                     [ProjectIssue("note", "errors.inspectionWork.noteTooLong")]
                 )
+
+            period = work.period
+            if "period" in request.model_fields_set:
+                if request.period is None:
+                    period = None
+                else:
+                    bounds, period_issues = validate_period(
+                        request.period.start, request.period.end, "period"
+                    )
+                    if period_issues:
+                        raise InspectionWorkInvalidError(period_issues)
+                    # Both ends absent pins "no period" explicitly instead of
+                    # inheriting whatever the project default says later.
+                    period = (
+                        InspectionPeriod(start=bounds.start, end=bounds.end)
+                        if bounds is not None
+                        else InspectionPeriod()
+                    )
+            period_changed = "period" in request.model_fields_set and period != work.period
+            if period_changed and work.status == "completed":
+                raise InspectionWorkPeriodLockedError
+
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
@@ -164,7 +198,8 @@ class InspectionWorkService:
                 update={
                     "note": note,
                     "revision": work.revision + 1,
-                    "status": next_status(work.status, note),
+                    "status": next_status(work.status, note, period),
+                    "period": period,
                 }
             )
             document = self._replace_work(document, request.test_item_id, request.target, updated)
@@ -348,6 +383,8 @@ class InspectionWorkService:
             status=work.status,
             revision=work.revision,
             note=work.note,
+            period=work.period,
+            effective_period=effective_period(work.period, document.inspection_period),
         )
 
     @staticmethod

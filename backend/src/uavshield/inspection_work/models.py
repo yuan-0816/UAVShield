@@ -12,6 +12,13 @@ InspectionMode = Literal["separate", "joint"]
 MAX_NOTE_LENGTH = 500
 
 
+class InspectionPeriod(BaseModel):
+    """One whole-hour Asia/Taipei period; both ends share presence or absence."""
+
+    start: str | None = None
+    end: str | None = None
+
+
 class InspectionWorkData(BaseModel):
     """One inspection target work inside a single test item."""
 
@@ -20,6 +27,9 @@ class InspectionWorkData(BaseModel):
     status: WorkStatus = "not_started"
     revision: int = 0
     note: str = ""
+    # None inherits the project default period; an object is the work's own
+    # override (both ends present, or both absent when frozen empty).
+    period: InspectionPeriod | None = None
 
 
 class InspectionTestItemWork(BaseModel):
@@ -75,6 +85,10 @@ class InspectionWorkResponse(BaseModel):
     status: WorkStatus
     revision: int
     note: str
+    # The work's own override (None inherits the project default period).
+    period: InspectionPeriod | None = None
+    # Resolved period: override when present, otherwise the project default.
+    effective_period: InspectionPeriod | None = None
 
 
 class InspectionWorkSaveRequest(BaseModel):
@@ -83,6 +97,8 @@ class InspectionWorkSaveRequest(BaseModel):
     target: WorkTarget
     expected_revision: int
     note: str = ""
+    # Omitted keeps the stored override; null clears it back to inheriting.
+    period: InspectionPeriod | None = None
 
 
 class InspectionModeSwitchRequest(BaseModel):
