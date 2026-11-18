@@ -491,4 +491,101 @@ describe("檢測對象素材區", () => {
 
     expect(uploadRequestAt(0).aborted).toBe(true);
   });
+
+  it("被引用照片無法移入回收區並列出全部引用位置", async () => {
+    const user = userEvent.setup();
+    const deleteBodies: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/delete")) {
+        deleteBodies.push(String(init?.body ?? ""));
+        return errorResponse(409, {
+          code: "material_in_use",
+          message_key: "errors.inspectionWork.materialInUse",
+          field_path: "material_id",
+          params: { usages: "圖組一, 圖組二" },
+          issues: [
+            {
+              field_path: "material_id",
+              message_key: "errors.inspectionWork.materialInUseLocation",
+              params: { location: "圖組一" },
+            },
+            {
+              field_path: "material_id",
+              message_key: "errors.inspectionWork.materialInUseLocation",
+              params: { location: "圖組二" },
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([photoRecord()], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        return jsonResponse(listBody([photoRecord()], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    const photoItem = (await screen.findByText("照片_001")).closest("li");
+    expect(photoItem).not.toBeNull();
+    await user.click(within(photoItem as HTMLElement).getByRole("button", { name: "移入回收區" }));
+
+    expect(
+      await screen.findByText("此素材仍被引用，無法移入回收區；仍使用此素材的位置如下"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("引用位置：圖組一")).toBeInTheDocument();
+    expect(screen.getByText("引用位置：圖組二")).toBeInTheDocument();
+    expect(screen.getByText("照片_001")).toBeInTheDocument();
+    expect(deleteBodies).toHaveLength(1);
+    expect(deleteBodies[0]).toContain("a".repeat(32));
+    expect(deleteBodies[0]).toContain("6.1.1");
+  });
+
+  it("未被引用素材移入回收區後從清單消失", async () => {
+    const user = userEvent.setup();
+    const trashed = {
+      material_id: "a".repeat(32),
+      kind: "photo",
+      serial: 1,
+      description: "",
+      display_name: "照片_001",
+      original_filename: "截圖.png",
+      stored_filename: "截圖.png",
+      relative_path: "inspection-materials/6.1.1/UAV/trash/2026-11-18/photos/截圖.png",
+      original_relative_path: "inspection-materials/6.1.1/UAV/photos/a.png",
+      size_bytes: 500,
+      content_type: "image/png",
+      presence: "normal",
+      deleted_date: "2026-11-18",
+      deleted_at: "2026-11-18T10:00:00",
+    };
+    let listCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/delete")) {
+        expect(String(init?.body ?? "")).toContain("a".repeat(32));
+        return jsonResponse(trashed);
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([photoRecord()], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        listCalls += 1;
+        return listCalls <= 1
+          ? jsonResponse(listBody([photoRecord()], []))
+          : jsonResponse(listBody([], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    const photoItem = (await screen.findByText("照片_001")).closest("li");
+    await user.click(within(photoItem as HTMLElement).getByRole("button", { name: "移入回收區" }));
+
+    expect(await screen.findByText("尚無照片")).toBeInTheDocument();
+    expect(screen.queryByText("照片_001")).toBeNull();
+    expect(listCalls).toBeGreaterThanOrEqual(2);
+  });
 });

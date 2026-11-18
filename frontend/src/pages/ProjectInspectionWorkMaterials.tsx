@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   confirmInspectionMaterialMissing,
+  deleteInspectionMaterial,
   fetchInspectionMaterials,
   inspectionMaterialContentUrl,
   scanInspectionMaterials,
@@ -15,7 +16,7 @@ import {
   type InspectionMaterialRecord,
   type InspectionWorkTarget,
 } from "../api/inspectionWork";
-import { translateApiError } from "../api/messages";
+import { translateApiError, translateApiIssues } from "../api/messages";
 
 type MaterialsProps = {
   projectPath: string;
@@ -75,9 +76,11 @@ function MaterialRow({
   target,
   record,
   onUpdated,
+  onRemoved,
 }: MaterialsProps & {
   record: InspectionMaterialRecord;
   onUpdated: (r: InspectionMaterialRecord) => void;
+  onRemoved: () => void;
 }) {
   const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
@@ -86,6 +89,8 @@ function MaterialRow({
   const [failure, setFailure] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [confirmFailure, setConfirmFailure] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailure, setDeleteFailure] = useState<unknown>(null);
 
   const kind: Kind = record.kind;
   const contentUrl = inspectionMaterialContentUrl(
@@ -132,6 +137,25 @@ function MaterialRow({
       setConfirmFailure(translateApiError(t, error));
     } finally {
       setConfirming(false);
+    }
+  }
+
+  async function moveToTrash(): Promise<void> {
+    if (deleting) return;
+    setDeleting(true);
+    setDeleteFailure(null);
+    try {
+      await deleteInspectionMaterial({
+        path: projectPath,
+        test_item_id: testItemId,
+        target,
+        material_id: record.material_id,
+      });
+      onRemoved();
+    } catch (error) {
+      setDeleteFailure(error);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -217,6 +241,24 @@ function MaterialRow({
             />
           )}
         </span>
+      )}
+      <Button loading={deleting} onClick={() => void moveToTrash()}>
+        {t("inspectionWork.materials.moveToTrash")}
+      </Button>
+      {deleteFailure !== null && (
+        <Alert
+          type="error"
+          message={t("inspectionWork.materials.deleteFailed")}
+          description={
+            <>
+              <span>{translateApiError(t, deleteFailure)}</span>
+              {translateApiIssues(t, deleteFailure).map((line) => (
+                <span key={line}>{line}</span>
+              ))}
+            </>
+          }
+          showIcon
+        />
       )}
     </li>
   );
@@ -364,6 +406,10 @@ export function ProjectInspectionWorkMaterials({
     );
   }
 
+  function handleRemoved(): void {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+
   const allPhotos = materialsQuery.data?.photos ?? [];
   const allFiles = materialsQuery.data?.files ?? [];
   const matchesFilter = (record: InspectionMaterialRecord): boolean =>
@@ -481,6 +527,7 @@ export function ProjectInspectionWorkMaterials({
                 target={target}
                 record={record}
                 onUpdated={handleUpdated}
+                onRemoved={handleRemoved}
               />
             ))}
           </ul>
@@ -495,6 +542,7 @@ export function ProjectInspectionWorkMaterials({
                 target={target}
                 record={record}
                 onUpdated={handleUpdated}
+                onRemoved={handleRemoved}
               />
             ))}
           </ul>

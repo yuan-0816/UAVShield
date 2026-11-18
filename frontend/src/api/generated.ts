@@ -745,6 +745,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inspection-work/materials/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Material Trash */
+        get: operations["list_material_trash_api_inspection_work_materials_trash_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/materials/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Material */
+        post: operations["delete_material_api_inspection_work_materials_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/materials/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Material */
+        post: operations["restore_material_api_inspection_work_materials_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/materials/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Purge Material */
+        post: operations["purge_material_api_inspection_work_materials_purge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/materials/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy Material */
+        post: operations["copy_material_api_inspection_work_materials_copy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inspection-work/materials/upload": {
         parameters: {
             query?: never;
@@ -1099,6 +1184,45 @@ export interface components {
             /** Material Id */
             material_id: string;
         };
+        /**
+         * InspectionMaterialCopyRequest
+         * @description Explicit cross-target copy: the destination gets an independent material.
+         */
+        InspectionMaterialCopyRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Source Target
+             * @enum {string}
+             */
+            source_target: "UAV" | "GCS" | "UAV_GCS";
+            /**
+             * Destination Target
+             * @enum {string}
+             */
+            destination_target: "UAV" | "GCS" | "UAV_GCS";
+            /** Material Id */
+            material_id: string;
+        };
+        /**
+         * InspectionMaterialDeleteRequest
+         * @description Move one unreferenced material of the addressed target into its trash.
+         */
+        InspectionMaterialDeleteRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Material Id */
+            material_id: string;
+        };
         /** InspectionMaterialDescriptionRequest */
         InspectionMaterialDescriptionRequest: {
             /** Path */
@@ -1130,6 +1254,28 @@ export interface components {
             photos: components["schemas"]["InspectionMaterialRecord"][];
             /** Files */
             files: components["schemas"]["InspectionMaterialRecord"][];
+        };
+        /**
+         * InspectionMaterialPurgeRequest
+         * @description Permanently delete one trashed material; confirmation is mandatory.
+         */
+        InspectionMaterialPurgeRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Material Id */
+            material_id: string;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
         };
         /**
          * InspectionMaterialRecord
@@ -1164,6 +1310,23 @@ export interface components {
             used: boolean;
         };
         /**
+         * InspectionMaterialRestoreRequest
+         * @description Return one trashed material to the photo area or file room it came from.
+         */
+        InspectionMaterialRestoreRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Material Id */
+            material_id: string;
+        };
+        /**
          * InspectionMaterialTargetRequest
          * @description Address one target material area without naming a single material.
          */
@@ -1177,6 +1340,20 @@ export interface components {
              * @enum {string}
              */
             target: "UAV" | "GCS" | "UAV_GCS";
+        };
+        /** InspectionMaterialTrashListResponse */
+        InspectionMaterialTrashListResponse: {
+            /** Project Id */
+            project_id: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Items */
+            items?: components["schemas"]["MaterialTrashRecord"][];
         };
         /**
          * InspectionModeSwitchRequest
@@ -1357,6 +1534,54 @@ export interface components {
             chapter_ids: string[];
             /** Chapters */
             chapters: components["schemas"]["InspectionChapterNav"][];
+        };
+        /**
+         * MaterialTrashRecord
+         * @description Recycled metadata of one material deleted from a single target area.
+         *
+         *     The metadata keeps the original display name, original filename, deletion
+         *     time, and original location even when the physical file was renamed to
+         *     avoid a collision inside the trash folder.
+         */
+        MaterialTrashRecord: {
+            /** Material Id */
+            material_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "photo" | "file";
+            /** Serial */
+            serial: number;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Display Name */
+            display_name: string;
+            /** Original Filename */
+            original_filename: string;
+            /** Stored Filename */
+            stored_filename: string;
+            /** Relative Path */
+            relative_path: string;
+            /** Original Relative Path */
+            original_relative_path: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Content Type */
+            content_type: string;
+            /**
+             * Presence
+             * @default normal
+             * @enum {string}
+             */
+            presence: "normal" | "missing" | "missing_confirmed";
+            /** Deleted Date */
+            deleted_date: string;
+            /** Deleted At */
+            deleted_at: string;
         };
         /** PhotoChange */
         PhotoChange: {
@@ -5116,6 +5341,306 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["InspectionMaterialConfirmMissingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionMaterialRecord"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    list_material_trash_api_inspection_work_materials_trash_get: {
+        parameters: {
+            query: {
+                path: string;
+                test_item_id: string;
+                target: "UAV" | "GCS" | "UAV_GCS";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionMaterialTrashListResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_material_api_inspection_work_materials_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionMaterialDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialTrashRecord"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    restore_material_api_inspection_work_materials_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionMaterialRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionMaterialRecord"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    purge_material_api_inspection_work_materials_purge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionMaterialPurgeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialTrashRecord"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    copy_material_api_inspection_work_materials_copy_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionMaterialCopyRequest"];
             };
         };
         responses: {

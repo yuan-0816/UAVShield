@@ -22,6 +22,10 @@ export type InspectionMaterialListResponse =
   components["schemas"]["InspectionMaterialListResponse"];
 export type InspectionMaterialDescriptionRequest =
   components["schemas"]["InspectionMaterialDescriptionRequest"];
+export type MaterialTrashRecord = components["schemas"]["MaterialTrashRecord"];
+export type InspectionMaterialTrashListResponse =
+  components["schemas"]["InspectionMaterialTrashListResponse"];
+export type InspectionMaterialCopyRequest = components["schemas"]["InspectionMaterialCopyRequest"];
 
 export function fetchInspectionWorkspace(path: string): Promise<InspectionWorkspaceResponse> {
   const params = new URLSearchParams({ path });
@@ -122,6 +126,64 @@ export function confirmInspectionMaterialMissing(request: {
   material_id: string;
 }): Promise<InspectionMaterialRecord> {
   return apiRequest<InspectionMaterialRecord>("/api/inspection-work/materials/confirm-missing", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+type MaterialAddressRequest = {
+  path: string;
+  test_item_id: string;
+  target: InspectionWorkTarget;
+  material_id: string;
+};
+
+export function fetchInspectionMaterialTrash(
+  path: string,
+  testItemId: string,
+  target: InspectionWorkTarget,
+): Promise<InspectionMaterialTrashListResponse> {
+  const params = new URLSearchParams({ path, test_item_id: testItemId, target });
+  return apiRequest<InspectionMaterialTrashListResponse>(
+    `/api/inspection-work/materials/trash?${params.toString()}`,
+  );
+}
+
+export function deleteInspectionMaterial(
+  request: MaterialAddressRequest,
+): Promise<MaterialTrashRecord> {
+  return apiRequest<MaterialTrashRecord>("/api/inspection-work/materials/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function restoreInspectionMaterial(
+  request: MaterialAddressRequest,
+): Promise<InspectionMaterialRecord> {
+  return apiRequest<InspectionMaterialRecord>("/api/inspection-work/materials/restore", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function purgeInspectionMaterial(
+  request: MaterialAddressRequest & { confirm: boolean },
+): Promise<MaterialTrashRecord> {
+  return apiRequest<MaterialTrashRecord>("/api/inspection-work/materials/purge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function copyInspectionMaterial(
+  request: InspectionMaterialCopyRequest,
+): Promise<InspectionMaterialRecord> {
+  return apiRequest<InspectionMaterialRecord>("/api/inspection-work/materials/copy", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
