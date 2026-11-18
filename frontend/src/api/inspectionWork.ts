@@ -1,4 +1,5 @@
-import { apiRequest } from "./client";
+import { ApiRequestError, apiRequest } from "./client";
+import type { ApiError } from "./client";
 import type { components } from "./generated";
 
 export type InspectionWorkspaceResponse = components["schemas"]["InspectionWorkspaceResponse"];
@@ -11,6 +12,11 @@ export type InspectionModeSwitchRequest = components["schemas"]["InspectionModeS
 export type InspectionMode = InspectionModeSwitchRequest["mode"];
 export type InspectionWorkTarget = InspectionWorkResponse["target"];
 export type InspectionWorkStatus = InspectionWorkResponse["status"];
+export type InspectionMaterialRecord = components["schemas"]["InspectionMaterialRecord"];
+export type InspectionMaterialListResponse =
+  components["schemas"]["InspectionMaterialListResponse"];
+export type InspectionMaterialDescriptionRequest =
+  components["schemas"]["InspectionMaterialDescriptionRequest"];
 
 export function fetchInspectionWorkspace(path: string): Promise<InspectionWorkspaceResponse> {
   const params = new URLSearchParams({ path });
@@ -46,4 +52,88 @@ export function switchInspectionMode(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
+}
+
+export function fetchInspectionMaterials(
+  path: string,
+  testItemId: string,
+  target: InspectionWorkTarget,
+): Promise<InspectionMaterialListResponse> {
+  const params = new URLSearchParams({ path, test_item_id: testItemId, target });
+  return apiRequest<InspectionMaterialListResponse>(
+    `/api/inspection-work/materials?${params.toString()}`,
+  );
+}
+
+function uploadError(request: XMLHttpRequest): ApiRequestError {
+  const body = request.response as ApiError | null;
+  if (body !== null && typeof body === "object" && "code" in body) {
+    return new ApiRequestError(body);
+  }
+  return new ApiRequestError({
+    code: "upload_failed",
+    message_key: "errors.unexpected",
+    field_path: null,
+    params: {},
+  });
+}
+
+/** Single file upload with progress: XHR is used because fetch cannot report
+ * upload progress for large material. */
+export function uploadInspectionMaterial(options: {
+  path: string;
+  testItemId: string;
+  target: InspectionWorkTarget;
+  file: File;
+  onProgress?: (percent: number) => void;
+}): Promise<InspectionMaterialRecord> {
+  const { path, testItemId, target, file, onProgress } = options;
+  return new Promise<InspectionMaterialRecord>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    const params = new URLSearchParams({ path, test_item_id: testItemId, target });
+    request.open("POST", `/api/inspection-work/materials/upload?${params.toString()}`);
+    request.responseType = "json";
+    request.upload.addEventListener("progress", (event) => {
+      if (onProgress !== undefined && event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+      }
+    });
+    request.addEventListener("load", () => {
+      if (request.status >= 200 && request.status < 300) {
+        resolve(request.response as InspectionMaterialRecord);
+      } else {
+        reject(uploadError(request));
+      }
+    });
+    request.addEventListener("error", () => reject(uploadError(request)));
+    request.addEventListener("abort", () => reject(uploadError(request)));
+    const form = new FormData();
+    form.append("file", file, file.name);
+    request.send(form);
+  });
+}
+
+export function updateInspectionMaterialDescription(
+  request: InspectionMaterialDescriptionRequest,
+): Promise<InspectionMaterialRecord> {
+  return apiRequest<InspectionMaterialRecord>("/api/inspection-work/materials/description", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function inspectionMaterialContentUrl(
+  path: string,
+  testItemId: string,
+  target: InspectionWorkTarget,
+  materialId: string,
+): string {
+  const params = new URLSearchParams({
+    path,
+    test_item_id: testItemId,
+    target,
+    material_id: materialId,
+  });
+  return `/api/inspection-work/materials/content?${params.toString()}`;
 }
