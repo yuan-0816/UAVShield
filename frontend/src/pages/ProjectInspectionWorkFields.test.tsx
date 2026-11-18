@@ -114,7 +114,13 @@ function initialServerWork(): ServerWork {
         name: "SD 卡",
         fields: { "sf-2": { field_id: "sf-2", name: "介面名稱" } },
         field_values: { "sf-2": "microSD" },
-        nodes: [{ node_id: "entry-2", kind: "operation", text: `記錄 ${token("sf-2")}` }],
+        nodes: [
+          {
+            node_id: "entry-2",
+            kind: "operation",
+            text: `記錄 ${token("field-1")} 與 ${token("sf-2")}`,
+          },
+        ],
         connections: [],
       },
     ],
@@ -527,7 +533,7 @@ describe("欄位值同步與自動儲存", () => {
     await openWork(user);
 
     const inputs = await screen.findAllByLabelText("欄位值：受測設備型號");
-    expect(inputs).toHaveLength(3);
+    expect(inputs).toHaveLength(4);
     for (const input of inputs) {
       expect(input).toHaveValue("DJI Matrice 300");
     }
@@ -717,7 +723,7 @@ describe("管理欄位面板", () => {
     expect(within(panel).getByRole("heading", { name: "USB-A 情境專用欄位" })).toBeInTheDocument();
     expect(within(panel).getByRole("heading", { name: "SD 卡 情境專用欄位" })).toBeInTheDocument();
 
-    expect(within(panel).getByText("已引用 3 處")).toBeInTheDocument();
+    expect(within(panel).getByText("已引用 4 處")).toBeInTheDocument();
     expect(within(panel).getByText("未被引用")).toBeInTheDocument();
     expect(within(panel).getAllByLabelText("欄位值：介面名稱")).toHaveLength(2);
     expect(within(panel).getByLabelText("欄位值：受測設備型號")).toHaveValue("DJI Matrice 300");
@@ -845,7 +851,7 @@ describe("管理欄位面板", () => {
     await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
     expect(api.putBodies[api.putBodies.length - 1]?.["scenarios"]).toBeDefined();
     const scenarios = api.putBodies[api.putBodies.length - 1]?.["scenarios"] as InspectionScenario[];
-    expect(scenarios[1]?.nodes?.[0]?.text).toBe("記錄 ");
+    expect(scenarios[1]?.nodes?.[0]?.text).toBe(`記錄 ${token("field-1")} 與 `);
 
     await user.click(await screen.findByRole("button", { name: "管理欄位" }));
     const panel = await screen.findByRole("dialog", { name: "管理欄位" });

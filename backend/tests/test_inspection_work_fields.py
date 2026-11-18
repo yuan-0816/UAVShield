@@ -139,6 +139,14 @@ def test_common_field_values_are_saved_per_target_work(tmp_path: Path) -> None:
     assert kept.status_code == 200, kept.text
     assert kept.json()["common_field_values"] == {field_id: "DJI Matrice 300 RTK"}
 
+    # The panel read model serves this work's saved value.
+    view = client.get(
+        "/api/inspection-work/fields",
+        params={"path": str(target), "test_item_id": "6.1.2", "target": "UAV"},
+    )
+    assert view.status_code == 200, view.text
+    assert view.json()["common_fields"][0]["value"] == "DJI Matrice 300 RTK"
+
 
 def test_field_tokens_roundtrip_and_manual_braces_stay_plain_text(tmp_path: Path) -> None:
     client, target = prepare(tmp_path)
