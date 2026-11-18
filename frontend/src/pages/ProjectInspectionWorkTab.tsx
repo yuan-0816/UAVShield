@@ -58,6 +58,7 @@ import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
 import { customPeriodIssue, formatPeriod, periodEquals, type PeriodIssue } from "../period";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
+import { ProjectInspectionWorkCopy } from "./ProjectInspectionWorkCopy";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 import { InspectionFlowProblemList } from "./InspectionFlowProblemList";
@@ -452,6 +453,10 @@ function WorkPane({
     queryFn: () => fetchInspectionWork(projectPath, item.test_item_id, target),
     retry: false,
   });
+  // Copying replaces the whole work, so it waits for a clean editor and then
+  // remounts it to rebuild local state from the copied structure.
+  const [editorBlocked, setEditorBlocked] = useState(false);
+  const [copyEpoch, setCopyEpoch] = useState(0);
 
   const activeTargets = item.works.filter((work) => work.is_active);
 
@@ -485,6 +490,26 @@ function WorkPane({
         <p>{t(`inspectionWork.targets.${target}`)}</p>
       )}
 
+      <ProjectInspectionWorkCopy
+        projectPath={projectPath}
+        item={item}
+        destination={target}
+        disabled={editorBlocked}
+        onCopied={(updated) => {
+          queryClient.setQueryData(queryKey, updated);
+          setCopyEpoch((epoch) => epoch + 1);
+          void queryClient.invalidateQueries({
+            queryKey: ["inspection-workspace", projectPath],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["inspection-fields", projectPath, item.test_item_id, target],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["inspection-materials", projectPath, item.test_item_id, target],
+          });
+        }}
+      />
+
       {workQuery.isPending && <Spin tip={t("inspectionWork.loading")} />}
       {workQuery.isError && (
         <Alert
@@ -496,7 +521,7 @@ function WorkPane({
       )}
       {workQuery.isSuccess && (
         <WorkEditor
-          key={workQuery.data.work_id}
+          key={`${workQuery.data.work_id}-${copyEpoch}`}
           projectPath={projectPath}
           work={workQuery.data}
           projectTools={projectTools}
@@ -507,7 +532,10 @@ function WorkPane({
               queryKey: ["inspection-workspace", projectPath],
             });
           }}
-          onBlockedChange={onBlockedChange}
+          onBlockedChange={(blocked) => {
+            setEditorBlocked(blocked);
+            onBlockedChange(blocked);
+          }}
         />
       )}
       <ProjectInspectionWorkMaterials
