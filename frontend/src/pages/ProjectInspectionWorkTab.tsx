@@ -19,6 +19,7 @@ import { translateApiError, translateApiIssues } from "../api/messages";
 import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
+import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
@@ -434,6 +435,11 @@ function WorkPane({
           onBlockedChange={onBlockedChange}
         />
       )}
+      <ProjectInspectionWorkMaterials
+        projectPath={projectPath}
+        testItemId={item.test_item_id}
+        target={target}
+      />
     </section>
   );
 }

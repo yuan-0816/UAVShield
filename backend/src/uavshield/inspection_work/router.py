@@ -1,13 +1,21 @@
 """Inspection work endpoints: HTTP input/output and error translation only."""
 
 from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import Annotated, Any, TypeVar
 
-from fastapi import APIRouter
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, File, Form, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 
 from uavshield.errors import ApiError, ApiIssue, error_response
+from uavshield.inspection_work.material_storage import (
+    ImageContentInvalidError,
+    MaterialDestinationInvalidError,
+    MaterialWriteError,
+)
 from uavshield.inspection_work.models import (
+    InspectionMaterialDescriptionRequest,
+    InspectionMaterialListResponse,
+    InspectionMaterialRecord,
     InspectionModeSwitchRequest,
     InspectionTestItemNav,
     InspectionWorkResponse,
@@ -23,6 +31,8 @@ from uavshield.inspection_work.service import (
     InspectionWorkRevisionConflictError,
     InspectionWorkService,
     InspectionWorkWriteError,
+    MaterialDescriptionInvalidError,
+    MaterialNotFoundError,
 )
 from uavshield.projects.service import (
     ProjectCorruptError,
@@ -107,6 +117,33 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         return error_response(
             500, "inspection_work_write_failed", "errors.inspectionWork.writeFailed"
         )
+    except MaterialDestinationInvalidError:
+        return error_response(
+            422,
+            "material_destination_invalid",
+            "errors.inspectionWork.materialDestinationInvalid",
+            field_path="test_item_id",
+        )
+    except ImageContentInvalidError:
+        return error_response(
+            422,
+            "material_image_content_invalid",
+            "errors.inspectionWork.imageContentInvalid",
+            field_path="file",
+        )
+    except MaterialDescriptionInvalidError:
+        return error_response(
+            422,
+            "material_description_invalid",
+            "errors.inspectionWork.materialDescriptionInvalid",
+            field_path="description",
+        )
+    except MaterialNotFoundError:
+        return error_response(404, "material_not_found", "errors.inspectionWork.materialNotFound")
+    except MaterialWriteError:
+        return error_response(
+            500, "material_write_failed", "errors.inspectionWork.materialWriteFailed"
+        )
 
 
 def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
@@ -136,5 +173,61 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionModeSwitchRequest,
     ) -> InspectionTestItemNav | JSONResponse:
         return _run(lambda: service.switch_mode(request))
+
+    @router.get(
+        "/inspection-work/materials",
+        response_model=InspectionMaterialListResponse,
+    )
+    def list_materials(
+        path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionMaterialListResponse | JSONResponse:
+        return _run(lambda: service.list_materials(path, test_item_id, target))
+
+    @router.post(
+        "/inspection-work/materials/upload",
+        response_model=InspectionMaterialRecord,
+        status_code=201,
+    )
+    def upload_material(
+        path: Annotated[str, Form()],
+        test_item_id: Annotated[str, Form()],
+        target: Annotated[WorkTarget, Form()],
+        file: Annotated[UploadFile, File()],
+    ) -> InspectionMaterialRecord | JSONResponse:
+        return _run(
+            lambda: service.upload_material(
+                path,
+                test_item_id,
+                target,
+                file.filename or "",
+                file.content_type or "",
+                file.file,
+            )
+        )
+
+    @router.patch(
+        "/inspection-work/materials/description",
+        response_model=InspectionMaterialRecord,
+    )
+    def update_material_description(
+        request: InspectionMaterialDescriptionRequest,
+    ) -> InspectionMaterialRecord | JSONResponse:
+        return _run(lambda: service.update_material_description(request))
+
+    @router.get("/inspection-work/materials/content", response_model=None)
+    def material_content(
+        path: str, test_item_id: str, target: WorkTarget, material_id: str
+    ) -> FileResponse | JSONResponse:
+        outcome = _run(lambda: service.material_content(path, test_item_id, target, material_id))
+        if isinstance(outcome, JSONResponse):
+            return outcome
+        resolved, media, kind, original_filename = outcome
+        disposition = "attachment" if kind == "file" else "inline"
+        return FileResponse(
+            str(resolved),
+            media_type=media,
+            filename=original_filename or None,
+            content_disposition_type=disposition,
+        )
 
     return router
