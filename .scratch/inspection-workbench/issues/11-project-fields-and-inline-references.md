@@ -4,7 +4,7 @@
 
 **Blocked by:** 04 — 建立 revision 保護與統一自動儲存；06 — 完成操作節點、結果節點與基本連線
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 測項共用欄位定義隸屬單一測項，但 UAV、GCS、UAV＋GCS 作業各自保存一份值。
 - [ ] 情境專用欄位只隸屬單一專案情境，即使其他情境名稱相同也不共享值。
