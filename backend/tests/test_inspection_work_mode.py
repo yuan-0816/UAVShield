@@ -261,3 +261,22 @@ def test_mode_switch_endpoint_is_in_openapi_schema() -> None:
     operations = schema["paths"]["/api/inspection-work/mode"]
     assert set(operations) == {"post"}
     assert operations["post"]["operationId"] == "switch_mode_api_inspection_work_mode_post"
+
+
+def test_mode_switch_rejects_value_outside_the_two_modes(tmp_path: Path) -> None:
+    """Only separate or joint can be enabled; a payload claiming both is refused."""
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
+    target = Path(created["path"])
+
+    response = client.post(
+        "/api/inspection-work/mode",
+        json={"path": str(target), "test_item_id": "6.1.2", "mode": "both"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+    stored = read_stored_work(target)
+    assert stored == {} or stored["test_items"]["6.1.2"]["mode"] == "separate"

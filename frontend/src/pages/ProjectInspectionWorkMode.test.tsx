@@ -234,6 +234,35 @@ describe("檢測方式二態滑桿", () => {
     expect(workGets.some((url) => url.includes("target=UAV"))).toBe(true);
   });
 
+  it("切回分開方式時顯示保留作業的原狀態並直接可確認", async () => {
+    const workspace = workspaceBodyWith({
+      ...jointItem(),
+      works: [
+        workSummary("UAV", "work-2", "in_progress", false, 3),
+        workSummary("GCS", "work-3", "not_started", false, 0),
+        workSummary("UAV_GCS", "work-4", "in_progress", true, 1),
+      ],
+    });
+    const { modeCalls } = mockFetch({ workspace, modeResponse: separateItem() });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /地面站盤查/ }));
+    await user.click(screen.getByText("UAV 與 GCS 分開檢測"));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("UAV＋GCS 進行中")).toBeInTheDocument();
+    expect(within(dialog).getByText("UAV 進行中")).toBeInTheDocument();
+    expect(within(dialog).getByText("GCS 未開始")).toBeInTheDocument();
+    // No completed work involved, so no second confirmation is required.
+    expect(within(dialog).getByRole("button", { name: "確認切換" })).toBeEnabled();
+
+    await user.click(within(dialog).getByRole("button", { name: "確認切換" }));
+    expect(modeCalls).toHaveLength(1);
+    expect(modeCalls[0]).toMatchObject({ test_item_id: "6.1.2", mode: "separate" });
+    expect(await screen.findByText("測項 6.1.2・UAV")).toBeInTheDocument();
+  });
+
   it("切換失敗時錯誤顯示在確認視窗內且保留原方式", async () => {
     mockFetch({
       modeError: {
