@@ -9,7 +9,7 @@ WorkTarget = Literal["UAV", "GCS", "UAV_GCS"]
 WorkStatus = Literal["not_started", "in_progress", "completed"]
 InspectionMode = Literal["separate", "joint"]
 NodeKind = Literal["operation", "decision", "result"]
-ScenarioNodeKind = Literal["operation", "result"]
+ScenarioNodeKind = Literal["operation", "decision", "result"]
 ResultType = Literal["pass", "fail", "not_applicable"]
 HandleSide = Literal["top", "bottom", "left", "right"]
 WorkToolState = Literal["unconfirmed", "using", "na"]
@@ -28,6 +28,13 @@ class CanvasPosition(BaseModel):
     y: float
 
 
+class InspectionDecisionOption(BaseModel):
+    """One named single-choice branch of a decision node (ticket 07)."""
+
+    option_id: str
+    text: str = ""
+
+
 class InspectionCanvasNode(BaseModel):
     """One node inside the shared-step chain or a scenario decision tree."""
 
@@ -36,6 +43,11 @@ class InspectionCanvasNode(BaseModel):
     text: str = ""
     # Required for result nodes, forbidden elsewhere.
     result_type: ResultType | None = None
+    # Decision nodes only: single-line question plus stable-id single-choice
+    # options. Questions and options never carry field references. The question
+    # uses default_factory so the OpenAPI field stays optional for clients.
+    question: str = Field(default_factory=str)
+    options: list[InspectionDecisionOption] = Field(default_factory=list[InspectionDecisionOption])
     position: CanvasPosition | None = None
 
 
@@ -47,6 +59,8 @@ class InspectionConnection(BaseModel):
     target_node_id: str
     source_handle: HandleSide = "right"
     target_handle: HandleSide = "left"
+    # Set only when the source is a decision node: which option owns this branch.
+    source_option_id: str | None = None
 
 
 class InspectionScenario(BaseModel):
@@ -54,8 +68,13 @@ class InspectionScenario(BaseModel):
 
     scenario_id: str
     name: str = ""
+    # Moved out of the current inspection: everything is kept, only excluded
+    # from progress and validation until restored.
+    excluded: bool = False
     nodes: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
     connections: list[InspectionConnection] = Field(default_factory=list[InspectionConnection])
+    # Saved decision answers: decision node id -> chosen option id.
+    answers: dict[str, str] = Field(default_factory=dict[str, str])
 
 
 class InspectionWorkData(BaseModel):
@@ -216,6 +235,73 @@ class InspectionCanvasCommandRequest(BaseModel):
     scenario_id: str | None = None
 
 
+class InspectionScenarioCommandRequest(BaseModel):
+    """Address one scenario of one work for a lifecycle command (ticket 10)."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+
+
+class InspectionScenarioOrderRequest(BaseModel):
+    """New order of every currently participating scenario (ticket 10).
+
+    The list must be a permutation of the participating scenario ids; moved-out
+    scenarios keep their stored slots and are not named here.
+    """
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_ids: list[str]
+
+
+class InspectionScenarioDeleteRequest(BaseModel):
+    """Permanently delete one scenario; data-bearing content needs confirmation."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    confirm: bool = False
+
+
+class ScenarioMaterialUsage(BaseModel):
+    """One target material still referenced from the addressed scenario."""
+
+    material_id: str
+    display_name: str
+    usage_count: int
+
+
+class ScenarioDeleteImpact(BaseModel):
+    """Data affected by permanently deleting one scenario (ticket 10).
+
+    The counts cover every category the confirmation dialog lists. Field
+    values, decision answers and report figure groups get their storage from
+    their own tickets; deletion always removes the whole scenario, so those
+    categories leave together with it.
+    """
+
+    scenario_id: str
+    name: str
+    node_count: int
+    connection_count: int
+    field_value_count: int
+    answer_count: int
+    result_count: int
+    figure_group_count: int
+    material_usages: list[ScenarioMaterialUsage] = Field(
+        default_factory=list[ScenarioMaterialUsage]
+    )
+    # No nodes, no connections and no material references: deletable directly.
+    empty: bool
+
+
 class InspectionScenarioNodeRequest(BaseModel):
     """Create one operation or result node wired to an existing source node.
 
@@ -232,6 +318,8 @@ class InspectionScenarioNodeRequest(BaseModel):
     source_node_id: str
     kind: ScenarioNodeKind = "operation"
     result_type: ResultType | None = None
+    # Required when the source is a decision node: which option starts the branch.
+    source_option_id: str | None = None
     source_handle: HandleSide = "right"
     target_handle: HandleSide = "left"
 
@@ -258,8 +346,42 @@ class InspectionScenarioConnectionRequest(BaseModel):
     source_node_id: str
     target_node_id: str
     connection_id: str | None = None
+    source_option_id: str | None = None
     source_handle: HandleSide = "right"
     target_handle: HandleSide = "left"
+
+
+class InspectionScenarioOptionRequest(BaseModel):
+    """Address one decision node for an option structure command (ticket 07)."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    node_id: str
+
+
+class InspectionScenarioOptionDeleteRequest(InspectionScenarioOptionRequest):
+    """Remove one option, its branch link, and the answer that chose it."""
+
+    option_id: str
+
+
+class InspectionAnswerRequest(BaseModel):
+    """Persist one single-choice answer of a decision node (ticket 07).
+
+    The active path only changes after this command succeeds, so a failure
+    leaves the stored answer and the drawn path untouched.
+    """
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    node_id: str
+    option_id: str
 
 
 class InspectionScenarioConnectionDeleteRequest(BaseModel):

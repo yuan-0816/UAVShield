@@ -150,12 +150,12 @@ def test_each_result_type_appears_at_most_once_per_scenario(tmp_path: Path) -> N
     assert payload["issues"][0]["message_key"] == "errors.inspectionWork.duplicateResultType"
 
 
-def test_scenario_still_rejects_decision_nodes_but_allows_results(
+def test_scenario_allows_decision_nodes_and_results(
     tmp_path: Path,
 ) -> None:
     client, target = prepare(tmp_path)
 
-    decision = save_work(
+    saved = save_work(
         client,
         target,
         0,
@@ -170,11 +170,11 @@ def test_scenario_still_rejects_decision_nodes_but_allows_results(
             }
         ],
     )
-    assert decision.status_code == 422, decision.text
-    assert decision.json()["field_path"] == "scenarios.0.nodes.1.kind"
-    assert decision.json()["issues"][0]["message_key"] == (
-        "errors.inspectionWork.invalidScenarioNodeKind"
-    )
+    assert saved.status_code == 200, saved.text
+    assert [node["kind"] for node in saved.json()["scenarios"][0]["nodes"]] == [
+        "operation",
+        "decision",
+    ]
 
 
 def test_node_position_is_saved_and_reopens(tmp_path: Path) -> None:
