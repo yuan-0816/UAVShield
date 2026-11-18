@@ -693,10 +693,22 @@ class InspectionWorkService:
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
+            entry = document.inspection_work.test_items[request.test_item_id]
+            common_field_values: dict[str, str] | None = None
+            if request.common_field_values is not None:
+                # Values without a surviving definition are dropped instead of kept as debris.
+                common_field_values = {
+                    field_id: normalize_single_line(value)
+                    for field_id, value in request.common_field_values.items()
+                    if field_id in entry.common_fields
+                }
+
             update: dict[str, Any] = {
                 "note": note,
                 "revision": work.revision + 1,
             }
+            if common_field_values is not None:
+                update["common_field_values"] = common_field_values
             structure_changed = False
             if request.common_steps is not None or request.scenarios is not None:
                 common_steps = (
@@ -729,8 +741,11 @@ class InspectionWorkService:
                 update["scenarios"] = scenarios
             update["tools_state"] = request.tools_state
             update["tool_ids"] = tool_ids
+            values_changed = (
+                common_field_values is not None and common_field_values != work.common_field_values
+            )
             update["status"] = next_status(
-                work.status, note, structure_changed, request.tools_state
+                work.status, note, structure_changed or values_changed, request.tools_state
             )
             updated = work.model_copy(update=update)
             document = self._replace_work(document, request.test_item_id, request.target, updated)
@@ -1834,6 +1849,7 @@ class InspectionWorkService:
             scenarios=work.scenarios,
             tools_state=work.tools_state,
             tool_ids=list(work.tool_ids),
+            common_field_values=dict(work.common_field_values),
         )
 
     @staticmethod
