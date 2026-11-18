@@ -54,6 +54,9 @@ class InspectionScenario(BaseModel):
 
     scenario_id: str
     name: str = ""
+    # Moved out of the current inspection: everything is kept, only excluded
+    # from progress and validation until restored.
+    excluded: bool = False
     nodes: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
     connections: list[InspectionConnection] = Field(default_factory=list[InspectionConnection])
 
@@ -214,6 +217,16 @@ class InspectionCanvasCommandRequest(BaseModel):
     target: WorkTarget
     expected_revision: int
     scenario_id: str | None = None
+
+
+class InspectionScenarioCommandRequest(BaseModel):
+    """Address one scenario of one work for a lifecycle command (ticket 10)."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
 
 
 class InspectionScenarioNodeRequest(BaseModel):

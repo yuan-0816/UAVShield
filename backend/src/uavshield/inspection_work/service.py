@@ -45,6 +45,7 @@ from uavshield.inspection_work.models import (
     InspectionMode,
     InspectionModeSwitchRequest,
     InspectionScenario,
+    InspectionScenarioCommandRequest,
     InspectionScenarioConnectionDeleteRequest,
     InspectionScenarioConnectionRequest,
     InspectionScenarioNodeDeleteRequest,
@@ -104,6 +105,10 @@ class InspectionWorkInvalidError(Exception):
 
 class InspectionWorkInactiveError(Exception):
     """The addressed work exists but is not enabled under the current mode."""
+
+
+class InspectionWorkCompletedError(Exception):
+    """Scenario lifecycle commands are locked until the work is reopened."""
 
 
 class InspectionModeNotApplicableError(Exception):
@@ -613,6 +618,12 @@ def drop_connection(scenario: InspectionScenario, connection_id: str) -> Inspect
     return scenario.model_copy(update={"connections": connections})
 
 
+def require_editable(work: InspectionWorkData) -> None:
+    """Block scenario lifecycle changes while the work is completed (ticket 10)."""
+    if work.status == "completed":
+        raise InspectionWorkCompletedError
+
+
 def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
     """Works that participate in the current inspection for this test item."""
     if len(item.targets) == 1:
@@ -863,6 +874,35 @@ class InspectionWorkService:
                 if scenario.scenario_id == request.scenario_id:
                     found = True
                     scenario = drop_connection(scenario, request.connection_id)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def exclude_scenario(
+        self, request: InspectionScenarioCommandRequest
+    ) -> InspectionWorkResponse:
+        """Move one scenario out of the current inspection, keeping every field (ticket 10)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            require_editable(work)
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    if scenario.excluded:
+                        raise InspectionWorkInvalidError(
+                            [
+                                ProjectIssue(
+                                    "scenario_id",
+                                    "errors.inspectionWork.scenarioAlreadyExcluded",
+                                )
+                            ]
+                        )
+                    scenario = scenario.model_copy(update={"excluded": True})
                 scenarios.append(scenario)
             if not found:
                 raise InspectionWorkNotFoundError

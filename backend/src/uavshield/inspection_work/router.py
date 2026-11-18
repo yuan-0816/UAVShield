@@ -25,6 +25,7 @@ from uavshield.inspection_work.models import (
     InspectionMaterialTargetRequest,
     InspectionMaterialTrashListResponse,
     InspectionModeSwitchRequest,
+    InspectionScenarioCommandRequest,
     InspectionScenarioConnectionDeleteRequest,
     InspectionScenarioConnectionRequest,
     InspectionScenarioNodeDeleteRequest,
@@ -38,6 +39,7 @@ from uavshield.inspection_work.models import (
 )
 from uavshield.inspection_work.service import (
     InspectionModeNotApplicableError,
+    InspectionWorkCompletedError,
     InspectionWorkInactiveError,
     InspectionWorkInvalidError,
     InspectionWorkNotFoundError,
@@ -121,6 +123,10 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         return error_response(404, "inspection_work_not_found", "errors.inspectionWork.notFound")
     except InspectionWorkInactiveError:
         return error_response(409, "inspection_work_inactive", "errors.inspectionWork.inactiveWork")
+    except InspectionWorkCompletedError:
+        return error_response(
+            409, "inspection_work_completed", "errors.inspectionWork.workCompleted"
+        )
     except InspectionModeNotApplicableError:
         return error_response(
             422,
@@ -276,6 +282,12 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionScenarioConnectionDeleteRequest,
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.delete_scenario_connection(request))
+
+    @router.post("/inspection-work/scenario-exclude", response_model=InspectionWorkResponse)
+    def exclude_scenario(
+        request: InspectionScenarioCommandRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.exclude_scenario(request))
 
     @router.post("/inspection-work/mode", response_model=InspectionTestItemNav)
     def switch_mode(

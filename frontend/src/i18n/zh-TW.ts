@@ -738,6 +738,8 @@ export const zhTW = {
         noteTooLong: "作業備註最多 500 個字元",
         writeFailed: "檢測作業儲存失敗，請確認磁碟狀態後重試",
         inactiveWork: "此作業目前已停用，請先切換檢測方式",
+        workCompleted: "已完成作業的情境已鎖定，請先重新開啟作業再操作",
+        scenarioAlreadyExcluded: "此情境已移出本次檢測",
         modeNotApplicable: "此測項只適用單一檢測對象，無法切換檢測方式",
         duplicateScenarioName: "情境名稱重複，請改用不同名稱",
         entryMustBeOperation: "情境必須以操作節點開始，不能用判斷或結果節點起始",
