@@ -32,6 +32,12 @@ export type AutosaveController<TBody> = {
   retry: () => void;
   /** Adopt a revision produced by a structure command outside this coordinator. */
   sync: (revision: number) => void;
+  /** Resolve when nothing is pending or in flight; reject if the save failed.
+
+    Callers that must not touch the server before local edits are safe, such
+    as switching a decision answer, await this first.
+  */
+  waitUntilSaved: () => Promise<void>;
 };
 
 export function useAutosave<TBody, TResponse>(
@@ -46,6 +52,7 @@ export function useAutosave<TBody, TResponse>(
     editVersion: number;
     sentVersion: number;
   } | null>(null);
+  const waitersRef = useRef<{ resolve: () => void; reject: (error: unknown) => void }[]>([]);
   if (contextRef.current === null) {
     contextRef.current = {
       pending: null,
@@ -59,6 +66,17 @@ export function useAutosave<TBody, TResponse>(
   useEffect(() => {
     optionsRef.current = options;
   });
+
+  function settleWaiters(saved: boolean, error?: unknown): void {
+    const waiters = waitersRef.current.splice(0);
+    for (const waiter of waiters) {
+      if (saved) {
+        waiter.resolve();
+      } else {
+        waiter.reject(error);
+      }
+    }
+  }
 
   async function flush(): Promise<void> {
     const context = contextRef.current;
@@ -81,6 +99,7 @@ export function useAutosave<TBody, TResponse>(
         void flush();
       } else {
         setState({ phase: "saved", error: null });
+        settleWaiters(true);
       }
     } catch (error) {
       if (context.pending === null) {
@@ -88,6 +107,7 @@ export function useAutosave<TBody, TResponse>(
       }
       context.inFlight = false;
       setState({ phase: "failed", error });
+      settleWaiters(false, error);
     }
   }
 
@@ -120,5 +140,15 @@ export function useAutosave<TBody, TResponse>(
     context.revision = revision;
   }
 
-  return { state, schedule, retry, sync };
+  function waitUntilSaved(): Promise<void> {
+    const context = contextRef.current;
+    if (context === null || (!context.inFlight && context.pending === null)) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      waitersRef.current.push({ resolve, reject });
+    });
+  }
+
+  return { state, schedule, retry, sync, waitUntilSaved };
 }

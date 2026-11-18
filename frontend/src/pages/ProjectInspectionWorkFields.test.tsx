@@ -84,6 +84,7 @@ function initialServerWork(): ServerWork {
       {
         scenario_id: "scenario-1",
         name: "USB-A",
+        excluded: false,
         fields: { "sf-1": { field_id: "sf-1", name: "介面名稱" } },
         field_values: { "sf-1": "USB-A" },
         nodes: [
@@ -112,6 +113,7 @@ function initialServerWork(): ServerWork {
       {
         scenario_id: "scenario-2",
         name: "SD 卡",
+        excluded: false,
         fields: { "sf-2": { field_id: "sf-2", name: "介面名稱" } },
         field_values: { "sf-2": "microSD" },
         nodes: [
@@ -322,6 +324,7 @@ function mockInspectionApi(options: MockOptions = {}) {
           {
             scenario_id: `scenario-${server.revision}`,
             name: "",
+            excluded: false,
             fields: {},
             field_values: {},
             nodes: [],

@@ -20,7 +20,16 @@ function scenario(
   nodes: InspectionCanvasNode[] = [],
   connections: NonNullable<InspectionScenario["connections"]> = [],
 ): CanvasScenario {
-  return { scenario_id: scenarioId, name, fields: {}, field_values: {}, nodes, connections };
+  return {
+    scenario_id: scenarioId,
+    name,
+    fields: {},
+    field_values: {},
+    excluded: false,
+    nodes,
+    connections,
+    answers: {},
+  };
 }
 
 describe("檢測作業畫布外層連線", () => {

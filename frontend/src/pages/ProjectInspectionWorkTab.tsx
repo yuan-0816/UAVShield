@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 
 import { ApiRequestError } from "../api/client";
 import {
+  addInspectionDecisionOption,
+  answerInspectionDecision,
   createInspectionCommonField,
   createInspectionCommonStep,
   createInspectionScenario,
@@ -12,12 +14,18 @@ import {
   createInspectionScenarioNode,
   createInspectionScenarioStep,
   deleteInspectionCommonField,
-  deleteInspectionScenarioField,
+  deleteInspectionDecisionOption,
+  deleteInspectionScenario,
   deleteInspectionScenarioConnection,
+  deleteInspectionScenarioField,
   deleteInspectionScenarioNode,
+  excludeInspectionScenario,
   fetchInspectionFields,
   fetchInspectionWork,
   fetchInspectionWorkspace,
+  fetchScenarioDeleteImpact,
+  orderInspectionScenarios,
+  restoreInspectionScenario,
   saveInspectionScenarioConnection,
   saveInspectionWork,
   switchInspectionMode,
@@ -32,6 +40,7 @@ import {
   type InspectionWorkTarget,
   type InspectionWorkToolState,
   type InspectionWorkspaceResponse,
+  type ScenarioDeleteImpact,
 } from "../api/inspectionWork";
 import { translateApiError, translateApiIssues } from "../api/messages";
 import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
@@ -505,6 +514,40 @@ function sameValues(a: Record<string, string>, b: Record<string, string>): boole
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** Reorder helper preserving stable ids: only the display order changes. */
+function moveItem<T>(items: T[], fromIndex: number, toIndex: number): T[] {
+  const next = [...items];
+  const [moved] = next.splice(fromIndex, 1);
+  if (moved !== undefined) {
+    next.splice(toIndex, 0, moved);
+  }
+  return next;
+}
+
+/** Copy only the server's answers for one scenario into the local structure.
+
+  Used when the inspector kept typing while an answer command was in flight:
+  local text edits survive, the stored answer still comes from the server.
+*/
+function mergeScenarioAnswers(
+  local: WorkStructure,
+  server: WorkStructure,
+  scenarioId: string,
+): WorkStructure {
+  const serverScenario = server.scenarios.find((scenario) => scenario.scenario_id === scenarioId);
+  if (serverScenario === undefined) {
+    return local;
+  }
+  return {
+    common_steps: local.common_steps,
+    scenarios: local.scenarios.map((scenario) =>
+      scenario.scenario_id === scenarioId
+        ? { ...scenario, answers: serverScenario.answers }
+        : scenario,
+    ),
+  };
+}
+
 function WorkEditor({
   projectPath,
   work,
@@ -533,10 +576,15 @@ function WorkEditor({
   );
   const [commandError, setCommandError] = useState<string | null>(null);
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
+  const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const revisionRef = useRef(work.revision);
   const structureRef = useRef(structure);
   const commonFieldValuesRef = useRef(commonFieldValues);
   const lastSentRef = useRef<WorkSnapshot | null>(null);
+  const answerInFlightRef = useRef(false);
 
   useEffect(() => {
     structureRef.current = structure;
@@ -615,7 +663,8 @@ function WorkEditor({
   const blocked = !toolsValid || dirty || phase === "saving" || phase === "failed";
   const displayState: SaveState =
     phase === "saving" ? "saving" : phase === "failed" ? "failed" : dirty ? "unsaved" : "saved";
-  const commandsBlocked = phase !== "saved";
+  // Completed works lock scenario lifecycle and canvas edits until reopened.
+  const commandsBlocked = phase !== "saved" || work.status === "completed";
   const failureIssues = translateApiIssues(t, error);
 
   const candidates = projectTools
@@ -792,6 +841,114 @@ function WorkEditor({
     }
   }
 
+  function lifecycleCommand(
+    endpoint: (request: {
+      path: string;
+      test_item_id: string;
+      target: InspectionWorkTarget;
+      expected_revision: number;
+      scenario_id: string;
+    }) => Promise<InspectionWorkResponse>,
+    scenarioId: string,
+  ): void {
+    void runCommand(() =>
+      endpoint({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+      }),
+    );
+  }
+
+  function excludeScenario(scenarioId: string): void {
+    lifecycleCommand(excludeInspectionScenario, scenarioId);
+  }
+
+  function restoreScenario(scenarioId: string): void {
+    lifecycleCommand(restoreInspectionScenario, scenarioId);
+  }
+
+  function reorderScenarios(scenarioIds: string[]): void {
+    void runCommand(() =>
+      orderInspectionScenarios({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_ids: scenarioIds,
+      }),
+    );
+  }
+
+  function applyWorkUpdate(updated: InspectionWorkResponse): void {
+    revisionRef.current = updated.revision;
+    autosave.sync(updated.revision);
+    setStructure(normalizeWorkStructure(updated));
+    onSaved(updated);
+  }
+
+  function openScenarioDelete(scenarioId: string): void {
+    setCommandError(null);
+    setDeleteFailure(null);
+    void (async () => {
+      try {
+        const impact = await fetchScenarioDeleteImpact(
+          projectPath,
+          work.test_item_id,
+          work.target,
+          scenarioId,
+        );
+        if (impact.empty) {
+          await runCommand(() =>
+            deleteInspectionScenario({
+              path: projectPath,
+              test_item_id: work.test_item_id,
+              target: work.target,
+              expected_revision: revisionRef.current,
+              scenario_id: scenarioId,
+              confirm: false,
+            }),
+          );
+          return;
+        }
+        setDeleteImpact(impact);
+      } catch (caught) {
+        setCommandError(translateApiError(t, caught));
+      }
+    })();
+  }
+
+  function closeScenarioDelete(): void {
+    setDeleteImpact(null);
+    setDeleteFailure(null);
+  }
+
+  async function confirmScenarioDelete(): Promise<void> {
+    if (deleteImpact === null || deleteSubmitting) {
+      return;
+    }
+    setDeleteSubmitting(true);
+    setDeleteFailure(null);
+    try {
+      const updated = await deleteInspectionScenario({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: deleteImpact.scenario_id,
+        confirm: true,
+      });
+      applyWorkUpdate(updated);
+      setDeleteImpact(null);
+    } catch (caught) {
+      setDeleteFailure(translateApiError(t, caught));
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  }
+
   function deleteCommonStep(nodeId: string): void {
     const next: WorkStructure = {
       ...structure,
@@ -808,11 +965,8 @@ function WorkEditor({
     setCommandError(null);
     try {
       const updated = await command();
-      revisionRef.current = updated.revision;
-      autosave.sync(updated.revision);
+      applyWorkUpdate(updated);
       const next = normalizeWorkStructure(updated);
-      setStructure(next);
-      onSaved(updated);
       if (onSuccess !== undefined) {
         onSuccess(next);
       }
@@ -885,8 +1039,9 @@ function WorkEditor({
   function addNode(
     scenarioId: string,
     sourceNodeId: string,
-    kind: "operation" | "result",
+    kind: "operation" | "decision" | "result",
     resultType: InspectionResultType | null,
+    sourceOptionId: string | null,
   ): void {
     void runCommand(() =>
       createInspectionScenarioNode({
@@ -898,6 +1053,7 @@ function WorkEditor({
         source_node_id: sourceNodeId,
         kind,
         result_type: resultType,
+        source_option_id: sourceOptionId,
         source_handle: "right",
         target_handle: "left",
       }),
@@ -925,7 +1081,12 @@ function WorkEditor({
         }),
       );
     };
-    if (node.text.trim() === "") {
+    const hasContent =
+      node.kind === "decision"
+        ? (node.question ?? "").trim() !== "" ||
+          (node.options ?? []).some((option) => option.text.trim() !== "")
+        : node.text.trim() !== "";
+    if (!hasContent) {
       run();
       return;
     }
@@ -957,6 +1118,7 @@ function WorkEditor({
         scenario_id: scenarioId,
         source_node_id: candidate.source,
         target_node_id: candidate.target,
+        source_option_id: candidate.sourceOptionId,
         source_handle: candidate.sourceHandle,
         target_handle: candidate.targetHandle,
       }),
@@ -978,6 +1140,7 @@ function WorkEditor({
         connection_id: connectionId,
         source_node_id: candidate.source,
         target_node_id: candidate.target,
+        source_option_id: candidate.sourceOptionId,
         source_handle: candidate.sourceHandle,
         target_handle: candidate.targetHandle,
       }),
@@ -995,6 +1158,177 @@ function WorkEditor({
         connection_id: connectionId,
       }),
     );
+  }
+
+  function editQuestion(nodeId: string, question: string): void {
+    setStructure((previous) => ({
+      common_steps: previous.common_steps,
+      scenarios: previous.scenarios.map((scenario) => ({
+        ...scenario,
+        nodes: scenario.nodes.map((node) =>
+          node.node_id === nodeId ? { ...node, question } : node,
+        ),
+      })),
+    }));
+  }
+
+  function editOptionText(nodeId: string, optionId: string, text: string): void {
+    setStructure((previous) => ({
+      common_steps: previous.common_steps,
+      scenarios: previous.scenarios.map((scenario) => ({
+        ...scenario,
+        nodes: scenario.nodes.map((node) =>
+          node.node_id === nodeId
+            ? {
+                ...node,
+                options: (node.options ?? []).map((option) =>
+                  option.option_id === optionId ? { ...option, text } : option,
+                ),
+              }
+            : node,
+        ),
+      })),
+    }));
+  }
+
+  function addOption(scenarioId: string, nodeId: string): void {
+    void runCommand(() =>
+      addInspectionDecisionOption({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+        node_id: nodeId,
+      }),
+    );
+  }
+
+  function deleteOption(scenarioId: string, nodeId: string, optionId: string): void {
+    const scenario = structure.scenarios.find((entry) => entry.scenario_id === scenarioId);
+    const node = scenario?.nodes.find((entry) => entry.node_id === nodeId);
+    const option = node?.options?.find((entry) => entry.option_id === optionId);
+    if (scenario === undefined || node === undefined || option === undefined) {
+      return;
+    }
+    const branchCount = scenario.connections.filter(
+      (link) => link.source_node_id === nodeId && link.source_option_id === optionId,
+    ).length;
+    const isCurrentAnswer = scenario.answers[nodeId] === optionId;
+    const run = (): void => {
+      void runCommand(() =>
+        deleteInspectionDecisionOption({
+          path: projectPath,
+          test_item_id: work.test_item_id,
+          target: work.target,
+          expected_revision: revisionRef.current,
+          scenario_id: scenarioId,
+          node_id: nodeId,
+          option_id: optionId,
+        }),
+      );
+    };
+    const hasText = option.text.trim() !== "";
+    if (!hasText && branchCount === 0 && !isCurrentAnswer) {
+      run();
+      return;
+    }
+    Modal.confirm({
+      title: t("inspectionWork.canvas.deleteOptionTitle"),
+      content: (
+        <ul>
+          {hasText && <li>{t("inspectionWork.canvas.deleteOptionHasText")}</li>}
+          {branchCount > 0 && (
+            <li>{t("inspectionWork.canvas.deleteOptionBranches", { count: branchCount })}</li>
+          )}
+          {isCurrentAnswer && <li>{t("inspectionWork.canvas.deleteOptionAnswer")}</li>}
+        </ul>
+      ),
+      okText: t("inspectionWork.canvas.deleteOptionConfirm"),
+      cancelText: t("inspectionWork.canvas.cancel"),
+      onOk: run,
+    });
+  }
+
+  function reorderOption(
+    scenarioId: string,
+    nodeId: string,
+    fromIndex: number,
+    toIndex: number,
+  ): void {
+    const next: WorkStructure = {
+      common_steps: structure.common_steps,
+      scenarios: structure.scenarios.map((scenario) =>
+        scenario.scenario_id === scenarioId
+          ? {
+              ...scenario,
+              nodes: scenario.nodes.map((node) =>
+                node.node_id === nodeId
+                  ? { ...node, options: moveItem(node.options ?? [], fromIndex, toIndex) }
+                  : node,
+              ),
+            }
+          : scenario,
+      ),
+    };
+    setStructure(next);
+    scheduleSnapshot(note, next, toolsState, toolIds);
+  }
+
+  /** Switch the single active path only after local edits are safely saved. */
+  async function answerDecision(
+    scenarioId: string,
+    nodeId: string,
+    optionId: string,
+  ): Promise<void> {
+    if (answerInFlightRef.current) {
+      return;
+    }
+    const scenario = structure.scenarios.find((entry) => entry.scenario_id === scenarioId);
+    const previous = scenario?.answers[nodeId] ?? null;
+    if (previous === optionId) {
+      return;
+    }
+    answerInFlightRef.current = true;
+    setCommandError(null);
+    try {
+      // A failing pending save surfaces its own error; leaving both the saved
+      // answer and the drawn path untouched is exactly the required behaviour.
+      await autosave.waitUntilSaved();
+    } catch {
+      answerInFlightRef.current = false;
+      return;
+    }
+    try {
+      const before = structureRef.current;
+      const updated = await answerInspectionDecision({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+        node_id: nodeId,
+        option_id: optionId,
+      });
+      revisionRef.current = updated.revision;
+      autosave.sync(updated.revision);
+      onSaved(updated);
+      const serverStructure = normalizeWorkStructure(updated);
+      if (sameStructure(structureRef.current, before)) {
+        setStructure(serverStructure);
+      } else {
+        setStructure((current) => mergeScenarioAnswers(current, serverStructure, scenarioId));
+      }
+      if (previous !== null) {
+        setInfoMessage(t("inspectionWork.canvas.pathSwitchHint"));
+      }
+    } catch (caught) {
+      setCommandError(
+        `${t("inspectionWork.canvas.answerSaveFailed")}：${translateApiError(t, caught)}`,
+      );
+    } finally {
+      answerInFlightRef.current = false;
+    }
   }
 
   function moveNode(nodeId: string, position: CanvasPoint, scenarioId: string | null): void {
@@ -1038,6 +1372,7 @@ function WorkEditor({
   }
 
   const fieldErrors: Record<string, string> = {};
+  const deleteUsages = deleteImpact?.material_usages ?? [];
   if (phase === "failed" && error instanceof ApiRequestError) {
     for (const issue of error.issues) {
       if (issue.field_path !== undefined && issue.field_path !== null) {
@@ -1206,18 +1541,93 @@ function WorkEditor({
         onAddScenario={addScenario}
         onRenameScenario={renameScenario}
         onCommitScenarioRename={commitScenarioRename}
+        onExcludeScenario={excludeScenario}
+        onRestoreScenario={restoreScenario}
+        onDeleteScenario={openScenarioDelete}
+        onReorderScenarios={reorderScenarios}
         onAddCommonStep={addCommonStep}
         onDeleteCommonStep={deleteCommonStep}
         onAddFirstStep={addFirstStep}
         onEditText={editNodeText}
         onCommitText={commitNodeText}
         onAddNode={addNode}
+        onEditQuestion={editQuestion}
+        onEditOption={editOptionText}
+        onAddOption={addOption}
+        onDeleteOption={deleteOption}
+        onReorderOption={reorderOption}
+        onAnswer={(scenarioId, nodeId, optionId) => {
+          void answerDecision(scenarioId, nodeId, optionId);
+        }}
         onDeleteNode={deleteNode}
         onConnect={connectNode}
         onReconnect={reconnectNode}
         onDeleteConnection={deleteConnection}
         onMoveNode={moveNode}
+        infoMessage={infoMessage}
+        onDismissInfo={() => setInfoMessage(null)}
       />
+      {deleteImpact !== null && (
+        <Modal
+          open
+          title={t("inspectionWork.canvas.deleteScenarioTitle")}
+          okText={t("inspectionWork.canvas.deleteScenarioConfirm")}
+          cancelText={t("inspectionWork.canvas.deleteScenarioCancel")}
+          okButtonProps={{
+            danger: true,
+            autoInsertSpace: false,
+            loading: deleteSubmitting,
+          }}
+          cancelButtonProps={{ autoInsertSpace: false, disabled: deleteSubmitting }}
+          onOk={() => void confirmScenarioDelete()}
+          onCancel={closeScenarioDelete}
+        >
+          <p>
+            {t("inspectionWork.canvas.deleteScenarioLead", {
+              name: deleteImpact.name,
+            })}
+          </p>
+          <ul>
+            <li>{t("inspectionWork.canvas.impactNodes", { count: deleteImpact.node_count })}</li>
+            <li>
+              {t("inspectionWork.canvas.impactConnections", {
+                count: deleteImpact.connection_count,
+              })}
+            </li>
+            <li>{t("inspectionWork.canvas.impactResults", { count: deleteImpact.result_count })}</li>
+            <li>
+              {t("inspectionWork.canvas.impactFields", { count: deleteImpact.field_value_count })}
+            </li>
+            <li>
+              {t("inspectionWork.canvas.impactAnswers", { count: deleteImpact.answer_count })}
+            </li>
+            <li>
+              {t("inspectionWork.canvas.impactFigureGroups", {
+                count: deleteImpact.figure_group_count,
+              })}
+            </li>
+            <li>
+              {t("inspectionWork.canvas.impactMaterials", {
+                count: deleteUsages.reduce((total, usage) => total + usage.usage_count, 0),
+              })}
+            </li>
+          </ul>
+          {deleteUsages.length > 0 && (
+            <ul>
+              {deleteUsages.map((usage) => (
+                <li key={usage.material_id}>
+                  {t("inspectionWork.canvas.materialUsageRow", {
+                    name: usage.display_name,
+                    count: usage.usage_count,
+                  })}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p>{t("inspectionWork.canvas.deleteScenarioMaterialsNote")}</p>
+          {deleteFailure !== null && <Alert type="error" message={deleteFailure} showIcon />}
+        </Modal>
+      )}
     </div>
   );
 }

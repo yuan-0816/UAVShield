@@ -757,9 +757,37 @@ body {
   background: #ffffff;
 }
 
-.inspection-canvas-scenario__header {
+.inspection-canvas-scenario__bar {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: 6px;
   min-height: 32px;
+}
+
+.inspection-canvas-scenario__header {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Title-bar drag grip: dragging here reorders the scenario frame. */
+.inspection-canvas-scenario__grip {
+  flex: none;
+  align-self: stretch;
+  width: 12px;
+  cursor: grab;
+  border-radius: 4px;
+  background-image: radial-gradient(#afb8c1 1.2px, transparent 1.2px);
+  background-size: 7px 7px;
+  background-position: center;
+  background-repeat: repeat-y;
+}
+
+.inspection-canvas-scenario__removed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .inspection-canvas-scenario__error {
@@ -1012,4 +1040,206 @@ body {
 .inspection-canvas-edge-label {
   position: absolute;
   pointer-events: all;
+}
+
+/* --- 決策節點與路徑狀態（ticket 07） --- */
+
+/* Design tokens for every canvas path state; components never hardcode them. */
+:root {
+  --inspection-path-active: #1f6feb;
+  --inspection-path-pending: #57606a;
+  --inspection-path-inactive: #6e7781;
+  --inspection-path-error: #b42318;
+}
+
+.inspection-canvas-node {
+  position: relative;
+}
+
+.inspection-canvas-node--decision {
+  gap: 6px;
+}
+
+.inspection-canvas-node__question {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1f2328;
+  font: inherit;
+  font-size: 13px;
+}
+
+.inspection-canvas-node__question::placeholder {
+  color: #8b949e;
+}
+
+.inspection-canvas-node__question:disabled {
+  background: #f6f8fa;
+  color: #57606a;
+}
+
+.inspection-canvas-node__options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inspection-canvas-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 1px dashed transparent;
+  border-radius: 6px;
+}
+
+.inspection-canvas-option:hover {
+  background: #f6f8fa;
+}
+
+.inspection-canvas-option__grip {
+  flex: none;
+  align-self: stretch;
+  width: 10px;
+  cursor: grab;
+  background-image: radial-gradient(#afb8c1 1.2px, transparent 1.2px);
+  background-size: 6px 6px;
+  background-position: center;
+  background-repeat: repeat-y;
+}
+
+.inspection-canvas-option__text {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1f2328;
+  font: inherit;
+  font-size: 13px;
+}
+
+.inspection-canvas-option__text::placeholder {
+  color: #8b949e;
+}
+
+.inspection-canvas-option__text:disabled {
+  background: #f6f8fa;
+  color: #57606a;
+}
+
+/* Each option owns its branch output: the handle anchors to its own row. */
+.inspection-canvas-option .react-flow__handle {
+  width: 9px;
+  height: 9px;
+}
+
+.inspection-canvas-node__errors {
+  margin: 0;
+  max-height: 36px;
+  padding-left: 16px;
+  overflow: hidden;
+  color: var(--inspection-path-error);
+  font-size: 12px;
+}
+
+.inspection-canvas-node--error {
+  border-color: var(--inspection-path-error);
+  border-style: dashed;
+}
+
+/* Status uses colour plus line style, transparency and a text badge. */
+.inspection-canvas-node__path-state {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  padding: 0 4px;
+  border: 1px dashed #8b949e;
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--inspection-path-pending);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.react-flow__node.inspection-path--active .inspection-canvas-node {
+  border-color: var(--inspection-path-active);
+  box-shadow: 0 0 0 1px var(--inspection-path-active);
+}
+
+.react-flow__node.inspection-path--pending .inspection-canvas-node {
+  border-style: dashed;
+  border-color: #8b949e;
+}
+
+.react-flow__node.inspection-path--inactive {
+  opacity: 0.45;
+}
+
+.react-flow__edge.inspection-path--active .react-flow__edge-path {
+  stroke: var(--inspection-path-active);
+  stroke-width: 3;
+}
+
+.react-flow__edge.inspection-path--pending .react-flow__edge-path {
+  stroke: var(--inspection-path-pending);
+  stroke-dasharray: 6 4;
+}
+
+.react-flow__edge.inspection-path--inactive .react-flow__edge-path {
+  stroke: var(--inspection-path-inactive);
+  opacity: 0.4;
+}
+
+.inspection-work-canvas__legend {
+  padding: 6px 10px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--inspection-path-pending);
+  font-size: 12px;
+}
+
+.inspection-work-canvas__legend-title {
+  margin: 0 0 4px;
+  color: #1f2328;
+  font-weight: 600;
+}
+
+.inspection-work-canvas__legend ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inspection-work-canvas__legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inspection-work-canvas__legend-line {
+  display: inline-block;
+  width: 28px;
+  height: 0;
+  border-top: 3px solid var(--inspection-path-active);
+}
+
+.inspection-work-canvas__legend-line--pending {
+  border-top: 2px dashed var(--inspection-path-pending);
+}
+
+.inspection-work-canvas__legend-line--inactive {
+  border-top: 2px solid var(--inspection-path-inactive);
+  opacity: 0.45;
+}
+
+.inspection-work-canvas__legend-line--error {
+  border-top: 2px dashed var(--inspection-path-error);
 }
