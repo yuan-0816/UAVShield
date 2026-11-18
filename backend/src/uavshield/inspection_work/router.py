@@ -13,6 +13,7 @@ from uavshield.inspection_work.material_storage import (
     MaterialWriteError,
 )
 from uavshield.inspection_work.models import (
+    InspectionAnswerRequest,
     InspectionCanvasCommandRequest,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialCopyRequest,
@@ -31,6 +32,8 @@ from uavshield.inspection_work.models import (
     InspectionScenarioDeleteRequest,
     InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
+    InspectionScenarioOptionDeleteRequest,
+    InspectionScenarioOptionRequest,
     InspectionScenarioOrderRequest,
     InspectionTestItemNav,
     InspectionWorkResponse,
@@ -326,6 +329,24 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionScenarioCommandRequest,
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.restore_scenario(request))
+
+    @router.post("/inspection-work/decision-option", response_model=InspectionWorkResponse)
+    def add_decision_option(
+        request: InspectionScenarioOptionRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.add_decision_option(request))
+
+    @router.delete("/inspection-work/decision-option", response_model=InspectionWorkResponse)
+    def delete_decision_option(
+        request: InspectionScenarioOptionDeleteRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.delete_decision_option(request))
+
+    @router.post("/inspection-work/answer", response_model=InspectionWorkResponse)
+    def answer_decision(
+        request: InspectionAnswerRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.answer_decision(request))
 
     @router.post("/inspection-work/mode", response_model=InspectionTestItemNav)
     def switch_mode(

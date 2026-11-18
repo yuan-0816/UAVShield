@@ -27,6 +27,12 @@ export type InspectionScenarioDeleteRequest =
   components["schemas"]["InspectionScenarioDeleteRequest"];
 export type ScenarioDeleteImpact = components["schemas"]["ScenarioDeleteImpact"];
 export type InspectionConnection = components["schemas"]["InspectionConnection"];
+export type InspectionDecisionOption = components["schemas"]["InspectionDecisionOption"];
+export type InspectionAnswerRequest = components["schemas"]["InspectionAnswerRequest"];
+export type InspectionScenarioOptionRequest =
+  components["schemas"]["InspectionScenarioOptionRequest"];
+export type InspectionScenarioOptionDeleteRequest =
+  components["schemas"]["InspectionScenarioOptionDeleteRequest"];
 export type InspectionResultType = NonNullable<
   components["schemas"]["InspectionCanvasNode"]["result_type"]
 >;
@@ -183,6 +189,33 @@ export function deleteInspectionScenario(
   request: InspectionScenarioDeleteRequest,
 ): Promise<InspectionWorkResponse> {
   return postCanvasCommand("/api/inspection-work/scenario-delete", request);
+}
+
+export function addInspectionDecisionOption(
+  request: InspectionScenarioOptionRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/decision-option", request);
+}
+
+export function deleteInspectionDecisionOption(
+  request: InspectionScenarioOptionDeleteRequest,
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>("/api/inspection-work/decision-option", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+/** Persist one decision answer; the caller redraws the path only on success. */
+export function answerInspectionDecision(
+  request: InspectionAnswerRequest,
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>("/api/inspection-work/answer", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
 }
 
 export function fetchInspectionMaterials(
