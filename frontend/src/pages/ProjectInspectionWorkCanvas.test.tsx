@@ -92,6 +92,15 @@ function mockInspectionApi(options: ApiMockOptions = {}) {
     if (url.includes("/api/inspection-work/workspace")) {
       return jsonResponse(workspaceBody);
     }
+    if (url.includes("/api/inspection-work/materials")) {
+      return jsonResponse({
+        project_id: "project-1",
+        test_item_id: "6.1.1",
+        target: "UAV",
+        photos: [],
+        files: [],
+      });
+    }
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push({ path: url, body });
