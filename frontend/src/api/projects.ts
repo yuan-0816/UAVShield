@@ -56,3 +56,21 @@ export function photoContentUrl(path: string, slotId: string, nonce: number): st
   const params = new URLSearchParams({ path, slot_id: slotId, t: String(nonce) });
   return `/api/projects/photos/content?${params.toString()}`;
 }
+
+export type ProjectUploadSessionResponse = components["schemas"]["ProjectUploadSessionResponse"];
+export type ProjectCloseResponse = components["schemas"]["ProjectCloseResponse"];
+
+export function fetchUploadSession(path: string): Promise<ProjectUploadSessionResponse> {
+  const params = new URLSearchParams({ path });
+  return apiRequest<ProjectUploadSessionResponse>(
+    `/api/projects/upload-session?${params.toString()}`,
+  );
+}
+
+export function closeProject(path: string): Promise<ProjectCloseResponse> {
+  return apiRequest<ProjectCloseResponse>("/api/projects/close", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
