@@ -54,6 +54,8 @@ from uavshield.inspection_work.models import (
     InspectionScenario,
     InspectionScenarioConnectionDeleteRequest,
     InspectionScenarioConnectionRequest,
+    InspectionScenarioFieldCreateRequest,
+    InspectionScenarioFieldUpdateRequest,
     InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
     InspectionTestItemNav,
@@ -119,6 +121,10 @@ class InspectionModeNotApplicableError(Exception):
 
 class InspectionWorkWriteError(Exception):
     pass
+
+
+class InspectionFieldNotFoundError(Exception):
+    """The addressed field definition does not exist in its scope."""
 
 
 class StructureCommandRequest(Protocol):
@@ -234,6 +240,8 @@ def structure_signature(
             (
                 scenario.scenario_id,
                 scenario.name,
+                tuple(sorted((field_id, d.name) for field_id, d in scenario.fields.items())),
+                tuple(sorted(scenario.field_values.items())),
                 tuple(_node_signature(node) for node in scenario.nodes),
                 tuple(_connection_signature(connection) for connection in scenario.connections),
             )
@@ -615,6 +623,32 @@ def drop_connection(scenario: InspectionScenario, connection_id: str) -> Inspect
     return scenario.model_copy(update={"connections": connections})
 
 
+def normalize_scenario_fields(
+    scenario_index: int, scenario: InspectionScenario
+) -> tuple[dict[str, InspectionFieldDefinition], dict[str, str], list[ProjectIssue]]:
+    """Single-line names unique per scenario; values trimmed, orphans dropped."""
+    issues: list[ProjectIssue] = []
+    normalized: dict[str, InspectionFieldDefinition] = {}
+    seen: set[str] = set()
+    for position, (field_id, definition) in enumerate(scenario.fields.items()):
+        name = normalize_single_line(definition.name)
+        field_path = f"scenarios.{scenario_index}.fields.{position}.name"
+        if not name:
+            issues.append(ProjectIssue(field_path, "errors.inspectionWork.fieldNameRequired"))
+        elif len(name) > MAX_FIELD_NAME_LENGTH:
+            issues.append(ProjectIssue(field_path, "errors.inspectionWork.fieldNameTooLong"))
+        elif name.casefold() in seen:
+            issues.append(ProjectIssue(field_path, "errors.inspectionWork.duplicateFieldName"))
+        seen.add(name.casefold())
+        normalized[field_id] = definition.model_copy(update={"name": name})
+    field_values = {
+        field_id: normalize_single_line(value)
+        for field_id, value in scenario.field_values.items()
+        if field_id in normalized
+    }
+    return normalized, field_values, issues
+
+
 def validate_field_references(
     common_fields: dict[str, InspectionFieldDefinition],
     common_steps: list[InspectionCanvasNode],
@@ -645,6 +679,26 @@ def validate_field_references(
                 if field_id not in allowed:
                     claim(f"scenarios.{scenario_index}.nodes.{node_index}.text")
     return issues
+
+
+def scenario_of(work: InspectionWorkData, scenario_id: str) -> InspectionScenario:
+    """The addressed scenario of this work, or nothing."""
+    for scenario in work.scenarios:
+        if scenario.scenario_id == scenario_id:
+            return scenario
+    raise InspectionWorkNotFoundError
+
+
+def with_scenario(work: InspectionWorkData, scenario: InspectionScenario) -> InspectionWorkData:
+    """Replace one scenario in place, keeping the saved order."""
+    return work.model_copy(
+        update={
+            "scenarios": [
+                scenario if entry.scenario_id == scenario.scenario_id else entry
+                for entry in work.scenarios
+            ]
+        }
+    )
 
 
 def validate_field_name(name: str, existing: dict[str, InspectionFieldDefinition]) -> None:
@@ -751,19 +805,29 @@ class InspectionWorkService:
                     for step in common_steps
                 ]
                 scenarios = request.scenarios if request.scenarios is not None else work.scenarios
-                scenarios = [
-                    scenario.model_copy(
-                        update={
-                            "name": normalize_single_line(scenario.name),
-                            "nodes": [
-                                node.model_copy(update={"text": normalize_node_text(node.text)})
-                                for node in scenario.nodes
-                            ],
-                        }
+                normalized_scenarios: list[InspectionScenario] = []
+                field_issues: list[ProjectIssue] = []
+                for scenario_index, scenario in enumerate(scenarios):
+                    fields, field_values, issues = normalize_scenario_fields(
+                        scenario_index, scenario
                     )
-                    for scenario in scenarios
-                ]
+                    field_issues.extend(issues)
+                    normalized_scenarios.append(
+                        scenario.model_copy(
+                            update={
+                                "name": normalize_single_line(scenario.name),
+                                "fields": fields,
+                                "field_values": field_values,
+                                "nodes": [
+                                    node.model_copy(update={"text": normalize_node_text(node.text)})
+                                    for node in scenario.nodes
+                                ],
+                            }
+                        )
+                    )
+                scenarios = normalized_scenarios
                 issues = validate_canvas(common_steps, scenarios)
+                issues.extend(field_issues)
                 issues.extend(
                     validate_field_references(entry.common_fields, common_steps, scenarios)
                 )
@@ -1036,6 +1100,49 @@ class InspectionWorkService:
             )
             self._persist(resolved, document)
             return self._fields_response(document, standard, request.test_item_id, request.target)
+
+    def create_scenario_field(
+        self, request: InspectionScenarioFieldCreateRequest
+    ) -> InspectionWorkResponse:
+        """Add one scenario-scoped field to the addressed scenario (ticket 11)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenario = scenario_of(work, request.scenario_id)
+            name = normalize_single_line(request.name)
+            validate_field_name(name, scenario.fields)
+            definition = InspectionFieldDefinition(field_id=uuid.uuid4().hex, name=name)
+            updated = scenario.model_copy(
+                update={"fields": {**scenario.fields, definition.field_id: definition}}
+            )
+            return with_scenario(work, updated)
+
+        return self._apply_structure_change(request, change)
+
+    def update_scenario_field(
+        self, request: InspectionScenarioFieldUpdateRequest
+    ) -> InspectionWorkResponse:
+        """Rename one scenario field; tokens keep pointing at the stable id."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenario = scenario_of(work, request.scenario_id)
+            existing = scenario.fields.get(request.field_id)
+            if existing is None:
+                raise InspectionFieldNotFoundError
+            name = normalize_single_line(request.name)
+            others = {
+                field_id: definition
+                for field_id, definition in scenario.fields.items()
+                if field_id != request.field_id
+            }
+            validate_field_name(name, others)
+            renamed = existing.model_copy(update={"name": name})
+            fields = {
+                field_id: renamed if field_id == request.field_id else definition
+                for field_id, definition in scenario.fields.items()
+            }
+            return with_scenario(work, scenario.model_copy(update={"fields": fields}))
+
+        return self._apply_structure_change(request, change)
 
     def list_materials(
         self, raw_path: str, test_item_id: str, target: WorkTarget

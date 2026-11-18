@@ -302,3 +302,201 @@ def test_field_tokens_must_resolve_inside_their_scope(tmp_path: Path) -> None:
     assert accepted.status_code == 200, accepted.text
     reopened = read_work(client, target)
     assert reopened.json()["scenarios"][0]["field_values"] == {"sf-1": "USB-A"}
+
+
+def create_scenario_field(
+    client: TestClient,
+    target: Path,
+    scenario_id: str,
+    name: str,
+    expected_revision: int,
+) -> Any:
+    return client.post(
+        "/api/inspection-work/scenario-field",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": expected_revision,
+            "scenario_id": scenario_id,
+            "name": name,
+        },
+    )
+
+
+def rename_scenario_field(
+    client: TestClient,
+    target: Path,
+    scenario_id: str,
+    field_id: str,
+    name: str,
+    expected_revision: int,
+) -> Any:
+    return client.patch(
+        "/api/inspection-work/scenario-field",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "expected_revision": expected_revision,
+            "scenario_id": scenario_id,
+            "field_id": field_id,
+            "name": name,
+        },
+    )
+
+
+def test_scenario_field_commands_create_and_rename_with_revision(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "USB-A",
+                "fields": {},
+                "nodes": [{"node_id": "entry-1", "kind": "operation", "text": ""}],
+            }
+        ],
+    )
+
+    created = create_scenario_field(client, target, "scenario-1", "  介面名稱  ", 1)
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["revision"] == 2
+    fields = body["scenarios"][0]["fields"]
+    assert len(fields) == 1
+    field_id = next(iter(fields))
+    assert fields[field_id]["name"] == "介面名稱"
+
+    duplicate = create_scenario_field(client, target, "scenario-1", "介面名稱", 2)
+    assert duplicate.status_code == 422, duplicate.text
+    assert duplicate.json()["field_path"] == "name"
+    assert duplicate.json()["issues"][0]["message_key"] == (
+        "errors.inspectionWork.duplicateFieldName"
+    )
+
+    blank = create_scenario_field(client, target, "scenario-1", "   ", 2)
+    assert blank.status_code == 422, blank.text
+    assert blank.json()["issues"][0]["message_key"] == "errors.inspectionWork.fieldNameRequired"
+
+    renamed = rename_scenario_field(client, target, "scenario-1", field_id, "連接埠名稱", 2)
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["revision"] == 3
+    assert renamed.json()["scenarios"][0]["fields"] == {
+        field_id: {"field_id": field_id, "name": "連接埠名稱"}
+    }
+
+    stale = rename_scenario_field(client, target, "scenario-1", field_id, "其他名稱", 2)
+    assert stale.status_code == 409, stale.text
+
+    missing = rename_scenario_field(client, target, "scenario-1", "ghost", "名稱", 3)
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["message_key"] == "errors.inspectionWork.fieldNotFound"
+
+    reopened = read_work(client, target)
+    assert reopened.json()["scenarios"][0]["fields"] == {
+        field_id: {"field_id": field_id, "name": "連接埠名稱"}
+    }
+
+
+def test_scenario_field_values_are_isolated_per_scenario(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    # Two scenarios may each own a field with the same display name.
+    save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "USB-A",
+                "fields": {"usb-field": {"field_id": "usb-field", "name": "介面名稱"}},
+                "nodes": [{"node_id": "entry-1", "kind": "operation", "text": ""}],
+            },
+            {
+                "scenario_id": "scenario-2",
+                "name": "SD 卡",
+                "fields": {"sd-field": {"field_id": "sd-field", "name": "介面名稱"}},
+                "nodes": [{"node_id": "entry-2", "kind": "operation", "text": ""}],
+            },
+        ],
+    )
+    saved = save_work(
+        client,
+        target,
+        1,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "USB-A",
+                "fields": {"usb-field": {"field_id": "usb-field", "name": "介面名稱"}},
+                "field_values": {"usb-field": "USB 3.2"},
+                "nodes": [{"node_id": "entry-1", "kind": "operation", "text": ""}],
+            },
+            {
+                "scenario_id": "scenario-2",
+                "name": "SD 卡",
+                "fields": {"sd-field": {"field_id": "sd-field", "name": "介面名稱"}},
+                "field_values": {"sd-field": "microSD"},
+                "nodes": [{"node_id": "entry-2", "kind": "operation", "text": ""}],
+            },
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert body["scenarios"][0]["field_values"] == {"usb-field": "USB 3.2"}
+    assert body["scenarios"][1]["field_values"] == {"sd-field": "microSD"}
+
+    reopened = read_work(client, target)
+    scenarios = reopened.json()["scenarios"]
+    assert scenarios[0]["fields"]["usb-field"]["name"] == "介面名稱"
+    assert scenarios[1]["fields"]["sd-field"]["name"] == "介面名稱"
+    assert scenarios[0]["field_values"] == {"usb-field": "USB 3.2"}
+    assert scenarios[1]["field_values"] == {"sd-field": "microSD"}
+
+
+def test_scenario_field_names_and_values_are_validated_on_save(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+
+    duplicate = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "USB-A",
+                "fields": {
+                    "a": {"field_id": "a", "name": "介面名稱"},
+                    "b": {"field_id": "b", "name": "  介面名稱 "},
+                },
+                "nodes": [{"node_id": "entry-1", "kind": "operation", "text": ""}],
+            }
+        ],
+    )
+    assert duplicate.status_code == 422, duplicate.text
+    payload = duplicate.json()
+    assert payload["field_path"] == "scenarios.0.fields.1.name"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.duplicateFieldName"
+
+    accepted = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "USB-A",
+                "fields": {"a": {"field_id": "a", "name": "  連接埠  名稱 "}},
+                "field_values": {"a": "  USB\n3.2 ", "ghost": "殘值"},
+                "nodes": [{"node_id": "entry-1", "kind": "operation", "text": ""}],
+            }
+        ],
+    )
+    assert accepted.status_code == 200, accepted.text
+    scenario = accepted.json()["scenarios"][0]
+    assert scenario["fields"]["a"]["name"] == "連接埠 名稱"
+    assert scenario["field_values"] == {"a": "USB 3.2"}

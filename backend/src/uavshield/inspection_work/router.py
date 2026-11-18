@@ -29,6 +29,8 @@ from uavshield.inspection_work.models import (
     InspectionModeSwitchRequest,
     InspectionScenarioConnectionDeleteRequest,
     InspectionScenarioConnectionRequest,
+    InspectionScenarioFieldCreateRequest,
+    InspectionScenarioFieldUpdateRequest,
     InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
     InspectionTestItemNav,
@@ -39,6 +41,7 @@ from uavshield.inspection_work.models import (
     WorkTarget,
 )
 from uavshield.inspection_work.service import (
+    InspectionFieldNotFoundError,
     InspectionModeNotApplicableError,
     InspectionWorkInactiveError,
     InspectionWorkInvalidError,
@@ -121,6 +124,10 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         return error_response(500, "standard_corrupt", "errors.standards.corrupt")
     except InspectionWorkNotFoundError:
         return error_response(404, "inspection_work_not_found", "errors.inspectionWork.notFound")
+    except InspectionFieldNotFoundError:
+        return error_response(
+            404, "inspection_field_not_found", "errors.inspectionWork.fieldNotFound"
+        )
     except InspectionWorkInactiveError:
         return error_response(409, "inspection_work_inactive", "errors.inspectionWork.inactiveWork")
     except InspectionModeNotApplicableError:
@@ -296,6 +303,18 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionFieldCreateRequest,
     ) -> InspectionFieldsResponse | JSONResponse:
         return _run(lambda: service.create_common_field(request))
+
+    @router.post("/inspection-work/scenario-field", response_model=InspectionWorkResponse)
+    def create_scenario_field(
+        request: InspectionScenarioFieldCreateRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.create_scenario_field(request))
+
+    @router.patch("/inspection-work/scenario-field", response_model=InspectionWorkResponse)
+    def update_scenario_field(
+        request: InspectionScenarioFieldUpdateRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.update_scenario_field(request))
 
     @router.get(
         "/inspection-work/materials",
