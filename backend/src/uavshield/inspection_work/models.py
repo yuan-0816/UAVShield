@@ -472,3 +472,49 @@ class InspectionMaterialTrashListResponse(BaseModel):
     test_item_id: str
     target: WorkTarget
     items: list[MaterialTrashRecord] = Field(default_factory=list[MaterialTrashRecord])
+
+
+FlowProblemType = Literal[
+    "scenario_entry_missing",
+    "operation_blank",
+    "result_missing",
+    "result_unreachable",
+    "connection_cycle",
+    "connection_cross_scenario",
+    "connection_endpoint_invalid",
+    "connection_duplicate_successor",
+    "decision_question_blank",
+    "decision_option_count",
+    "decision_option_blank",
+    "decision_option_duplicate",
+]
+FlowProblemElementKind = Literal["scenario", "node", "connection"]
+
+
+class FlowProblem(BaseModel):
+    """One flow problem of an inspection work with stable locating data (ticket 08).
+
+    `message_key` names an i18n resource; `scenario_id` is the owning
+    participating scenario (null for shared steps); `element_kind` plus
+    `element_ids` locate the canvas element without parsing message text.
+    """
+
+    problem_type: FlowProblemType
+    message_key: str
+    params: dict[str, str] = Field(default_factory=dict[str, str])
+    scenario_id: str | None = None
+    element_kind: FlowProblemElementKind
+    element_ids: list[str] = Field(default_factory=list[str])
+
+
+class InspectionFlowProblemsResponse(BaseModel):
+    """Structured flow problem list of one work; the completion authority (ticket 08)."""
+
+    project_id: str
+    chapter_id: str
+    test_item_id: str
+    target: WorkTarget
+    work_id: str
+    revision: int
+    problems: list[FlowProblem] = Field(default_factory=list[FlowProblem])
+    count: int = 0

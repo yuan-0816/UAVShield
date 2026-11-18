@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol, cast
 
+from uavshield.inspection_work.flow_validation import collect_flow_problems
 from uavshield.inspection_work.material_storage import (
     MaterialPathInvalidError,
     MaterialStorage,
@@ -35,6 +36,7 @@ from uavshield.inspection_work.models import (
     InspectionChapterNav,
     InspectionConnection,
     InspectionDecisionOption,
+    InspectionFlowProblemsResponse,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
@@ -966,6 +968,29 @@ class InspectionWorkService:
                 self._persist(resolved, document)
             chapter_id, work = self._locate(document, standard, test_item_id, target)
             return self._work_response(document, chapter_id, test_item_id, work)
+
+    def flow_problems(
+        self, raw_path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionFlowProblemsResponse:
+        """Structured flow problem list of one saved work (ticket 08)."""
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            chapter_id, work = self._locate(document, standard, test_item_id, target)
+            problems = collect_flow_problems(work.common_steps, work.scenarios)
+            return InspectionFlowProblemsResponse(
+                project_id=document.project_id,
+                chapter_id=chapter_id,
+                test_item_id=test_item_id,
+                target=target,
+                work_id=work.work_id,
+                revision=work.revision,
+                problems=problems,
+                count=len(problems),
+            )
 
     def save_work(self, request: InspectionWorkSaveRequest) -> InspectionWorkResponse:
         resolved = self._resolve(request.path)
