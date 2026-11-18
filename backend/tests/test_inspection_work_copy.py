@@ -215,16 +215,18 @@ def prepare_joint_work(tmp_path: Path) -> tuple[TestClient, Path, dict[str, Any]
     )
 
 
-def test_copy_joint_structure_reaches_empty_uav_work_with_fresh_ids(
+@pytest.mark.parametrize("destination", ["UAV", "GCS"])
+def test_copy_joint_structure_reaches_empty_destination_with_fresh_ids(
     tmp_path: Path,
+    destination: str,
 ) -> None:
     client, target, seed = prepare_joint_work(tmp_path)
 
-    response = copy_structure(client, target, "UAV_GCS", "UAV")
+    response = copy_structure(client, target, "UAV_GCS", destination)
 
     assert response.status_code == 200, response.text
     copied = response.json()
-    assert copied["target"] == "UAV"
+    assert copied["target"] == destination
     assert copied["status"] == "not_started"
     assert copied["revision"] == 1
 
@@ -266,7 +268,43 @@ def test_copy_joint_structure_reaches_empty_uav_work_with_fresh_ids(
         "inspection_work"
     ]["materials"]["6.1.2"]
     assert materials["UAV_GCS"]["photos"][seed["material_id"]]["usage_ids"] == ["usage-1"]
-    assert materials.get("UAV", {}).get("photos", {}) == {}
+    assert materials.get(destination, {}).get("photos", {}) == {}
+
+
+def test_copy_split_structure_into_the_blank_joint_work(tmp_path: Path) -> None:
+    """The other direction: one split work becomes the joint work's source."""
+    client, target = prepare(tmp_path)
+    field_id = create_common_field(client, target, "受測設備型號", work_target="UAV").json()[
+        "common_fields"
+    ][0]["field_id"]
+    photo = upload(
+        client, target, "UAV證據.png", PNG_BYTES, "image/png", test_item_id="6.1.2", target="UAV"
+    ).json()
+    tool = add_project_tool(client, target, "6.1.2")
+    saved = save_work(
+        client, target, "UAV", 0, **split_structure(field_id, photo["material_id"], tool["tool_id"])
+    )
+    assert saved.status_code == 200, saved.text
+    # Switching creates the blank joint work, then split mode is enabled again.
+    assert switch_mode(client, target, "joint").status_code == 200
+    assert switch_mode(client, target, "separate").status_code == 200
+
+    response = copy_structure(client, target, "UAV", "UAV_GCS")
+
+    assert response.status_code == 200, response.text
+    copied = response.json()
+    assert copied["target"] == "UAV_GCS"
+    assert copied["status"] == "not_started"
+    assert [scenario["name"] for scenario in copied["scenarios"]] == ["UAV 情境"]
+    assert copied["scenarios"][0]["scenario_id"] != "uav-scenario"
+    assert copied["scenarios"][0]["answers"] == {}
+    assert copied["common_steps"][0]["figure_groups"][0]["usages"] == []
+
+    works = stored_inspection(target)["test_items"]["6.1.2"]["works"]
+    assert works["UAV"]["status"] == "in_progress"
+    assert works["UAV"]["scenarios"][0]["scenario_id"] == "uav-scenario"
+    assert works["UAV_GCS"]["common_field_values"] == {}
+    assert works["UAV_GCS"]["tools_state"] == "unconfirmed"
 
 
 def test_copy_rebuilds_field_definitions_and_drops_execution_data(tmp_path: Path) -> None:
