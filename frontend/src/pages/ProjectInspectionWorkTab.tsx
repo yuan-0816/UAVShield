@@ -441,6 +441,9 @@ function WorkPane({
         projectPath={projectPath}
         testItemId={item.test_item_id}
         target={target}
+        copyTargets={activeTargets
+          .map((work) => work.target)
+          .filter((workTarget) => workTarget !== target)}
       />
     </section>
   );

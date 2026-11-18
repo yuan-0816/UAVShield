@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   confirmInspectionMaterialMissing,
+  copyInspectionMaterial,
   deleteInspectionMaterial,
   fetchInspectionMaterialTrash,
   fetchInspectionMaterials,
@@ -81,10 +82,14 @@ function MaterialRow({
   record,
   onUpdated,
   onRemoved,
+  copyTargets,
+  onCopied,
 }: MaterialsProps & {
   record: InspectionMaterialRecord;
   onUpdated: (r: InspectionMaterialRecord) => void;
   onRemoved: () => void;
+  copyTargets: InspectionWorkTarget[];
+  onCopied: () => void;
 }) {
   const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
@@ -95,6 +100,10 @@ function MaterialRow({
   const [confirmFailure, setConfirmFailure] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<unknown>(null);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [copyFailure, setCopyFailure] = useState<unknown>(null);
+  const [copyDestination, setCopyDestination] = useState<InspectionWorkTarget | null>(null);
 
   const kind: Kind = record.kind;
   const contentUrl = inspectionMaterialContentUrl(
@@ -160,6 +169,33 @@ function MaterialRow({
       setDeleteFailure(error);
     } finally {
       setDeleting(false);
+    }
+  }
+
+  function openCopy(): void {
+    setCopyDestination(copyTargets[0] ?? null);
+    setCopyFailure(null);
+    setCopyOpen(true);
+  }
+
+  async function copyToTarget(): Promise<void> {
+    if (copying || copyDestination === null) return;
+    setCopying(true);
+    setCopyFailure(null);
+    try {
+      await copyInspectionMaterial({
+        path: projectPath,
+        test_item_id: testItemId,
+        source_target: target,
+        destination_target: copyDestination,
+        material_id: record.material_id,
+      });
+      setCopyOpen(false);
+      onCopied();
+    } catch (error) {
+      setCopyFailure(error);
+    } finally {
+      setCopying(false);
     }
   }
 
@@ -249,6 +285,7 @@ function MaterialRow({
       <Button loading={deleting} onClick={() => void moveToTrash()}>
         {t("inspectionWork.materials.moveToTrash")}
       </Button>
+      <Button onClick={openCopy}>{t("inspectionWork.materials.copy")}</Button>
       {deleteFailure !== null && (
         <Alert
           type="error"
@@ -263,6 +300,45 @@ function MaterialRow({
           }
           showIcon
         />
+      )}
+      {copyOpen && (
+        <Modal
+          open
+          title={t("inspectionWork.materials.copyTitle")}
+          okText={t("inspectionWork.materials.copyConfirm")}
+          cancelText={t("inspectionWork.materials.copyCancel")}
+          okButtonProps={{ autoInsertSpace: false, disabled: copyDestination === null }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          confirmLoading={copying}
+          onOk={() => void copyToTarget()}
+          onCancel={() => {
+            setCopyOpen(false);
+            setCopyFailure(null);
+          }}
+        >
+          <p>{t("inspectionWork.materials.copyHint")}</p>
+          {copyTargets.length === 0 ? (
+            <p>{t("inspectionWork.materials.copyNoTargets")}</p>
+          ) : (
+            <Radio.Group
+              value={copyDestination}
+              onChange={(event) => setCopyDestination(event.target.value as InspectionWorkTarget)}
+              options={copyTargets.map((item) => ({
+                value: item,
+                label: t(`inspectionWork.targets.${item}`),
+              }))}
+              aria-label={t("inspectionWork.materials.copyTargetLabel")}
+            />
+          )}
+          {copyFailure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.copyFailed")}
+              description={translateApiError(t, copyFailure)}
+              showIcon
+            />
+          )}
+        </Modal>
       )}
     </li>
   );
@@ -411,7 +487,8 @@ export function ProjectInspectionWorkMaterials({
   projectPath,
   testItemId,
   target,
-}: MaterialsProps) {
+  copyTargets = [],
+}: MaterialsProps & { copyTargets?: InspectionWorkTarget[] }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const queryKey = ["inspection-materials", projectPath, testItemId, target];
@@ -564,6 +641,10 @@ export function ProjectInspectionWorkMaterials({
     void queryClient.invalidateQueries({ queryKey });
   }
 
+  function handleCopied(): void {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+
   function refreshTrash(): void {
     void queryClient.invalidateQueries({ queryKey: trashQueryKey });
     void queryClient.invalidateQueries({ queryKey });
@@ -709,6 +790,8 @@ export function ProjectInspectionWorkMaterials({
                 record={record}
                 onUpdated={handleUpdated}
                 onRemoved={handleRemoved}
+                copyTargets={copyTargets}
+                onCopied={handleCopied}
               />
             ))}
           </ul>
@@ -724,6 +807,8 @@ export function ProjectInspectionWorkMaterials({
                 record={record}
                 onUpdated={handleUpdated}
                 onRemoved={handleRemoved}
+                copyTargets={copyTargets}
+                onCopied={handleCopied}
               />
             ))}
           </ul>

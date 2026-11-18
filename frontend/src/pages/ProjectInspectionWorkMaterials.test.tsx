@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../i18n";
+import type { InspectionWorkTarget } from "../api/inspectionWork";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 
 function jsonResponse(body: unknown): Response {
@@ -87,7 +88,7 @@ function trashBody(items: Record<string, unknown>[]) {
   };
 }
 
-function renderMaterials() {
+function renderMaterials(copyTargets: InspectionWorkTarget[] = []) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -95,6 +96,7 @@ function renderMaterials() {
         projectPath="C:\projects\測試專案"
         testItemId="6.1.1"
         target="UAV"
+        copyTargets={copyTargets}
       />
     </QueryClientProvider>,
   );
@@ -782,5 +784,95 @@ describe("檢測對象素材區", () => {
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /取\s*消/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByText("照片_001")).toBeInTheDocument();
+  });
+
+  it("跨檢測對象複製送出明確複製命令並建立目標素材", async () => {
+    const user = userEvent.setup();
+    const copyBodies: string[] = [];
+    let listCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/copy")) {
+        copyBodies.push(String(init?.body ?? ""));
+        return jsonResponse(photoRecord({ material_id: "e".repeat(32) }));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([photoRecord()], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        listCalls += 1;
+        return listCalls <= 1
+          ? jsonResponse(listBody([photoRecord()], []))
+          : jsonResponse(
+              listBody(
+                [
+                  photoRecord(),
+                  photoRecord({ material_id: "e".repeat(32), display_name: "照片_002" }),
+                ],
+                [],
+              ),
+            );
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials(["GCS", "UAV_GCS"]);
+
+    const photoItem = (await screen.findByText("照片_001")).closest("li");
+    await user.click(within(photoItem as HTMLElement).getByRole("button", { name: /複\s*製/ }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/系統會在目標檢測對象建立獨立複本/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("radio", { name: "GCS" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("radio", { name: "UAV＋GCS" })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("radio", { name: "UAV＋GCS" }));
+    await user.click(within(dialog).getByRole("button", { name: "建立複本" }));
+
+    await waitFor(() => expect(copyBodies).toHaveLength(1));
+    expect(copyBodies[0]).toContain('"source_target":"UAV"');
+    expect(copyBodies[0]).toContain('"destination_target":"UAV_GCS"');
+    expect(copyBodies[0]).toContain(`"material_id":"${"a".repeat(32)}"`);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("照片_002")).toBeInTheDocument();
+  });
+
+  it("複製失敗時在對話框內顯示原因且可取消離開", async () => {
+    const user = userEvent.setup();
+    let copyCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/copy")) {
+        copyCalls += 1;
+        return errorResponse(422, {
+          code: "material_copy_same_target",
+          message_key: "errors.inspectionWork.materialCopySameTarget",
+          field_path: "destination_target",
+          params: {},
+          issues: [],
+        });
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([photoRecord()], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        return jsonResponse(listBody([photoRecord()], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials(["GCS"]);
+
+    const photoItem = (await screen.findByText("照片_001")).closest("li");
+    await user.click(within(photoItem as HTMLElement).getByRole("button", { name: /複\s*製/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "建立複本" }));
+
+    expect(
+      await within(dialog).findByText("來源與目標檢測對象相同，請選擇其他檢測對象"),
+    ).toBeInTheDocument();
+    expect(copyCalls).toBe(1);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });
