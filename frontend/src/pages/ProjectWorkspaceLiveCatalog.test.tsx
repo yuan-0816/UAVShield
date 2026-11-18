@@ -101,6 +101,7 @@ describe("live catalog changes", () => {
     ]);
     mockApis(project, catalog);
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     expect(await screen.findByDisplayValue("value-a")).toBeInTheDocument();
     expect(await screen.findByDisplayValue("old-value")).toBeInTheDocument();
@@ -115,6 +116,7 @@ describe("live catalog changes", () => {
     ]);
     mockApis(project, catalog);
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     expect(await screen.findByText("new-field")).toBeInTheDocument();
     expect(await screen.findByDisplayValue("value-a")).toBeInTheDocument();
@@ -127,6 +129,7 @@ describe("live catalog changes", () => {
     ]);
     mockApis(project, catalog);
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     expect(await screen.findByDisplayValue("old-value")).toBeInTheDocument();
     expect(screen.queryByText("已停用")).not.toBeInTheDocument();
@@ -137,6 +140,7 @@ describe("live catalog changes", () => {
     const catalog = catalogWith([field("client.name", "field-a", "date", "optional", true)]);
     mockApis(project, catalog);
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     expect(await screen.findByDisplayValue("hello")).toBeInTheDocument();
     expect(
@@ -152,6 +156,7 @@ describe("live catalog changes", () => {
     ]);
     mockApis(project, catalog);
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     expect(await screen.findByText("建立時必填／尚未填寫")).toBeInTheDocument();
     expect(await screen.findByText("報告前必填／尚未填寫")).toBeInTheDocument();
@@ -179,6 +184,7 @@ describe("live catalog changes", () => {
       throw new Error(`unexpected ${url}`);
     });
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     expect(await screen.findByDisplayValue("hello")).toBeInTheDocument();
     await user.clear(screen.getByDisplayValue("old"));

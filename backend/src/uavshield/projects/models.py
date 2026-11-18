@@ -2,8 +2,9 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
+from uavshield.inspection_tools.models import ProjectTool
 from uavshield.inspection_work.models import InspectionWorkDocument
 
 
@@ -31,6 +32,17 @@ class ProjectDocument(BaseModel):
     photos: dict[str, dict[str, str]] = {}
     declaration: ProjectDeclaration = ProjectDeclaration()
     inspection_work: InspectionWorkDocument = InspectionWorkDocument()
+    tools: list[ProjectTool] = []
+
+    @model_validator(mode="after")
+    def validate_tool_identities(self) -> ProjectDocument:
+        tool_ids = [tool.tool_id for tool in self.tools]
+        if len(set(tool_ids)) != len(tool_ids):
+            raise ValueError("project tool ids must be unique")
+        source_ids = [tool.source_tool_id for tool in self.tools if tool.source_tool_id is not None]
+        if len(set(source_ids)) != len(source_ids):
+            raise ValueError("project tools must reference each source id once")
+        return self
 
 
 class ProjectCreateResponse(BaseModel):
@@ -60,6 +72,7 @@ class ProjectOpenResponse(BaseModel):
     values: dict[str, Any] = {}
     photos: dict[str, dict[str, str]] = {}
     declaration: ProjectDeclaration = ProjectDeclaration()
+    tools: list[ProjectTool] = []
 
 
 class DeclarationPreviewRequest(BaseModel):

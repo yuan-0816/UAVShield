@@ -18,6 +18,9 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
+from uavshield.inspection_tools.models import ProjectTool
+from uavshield.inspection_tools.repository import ToolCorruptError
+from uavshield.inspection_tools.service import InspectionToolsService
 from uavshield.project_information.models import (
     ProjectInfoCatalog,
     ProjectInfoField,
@@ -96,6 +99,7 @@ from uavshield.projects.validation import (
     normalize_single_line,
     validate_project_name,
 )
+from uavshield.standards.models import StandardDocument
 from uavshield.standards.repository import (
     StandardCorruptError,
     StandardNotFoundError,
@@ -392,9 +396,23 @@ class ProjectService:
         self,
         standards: StandardsRepository,
         catalogs: ProjectInfoRepository,
+        tools: InspectionToolsService,
     ) -> None:
         self._standards = standards
         self._catalogs = catalogs
+        self._tools = tools
+
+    def _tool_snapshot(
+        self,
+        standard: StandardDocument,
+        ordered_selection: list[str],
+        existing: list[ProjectTool],
+    ) -> list[ProjectTool]:
+        """Build project tool snapshots for a scope; corrupt catalogs abort the write."""
+        try:
+            return self._tools.snapshot_for_scope(standard, ordered_selection, existing)
+        except ToolCorruptError as error:
+            raise ProjectWriteError from error
 
     def create_project(self, request: ProjectCreateRequest) -> ProjectCreateResponse:
         name_issue = validate_project_name(request.name)
@@ -483,6 +501,7 @@ class ProjectService:
             raise ProjectValidationError(value_issues)
 
         project_id = str(uuid.uuid4())
+        tool_snapshot = self._tool_snapshot(standard, ordered_selection, [])
         document: dict[str, Any] = {
             "project_id": project_id,
             "name": request.name,
@@ -493,6 +512,7 @@ class ProjectService:
             "values": normalized_values,
             "photos": {group_id: {} for group_id in FIXED_PHOTO_GROUPS},
             "declaration": {"current_path": None, "confirmed_at": None},
+            "tools": [tool.model_dump(mode="json") for tool in tool_snapshot],
         }
 
         created_root = False
@@ -560,6 +580,7 @@ class ProjectService:
                 current_path=document.declaration.current_path,
                 confirmed_at=document.declaration.confirmed_at,
             ),
+            tools=list(document.tools),
         )
 
     def save_project(self, request: ProjectSaveRequest) -> ProjectOpenResponse:
@@ -591,6 +612,7 @@ class ProjectService:
         ordered_selection = [
             chapter_id for chapter_id in ordered_chapters if chapter_id in request.chapter_ids
         ]
+        updated_tools = self._tool_snapshot(standard, ordered_selection, document.tools)
 
         try:
             catalog = self._catalogs.get()
@@ -637,6 +659,7 @@ class ProjectService:
                 "name": request.name,
                 "chapter_ids": ordered_selection,
                 "values": normalized_values,
+                "tools": updated_tools,
             }
         )
         # Validate declaration intent before touching any file so that a bad
@@ -713,6 +736,7 @@ class ProjectService:
                 current_path=updated.declaration.current_path,
                 confirmed_at=updated.declaration.confirmed_at,
             ),
+            tools=list(updated.tools),
         )
 
     def preview_declaration(

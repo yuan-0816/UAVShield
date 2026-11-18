@@ -155,6 +155,11 @@ function renderTab() {
   );
 }
 
+/** Chapters start collapsed (ticket 02); expand chapter 6 to reach the test items. */
+async function expandChapterSix(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -164,6 +169,7 @@ describe("檢測方式二態滑桿", () => {
     mockFetch();
     const user = userEvent.setup();
     renderTab();
+    await expandChapterSix(user);
 
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
     expect(screen.queryByRole("radio", { name: "UAV 與 GCS 分開檢測" })).not.toBeInTheDocument();
@@ -179,6 +185,7 @@ describe("檢測方式二態滑桿", () => {
     const { modeCalls } = mockFetch();
     const user = userEvent.setup();
     renderTab();
+    await expandChapterSix(user);
 
     await user.click(await screen.findByRole("button", { name: /地面站盤查/ }));
     await user.click(screen.getByText("UAV＋GCS 共同檢測"));
@@ -214,6 +221,7 @@ describe("檢測方式二態滑桿", () => {
     const { workGets } = mockFetch({ workspace: jointWorkspaceBody() });
     const user = userEvent.setup();
     renderTab();
+    await expandChapterSix(user);
 
     await user.click(await screen.findByRole("button", { name: /地面站盤查/ }));
 
@@ -227,6 +235,7 @@ describe("檢測方式二態滑桿", () => {
     const { workGets } = mockFetch();
     const user = userEvent.setup();
     renderTab();
+    await expandChapterSix(user);
 
     await user.click(await screen.findByRole("button", { name: /地面站盤查/ }));
 
@@ -246,6 +255,7 @@ describe("檢測方式二態滑桿", () => {
     const { modeCalls } = mockFetch({ workspace, modeResponse: separateItem() });
     const user = userEvent.setup();
     renderTab();
+    await expandChapterSix(user);
 
     await user.click(await screen.findByRole("button", { name: /地面站盤查/ }));
     await user.click(screen.getByText("UAV 與 GCS 分開檢測"));
@@ -278,6 +288,7 @@ describe("檢測方式二態滑桿", () => {
     });
     const user = userEvent.setup();
     renderTab();
+    await expandChapterSix(user);
 
     await user.click(await screen.findByRole("button", { name: /地面站盤查/ }));
     await user.click(screen.getByText("UAV＋GCS 共同檢測"));

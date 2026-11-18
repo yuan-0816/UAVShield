@@ -7,6 +7,7 @@ may be rewritten lives here.
 
 from __future__ import annotations
 
+import threading
 import uuid
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from uavshield.inspection_work.models import (
     InspectionWorkSaveRequest,
     InspectionWorkspaceResponse,
     InspectionWorkSummary,
+    WorkStatus,
     WorkTarget,
 )
 from uavshield.projects.models import ProjectDocument
@@ -72,9 +74,31 @@ class InspectionWorkWriteError(Exception):
     pass
 
 
+_PROJECT_LOCKS: dict[str, threading.Lock] = {}
+_PROJECT_LOCKS_GUARD = threading.Lock()
+
+
+def project_lock(resolved: Path) -> threading.Lock:
+    """One serialization lock per project: saves queue instead of racing."""
+    key = str(resolved)
+    with _PROJECT_LOCKS_GUARD:
+        lock = _PROJECT_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _PROJECT_LOCKS[key] = lock
+        return lock
+
+
 def default_mode(item: TestItem) -> InspectionMode | None:
     """Dual-target test items start with split inspection; single-target items have no mode."""
     return "separate" if len(item.targets) > 1 else None
+
+
+def next_status(status: WorkStatus, note: str) -> WorkStatus:
+    """Saving actual content starts a work; deleting content never resets it."""
+    if status == "not_started" and note:
+        return "in_progress"
+    return status
 
 
 def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
@@ -99,39 +123,53 @@ class InspectionWorkService:
         self._standards = standards
 
     def workspace(self, raw_path: str) -> InspectionWorkspaceResponse:
-        resolved, document, standard = self._open(raw_path)
-        document, prepared = self._ensure_works(document, standard)
-        if prepared:
-            self._persist(resolved, document)
-        return self._workspace_response(document, standard)
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            return self._workspace_response(document, standard)
 
     def read_work(
         self, raw_path: str, test_item_id: str, target: WorkTarget
     ) -> InspectionWorkResponse:
-        resolved, document, standard = self._open(raw_path)
-        document, prepared = self._ensure_works(document, standard)
-        if prepared:
-            self._persist(resolved, document)
-        chapter_id, work = self._locate(document, standard, test_item_id, target)
-        return self._work_response(document, chapter_id, test_item_id, work)
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            chapter_id, work = self._locate(document, standard, test_item_id, target)
+            return self._work_response(document, chapter_id, test_item_id, work)
 
     def save_work(self, request: InspectionWorkSaveRequest) -> InspectionWorkResponse:
-        resolved, document, standard = self._open(request.path)
-        document, _ = self._ensure_works(document, standard)
-        chapter_id, work = self._locate(document, standard, request.test_item_id, request.target)
-
-        note = normalize_single_line(request.note)
-        if len(note) > MAX_NOTE_LENGTH:
-            raise InspectionWorkInvalidError(
-                [ProjectIssue("note", "errors.inspectionWork.noteTooLong")]
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            chapter_id, work = self._locate(
+                document, standard, request.test_item_id, request.target
             )
-        if request.expected_revision != work.revision:
-            raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
-        updated = work.model_copy(update={"note": note, "revision": work.revision + 1})
-        document = self._replace_work(document, request.test_item_id, request.target, updated)
-        self._persist(resolved, document)
-        return self._work_response(document, chapter_id, request.test_item_id, updated)
+            note = normalize_single_line(request.note)
+            if len(note) > MAX_NOTE_LENGTH:
+                raise InspectionWorkInvalidError(
+                    [ProjectIssue("note", "errors.inspectionWork.noteTooLong")]
+                )
+            if request.expected_revision != work.revision:
+                raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
+
+            updated = work.model_copy(
+                update={
+                    "note": note,
+                    "revision": work.revision + 1,
+                    "status": next_status(work.status, note),
+                }
+            )
+            document = self._replace_work(document, request.test_item_id, request.target, updated)
+            self._persist(resolved, document)
+            return self._work_response(document, chapter_id, request.test_item_id, updated)
 
     def switch_mode(self, request: InspectionModeSwitchRequest) -> InspectionTestItemNav:
         """Switch the enabled mode of one test item as a dedicated command.
@@ -140,31 +178,36 @@ class InspectionWorkService:
         kept untouched, and the first switch to a mode creates blank works without
         copying or merging anything from the other mode.
         """
-        resolved, document, standard = self._open(request.path)
-        document, prepared = self._ensure_works(document, standard)
-        _, item = self._require_item(document, standard, request.test_item_id)
-        if len(item.targets) < 2:
-            raise InspectionModeNotApplicableError
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            _, item = self._require_item(document, standard, request.test_item_id)
+            if len(item.targets) < 2:
+                raise InspectionModeNotApplicableError
 
-        entries = dict(document.inspection_work.test_items)
-        entry = entries[request.test_item_id]
-        mode_changed = entry.mode != request.mode
-        if mode_changed:
-            entries[request.test_item_id] = entry.model_copy(update={"mode": request.mode})
-            document = document.model_copy(
-                update={"inspection_work": InspectionWorkDocument(test_items=entries)}
-            )
-        document, created = self._ensure_works(document, standard)
-        if prepared or mode_changed or created:
-            self._persist(resolved, document)
-        return self._item_nav(item, document.inspection_work.test_items[request.test_item_id])
+            entries = dict(document.inspection_work.test_items)
+            entry = entries[request.test_item_id]
+            mode_changed = entry.mode != request.mode
+            if mode_changed:
+                entries[request.test_item_id] = entry.model_copy(update={"mode": request.mode})
+                document = document.model_copy(
+                    update={"inspection_work": InspectionWorkDocument(test_items=entries)}
+                )
+            document, created = self._ensure_works(document, standard)
+            if prepared or mode_changed or created:
+                self._persist(resolved, document)
+            return self._item_nav(item, document.inspection_work.test_items[request.test_item_id])
 
-    def _open(self, raw_path: str) -> tuple[Path, ProjectDocument, StandardDocument]:
+    def _resolve(self, raw_path: str) -> Path:
         resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
+        return resolved
+
+    def _load(self, resolved: Path) -> tuple[ProjectDocument, StandardDocument]:
         document = load_project_document(resolved)
-        return resolved, document, self._require_bound_standard(document)
+        return document, self._require_bound_standard(document)
 
     def _require_bound_standard(self, document: ProjectDocument) -> StandardDocument:
         try:

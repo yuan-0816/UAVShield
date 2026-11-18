@@ -61,7 +61,8 @@ def test_switch_to_joint_creates_blank_work_and_disables_separate(tmp_path: Path
     gcs = entry["works"]["GCS"]
     joint = entry["works"]["UAV_GCS"]
     assert uav["note"] == "分開檢測紀錄"
-    assert uav["status"] == "not_started"
+    # Saving content started the work (ticket 04); the switch must not reset it.
+    assert uav["status"] == "in_progress"
     assert uav["revision"] == 1
     assert gcs["note"] == ""
     assert joint["note"] == ""
@@ -116,7 +117,7 @@ def test_switch_back_restores_disabled_works_with_status_intact(tmp_path: Path) 
     body = back.json()
     assert body["mode"] == "separate"
     assert [(work["target"], work["is_active"], work["status"]) for work in body["works"]] == [
-        ("UAV", True, "not_started"),
+        ("UAV", True, "in_progress"),
         ("GCS", True, "completed"),
         ("UAV_GCS", False, "not_started"),
     ]
