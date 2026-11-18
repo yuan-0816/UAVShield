@@ -22,10 +22,16 @@ import type {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Alert, Button, Dropdown, Input, Modal, Radio } from "antd";
+import type { MenuProps } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { InspectionHandleSide, InspectionResultType } from "../api/inspectionWork";
+import { translateApiError, translateApiIssues } from "../api/messages";
+import type {
+  InspectionFieldDefinition,
+  InspectionHandleSide,
+  InspectionResultType,
+} from "../api/inspectionWork";
 import {
   ADD_COMMON_STEP_ID,
   buildCanvasEdges,
@@ -38,10 +44,20 @@ import {
   SYSTEM_FINAL_ID,
   SYSTEM_START_ID,
   type CanvasPoint,
+  type CanvasScenario,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
 import { computeScenarioPath, type PathState, type ScenarioPath } from "./inspectionActivePath";
 import { canConnect, normalizeCandidate, type NormalizedConnection } from "./inspectionConnections";
+import {
+  insertFieldSegment,
+  MAX_FIELD_NAME_LENGTH,
+  parseFieldText,
+  removeFieldSegment,
+  serializeFieldSegments,
+  type FieldOption,
+  type FieldValueScope,
+} from "./inspectionFieldTokens";
 
 type StartData = Record<string, never>;
 type FinalData = Record<string, never>;
@@ -57,11 +73,26 @@ type FlowNode<TData extends Record<string, unknown>, TType extends string> = Nod
 
 type AddMenuItem = { key: string; label: string };
 
+/** Definitions, values and scopes visible from one node's text editor. */
+type FieldRenderContext = {
+  definitions: Record<string, string>;
+  values: Record<string, string>;
+  scopes: Record<string, FieldValueScope>;
+  options: FieldOption[];
+  allowCreateScenario: boolean;
+  scenarioId: string | null;
+};
+
 type TextEditData = {
   text: string;
   blocked: boolean;
   onEdit: (text: string) => void;
   onCommit: () => void;
+  fieldContext: FieldRenderContext;
+  onFieldValueInput: (scope: FieldValueScope, fieldId: string, value: string) => void;
+  onFieldValueCommit: () => void;
+  /** Create one field definition in place and resolve its stable id. */
+  onCreateField: (scope: FieldValueScope, name: string) => Promise<string>;
 };
 
 type StepData = TextEditData & {
@@ -195,25 +226,225 @@ function NodeTextArea({
   placeholder,
   onEdit,
   onCommit,
-}: {
-  text: string;
-  blocked: boolean;
-  label: string;
-  placeholder: string;
-  onEdit: (value: string) => void;
-  onCommit: () => void;
-}) {
+  fieldContext,
+  onFieldValueInput,
+  onFieldValueCommit,
+  onCreateField,
+}: TextEditData & { label: string; placeholder: string }) {
+  const { t } = useTranslation();
+  const segments = parseFieldText(text);
+  const cursorRef = useRef({ segmentIndex: 0, offset: 0 });
+  const [createScope, setCreateScope] = useState<FieldValueScope | null>(null);
+  const [createName, setCreateName] = useState("");
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const textRunIndexes = segments.flatMap((segment, index) =>
+    segment.type === "text" ? [index] : [],
+  );
+  const firstRun = textRunIndexes[0] ?? 0;
+  const lastRun = textRunIndexes[textRunIndexes.length - 1] ?? 0;
+  const renderedRuns = new Set(
+    textRunIndexes.filter((index) => {
+      const segment = segments[index];
+      if (segment === undefined || segment.type !== "text") {
+        return false;
+      }
+      return index === firstRun || index === lastRun || segment.value !== "";
+    }),
+  );
+  const singleRun = textRunIndexes.length === 1;
+
+  function trackCursor(
+    event: { currentTarget: HTMLTextAreaElement },
+    segmentIndex: number,
+    commit: boolean,
+  ): void {
+    cursorRef.current = {
+      segmentIndex,
+      offset: event.currentTarget.selectionStart ?? 0,
+    };
+    if (commit) {
+      onCommit();
+    }
+  }
+
+  function insertField(fieldId: string): void {
+    const cursor = cursorRef.current;
+    const next = insertFieldSegment(segments, cursor.segmentIndex, cursor.offset, fieldId);
+    if (next === segments) {
+      return;
+    }
+    onEdit(serializeFieldSegments(next));
+    onCommit();
+    cursorRef.current = { segmentIndex: cursor.segmentIndex + 2, offset: 0 };
+  }
+
+  function handleMenuKey(key: string): void {
+    if (key.startsWith("field:")) {
+      insertField(key.slice("field:".length));
+      return;
+    }
+    setCreateName("");
+    setCreateError(null);
+    if (key === "create-scenario" && fieldContext.scenarioId !== null) {
+      setCreateScope({ kind: "scenario", scenarioId: fieldContext.scenarioId });
+      return;
+    }
+    setCreateScope({ kind: "common" });
+  }
+
+  function handleCreateCancel(): void {
+    setCreateScope(null);
+    setCreateName("");
+    setCreateError(null);
+  }
+
+  async function handleCreateSubmit(): Promise<void> {
+    if (createScope === null || creating) {
+      return;
+    }
+    const name = createName.trim();
+    if (name === "") {
+      setCreateError(t("errors.inspectionWork.fieldNameRequired"));
+      return;
+    }
+    if (name.length > MAX_FIELD_NAME_LENGTH) {
+      setCreateError(t("errors.inspectionWork.fieldNameTooLong"));
+      return;
+    }
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const fieldId = await onCreateField(createScope, name);
+      setCreateScope(null);
+      setCreateName("");
+      insertField(fieldId);
+    } catch (error) {
+      const issues = translateApiIssues(t, error);
+      setCreateError(issues.length > 0 ? issues.join("；") : translateApiError(t, error));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  const fieldMenuItems: NonNullable<MenuProps["items"]> = [
+    ...fieldContext.options.map((option) => ({
+      key: `field:${option.field_id}`,
+      label: option.name,
+    })),
+    { type: "divider" },
+    { key: "create-common", label: t("inspectionWork.fields.createCommon") },
+    ...(fieldContext.allowCreateScenario
+      ? [{ key: "create-scenario", label: t("inspectionWork.fields.createScenario") }]
+      : []),
+  ];
+
   return (
-    <textarea
-      className="inspection-canvas-node__textarea nodrag"
-      value={text}
-      rows={3}
-      aria-label={label}
-      placeholder={placeholder}
-      disabled={blocked}
-      onChange={(event) => onEdit(event.target.value)}
-      onBlur={onCommit}
-    />
+    <div className="inspection-canvas-node__content">
+      {segments.map((segment, index) => {
+        if (segment.type === "field") {
+          const name = fieldContext.definitions[segment.fieldId] ?? segment.fieldId;
+          const scope = fieldContext.scopes[segment.fieldId];
+          return (
+            <span className="inspection-field-token" key={`field-${index}`}>
+              <span className="inspection-field-token__name">{name}</span>
+              <input
+                className="inspection-field-token__value nodrag"
+                aria-label={t("inspectionWork.fields.valueLabel", { name })}
+                value={fieldContext.values[segment.fieldId] ?? ""}
+                disabled={blocked}
+                onChange={(event) => {
+                  if (scope !== undefined) {
+                    onFieldValueInput(scope, segment.fieldId, event.target.value);
+                  }
+                }}
+                onBlur={onFieldValueCommit}
+              />
+              <Button
+                size="small"
+                type="text"
+                className="inspection-field-token__remove nodrag"
+                disabled={blocked}
+                aria-label={t("inspectionWork.fields.removeReference", { name })}
+                onClick={() => {
+                  const next = removeFieldSegment(segments, index);
+                  if (next === segments) {
+                    return;
+                  }
+                  onEdit(serializeFieldSegments(next));
+                  onCommit();
+                }}
+              >
+                ×
+              </Button>
+            </span>
+          );
+        }
+        if (!renderedRuns.has(index)) {
+          return null;
+        }
+        const lines = segment.value.split("\n").length;
+        return (
+          <textarea
+            key={`text-${index}`}
+            className="inspection-canvas-node__textarea nodrag"
+            value={segment.value}
+            rows={singleRun ? 3 : Math.max(1, Math.min(6, lines))}
+            aria-label={label}
+            placeholder={placeholder}
+            disabled={blocked}
+            onChange={(event) => {
+              const next = [...segments];
+              next[index] = { type: "text", value: event.target.value };
+              onEdit(serializeFieldSegments(next));
+            }}
+            onSelect={(event) => trackCursor(event, index, false)}
+            onBlur={(event) => trackCursor(event, index, true)}
+          />
+        );
+      })}
+      <Dropdown
+        trigger={["click"]}
+        disabled={blocked}
+        menu={{ items: fieldMenuItems, onClick: ({ key }) => handleMenuKey(key) }}
+      >
+        <Button
+          size="small"
+          disabled={blocked}
+          className="nodrag"
+          aria-label={t("inspectionWork.fields.insert")}
+        >
+          {t("inspectionWork.fields.insert")}
+        </Button>
+      </Dropdown>
+      <Modal
+        open={createScope !== null}
+        title={t("inspectionWork.fields.createTitle")}
+        okText={t("inspectionWork.fields.submitCreate")}
+        cancelText={t("inspectionWork.fields.cancel")}
+        confirmLoading={creating}
+        okButtonProps={{ autoInsertSpace: false }}
+        cancelButtonProps={{ autoInsertSpace: false }}
+        onOk={() => void handleCreateSubmit()}
+        onCancel={handleCreateCancel}
+      >
+        <label className="inspection-canvas-field-create">
+          <span>{t("inspectionWork.fields.nameLabel")}</span>
+          <Input
+            value={createName}
+            placeholder={t("inspectionWork.fields.namePlaceholder")}
+            status={createError === null ? undefined : "error"}
+            onChange={(event) => setCreateName(event.target.value)}
+            onPressEnter={() => void handleCreateSubmit()}
+          />
+        </label>
+        {createError !== null && (
+          <p className="inspection-canvas-field-create__error" role="alert">
+            {createError}
+          </p>
+        )}
+      </Modal>
+    </div>
   );
 }
 
@@ -278,6 +509,10 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
         placeholder={t("inspectionWork.canvas.operationPlaceholder")}
         onEdit={data.onEdit}
         onCommit={data.onCommit}
+        fieldContext={data.fieldContext}
+        onFieldValueInput={data.onFieldValueInput}
+        onFieldValueCommit={data.onFieldValueCommit}
+        onCreateField={data.onCreateField}
       />
       <div className="inspection-canvas-node__actions">
         <Button size="small" disabled={data.blocked} onClick={data.onAddNext}>
@@ -374,6 +609,10 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
         placeholder={t("inspectionWork.canvas.operationPlaceholder")}
         onEdit={data.onEdit}
         onCommit={data.onCommit}
+        fieldContext={data.fieldContext}
+        onFieldValueInput={data.onFieldValueInput}
+        onFieldValueCommit={data.onFieldValueCommit}
+        onCreateField={data.onCreateField}
       />
       <div className="inspection-canvas-node__actions">
         <Dropdown
@@ -419,6 +658,10 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
         placeholder={t("inspectionWork.canvas.resultPlaceholder")}
         onEdit={data.onEdit}
         onCommit={data.onCommit}
+        fieldContext={data.fieldContext}
+        onFieldValueInput={data.onFieldValueInput}
+        onFieldValueCommit={data.onFieldValueCommit}
+        onCreateField={data.onCreateField}
       />
       <div className="inspection-canvas-node__actions">
         <Button
@@ -637,7 +880,14 @@ export type InspectionWorkCanvasProps = {
   commandError: string | null;
   commandsBlocked: boolean;
   focusScenarioId: string | null;
+  /** Test-item common field definitions in creation order. */
+  commonFields: InspectionFieldDefinition[];
+  /** Local (possibly unsaved) common field values of this work. */
+  commonFieldValues: Record<string, string>;
   onDismissCommandError: () => void;
+  onFieldValueInput: (scope: FieldValueScope, fieldId: string, value: string) => void;
+  onFieldValueCommit: () => void;
+  onCreateField: (scope: FieldValueScope, name: string) => Promise<string>;
   onAddScenario: () => void;
   onRenameScenario: (scenarioId: string, name: string) => void;
   onCommitScenarioRename: () => void;
@@ -692,7 +942,12 @@ function CanvasFlow({
   commandError,
   commandsBlocked,
   focusScenarioId,
+  commonFields,
+  commonFieldValues,
   onDismissCommandError,
+  onFieldValueInput,
+  onFieldValueCommit,
+  onCreateField,
   onAddScenario,
   onRenameScenario,
   onCommitScenarioRename,
@@ -912,6 +1167,33 @@ function CanvasFlow({
     onReconnect(scenario.scenario_id, oldEdge.id, candidate);
   }
 
+  function commonStepFieldContext(): FieldRenderContext {
+    const definitions: Record<string, string> = {};
+    const values: Record<string, string> = {};
+    const scopes: Record<string, FieldValueScope> = {};
+    const options: FieldOption[] = [];
+    for (const field of commonFields) {
+      definitions[field.field_id] = field.name;
+      values[field.field_id] = commonFieldValues[field.field_id] ?? "";
+      scopes[field.field_id] = { kind: "common" };
+      options.push({ field_id: field.field_id, name: field.name });
+    }
+    return { definitions, values, scopes, options, allowCreateScenario: false, scenarioId: null };
+  }
+
+  function scenarioFieldContext(scenario: CanvasScenario): FieldRenderContext {
+    const context = commonStepFieldContext();
+    for (const [fieldId, definition] of Object.entries(scenario.fields)) {
+      context.definitions[fieldId] = definition.name;
+      context.values[fieldId] = scenario.field_values[fieldId] ?? "";
+      context.scopes[fieldId] = { kind: "scenario", scenarioId: scenario.scenario_id };
+      context.options.push({ field_id: fieldId, name: definition.name });
+    }
+    context.allowCreateScenario = true;
+    context.scenarioId = scenario.scenario_id;
+    return context;
+  }
+
   const nodes: CanvasFlowNode[] = [];
   nodes.push({
     id: SYSTEM_START_ID,
@@ -942,6 +1224,10 @@ function CanvasFlow({
         onCommit: onCommitText,
         onAddNext: onAddCommonStep,
         onDelete: () => onDeleteCommonStep(id),
+        fieldContext: commonStepFieldContext(),
+        onFieldValueInput,
+        onFieldValueCommit,
+        onCreateField,
       },
       zIndex: 1,
       width: CANVAS_LAYOUT.step.width,
@@ -1079,6 +1365,10 @@ function CanvasFlow({
             onEdit: (text: string) => onEditText(id, text),
             onCommit: onCommitText,
             onDelete: () => onDeleteNode(scenarioId, id),
+            fieldContext: scenarioFieldContext(scenario),
+            onFieldValueInput,
+            onFieldValueCommit,
+            onCreateField,
           },
         });
       } else if (node.kind === "decision") {
@@ -1122,6 +1412,10 @@ function CanvasFlow({
             onEdit: (text: string) => onEditText(id, text),
             onCommit: onCommitText,
             onDelete: () => onDeleteNode(scenarioId, id),
+            fieldContext: scenarioFieldContext(scenario),
+            onFieldValueInput,
+            onFieldValueCommit,
+            onCreateField,
           },
         });
       }

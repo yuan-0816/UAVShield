@@ -23,6 +23,8 @@ function scenario(
   return {
     scenario_id: scenarioId,
     name,
+    fields: {},
+    field_values: {},
     excluded: false,
     nodes,
     connections,

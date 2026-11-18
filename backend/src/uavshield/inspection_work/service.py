@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol, cast
 
+from uavshield.inspection_work.field_tokens import field_ids_in, normalize_node_text
 from uavshield.inspection_work.material_storage import (
     MaterialPathInvalidError,
     MaterialStorage,
@@ -27,6 +28,7 @@ from uavshield.inspection_work.material_storage import (
     trash_entry_name,
 )
 from uavshield.inspection_work.models import (
+    MAX_FIELD_NAME_LENGTH,
     MAX_MATERIAL_DESCRIPTION_LENGTH,
     MAX_NOTE_LENGTH,
     InspectionAnswerRequest,
@@ -35,6 +37,13 @@ from uavshield.inspection_work.models import (
     InspectionChapterNav,
     InspectionConnection,
     InspectionDecisionOption,
+    InspectionFieldCreateRequest,
+    InspectionFieldDefinition,
+    InspectionFieldDeleteRequest,
+    InspectionFieldReference,
+    InspectionFieldsResponse,
+    InspectionFieldUpdateRequest,
+    InspectionFieldView,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
@@ -52,6 +61,9 @@ from uavshield.inspection_work.models import (
     InspectionScenarioConnectionDeleteRequest,
     InspectionScenarioConnectionRequest,
     InspectionScenarioDeleteRequest,
+    InspectionScenarioFieldCreateRequest,
+    InspectionScenarioFieldDeleteRequest,
+    InspectionScenarioFieldUpdateRequest,
     InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
     InspectionScenarioOptionDeleteRequest,
@@ -135,6 +147,22 @@ class InspectionWorkPeriodLockedError(Exception):
 
 class InspectionWorkWriteError(Exception):
     pass
+
+
+class InspectionFieldNotFoundError(Exception):
+    """The addressed field definition does not exist in its scope."""
+
+
+class InspectionFieldInUseError(Exception):
+    """The field still has references, so deleting it would strand them."""
+
+    def __init__(self, locations: list[str]) -> None:
+        super().__init__("field is still referenced")
+        self.locations = locations
+
+
+class InspectionFieldConfirmRequiredError(Exception):
+    """Deleting a field that still holds a value needs explicit confirmation."""
 
 
 class StructureCommandRequest(Protocol):
@@ -257,6 +285,8 @@ def structure_signature(
             (
                 scenario.scenario_id,
                 scenario.name,
+                tuple(sorted((field_id, d.name) for field_id, d in scenario.fields.items())),
+                tuple(sorted(scenario.field_values.items())),
                 tuple(_node_signature(node) for node in scenario.nodes),
                 tuple(_connection_signature(connection) for connection in scenario.connections),
                 tuple(sorted(scenario.answers.items())),
@@ -288,11 +318,6 @@ def _connection_signature(connection: InspectionConnection) -> tuple[Any, ...]:
         connection.target_handle,
         connection.source_option_id,
     )
-
-
-def normalize_node_text(text: str) -> str:
-    """Trim only the outer whitespace of an operation/result text block."""
-    return text.strip()
 
 
 def validate_canvas(
@@ -786,6 +811,126 @@ def drop_connection(scenario: InspectionScenario, connection_id: str) -> Inspect
     return scenario.model_copy(update={"connections": connections})
 
 
+def normalize_scenario_fields(
+    scenario_index: int, scenario: InspectionScenario
+) -> tuple[dict[str, InspectionFieldDefinition], dict[str, str], list[ProjectIssue]]:
+    """Single-line names unique per scenario; values trimmed, orphans dropped."""
+    issues: list[ProjectIssue] = []
+    normalized: dict[str, InspectionFieldDefinition] = {}
+    seen: set[str] = set()
+    for position, (field_id, definition) in enumerate(scenario.fields.items()):
+        name = normalize_single_line(definition.name)
+        field_path = f"scenarios.{scenario_index}.fields.{position}.name"
+        if not name:
+            issues.append(ProjectIssue(field_path, "errors.inspectionWork.fieldNameRequired"))
+        elif len(name) > MAX_FIELD_NAME_LENGTH:
+            issues.append(ProjectIssue(field_path, "errors.inspectionWork.fieldNameTooLong"))
+        elif name.casefold() in seen:
+            issues.append(ProjectIssue(field_path, "errors.inspectionWork.duplicateFieldName"))
+        seen.add(name.casefold())
+        normalized[field_id] = definition.model_copy(update={"name": name})
+    field_values = {
+        field_id: normalize_single_line(value)
+        for field_id, value in scenario.field_values.items()
+        if field_id in normalized
+    }
+    return normalized, field_values, issues
+
+
+def validate_field_references(
+    common_fields: dict[str, InspectionFieldDefinition],
+    common_steps: list[InspectionCanvasNode],
+    scenarios: list[InspectionScenario],
+) -> list[ProjectIssue]:
+    """Every structured token must resolve inside its scope of the test item.
+
+    Shared steps may reference only test-item common fields; a scenario node may
+    reference a common field or a field of its own scenario. Manually braced
+    text carries no token and is never checked.
+    """
+    issues: list[ProjectIssue] = []
+    seen: set[str] = set()
+
+    def claim(field_path: str) -> None:
+        if field_path not in seen:
+            seen.add(field_path)
+            issues.append(ProjectIssue(field_path, "errors.inspectionWork.fieldReferenceUnknown"))
+
+    for index, step in enumerate(common_steps):
+        for field_id in field_ids_in(step.text):
+            if field_id not in common_fields:
+                claim(f"common_steps.{index}.text")
+    for scenario_index, scenario in enumerate(scenarios):
+        allowed = set(common_fields) | set(scenario.fields)
+        for node_index, node in enumerate(scenario.nodes):
+            for field_id in field_ids_in(node.text):
+                if field_id not in allowed:
+                    claim(f"scenarios.{scenario_index}.nodes.{node_index}.text")
+    return issues
+
+
+def field_reference_locations(
+    work: InspectionWorkData, field_id: str
+) -> list[InspectionFieldReference]:
+    """Every token for the field inside one work, in reading order."""
+    references: list[InspectionFieldReference] = []
+    for index, step in enumerate(work.common_steps):
+        if field_id in field_ids_in(step.text):
+            references.append(
+                InspectionFieldReference(
+                    work_target=work.target,
+                    node_id=step.node_id,
+                    node_kind="common_step",
+                    node_index=index,
+                )
+            )
+    for scenario in work.scenarios:
+        for index, node in enumerate(scenario.nodes):
+            if node.kind == "decision":
+                continue
+            if field_id in field_ids_in(node.text):
+                references.append(
+                    InspectionFieldReference(
+                        work_target=work.target,
+                        scenario_id=scenario.scenario_id,
+                        scenario_name=scenario.name,
+                        node_id=node.node_id,
+                        node_kind=node.kind,
+                        node_index=index,
+                    )
+                )
+    return references
+
+
+def field_reference_location(reference: InspectionFieldReference) -> str:
+    """Location text used by the delete-while-referenced error."""
+    if reference.node_kind == "common_step":
+        return f"{reference.work_target} / 共用步驟 {reference.node_index + 1}"
+    kind = "操作節點" if reference.node_kind == "operation" else "結果節點"
+    scenario = reference.scenario_name or reference.scenario_id or ""
+    return f"{reference.work_target} / {scenario} / {kind} {reference.node_index + 1}"
+
+
+def scenario_of(work: InspectionWorkData, scenario_id: str) -> InspectionScenario:
+    """The addressed scenario of this work, or nothing."""
+    for scenario in work.scenarios:
+        if scenario.scenario_id == scenario_id:
+            return scenario
+    raise InspectionWorkNotFoundError
+
+
+def with_scenario(work: InspectionWorkData, scenario: InspectionScenario) -> InspectionWorkData:
+    """Replace one scenario in place, keeping the saved order."""
+    return work.model_copy(
+        update={
+            "scenarios": [
+                scenario if entry.scenario_id == scenario.scenario_id else entry
+                for entry in work.scenarios
+            ]
+        }
+    )
+
+
 def require_editable(work: InspectionWorkData) -> None:
     """Block scenario lifecycle changes while the work is completed (ticket 10)."""
     if work.status == "completed":
@@ -812,6 +957,23 @@ def replace_node(scenario: InspectionScenario, node: InspectionCanvasNode) -> In
             "nodes": [entry if entry.node_id != node.node_id else node for entry in scenario.nodes]
         }
     )
+
+
+def validate_field_name(name: str, existing: dict[str, InspectionFieldDefinition]) -> None:
+    """Single-line, non-empty, at most 100 chars, unique ignoring case in scope."""
+    if not name:
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("name", "errors.inspectionWork.fieldNameRequired")]
+        )
+    if len(name) > MAX_FIELD_NAME_LENGTH:
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("name", "errors.inspectionWork.fieldNameTooLong")]
+        )
+    folded = name.casefold()
+    if any(definition.name.casefold() == folded for definition in existing.values()):
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("name", "errors.inspectionWork.duplicateFieldName")]
+        )
 
 
 def append_decision_option(scenario: InspectionScenario, node_id: str) -> InspectionScenario:
@@ -1020,10 +1182,22 @@ class InspectionWorkService:
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
+            entry = document.inspection_work.test_items[request.test_item_id]
+            common_field_values: dict[str, str] | None = None
+            if request.common_field_values is not None:
+                # Values without a surviving definition are dropped instead of kept as debris.
+                common_field_values = {
+                    field_id: normalize_single_line(value)
+                    for field_id, value in request.common_field_values.items()
+                    if field_id in entry.common_fields
+                }
+
             update: dict[str, Any] = {
                 "note": note,
                 "revision": work.revision + 1,
             }
+            if common_field_values is not None:
+                update["common_field_values"] = common_field_values
             structure_changed = False
             if request.common_steps is not None or request.scenarios is not None:
                 common_steps = (
@@ -1034,30 +1208,45 @@ class InspectionWorkService:
                     for step in common_steps
                 ]
                 scenarios = request.scenarios if request.scenarios is not None else work.scenarios
-                scenarios = [
-                    scenario.model_copy(
-                        update={
-                            "name": normalize_single_line(scenario.name),
-                            "nodes": [
-                                node.model_copy(
-                                    update={
-                                        "text": normalize_node_text(node.text),
-                                        "question": normalize_single_line(node.question),
-                                        "options": [
-                                            option.model_copy(
-                                                update={"text": normalize_single_line(option.text)}
-                                            )
-                                            for option in node.options
-                                        ],
-                                    }
-                                )
-                                for node in scenario.nodes
-                            ],
-                        }
+                normalized_scenarios: list[InspectionScenario] = []
+                field_issues: list[ProjectIssue] = []
+                for scenario_index, scenario in enumerate(scenarios):
+                    fields, field_values, issues = normalize_scenario_fields(
+                        scenario_index, scenario
                     )
-                    for scenario in scenarios
-                ]
+                    field_issues.extend(issues)
+                    normalized_scenarios.append(
+                        scenario.model_copy(
+                            update={
+                                "name": normalize_single_line(scenario.name),
+                                "fields": fields,
+                                "field_values": field_values,
+                                "nodes": [
+                                    node.model_copy(
+                                        update={
+                                            "text": normalize_node_text(node.text),
+                                            "question": normalize_single_line(node.question),
+                                            "options": [
+                                                option.model_copy(
+                                                    update={
+                                                        "text": normalize_single_line(option.text)
+                                                    }
+                                                )
+                                                for option in node.options
+                                            ],
+                                        }
+                                    )
+                                    for node in scenario.nodes
+                                ],
+                            }
+                        )
+                    )
+                scenarios = normalized_scenarios
                 issues = validate_canvas(common_steps, scenarios)
+                issues.extend(field_issues)
+                issues.extend(
+                    validate_field_references(entry.common_fields, common_steps, scenarios)
+                )
                 if issues:
                     raise InspectionWorkInvalidError(issues)
                 structure_changed = structure_signature(
@@ -1068,11 +1257,14 @@ class InspectionWorkService:
             update["tools_state"] = request.tools_state
             update["tool_ids"] = tool_ids
             update["period"] = period
+            values_changed = (
+                common_field_values is not None and common_field_values != work.common_field_values
+            )
             update["status"] = next_status(
                 work.status,
                 note,
                 period=period,
-                structure_changed=structure_changed,
+                structure_changed=structure_changed or values_changed,
                 tools_state=request.tools_state,
             )
             updated = work.model_copy(update=update)
@@ -1459,7 +1651,13 @@ class InspectionWorkService:
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
             updated = change(work)
+            entry = document.inspection_work.test_items[request.test_item_id]
             issues = validate_canvas(updated.common_steps, updated.scenarios)
+            issues.extend(
+                validate_field_references(
+                    entry.common_fields, updated.common_steps, updated.scenarios
+                )
+            )
             if issues:
                 raise InspectionWorkInvalidError(issues)
             updated = updated.model_copy(
@@ -1503,6 +1701,176 @@ class InspectionWorkService:
             if prepared or mode_changed or created:
                 self._persist(resolved, document)
             return self._item_nav(item, document.inspection_work.test_items[request.test_item_id])
+
+    def fields(
+        self, raw_path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionFieldsResponse:
+        """Field management panel read model for one test item and work."""
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            return self._fields_response(document, standard, test_item_id, target)
+
+    def create_common_field(
+        self, request: InspectionFieldCreateRequest
+    ) -> InspectionFieldsResponse:
+        """Add one test-item common field definition shared by every work."""
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            self._locate(document, standard, request.test_item_id, request.target)
+            entry = document.inspection_work.test_items[request.test_item_id]
+            name = normalize_single_line(request.name)
+            validate_field_name(name, entry.common_fields)
+            definition = InspectionFieldDefinition(field_id=uuid.uuid4().hex, name=name)
+            document = self._replace_common_fields(
+                document,
+                request.test_item_id,
+                {**entry.common_fields, definition.field_id: definition},
+            )
+            self._persist(resolved, document)
+            return self._fields_response(document, standard, request.test_item_id, request.target)
+
+    def create_scenario_field(
+        self, request: InspectionScenarioFieldCreateRequest
+    ) -> InspectionWorkResponse:
+        """Add one scenario-scoped field to the addressed scenario (ticket 11)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenario = scenario_of(work, request.scenario_id)
+            name = normalize_single_line(request.name)
+            validate_field_name(name, scenario.fields)
+            definition = InspectionFieldDefinition(field_id=uuid.uuid4().hex, name=name)
+            updated = scenario.model_copy(
+                update={"fields": {**scenario.fields, definition.field_id: definition}}
+            )
+            return with_scenario(work, updated)
+
+        return self._apply_structure_change(request, change)
+
+    def update_scenario_field(
+        self, request: InspectionScenarioFieldUpdateRequest
+    ) -> InspectionWorkResponse:
+        """Rename one scenario field; tokens keep pointing at the stable id."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenario = scenario_of(work, request.scenario_id)
+            existing = scenario.fields.get(request.field_id)
+            if existing is None:
+                raise InspectionFieldNotFoundError
+            name = normalize_single_line(request.name)
+            others = {
+                field_id: definition
+                for field_id, definition in scenario.fields.items()
+                if field_id != request.field_id
+            }
+            validate_field_name(name, others)
+            renamed = existing.model_copy(update={"name": name})
+            fields = {
+                field_id: renamed if field_id == request.field_id else definition
+                for field_id, definition in scenario.fields.items()
+            }
+            return with_scenario(work, scenario.model_copy(update={"fields": fields}))
+
+        return self._apply_structure_change(request, change)
+
+    def update_common_field(
+        self, request: InspectionFieldUpdateRequest
+    ) -> InspectionFieldsResponse:
+        """Rename one common field; every stored token keeps its stable id."""
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            self._locate(document, standard, request.test_item_id, request.target)
+            entry = document.inspection_work.test_items[request.test_item_id]
+            existing = entry.common_fields.get(request.field_id)
+            if existing is None:
+                raise InspectionFieldNotFoundError
+            name = normalize_single_line(request.name)
+            others = {
+                field_id: definition
+                for field_id, definition in entry.common_fields.items()
+                if field_id != request.field_id
+            }
+            validate_field_name(name, others)
+            renamed = existing.model_copy(update={"name": name})
+            common_fields = {
+                field_id: renamed if field_id == request.field_id else definition
+                for field_id, definition in entry.common_fields.items()
+            }
+            document = self._replace_common_fields(document, request.test_item_id, common_fields)
+            self._persist(resolved, document)
+            return self._fields_response(document, standard, request.test_item_id, request.target)
+
+    def delete_common_field(
+        self, request: InspectionFieldDeleteRequest
+    ) -> InspectionFieldsResponse:
+        """Delete one common field only when nothing references it (ticket 11)."""
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            self._locate(document, standard, request.test_item_id, request.target)
+            entry = document.inspection_work.test_items[request.test_item_id]
+            if request.field_id not in entry.common_fields:
+                raise InspectionFieldNotFoundError
+            references = self._common_field_references(entry, request.field_id)
+            if references:
+                raise InspectionFieldInUseError(
+                    [field_reference_location(reference) for reference in references]
+                )
+            has_value = any(
+                work.common_field_values.get(request.field_id) for work in entry.works.values()
+            )
+            if has_value and not request.confirm:
+                raise InspectionFieldConfirmRequiredError
+            common_fields = {
+                field_id: definition
+                for field_id, definition in entry.common_fields.items()
+                if field_id != request.field_id
+            }
+            document = self._replace_common_fields(document, request.test_item_id, common_fields)
+            document = self._clear_common_field_value(
+                document, request.test_item_id, request.field_id
+            )
+            self._persist(resolved, document)
+            return self._fields_response(document, standard, request.test_item_id, request.target)
+
+    def delete_scenario_field(
+        self, request: InspectionScenarioFieldDeleteRequest
+    ) -> InspectionWorkResponse:
+        """Delete one unreferenced scenario field under revision protection."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenario = scenario_of(work, request.scenario_id)
+            if request.field_id not in scenario.fields:
+                raise InspectionFieldNotFoundError
+            references = field_reference_locations(work, request.field_id)
+            if references:
+                raise InspectionFieldInUseError(
+                    [field_reference_location(reference) for reference in references]
+                )
+            if scenario.field_values.get(request.field_id) and not request.confirm:
+                raise InspectionFieldConfirmRequiredError
+            fields = {
+                field_id: definition
+                for field_id, definition in scenario.fields.items()
+                if field_id != request.field_id
+            }
+            field_values = {
+                field_id: value
+                for field_id, value in scenario.field_values.items()
+                if field_id != request.field_id
+            }
+            return with_scenario(
+                work,
+                scenario.model_copy(update={"fields": fields, "field_values": field_values}),
+            )
+
+        return self._apply_structure_change(request, change)
 
     def list_materials(
         self, raw_path: str, test_item_id: str, target: WorkTarget
@@ -2266,6 +2634,55 @@ class InspectionWorkService:
         )
 
     @staticmethod
+    def _replace_common_fields(
+        document: ProjectDocument,
+        test_item_id: str,
+        common_fields: dict[str, InspectionFieldDefinition],
+    ) -> ProjectDocument:
+        entries = dict(document.inspection_work.test_items)
+        entry = entries.get(test_item_id)
+        if entry is None:
+            raise InspectionWorkNotFoundError
+        entries[test_item_id] = entry.model_copy(update={"common_fields": common_fields})
+        return document.model_copy(
+            update={
+                "inspection_work": document.inspection_work.model_copy(
+                    update={"test_items": entries}
+                )
+            }
+        )
+
+    @staticmethod
+    def _clear_common_field_value(
+        document: ProjectDocument, test_item_id: str, field_id: str
+    ) -> ProjectDocument:
+        """Drop one field's value from every work of the test item."""
+        entries = dict(document.inspection_work.test_items)
+        entry = entries.get(test_item_id)
+        if entry is None:
+            raise InspectionWorkNotFoundError
+        works = {
+            target: work.model_copy(
+                update={
+                    "common_field_values": {
+                        key: value
+                        for key, value in work.common_field_values.items()
+                        if key != field_id
+                    }
+                }
+            )
+            for target, work in entry.works.items()
+        }
+        entries[test_item_id] = entry.model_copy(update={"works": works})
+        return document.model_copy(
+            update={
+                "inspection_work": document.inspection_work.model_copy(
+                    update={"test_items": entries}
+                )
+            }
+        )
+
+    @staticmethod
     def _target_materials(
         document: ProjectDocument, test_item_id: str, target: WorkTarget
     ) -> TargetMaterials:
@@ -2374,6 +2791,7 @@ class InspectionWorkService:
             scenarios=work.scenarios,
             tools_state=work.tools_state,
             tool_ids=list(work.tool_ids),
+            common_field_values=dict(work.common_field_values),
         )
 
     @staticmethod
@@ -2399,6 +2817,44 @@ class InspectionWorkService:
             mode=mode,
             works=works,
         )
+
+    def _fields_response(
+        self,
+        document: ProjectDocument,
+        standard: StandardDocument,
+        test_item_id: str,
+        target: WorkTarget,
+    ) -> InspectionFieldsResponse:
+        """Panel read model: definitions in creation order, values of this work."""
+        _, work = self._locate(document, standard, test_item_id, target)
+        entry = document.inspection_work.test_items[test_item_id]
+        common_fields = [
+            InspectionFieldView(
+                field_id=definition.field_id,
+                name=definition.name,
+                value=work.common_field_values.get(definition.field_id, ""),
+                references=self._common_field_references(entry, definition.field_id),
+            )
+            for definition in entry.common_fields.values()
+        ]
+        return InspectionFieldsResponse(
+            project_id=document.project_id,
+            test_item_id=test_item_id,
+            target=target,
+            revision=work.revision,
+            common_fields=common_fields,
+        )
+
+    @staticmethod
+    def _common_field_references(
+        entry: InspectionTestItemWork, field_id: str
+    ) -> list[InspectionFieldReference]:
+        """Every token for the field across all works of this test item."""
+        return [
+            reference
+            for work in entry.works.values()
+            for reference in field_reference_locations(work, field_id)
+        ]
 
     @staticmethod
     def _persist(resolved: Path, document: ProjectDocument) -> None:

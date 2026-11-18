@@ -884,6 +884,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inspection-work/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fields */
+        get: operations["fields_api_inspection_work_fields_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/field": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Common Field */
+        post: operations["create_common_field_api_inspection_work_field_post"];
+        /** Delete Common Field */
+        delete: operations["delete_common_field_api_inspection_work_field_delete"];
+        options?: never;
+        head?: never;
+        /** Update Common Field */
+        patch: operations["update_common_field_api_inspection_work_field_patch"];
+        trace?: never;
+    };
+    "/api/inspection-work/scenario-field": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Scenario Field */
+        post: operations["create_scenario_field_api_inspection_work_scenario_field_post"];
+        /** Delete Scenario Field */
+        delete: operations["delete_scenario_field_api_inspection_work_scenario_field_delete"];
+        options?: never;
+        head?: never;
+        /** Update Scenario Field */
+        patch: operations["update_scenario_field_api_inspection_work_scenario_field_patch"];
+        trace?: never;
+    };
     "/api/inspection-work/materials": {
         parameters: {
             query?: never;
@@ -1488,6 +1543,157 @@ export interface components {
              */
             text: string;
         };
+        /**
+         * InspectionFieldCreateRequest
+         * @description Create one test-item common field definition (ticket 11).
+         */
+        InspectionFieldCreateRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+        };
+        /**
+         * InspectionFieldDefinition
+         * @description One named project field with a backend-minted stable id.
+         *
+         *     Test-item common fields live on the test item entry; scenario fields live
+         *     inside their scenario. Display names may change, the id never does.
+         */
+        InspectionFieldDefinition: {
+            /** Field Id */
+            field_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+        };
+        /**
+         * InspectionFieldDeleteRequest
+         * @description Delete one unreferenced common field; a non-empty value needs confirm.
+         */
+        InspectionFieldDeleteRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Field Id */
+            field_id: string;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+        };
+        /**
+         * InspectionFieldReference
+         * @description One text location whose structured token points at a field.
+         */
+        InspectionFieldReference: {
+            /**
+             * Work Target
+             * @enum {string}
+             */
+            work_target: "UAV" | "GCS" | "UAV_GCS";
+            /** Scenario Id */
+            scenario_id?: string | null;
+            /**
+             * Scenario Name
+             * @default
+             */
+            scenario_name: string;
+            /** Node Id */
+            node_id: string;
+            /**
+             * Node Kind
+             * @enum {string}
+             */
+            node_kind: "common_step" | "operation" | "result";
+            /**
+             * Node Index
+             * @default 0
+             */
+            node_index: number;
+        };
+        /**
+         * InspectionFieldUpdateRequest
+         * @description Rename one test-item common field; the stable id never changes.
+         */
+        InspectionFieldUpdateRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Field Id */
+            field_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+        };
+        /**
+         * InspectionFieldView
+         * @description Definition, the addressed work's value, and every reference location.
+         */
+        InspectionFieldView: {
+            /** Field Id */
+            field_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Value
+             * @default
+             */
+            value: string;
+            /** References */
+            references?: components["schemas"]["InspectionFieldReference"][];
+        };
+        /**
+         * InspectionFieldsResponse
+         * @description Field management panel read model for one test item and work.
+         */
+        InspectionFieldsResponse: {
+            /** Project Id */
+            project_id: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Revision */
+            revision: number;
+            /** Common Fields */
+            common_fields?: components["schemas"]["InspectionFieldView"][];
+            /** Scenario Fields */
+            scenario_fields?: components["schemas"]["InspectionScenarioFieldView"][];
+        };
         /** InspectionMaterialConfirmMissingRequest */
         InspectionMaterialConfirmMissingRequest: {
             /** Path */
@@ -1710,6 +1916,14 @@ export interface components {
              * @default
              */
             name: string;
+            /** Fields */
+            fields?: {
+                [key: string]: components["schemas"]["InspectionFieldDefinition"];
+            };
+            /** Field Values */
+            field_values?: {
+                [key: string]: string;
+            };
             /**
              * Excluded
              * @default false
@@ -1826,6 +2040,94 @@ export interface components {
              * @default false
              */
             confirm: boolean;
+        };
+        /**
+         * InspectionScenarioFieldCreateRequest
+         * @description Create one scenario-scoped field inside the addressed scenario.
+         */
+        InspectionScenarioFieldCreateRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Scenario Id */
+            scenario_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+        };
+        /**
+         * InspectionScenarioFieldDeleteRequest
+         * @description Delete one unreferenced scenario field; a non-empty value needs confirm.
+         */
+        InspectionScenarioFieldDeleteRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Scenario Id */
+            scenario_id: string;
+            /** Field Id */
+            field_id: string;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+        };
+        /**
+         * InspectionScenarioFieldUpdateRequest
+         * @description Rename one scenario-scoped field; the stable id never changes.
+         */
+        InspectionScenarioFieldUpdateRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Scenario Id */
+            scenario_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Field Id */
+            field_id: string;
+        };
+        /** InspectionScenarioFieldView */
+        InspectionScenarioFieldView: {
+            /** Scenario Id */
+            scenario_id: string;
+            /**
+             * Scenario Name
+             * @default
+             */
+            scenario_name: string;
+            /** Fields */
+            fields?: components["schemas"]["InspectionFieldView"][];
         };
         /**
          * InspectionScenarioNodeDeleteRequest
@@ -2048,6 +2350,10 @@ export interface components {
             tools_state: "unconfirmed" | "using" | "na";
             /** Tool Ids */
             tool_ids?: string[];
+            /** Common Field Values */
+            common_field_values?: {
+                [key: string]: string;
+            };
         };
         /**
          * InspectionWorkSaveRequest
@@ -2083,6 +2389,10 @@ export interface components {
             tools_state: "unconfirmed" | "using" | "na";
             /** Tool Ids */
             tool_ids?: string[];
+            /** Common Field Values */
+            common_field_values?: {
+                [key: string]: string;
+            } | null;
         };
         /** InspectionWorkSummary */
         InspectionWorkSummary: {
@@ -6668,6 +6978,426 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InspectionTestItemNav"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    fields_api_inspection_work_fields_get: {
+        parameters: {
+            query: {
+                path: string;
+                test_item_id: string;
+                target: "UAV" | "GCS" | "UAV_GCS";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionFieldsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_common_field_api_inspection_work_field_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionFieldCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionFieldsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_common_field_api_inspection_work_field_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionFieldDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionFieldsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_common_field_api_inspection_work_field_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionFieldUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionFieldsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_scenario_field_api_inspection_work_scenario_field_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionScenarioFieldCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_scenario_field_api_inspection_work_scenario_field_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionScenarioFieldDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_scenario_field_api_inspection_work_scenario_field_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionScenarioFieldUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
                 };
             };
             /** @description Not Found */

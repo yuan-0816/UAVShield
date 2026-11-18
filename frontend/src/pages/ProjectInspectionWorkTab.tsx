@@ -7,15 +7,20 @@ import { ApiRequestError } from "../api/client";
 import {
   addInspectionDecisionOption,
   answerInspectionDecision,
+  createInspectionCommonField,
   createInspectionCommonStep,
   createInspectionScenario,
+  createInspectionScenarioField,
   createInspectionScenarioNode,
   createInspectionScenarioStep,
+  deleteInspectionCommonField,
   deleteInspectionDecisionOption,
   deleteInspectionScenario,
   deleteInspectionScenarioConnection,
+  deleteInspectionScenarioField,
   deleteInspectionScenarioNode,
   excludeInspectionScenario,
+  fetchInspectionFields,
   fetchInspectionWork,
   fetchInspectionWorkspace,
   fetchScenarioDeleteImpact,
@@ -24,6 +29,8 @@ import {
   saveInspectionScenarioConnection,
   saveInspectionWork,
   switchInspectionMode,
+  updateInspectionCommonField,
+  updateInspectionScenarioField,
   type InspectionCanvasNode,
   type InspectionMode,
   type InspectionPeriod,
@@ -42,6 +49,7 @@ import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
 import { customPeriodIssue, formatPeriod, periodEquals, type PeriodIssue } from "../period";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
+import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 import { InspectionWorkCanvas } from "./InspectionWorkCanvas";
 import {
@@ -50,6 +58,7 @@ import {
   type WorkStructure,
 } from "./inspectionCanvasLayout";
 import type { NormalizedConnection } from "./inspectionConnections";
+import type { FieldValueScope } from "./inspectionFieldTokens";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
@@ -480,6 +489,7 @@ type WorkSnapshot = {
   scenarios: InspectionScenario[];
   toolsState: InspectionWorkToolState;
   toolIds: string[];
+  common_field_values: Record<string, string>;
 };
 
 function buildSnapshot(
@@ -488,6 +498,7 @@ function buildSnapshot(
   structure: WorkStructure,
   toolsState: InspectionWorkToolState,
   toolIds: string[],
+  commonFieldValues: Record<string, string>,
 ): WorkSnapshot {
   return {
     note,
@@ -496,6 +507,7 @@ function buildSnapshot(
     scenarios: structure.scenarios,
     toolsState,
     toolIds,
+    common_field_values: commonFieldValues,
   };
 }
 
@@ -503,6 +515,10 @@ function sameStructure(
   a: { common_steps: InspectionCanvasNode[]; scenarios: InspectionScenario[] },
   b: { common_steps: InspectionCanvasNode[]; scenarios: InspectionScenario[] },
 ): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameValues(a: Record<string, string>, b: Record<string, string>): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
@@ -556,6 +572,7 @@ function WorkEditor({
   onBlockedChange: (blocked: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [note, setNote] = useState(work.note);
   const [mode, setMode] = useState<PeriodMode>(work.period ? "custom" : "inherit");
   const [periodStart, setPeriodStart] = useState<string | null>(work.period?.start ?? null);
@@ -566,6 +583,9 @@ function WorkEditor({
     work.tools_state ?? "unconfirmed",
   );
   const [toolIds, setToolIds] = useState<string[]>(work.tool_ids ?? []);
+  const [commonFieldValues, setCommonFieldValues] = useState<Record<string, string>>(
+    () => work.common_field_values ?? {},
+  );
   const [commandError, setCommandError] = useState<string | null>(null);
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
   const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
@@ -574,12 +594,36 @@ function WorkEditor({
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const revisionRef = useRef(work.revision);
   const structureRef = useRef(structure);
+  const commonFieldValuesRef = useRef(commonFieldValues);
   const lastSentRef = useRef<WorkSnapshot | null>(null);
   const answerInFlightRef = useRef(false);
 
   useEffect(() => {
     structureRef.current = structure;
   }, [structure]);
+
+  useEffect(() => {
+    commonFieldValuesRef.current = commonFieldValues;
+  }, [commonFieldValues]);
+
+  const fieldsQueryKey = ["inspection-fields", projectPath, work.test_item_id, work.target];
+  const fieldsQuery = useQuery({
+    queryKey: fieldsQueryKey,
+    queryFn: () => fetchInspectionFields(projectPath, work.test_item_id, work.target),
+    retry: false,
+  });
+  const [fieldPanelOpen, setFieldPanelOpen] = useState(false);
+  const panelTriggerRef = useRef<HTMLElement | null>(null);
+
+  // Reference status must reflect the latest saved text when the panel opens.
+  useEffect(() => {
+    if (!fieldPanelOpen) {
+      return;
+    }
+    void queryClient.invalidateQueries({
+      queryKey: ["inspection-fields", projectPath, work.test_item_id, work.target],
+    });
+  }, [fieldPanelOpen, projectPath, work.test_item_id, work.target, queryClient]);
 
   const workStructure = normalizeWorkStructure(work);
 
@@ -599,14 +643,20 @@ function WorkEditor({
         scenarios: body.scenarios,
         tools_state: body.toolsState,
         tool_ids: body.toolIds,
+        common_field_values: body.common_field_values,
       });
     },
     onSaved: (updated) => {
       revisionRef.current = updated.revision;
       onSaved(updated);
       const sent = lastSentRef.current;
-      if (sent !== null && sameStructure(structureRef.current, sent)) {
+      if (
+        sent !== null &&
+        sameStructure(structureRef.current, sent) &&
+        sameValues(commonFieldValuesRef.current, sent.common_field_values)
+      ) {
         setStructure(normalizeWorkStructure(updated));
+        applyCommonFieldValues(updated.common_field_values ?? {});
       }
       return updated.revision;
     },
@@ -627,6 +677,7 @@ function WorkEditor({
     !sameStructure(structure, workStructure) ||
     toolsState !== (work.tools_state ?? "unconfirmed") ||
     !sameToolSelection ||
+    !sameValues(commonFieldValues, work.common_field_values ?? {}) ||
     phase === "unsaved";
   const blocked = !toolsValid || dirty || phase === "saving" || phase === "failed";
   const displayState: SaveState =
@@ -677,7 +728,143 @@ function WorkEditor({
     if (issueForPeriod(nextPeriod) !== null) {
       return;
     }
-    autosave.schedule(buildSnapshot(nextNote, nextPeriod, nextStructure, nextState, nextIds));
+    autosave.schedule(
+      buildSnapshot(
+        nextNote,
+        nextPeriod,
+        nextStructure,
+        nextState,
+        nextIds,
+        commonFieldValuesRef.current,
+      ),
+    );
+  }
+
+  function applyCommonFieldValues(next: Record<string, string>): void {
+    commonFieldValuesRef.current = next;
+    setCommonFieldValues(next);
+  }
+
+  function fieldValueInput(scope: FieldValueScope, fieldId: string, value: string): void {
+    if (scope.kind === "common") {
+      applyCommonFieldValues({ ...commonFieldValuesRef.current, [fieldId]: value });
+      return;
+    }
+    setStructure((previous) => ({
+      ...previous,
+      scenarios: previous.scenarios.map((scenario) =>
+        scenario.scenario_id === scope.scenarioId
+          ? { ...scenario, field_values: { ...scenario.field_values, [fieldId]: value } }
+          : scenario,
+      ),
+    }));
+  }
+
+  function commitFieldValues(): void {
+    if (
+      !sameStructure(structure, workStructure) ||
+      !sameValues(commonFieldValuesRef.current, work.common_field_values ?? {})
+    ) {
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod);
+    }
+  }
+
+  async function createField(scope: FieldValueScope, name: string): Promise<string> {
+    if (scope.kind === "common") {
+      const updated = await createInspectionCommonField({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        name,
+      });
+      queryClient.setQueryData(fieldsQueryKey, updated);
+      const created = updated.common_fields?.[updated.common_fields.length - 1];
+      return created?.field_id ?? "";
+    }
+    const updated = await createInspectionScenarioField({
+      path: projectPath,
+      test_item_id: work.test_item_id,
+      target: work.target,
+      expected_revision: revisionRef.current,
+      scenario_id: scope.scenarioId,
+      name,
+    });
+    const next = adoptStructureCommand(updated);
+    void queryClient.invalidateQueries({ queryKey: fieldsQueryKey });
+    const scenario = next.scenarios.find((entry) => entry.scenario_id === scope.scenarioId);
+    const created = Object.keys(scenario?.fields ?? {});
+    return created[created.length - 1] ?? "";
+  }
+
+  /** Apply a structure command response, syncing revision and local structure. */
+  function adoptStructureCommand(updated: InspectionWorkResponse): WorkStructure {
+    revisionRef.current = updated.revision;
+    autosave.sync(updated.revision);
+    const next = normalizeWorkStructure(updated);
+    // Written synchronously: a token insert in the same tick must keep up.
+    structureRef.current = next;
+    setStructure(next);
+    onSaved(updated);
+    return next;
+  }
+
+  async function renameFieldDefinition(
+    scope: FieldValueScope,
+    fieldId: string,
+    name: string,
+  ): Promise<void> {
+    if (scope.kind === "common") {
+      const updated = await updateInspectionCommonField({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        field_id: fieldId,
+        name,
+      });
+      queryClient.setQueryData(fieldsQueryKey, updated);
+      return;
+    }
+    const updated = await updateInspectionScenarioField({
+      path: projectPath,
+      test_item_id: work.test_item_id,
+      target: work.target,
+      expected_revision: revisionRef.current,
+      scenario_id: scope.scenarioId,
+      field_id: fieldId,
+      name,
+    });
+    adoptStructureCommand(updated);
+    void queryClient.invalidateQueries({ queryKey: fieldsQueryKey });
+  }
+
+  async function deleteFieldDefinition(scope: FieldValueScope, fieldId: string): Promise<void> {
+    if (scope.kind === "common") {
+      const updated = await deleteInspectionCommonField({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        field_id: fieldId,
+        confirm: true,
+      });
+      queryClient.setQueryData(fieldsQueryKey, updated);
+      if (fieldId in commonFieldValuesRef.current) {
+        const next = { ...commonFieldValuesRef.current };
+        delete next[fieldId];
+        applyCommonFieldValues(next);
+      }
+      return;
+    }
+    const updated = await deleteInspectionScenarioField({
+      path: projectPath,
+      test_item_id: work.test_item_id,
+      target: work.target,
+      expected_revision: revisionRef.current,
+      scenario_id: scope.scenarioId,
+      field_id: fieldId,
+      confirm: true,
+    });
+    adoptStructureCommand(updated);
+    void queryClient.invalidateQueries({ queryKey: fieldsQueryKey });
   }
 
   function scheduleNote(): void {
@@ -875,20 +1062,24 @@ function WorkEditor({
   }
 
   function editNodeText(nodeId: string, text: string): void {
-    setStructure((previous) => ({
-      common_steps: previous.common_steps.map((step) =>
+    // The ref is written synchronously so an insert can edit and commit in one
+    // tick without the commit seeing the pre-edit structure.
+    const next: WorkStructure = {
+      common_steps: structureRef.current.common_steps.map((step) =>
         step.node_id === nodeId ? { ...step, text } : step,
       ),
-      scenarios: previous.scenarios.map((scenario) => ({
+      scenarios: structureRef.current.scenarios.map((scenario) => ({
         ...scenario,
         nodes: scenario.nodes.map((node) => (node.node_id === nodeId ? { ...node, text } : node)),
       })),
-    }));
+    };
+    structureRef.current = next;
+    setStructure(next);
   }
 
   function commitNodeText(): void {
-    if (!sameStructure(structure, workStructure)) {
-      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod);
+    if (!sameStructure(structureRef.current, workStructure)) {
+      scheduleSnapshot(note, structureRef.current, toolsState, toolIds, draftPeriod);
     }
   }
 
@@ -1261,6 +1452,11 @@ function WorkEditor({
     }
   }
 
+  const scenarioFieldValues: Record<string, Record<string, string>> = {};
+  for (const scenario of structure.scenarios) {
+    scenarioFieldValues[scenario.scenario_id] = scenario.field_values;
+  }
+
   return (
     <div>
       <Tag
@@ -1394,13 +1590,46 @@ function WorkEditor({
         )}
         {locked && <p>{t("inspectionPeriod.locked")}</p>}
       </div>
+      <Button
+        onMouseDown={() => {
+          // Captured before the click moves focus into the trigger itself.
+          panelTriggerRef.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onClick={() => setFieldPanelOpen(true)}
+      >
+        {t("inspectionWork.fields.manage")}
+      </Button>
+      <ProjectInspectionWorkFields
+        open={fieldPanelOpen}
+        onClose={() => {
+          setFieldPanelOpen(false);
+          panelTriggerRef.current?.focus();
+        }}
+        fields={fieldsQuery.data}
+        loading={fieldsQuery.isPending}
+        loadFailed={fieldsQuery.isError}
+        blocked={commandsBlocked}
+        commonFieldValues={commonFieldValues}
+        scenarioFieldValues={scenarioFieldValues}
+        onValueInput={fieldValueInput}
+        onValueCommit={commitFieldValues}
+        onCreate={(scope, name) => createField(scope, name).then(() => undefined)}
+        onRename={renameFieldDefinition}
+        onDelete={deleteFieldDefinition}
+      />
       <InspectionWorkCanvas
         structure={structure}
         fieldErrors={fieldErrors}
         commandError={commandError}
         commandsBlocked={commandsBlocked}
         focusScenarioId={focusScenarioId}
+        commonFields={fieldsQuery.data?.common_fields ?? []}
+        commonFieldValues={commonFieldValues}
         onDismissCommandError={() => setCommandError(null)}
+        onFieldValueInput={fieldValueInput}
+        onFieldValueCommit={commitFieldValues}
+        onCreateField={createField}
         onAddScenario={addScenario}
         onRenameScenario={renameScenario}
         onCommitScenarioRename={commitScenarioRename}
