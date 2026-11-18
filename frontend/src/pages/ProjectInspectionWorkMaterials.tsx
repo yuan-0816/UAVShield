@@ -1,12 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Progress, Tag } from "antd";
+import { Alert, Button, Input, Progress, Radio, Tag } from "antd";
 import type { TFunction } from "i18next";
-import { useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
+  confirmInspectionMaterialMissing,
   fetchInspectionMaterials,
   inspectionMaterialContentUrl,
+  scanInspectionMaterials,
   updateInspectionMaterialDescription,
   uploadInspectionMaterial,
   type InspectionMaterialListResponse,
@@ -21,13 +23,22 @@ type MaterialsProps = {
   target: InspectionWorkTarget;
 };
 
-type UploadState = {
-  phase: "idle" | "uploading" | "failed";
+type QueuePhase = "waiting" | "uploading" | "success" | "failed";
+
+type QueueItem = {
+  key: string;
+  file: File;
+  phase: QueuePhase;
   percent: number;
   error: unknown;
 };
 
 type Kind = "photo" | "file";
+
+type PresenceFilter = "general" | "confirmed";
+
+/** Controlled low concurrency: a large selection never floods the browser. */
+const UPLOAD_CONCURRENCY = 2;
 
 function formatSize(t: TFunction, bytes: number): string {
   if (bytes >= 1024 * 1024) {
@@ -39,6 +50,10 @@ function formatSize(t: TFunction, bytes: number): string {
     return t("inspectionWork.materials.sizeKilobytes", { value: (bytes / 1024).toFixed(1) });
   }
   return t("inspectionWork.materials.sizeBytes", { value: bytes });
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
 }
 
 function replaceRecord(
@@ -69,6 +84,8 @@ function MaterialRow({
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmFailure, setConfirmFailure] = useState<string | null>(null);
 
   const kind: Kind = record.kind;
   const contentUrl = inspectionMaterialContentUrl(
@@ -99,12 +116,40 @@ function MaterialRow({
     }
   }
 
+  async function confirmMissing(): Promise<void> {
+    if (confirming) return;
+    setConfirming(true);
+    setConfirmFailure(null);
+    try {
+      const updated = await confirmInspectionMaterialMissing({
+        path: projectPath,
+        test_item_id: testItemId,
+        target,
+        material_id: record.material_id,
+      });
+      onUpdated(updated);
+    } catch (error) {
+      setConfirmFailure(translateApiError(t, error));
+    } finally {
+      setConfirming(false);
+    }
+  }
+
   return (
     <li>
       <span>{record.display_name}</span>
       {kind === "photo" && (
         <Tag color={record.used ? "success" : "default"}>
           {t(record.used ? "inspectionWork.materials.used" : "inspectionWork.materials.unused")}
+        </Tag>
+      )}
+      {record.presence !== "normal" && (
+        <Tag color={record.presence === "missing" ? "warning" : "default"}>
+          {t(
+            record.presence === "missing"
+              ? "inspectionWork.materials.presenceMissing"
+              : "inspectionWork.materials.presenceMissingConfirmed",
+          )}
         </Tag>
       )}
       <span>{formatSize(t, record.size_bytes)}</span>
@@ -158,6 +203,21 @@ function MaterialRow({
           {t("inspectionWork.materials.editDescription")}
         </Button>
       )}
+      {record.presence === "missing" && (
+        <span>
+          <Button loading={confirming} onClick={() => void confirmMissing()}>
+            {t("inspectionWork.materials.confirmMissing")}
+          </Button>
+          {confirmFailure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.confirmMissingFailed")}
+              description={confirmFailure}
+              showIcon
+            />
+          )}
+        </span>
+      )}
     </li>
   );
 }
@@ -170,17 +230,133 @@ export function ProjectInspectionWorkMaterials({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const queryKey = ["inspection-materials", projectPath, testItemId, target];
+  const destination = `${projectPath}|${testItemId}|${target}`;
+  const [scanned, setScanned] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<unknown>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [presenceFilter, setPresenceFilter] = useState<PresenceFilter>("general");
+  const abortRef = useRef<AbortController>(new AbortController());
+  const startedRef = useRef<Set<string>>(new Set());
+  const counterRef = useRef(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
   const materialsQuery = useQuery({
     queryKey,
     queryFn: () => fetchInspectionMaterials(projectPath, testItemId, target),
     retry: false,
+    enabled: scanned === destination,
   });
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [upload, setUpload] = useState<UploadState>({
-    phase: "idle",
-    percent: 0,
-    error: null,
-  });
+
+  // Adjust queue and scan leftovers as soon as the destination changes.
+  const [previousDestination, setPreviousDestination] = useState(destination);
+  if (previousDestination !== destination) {
+    setPreviousDestination(destination);
+    setQueue([]);
+    setScanError(null);
+    setRefreshing(false);
+  }
+
+  /** One scan per opened material area; the plain list read follows it. */
+  useEffect(() => {
+    const controller = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = controller;
+    let cancelled = false;
+    void runScan(controller).then((settled) => {
+      if (!cancelled && settled) {
+        setScanned(destination);
+      }
+    });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [destination]);
+
+  async function runScan(controller: AbortController): Promise<boolean> {
+    try {
+      const list = await scanInspectionMaterials(
+        { path: projectPath, test_item_id: testItemId, target },
+        { signal: controller.signal },
+      );
+      if (abortRef.current !== controller) return false;
+      queryClient.setQueryData<InspectionMaterialListResponse>(queryKey, list);
+      setScanError(null);
+      return true;
+    } catch (error) {
+      if (abortRef.current !== controller || isAbortError(error)) return false;
+      setScanError(error);
+      return true;
+    }
+  }
+
+  async function refresh(): Promise<void> {
+    const controller = abortRef.current;
+    setRefreshing(true);
+    await runScan(controller);
+    if (abortRef.current === controller) {
+      setRefreshing(false);
+    }
+  }
+
+  function updateItem(key: string, patch: Partial<QueueItem>): void {
+    setQueue((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+  }
+
+  async function runUpload(item: QueueItem): Promise<void> {
+    const controller = abortRef.current;
+    updateItem(item.key, { phase: "uploading", percent: 0, error: null });
+    try {
+      await uploadInspectionMaterial({
+        path: projectPath,
+        testItemId,
+        target,
+        file: item.file,
+        signal: controller.signal,
+        onProgress: (percent) => updateItem(item.key, { percent }),
+      });
+      updateItem(item.key, { phase: "success", percent: 100, error: null });
+      await queryClient.invalidateQueries({ queryKey });
+    } catch (error) {
+      updateItem(item.key, { phase: "failed", error });
+    }
+  }
+
+  /** Start waiting items while fewer than the concurrency limit are running. */
+  useEffect(() => {
+    const running = queue.filter((item) => item.phase === "uploading").length;
+    let slots = UPLOAD_CONCURRENCY - running;
+    if (slots <= 0) return;
+    for (const item of queue) {
+      if (slots <= 0) break;
+      if (item.phase !== "waiting" || startedRef.current.has(item.key)) continue;
+      startedRef.current.add(item.key);
+      slots -= 1;
+      void runUpload(item);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue]);
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>): void {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (files.length === 0) return;
+    const items = files.map<QueueItem>((file) => ({
+      key: `upload-${counterRef.current++}`,
+      file,
+      phase: "waiting",
+      percent: 0,
+      error: null,
+    }));
+    setQueue((current) => [...current, ...items]);
+  }
+
+  function retryItem(key: string): void {
+    startedRef.current.delete(key);
+    updateItem(key, { phase: "waiting", percent: 0, error: null });
+  }
 
   function handleUpdated(updated: InspectionMaterialRecord): void {
     queryClient.setQueryData<InspectionMaterialListResponse>(queryKey, (current) =>
@@ -188,31 +364,22 @@ export function ProjectInspectionWorkMaterials({
     );
   }
 
-  async function handleFileChange(event: ChangeEvent<HTMLInputElement>): Promise<void> {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (file === undefined) return;
-    setUpload({ phase: "uploading", percent: 0, error: null });
-    try {
-      await uploadInspectionMaterial({
-        path: projectPath,
-        testItemId,
-        target,
-        file,
-        onProgress: (percent) =>
-          setUpload((current) =>
-            current.phase === "uploading" ? { ...current, percent } : current,
-          ),
-      });
-      setUpload({ phase: "idle", percent: 100, error: null });
-      await queryClient.invalidateQueries({ queryKey });
-    } catch (error) {
-      setUpload({ phase: "failed", percent: 0, error });
-    }
-  }
-
-  const photos = materialsQuery.data?.photos ?? [];
-  const files = materialsQuery.data?.files ?? [];
+  const allPhotos = materialsQuery.data?.photos ?? [];
+  const allFiles = materialsQuery.data?.files ?? [];
+  const matchesFilter = (record: InspectionMaterialRecord): boolean =>
+    presenceFilter === "confirmed"
+      ? record.presence === "missing_confirmed"
+      : record.presence !== "missing_confirmed";
+  const photos = allPhotos.filter(matchesFilter);
+  const files = allFiles.filter(matchesFilter);
+  const photosEmptyKey =
+    presenceFilter === "confirmed"
+      ? "inspectionWork.materials.confirmedMissingEmpty"
+      : "inspectionWork.materials.photosEmpty";
+  const filesEmptyKey =
+    presenceFilter === "confirmed"
+      ? "inspectionWork.materials.confirmedMissingEmpty"
+      : "inspectionWork.materials.filesEmpty";
 
   return (
     <section aria-label={t("inspectionWork.materials.sectionLabel")}>
@@ -221,30 +388,64 @@ export function ProjectInspectionWorkMaterials({
         <input
           ref={inputRef}
           type="file"
+          multiple
           hidden
-          onChange={(event) => void handleFileChange(event)}
+          onChange={(event) => handleFileChange(event)}
         />
-        <Button loading={upload.phase === "uploading"} onClick={() => inputRef.current?.click()}>
+        <Button onClick={() => inputRef.current?.click()}>
           {t("inspectionWork.materials.upload")}
         </Button>
         <span>{t("inspectionWork.materials.uploadHint")}</span>
+        <Button loading={refreshing} onClick={() => void refresh()}>
+          {t("inspectionWork.materials.refresh")}
+        </Button>
       </div>
-      {upload.phase === "uploading" && (
-        <div>
-          <p>{t("inspectionWork.materials.uploading", { value: upload.percent })}</p>
-          <Progress
-            percent={upload.percent}
-            aria-label={t("inspectionWork.materials.uploading", { value: upload.percent })}
-          />
-        </div>
-      )}
-      {upload.phase === "failed" && (
+      {scanError !== null && (
         <Alert
           type="error"
-          message={t("inspectionWork.materials.uploadFailed")}
-          description={translateApiError(t, upload.error)}
+          message={t("inspectionWork.materials.syncFailed")}
+          description={translateApiError(t, scanError)}
           showIcon
         />
+      )}
+      {queue.length > 0 && (
+        <ul aria-label={t("inspectionWork.materials.queueLabel")}>
+          {queue.map((item) => (
+            <li key={item.key}>
+              <span>{item.file.name}</span>
+              {item.phase === "waiting" && (
+                <span>{t("inspectionWork.materials.queueWaiting")}</span>
+              )}
+              {item.phase === "uploading" && (
+                <span>
+                  {t("inspectionWork.materials.uploading", { value: item.percent })}
+                  <Progress
+                    percent={item.percent}
+                    aria-label={t("inspectionWork.materials.uploading", {
+                      value: item.percent,
+                    })}
+                  />
+                </span>
+              )}
+              {item.phase === "success" && (
+                <span>{t("inspectionWork.materials.queueSuccess")}</span>
+              )}
+              {item.phase === "failed" && (
+                <span>
+                  <Alert
+                    type="error"
+                    message={t("inspectionWork.materials.uploadFailed")}
+                    description={translateApiError(t, item.error)}
+                    showIcon
+                  />
+                  <Button onClick={() => retryItem(item.key)}>
+                    {t("inspectionWork.materials.retryUpload")}
+                  </Button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
       {materialsQuery.isError && (
         <Alert
@@ -256,8 +457,21 @@ export function ProjectInspectionWorkMaterials({
       )}
       {materialsQuery.isSuccess && (
         <div>
+          <Radio.Group
+            value={presenceFilter}
+            onChange={(event) => setPresenceFilter(event.target.value as PresenceFilter)}
+            optionType="button"
+            aria-label={t("inspectionWork.materials.showFilter")}
+            options={[
+              { value: "general", label: t("inspectionWork.materials.filterGeneral") },
+              {
+                value: "confirmed",
+                label: t("inspectionWork.materials.presenceMissingConfirmed"),
+              },
+            ]}
+          />
           <h5>{t("inspectionWork.materials.photosTitle")}</h5>
-          {photos.length === 0 && <p>{t("inspectionWork.materials.photosEmpty")}</p>}
+          {photos.length === 0 && <p>{t(photosEmptyKey)}</p>}
           <ul>
             {photos.map((record) => (
               <MaterialRow
@@ -271,7 +485,7 @@ export function ProjectInspectionWorkMaterials({
             ))}
           </ul>
           <h5>{t("inspectionWork.materials.filesTitle")}</h5>
-          {files.length === 0 && <p>{t("inspectionWork.materials.filesEmpty")}</p>}
+          {files.length === 0 && <p>{t(filesEmptyKey)}</p>}
           <ul>
             {files.map((record) => (
               <MaterialRow
