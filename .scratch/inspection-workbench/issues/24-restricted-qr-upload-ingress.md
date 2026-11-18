@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 — 支援分開檢測與 UAV＋GCS 共同檢測；15 — 完成大型批次上傳與檔案室同步
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 在實作前新增 ADR，記錄受限 ingress 與既有 loopback-only 後端的邊界、綁定位址、Windows 防火牆行為、token 生命週期及禁止端點。
 - [ ] 主要 FastAPI 與所有專案、規範、設定及檔案管理 API 繼續只監聽回環位址。

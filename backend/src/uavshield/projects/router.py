@@ -1,5 +1,6 @@
 """Project lifecycle endpoints."""
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
@@ -54,8 +55,15 @@ from uavshield.projects.service import (
     ProjectTargetExistsError,
     ProjectValidationError,
     ProjectWriteError,
+    resolve_project_path,
 )
 from uavshield.projects.validation import ProjectIssue
+from uavshield.upload_ingress import (
+    ProjectCloseRequest,
+    ProjectCloseResponse,
+    ProjectUploadSessionResponse,
+    UploadSessionRegistry,
+)
 
 RESPONSES: dict[int | str, dict[str, Any]] = {
     404: {"model": ApiError},
@@ -72,7 +80,19 @@ def _issues(issues: list[ProjectIssue]) -> list[ApiIssue]:
     ]
 
 
-def build_projects_router(service: ProjectService) -> APIRouter:
+def _path_invalid_response(issues: list[ProjectIssue]) -> JSONResponse:
+    return error_response(
+        422,
+        "project_path_invalid",
+        "errors.projects.pathInvalid",
+        field_path=issues[0].field_path if issues else None,
+        issues=_issues(issues),
+    )
+
+
+def build_projects_router(
+    service: ProjectService, upload_sessions: UploadSessionRegistry
+) -> APIRouter:
     router = APIRouter(tags=["projects"], responses=RESPONSES)
 
     @router.post("/projects", response_model=ProjectCreateResponse, status_code=201)
@@ -126,7 +146,7 @@ def build_projects_router(service: ProjectService) -> APIRouter:
     @router.post("/projects/open", response_model=ProjectOpenResponse)
     def open_project(request: ProjectOpenRequest) -> ProjectOpenResponse | JSONResponse:
         try:
-            return service.open_project(request.path)
+            response = service.open_project(request.path)
         except ProjectPathInvalidError as error:
             issues = _issues(error.issues)
             return error_response(
@@ -151,6 +171,38 @@ def build_projects_router(service: ProjectService) -> APIRouter:
             return error_response(404, "standard_not_found", "errors.standards.notFound")
         except ProjectStandardCorruptError:
             return error_response(500, "standard_corrupt", "errors.standards.corrupt")
+        upload_sessions.open(Path(response.path), response.project_id)
+        return response
+
+    @router.get(
+        "/projects/upload-session", response_model=ProjectUploadSessionResponse
+    )
+    def upload_session(path: str) -> ProjectUploadSessionResponse | JSONResponse:
+        resolved, issues = resolve_project_path(path)
+        if issues or resolved is None:
+            return _path_invalid_response(issues)
+        if upload_sessions.session_for(resolved) is None:
+            return error_response(
+                404,
+                "upload_session_not_found",
+                "errors.projects.uploadSessionNotFound",
+            )
+        url = upload_sessions.url_for(resolved)
+        if url is None:
+            return error_response(
+                503,
+                "upload_ingress_unavailable",
+                "errors.projects.uploadSessionUnavailable",
+            )
+        return ProjectUploadSessionResponse(url=url)
+
+    @router.post("/projects/close", response_model=ProjectCloseResponse)
+    def close_project(request: ProjectCloseRequest) -> ProjectCloseResponse | JSONResponse:
+        resolved, issues = resolve_project_path(request.path)
+        if issues or resolved is None:
+            return _path_invalid_response(issues)
+        revoked = upload_sessions.revoke(resolved)
+        return ProjectCloseResponse(path=str(resolved), upload_session_revoked=revoked)
 
     @router.put("/projects/save", response_model=ProjectOpenResponse)
     def save_project(request: ProjectSaveRequest) -> ProjectOpenResponse | JSONResponse:

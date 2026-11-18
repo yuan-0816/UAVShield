@@ -41,6 +41,11 @@ from uavshield.settings import (
 )
 from uavshield.standards.repository import StandardsRepository
 from uavshield.standards.router import build_standards_router
+from uavshield.upload_ingress import (
+    IngressListener,
+    UploadSessionRegistry,
+    build_upload_ingress_app,
+)
 
 GRACEFUL_SHUTDOWN_SECONDS = 5
 
@@ -50,6 +55,7 @@ def create_app(
     data_dir: Path | str | None = None,
     picker_dialog_runner: Callable[[], dict[str, str | None]] | None = None,
     docx_dialog_runner: Callable[[], dict[str, str | None]] | None = None,
+    ingress_listener_factory: Callable[[FastAPI], IngressListener] | None = None,
 ) -> FastAPI:
     picker_service = PickerService(
         dialog_runner=picker_dialog_runner, docx_dialog_runner=docx_dialog_runner
@@ -67,6 +73,7 @@ def create_app(
     app.include_router(health_router, prefix="/api")
 
     resolved_data_dir = Path(data_dir) if data_dir is not None else data_dir_from_environment()
+    upload_sessions = UploadSessionRegistry()
     standards_repository = StandardsRepository(resolved_data_dir)
     inspection_tools_service = InspectionToolsService(
         InspectionToolsRepository(resolved_data_dir), standards_repository
@@ -98,7 +105,8 @@ def create_app(
     )
     app.include_router(
         build_projects_router(
-            ProjectService(standards_repository, catalog_repository, inspection_tools_service)
+            ProjectService(standards_repository, catalog_repository, inspection_tools_service),
+            upload_sessions,
         ),
         prefix="/api",
     )
@@ -127,6 +135,12 @@ def create_app(
         Path(static_dir) if static_dir is not None else static_dir_from_environment()
     )
     register_frontend(app, resolved_static_dir)
+
+    ingress_app = build_upload_ingress_app()
+    if ingress_listener_factory is not None:
+        upload_sessions.attach_listener(ingress_listener_factory(ingress_app))
+    app.state.upload_ingress_app = ingress_app
+    app.state.upload_sessions = upload_sessions
     return app
 
 
