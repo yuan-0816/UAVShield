@@ -660,6 +660,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inspection-work/flow-problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Flow Problems */
+        get: operations["flow_problems_api_inspection_work_flow_problems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inspection-work/scenario": {
         parameters: {
             query?: never;
@@ -1348,6 +1365,36 @@ export interface components {
             /** New */
             new: string;
         };
+        /**
+         * FlowProblem
+         * @description One flow problem of an inspection work with stable locating data (ticket 08).
+         *
+         *     `message_key` names an i18n resource; `scenario_id` is the owning
+         *     participating scenario (null for shared steps); `element_kind` plus
+         *     `element_ids` locate the canvas element without parsing message text.
+         */
+        FlowProblem: {
+            /**
+             * Problem Type
+             * @enum {string}
+             */
+            problem_type: "scenario_entry_missing" | "operation_blank" | "result_missing" | "result_unreachable" | "connection_cycle" | "connection_cross_scenario" | "connection_endpoint_invalid" | "connection_duplicate_successor" | "decision_question_blank" | "decision_option_count" | "decision_option_blank" | "decision_option_duplicate";
+            /** Message Key */
+            message_key: string;
+            /** Params */
+            params?: {
+                [key: string]: string;
+            };
+            /** Scenario Id */
+            scenario_id?: string | null;
+            /**
+             * Element Kind
+             * @enum {string}
+             */
+            element_kind: "scenario" | "node" | "connection";
+            /** Element Ids */
+            element_ids?: string[];
+        };
         /** FolderPickResult */
         FolderPickResult: {
             /**
@@ -1487,6 +1534,34 @@ export interface components {
              * @default
              */
             text: string;
+        };
+        /**
+         * InspectionFlowProblemsResponse
+         * @description Structured flow problem list of one work; the completion authority (ticket 08).
+         */
+        InspectionFlowProblemsResponse: {
+            /** Project Id */
+            project_id: string;
+            /** Chapter Id */
+            chapter_id: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Work Id */
+            work_id: string;
+            /** Revision */
+            revision: number;
+            /** Problems */
+            problems?: components["schemas"]["FlowProblem"][];
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
         };
         /** InspectionMaterialConfirmMissingRequest */
         InspectionMaterialConfirmMissingRequest: {
@@ -5692,6 +5767,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    flow_problems_api_inspection_work_flow_problems_get: {
+        parameters: {
+            query: {
+                path: string;
+                test_item_id: string;
+                target: "UAV" | "GCS" | "UAV_GCS";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionFlowProblemsResponse"];
                 };
             };
             /** @description Not Found */
