@@ -7,6 +7,7 @@ import {
   buildInnerEdges,
   CANVAS_LAYOUT,
   normalizeWorkStructure,
+  type CanvasScenario,
 } from "./inspectionCanvasLayout";
 
 function step(nodeId: string): InspectionCanvasNode {
@@ -17,8 +18,8 @@ function scenario(
   scenarioId: string,
   name = "",
   nodes: InspectionCanvasNode[] = [],
-  connections: InspectionScenario["connections"] = [],
-): InspectionScenario {
+  connections: NonNullable<InspectionScenario["connections"]> = [],
+): CanvasScenario {
   return { scenario_id: scenarioId, name, nodes, connections };
 }
 
@@ -211,28 +212,23 @@ describe("檢測作業畫布情境內版面", () => {
 
   it("情境內連線輸出來源與目標方向", () => {
     const edges = buildInnerEdges(
-      normalizeWorkStructure({
-        common_steps: [],
-        scenarios: [
-          scenario(
-            "s1",
-            "",
-            [
-              { node_id: "entry-1", kind: "operation", text: "" },
-              { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
-            ],
-            [
-              {
-                connection_id: "conn-1",
-                source_node_id: "entry-1",
-                target_node_id: "result-1",
-                source_handle: "bottom",
-                target_handle: "top",
-              },
-            ],
-          ),
+      scenario(
+        "s1",
+        "",
+        [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
         ],
-      }).scenarios[0] as InspectionScenario,
+        [
+          {
+            connection_id: "conn-1",
+            source_node_id: "entry-1",
+            target_node_id: "result-1",
+            source_handle: "bottom",
+            target_handle: "top",
+          },
+        ],
+      ),
     );
 
     expect(edges).toEqual([

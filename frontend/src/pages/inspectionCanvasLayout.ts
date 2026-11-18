@@ -48,16 +48,16 @@ export type CanvasSize = { width: number; height: number };
 
 export const CANVAS_LAYOUT = {
   start: { width: 140, height: 56 },
-  step: { width: 200, height: 88 },
+  step: { width: 200, height: 150 },
   stepGap: 64,
   addEntry: { width: 160, height: 44 },
-  scenario: { width: 480, height: 212 },
+  scenario: { width: 480, height: 220 },
   scenarioGap: 48,
   scenarioHeader: 48,
   scenarioPadding: 16,
   columnGap: 96,
   operation: { width: 200, height: 132 },
-  result: { width: 200, height: 110 },
+  result: { width: 200, height: 140 },
   nodeGap: 48,
   final: { width: 160, height: 72 },
 } as const;
@@ -151,10 +151,10 @@ export function buildCanvasLayout(structure: WorkStructure): CanvasLayout {
       : flowEndX + CANVAS_LAYOUT.columnGap;
 
   const placements = scenarios.map(placeScenario);
-  const uniformWidth = placements.reduce(
-    (width, placement) => Math.max(width, placement.size.width),
-    CANVAS_LAYOUT.scenario.width,
-  );
+  let uniformWidth: number = CANVAS_LAYOUT.scenario.width;
+  for (const placement of placements) {
+    uniformWidth = Math.max(uniformWidth, placement.size.width);
+  }
 
   const scenarioPositions: Record<string, CanvasPoint> = {};
   const scenarioSizes: Record<string, CanvasSize> = {};

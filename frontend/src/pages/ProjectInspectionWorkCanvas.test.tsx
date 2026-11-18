@@ -206,7 +206,7 @@ describe("檢測作業畫布", () => {
     expect(screen.getByText("作業結果")).toBeInTheDocument();
     expect(screen.getByText("共用步驟 1")).toBeInTheDocument();
     expect(screen.getByDisplayValue("USB-A")).toBeInTheDocument();
-    expect(screen.getByText("操作步驟")).toBeInTheDocument();
+    expect(screen.getAllByPlaceholderText("尚未填寫操作內容")).toHaveLength(2);
     expect(
       within(frameOf("scenario-2")).getByPlaceholderText("請輸入情境名稱"),
     ).toBeInTheDocument();
@@ -304,7 +304,7 @@ describe("檢測作業畫布", () => {
     await waitFor(() =>
       expect(within(frame).queryByRole("button", { name: "新增第一個步驟" })).toBeNull(),
     );
-    expect(screen.getByText("操作步驟")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("尚未填寫操作內容")).toBeInTheDocument();
   });
 
   it("新增與刪除共用步驟後恢復起始點直連入口", async () => {

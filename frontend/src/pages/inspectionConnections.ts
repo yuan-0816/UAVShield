@@ -98,3 +98,20 @@ export function toHandleSide(value: string | null | undefined, fallback: HandleS
     ? (value as HandleSide)
     : fallback;
 }
+
+export type NormalizedConnection = {
+  source: string;
+  target: string;
+  sourceHandle: HandleSide;
+  targetHandle: HandleSide;
+};
+
+/** Apply stored handle defaults to a candidate coming from React Flow. */
+export function normalizeCandidate(candidate: ConnectionCandidate): NormalizedConnection {
+  return {
+    source: candidate.source,
+    target: candidate.target,
+    sourceHandle: toHandleSide(candidate.sourceHandle, "right"),
+    targetHandle: toHandleSide(candidate.targetHandle, "left"),
+  };
+}
