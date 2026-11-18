@@ -313,9 +313,7 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
     def scenario_delete_impact(
         path: str, test_item_id: str, target: WorkTarget, scenario_id: str
     ) -> ScenarioDeleteImpact | JSONResponse:
-        return _run(
-            lambda: service.scenario_delete_impact(path, test_item_id, target, scenario_id)
-        )
+        return _run(lambda: service.scenario_delete_impact(path, test_item_id, target, scenario_id))
 
     @router.post("/inspection-work/scenario-delete", response_model=InspectionWorkResponse)
     def delete_scenario(

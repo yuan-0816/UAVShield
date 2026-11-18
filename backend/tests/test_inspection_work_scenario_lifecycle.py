@@ -381,9 +381,9 @@ def upload_photo(client: TestClient, target: Path) -> dict[str, Any]:
 
 def set_usage_ids(target: Path, material_id: str, usage_ids: list[str]) -> None:
     stored = json.loads((target / "project.json").read_text(encoding="utf-8"))
-    stored["inspection_work"]["materials"]["6.1.1"]["UAV"]["photos"][material_id][
-        "usage_ids"
-    ] = usage_ids
+    stored["inspection_work"]["materials"]["6.1.1"]["UAV"]["photos"][material_id]["usage_ids"] = (
+        usage_ids
+    )
     (target / "project.json").write_text(
         json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8"
     )

@@ -958,9 +958,7 @@ class InspectionWorkService:
 
         return self._apply_structure_change(request, change)
 
-    def exclude_scenario(
-        self, request: InspectionScenarioCommandRequest
-    ) -> InspectionWorkResponse:
+    def exclude_scenario(self, request: InspectionScenarioCommandRequest) -> InspectionWorkResponse:
         """Move one scenario out of the current inspection, keeping every field (ticket 10)."""
 
         def change(work: InspectionWorkData) -> InspectionWorkData:
@@ -987,9 +985,7 @@ class InspectionWorkService:
 
         return self._apply_structure_change(request, change)
 
-    def restore_scenario(
-        self, request: InspectionScenarioCommandRequest
-    ) -> InspectionWorkResponse:
+    def restore_scenario(self, request: InspectionScenarioCommandRequest) -> InspectionWorkResponse:
         """Return one moved-out scenario to the current inspection (ticket 10).
 
         The scenario keeps its slot in the scenario array, so restoring brings
