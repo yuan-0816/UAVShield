@@ -187,8 +187,12 @@ def test_partial_batch_failure_keeps_uploaded_materials_and_retry_completes(
     client, project = prepare_project(tmp_path)
 
     first = upload(client, project, "好照片.png", PNG_BYTES, "image/png")
+    raw = upload(
+        client, project, "封包.pcap", b"\xd4\xc3\xb2\xa1 mixed batch", "application/octet-stream"
+    )
     broken = upload(client, project, "壞照片.jpg", b"not an image", "image/jpeg")
     assert first.status_code == 201, first.text
+    assert raw.status_code == 201, raw.text
     assert broken.status_code == 422, broken.text
 
     listed = material_list(client, project)
@@ -196,11 +200,11 @@ def test_partial_batch_failure_keeps_uploaded_materials_and_retry_completes(
     body = listed.json()
     assert [entry["original_filename"] for entry in body["photos"]] == ["好照片.png"]
     assert body["photos"][0]["serial"] == 1
+    assert [entry["original_filename"] for entry in body["files"]] == ["封包.pcap"]
+    assert body["files"][0]["serial"] == 1
 
     pending = project / "inspection-materials" / "6.1.1" / "UAV" / ".pending"
     assert not pending.exists() or list(pending.iterdir()) == []
-    files_dir = project / "inspection-materials" / "6.1.1" / "UAV" / "files"
-    assert not files_dir.exists()
 
     retried = upload(client, project, "壞照片.jpg", PNG_BYTES, "image/png")
     assert retried.status_code == 201, retried.text
