@@ -124,14 +124,15 @@ describe("專案總覽預設入口", () => {
     expect(screen.queryByRole("heading", { name: "專案總覽" })).not.toBeInTheDocument();
   });
 
-  it("導覽中的檢測工具入口顯示尚未完成提示", async () => {
+  it("導覽中的檢測工具入口顯示專案工具頁籤", async () => {
     trackFetch();
     const user = userEvent.setup();
     renderWorkspace();
 
     const nav = await screen.findByRole("navigation", { name: "專案主導覽" });
     await user.click(within(nav).getByRole("button", { name: "檢測工具" }));
-    expect(await screen.findByText("檢測工具功能尚未完成")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "檢測工具" })).toBeInTheDocument();
+    expect(screen.getByText("本案工具清單")).toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "檢測工具" })).toHaveAttribute(
       "aria-current",
       "page",

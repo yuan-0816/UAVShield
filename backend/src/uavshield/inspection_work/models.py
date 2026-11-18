@@ -8,8 +8,57 @@ StandardTarget = Literal["UAV", "GCS"]
 WorkTarget = Literal["UAV", "GCS", "UAV_GCS"]
 WorkStatus = Literal["not_started", "in_progress", "completed"]
 InspectionMode = Literal["separate", "joint"]
+NodeKind = Literal["operation", "decision", "result"]
+ScenarioNodeKind = Literal["operation", "result"]
+ResultType = Literal["pass", "fail", "not_applicable"]
+HandleSide = Literal["top", "bottom", "left", "right"]
+WorkToolState = Literal["unconfirmed", "using", "na"]
+MaterialKind = Literal["photo", "file"]
+MaterialPresence = Literal["normal", "missing", "missing_confirmed"]
 
 MAX_NOTE_LENGTH = 500
+MAX_MATERIAL_DESCRIPTION_LENGTH = 100
+HANDLE_SIDES: tuple[HandleSide, ...] = ("top", "bottom", "left", "right")
+
+
+class CanvasPosition(BaseModel):
+    """Saved canvas position; layout only, scenario-relative for inner nodes."""
+
+    x: float
+    y: float
+
+
+class InspectionCanvasNode(BaseModel):
+    """One node inside the shared-step chain or a scenario decision tree."""
+
+    node_id: str
+    kind: NodeKind
+    text: str = ""
+    # Required for result nodes, forbidden elsewhere.
+    result_type: ResultType | None = None
+    position: CanvasPosition | None = None
+
+
+class InspectionConnection(BaseModel):
+    """One manual in-scenario connection between two decision tree nodes."""
+
+    connection_id: str
+    source_node_id: str
+    target_node_id: str
+    source_handle: HandleSide = "right"
+    target_handle: HandleSide = "left"
+
+
+class InspectionScenario(BaseModel):
+    """One scenario frame of an inspection target work."""
+
+    scenario_id: str
+    name: str = ""
+    # Moved out of the current inspection: everything is kept, only excluded
+    # from progress and validation until restored.
+    excluded: bool = False
+    nodes: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
+    connections: list[InspectionConnection] = Field(default_factory=list[InspectionConnection])
 
 
 class InspectionPeriod(BaseModel):
@@ -30,6 +79,10 @@ class InspectionWorkData(BaseModel):
     # None inherits the project default period; an object is the work's own
     # override (both ends present, or both absent when frozen empty).
     period: InspectionPeriod | None = None
+    common_steps: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
+    scenarios: list[InspectionScenario] = Field(default_factory=list[InspectionScenario])
+    tools_state: WorkToolState = "unconfirmed"
+    tool_ids: list[str] = Field(default_factory=list[str])
 
 
 class InspectionTestItemWork(BaseModel):
@@ -41,10 +94,59 @@ class InspectionTestItemWork(BaseModel):
     )
 
 
+class MaterialRecordData(BaseModel):
+    """Stored metadata for one material of a single target work."""
+
+    material_id: str
+    serial: int
+    description: str = ""
+    display_name: str
+    original_filename: str
+    stored_filename: str
+    relative_path: str
+    size_bytes: int
+    content_type: str
+    presence: MaterialPresence = "normal"
+    usage_ids: list[str] = Field(default_factory=list)
+
+
+class MaterialTrashRecord(BaseModel):
+    """Recycled metadata of one material deleted from a single target area.
+
+    The metadata keeps the original display name, original filename, deletion
+    time, and original location even when the physical file was renamed to
+    avoid a collision inside the trash folder.
+    """
+
+    material_id: str
+    kind: MaterialKind
+    serial: int
+    description: str = ""
+    display_name: str
+    original_filename: str
+    stored_filename: str
+    relative_path: str
+    original_relative_path: str
+    size_bytes: int
+    content_type: str
+    presence: MaterialPresence = "normal"
+    deleted_date: str
+    deleted_at: str
+
+
+class TargetMaterials(BaseModel):
+    """Photo area and file room of one test item and inspection target."""
+
+    photos: dict[str, MaterialRecordData] = Field(default_factory=dict)
+    files: dict[str, MaterialRecordData] = Field(default_factory=dict)
+    trash: dict[str, MaterialTrashRecord] = Field(default_factory=dict)
+
+
 class InspectionWorkDocument(BaseModel):
     """Inspection work section stored inside project.json."""
 
     test_items: dict[str, InspectionTestItemWork] = Field(default_factory=dict)
+    materials: dict[str, dict[WorkTarget, TargetMaterials]] = Field(default_factory=dict)
 
 
 class InspectionWorkSummary(BaseModel):
@@ -89,9 +191,15 @@ class InspectionWorkResponse(BaseModel):
     period: InspectionPeriod | None = None
     # Resolved period: override when present, otherwise the project default.
     effective_period: InspectionPeriod | None = None
+    common_steps: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
+    scenarios: list[InspectionScenario] = Field(default_factory=list[InspectionScenario])
+    tools_state: WorkToolState = "unconfirmed"
+    tool_ids: list[str] = Field(default_factory=list[str])
 
 
 class InspectionWorkSaveRequest(BaseModel):
+    """Full edit snapshot of one work, guarded by the expected revision."""
+
     path: str
     test_item_id: str
     target: WorkTarget
@@ -99,6 +207,11 @@ class InspectionWorkSaveRequest(BaseModel):
     note: str = ""
     # Omitted keeps the stored override; null clears it back to inheriting.
     period: InspectionPeriod | None = None
+    # Omitted structure keeps the stored canvas; provided structure replaces it.
+    common_steps: list[InspectionCanvasNode] | None = None
+    scenarios: list[InspectionScenario] | None = None
+    tools_state: WorkToolState = "unconfirmed"
+    tool_ids: list[str] = Field(default_factory=list[str])
 
 
 class InspectionModeSwitchRequest(BaseModel):
@@ -107,3 +220,219 @@ class InspectionModeSwitchRequest(BaseModel):
     path: str
     test_item_id: str
     mode: InspectionMode
+
+
+class InspectionCanvasCommandRequest(BaseModel):
+    """Command that appends canvas elements whose stable IDs the backend mints.
+
+    `scenario_id` is only used by the scenario entry-step command.
+    """
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str | None = None
+
+
+class InspectionScenarioCommandRequest(BaseModel):
+    """Address one scenario of one work for a lifecycle command (ticket 10)."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+
+
+class InspectionScenarioOrderRequest(BaseModel):
+    """New order of every currently participating scenario (ticket 10).
+
+    The list must be a permutation of the participating scenario ids; moved-out
+    scenarios keep their stored slots and are not named here.
+    """
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_ids: list[str]
+
+
+class InspectionScenarioDeleteRequest(BaseModel):
+    """Permanently delete one scenario; data-bearing content needs confirmation."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    confirm: bool = False
+
+
+class ScenarioMaterialUsage(BaseModel):
+    """One target material still referenced from the addressed scenario."""
+
+    material_id: str
+    display_name: str
+    usage_count: int
+
+
+class ScenarioDeleteImpact(BaseModel):
+    """Data affected by permanently deleting one scenario (ticket 10).
+
+    The counts cover every category the confirmation dialog lists. Field
+    values, decision answers and report figure groups get their storage from
+    their own tickets; deletion always removes the whole scenario, so those
+    categories leave together with it.
+    """
+
+    scenario_id: str
+    name: str
+    node_count: int
+    connection_count: int
+    field_value_count: int
+    answer_count: int
+    result_count: int
+    figure_group_count: int
+    material_usages: list[ScenarioMaterialUsage] = Field(
+        default_factory=list[ScenarioMaterialUsage]
+    )
+    # No nodes, no connections and no material references: deletable directly.
+    empty: bool
+
+
+class InspectionScenarioNodeRequest(BaseModel):
+    """Create one operation or result node wired to an existing source node.
+
+    Without a successor the new node is appended and connected; with a
+    successor an operation node is inserted and the original connection is
+    rewired through it.
+    """
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    source_node_id: str
+    kind: ScenarioNodeKind = "operation"
+    result_type: ResultType | None = None
+    source_handle: HandleSide = "right"
+    target_handle: HandleSide = "left"
+
+
+class InspectionScenarioNodeDeleteRequest(BaseModel):
+    """Delete one scenario node; a middle operation node may auto-rewire."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    node_id: str
+
+
+class InspectionScenarioConnectionRequest(BaseModel):
+    """Create (no connection_id) or reconnect (connection_id set) one link."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    source_node_id: str
+    target_node_id: str
+    connection_id: str | None = None
+    source_handle: HandleSide = "right"
+    target_handle: HandleSide = "left"
+
+
+class InspectionScenarioConnectionDeleteRequest(BaseModel):
+    """Delete one connection without touching either endpoint node."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str
+    connection_id: str
+
+
+class InspectionMaterialRecord(BaseModel):
+    """One material of the current test item and inspection target."""
+
+    material_id: str
+    kind: MaterialKind
+    serial: int
+    display_name: str
+    description: str
+    original_filename: str
+    size_bytes: int
+    content_type: str
+    presence: MaterialPresence
+    used: bool
+
+
+class InspectionMaterialListResponse(BaseModel):
+    project_id: str
+    test_item_id: str
+    target: WorkTarget
+    photos: list[InspectionMaterialRecord]
+    files: list[InspectionMaterialRecord]
+
+
+class InspectionMaterialDescriptionRequest(BaseModel):
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    material_id: str
+    description: str
+
+
+class InspectionMaterialTargetRequest(BaseModel):
+    """Address one target material area without naming a single material."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+
+
+class InspectionMaterialConfirmMissingRequest(InspectionMaterialTargetRequest):
+    material_id: str
+
+
+class InspectionMaterialDeleteRequest(InspectionMaterialTargetRequest):
+    """Move one unreferenced material of the addressed target into its trash."""
+
+    material_id: str
+
+
+class InspectionMaterialRestoreRequest(InspectionMaterialTargetRequest):
+    """Return one trashed material to the photo area or file room it came from."""
+
+    material_id: str
+
+
+class InspectionMaterialPurgeRequest(InspectionMaterialTargetRequest):
+    """Permanently delete one trashed material; confirmation is mandatory."""
+
+    material_id: str
+    confirm: bool = False
+
+
+class InspectionMaterialCopyRequest(BaseModel):
+    """Explicit cross-target copy: the destination gets an independent material."""
+
+    path: str
+    test_item_id: str
+    source_target: WorkTarget
+    destination_target: WorkTarget
+    material_id: str
+
+
+class InspectionMaterialTrashListResponse(BaseModel):
+    project_id: str
+    test_item_id: str
+    target: WorkTarget
+    items: list[MaterialTrashRecord] = Field(default_factory=list[MaterialTrashRecord])

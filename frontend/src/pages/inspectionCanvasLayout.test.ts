@@ -1,0 +1,244 @@
+import { describe, expect, it } from "vitest";
+
+import type { InspectionCanvasNode, InspectionScenario } from "../api/inspectionWork";
+import {
+  buildCanvasEdges,
+  buildCanvasLayout,
+  buildInnerEdges,
+  CANVAS_LAYOUT,
+  normalizeWorkStructure,
+  type CanvasScenario,
+} from "./inspectionCanvasLayout";
+
+function step(nodeId: string): InspectionCanvasNode {
+  return { node_id: nodeId, kind: "operation", text: "" };
+}
+
+function scenario(
+  scenarioId: string,
+  name = "",
+  nodes: InspectionCanvasNode[] = [],
+  connections: NonNullable<InspectionScenario["connections"]> = [],
+): CanvasScenario {
+  return { scenario_id: scenarioId, name, excluded: false, nodes, connections };
+}
+
+describe("檢測作業畫布外層連線", () => {
+  it("完全沒有共用步驟時起始點直接連到所有情境", () => {
+    const structure = normalizeWorkStructure({
+      common_steps: [],
+      scenarios: [scenario("s1"), scenario("s2")],
+    });
+
+    expect(buildCanvasEdges(structure).map((edge) => edge.id)).toEqual([
+      "outer:system-start->s1",
+      "outer:system-start->s2",
+      "outer:s1->system-final",
+      "outer:s2->system-final",
+    ]);
+  });
+
+  it("有共用步驟時外層連線依序穿過共用步驟再分送情境", () => {
+    const structure = normalizeWorkStructure({
+      common_steps: [step("step-1"), step("step-2")],
+      scenarios: [scenario("s1")],
+    });
+
+    expect(buildCanvasEdges(structure).map((edge) => edge.id)).toEqual([
+      "outer:system-start->step-1",
+      "outer:step-1->step-2",
+      "outer:step-2->s1",
+      "outer:s1->system-final",
+    ]);
+  });
+
+  it("刪除全部共用步驟後恢復起始點直連情境", () => {
+    const before = normalizeWorkStructure({
+      common_steps: [step("step-1")],
+      scenarios: [scenario("s1")],
+    });
+    expect(buildCanvasEdges(before).map((edge) => edge.id)).toEqual([
+      "outer:system-start->step-1",
+      "outer:step-1->s1",
+      "outer:s1->system-final",
+    ]);
+
+    const after = normalizeWorkStructure({
+      common_steps: [],
+      scenarios: [scenario("s1")],
+    });
+    expect(buildCanvasEdges(after).map((edge) => edge.id)).toEqual([
+      "outer:system-start->s1",
+      "outer:s1->system-final",
+    ]);
+  });
+
+  it("尚無情境時起始點直接連到最終作業結果", () => {
+    const structure = normalizeWorkStructure({ common_steps: [], scenarios: [] });
+
+    expect(buildCanvasEdges(structure).map((edge) => edge.id)).toEqual([
+      "outer:system-start->system-final",
+    ]);
+  });
+});
+
+describe("檢測作業畫布版面", () => {
+  it("情境框採相同寬度並上下排列", () => {
+    const layout = buildCanvasLayout(
+      normalizeWorkStructure({ common_steps: [], scenarios: [scenario("s1"), scenario("s2")] }),
+    );
+
+    expect(layout.scenarios["s1"]?.x).toBe(layout.scenarios["s2"]?.x);
+    expect(layout.scenarios["s1"]?.y).toBe(0);
+    expect(layout.scenarios["s2"]?.y).toBe(
+      CANVAS_LAYOUT.scenario.height + CANVAS_LAYOUT.scenarioGap,
+    );
+  });
+
+  it("入口操作節點放在所屬情境框內", () => {
+    const layout = buildCanvasLayout(
+      normalizeWorkStructure({
+        common_steps: [],
+        scenarios: [scenario("s1", "情境", [step("entry-1")])],
+      }),
+    );
+
+    const frame = layout.scenarios["s1"];
+    const entry = layout.operations["entry-1"];
+    expect(frame).toBeDefined();
+    expect(entry).toBeDefined();
+    if (frame === undefined || entry === undefined) return;
+    expect(entry.x).toBeGreaterThan(frame.x);
+    expect(entry.x + CANVAS_LAYOUT.operation.width).toBeLessThanOrEqual(
+      frame.x + CANVAS_LAYOUT.scenario.width,
+    );
+    expect(entry.y).toBeGreaterThanOrEqual(frame.y + CANVAS_LAYOUT.scenarioHeader);
+    expect(entry.y + CANVAS_LAYOUT.operation.height).toBeLessThanOrEqual(
+      frame.y + CANVAS_LAYOUT.scenario.height,
+    );
+  });
+
+  it("共用步驟排在起始點與情境之間的同一列", () => {
+    const layout = buildCanvasLayout(
+      normalizeWorkStructure({
+        common_steps: [step("step-1")],
+        scenarios: [scenario("s1")],
+      }),
+    );
+
+    const start = layout.start;
+    const first = layout.steps["step-1"];
+    const frame = layout.scenarios["s1"];
+    expect(first).toBeDefined();
+    expect(frame).toBeDefined();
+    if (first === undefined || frame === undefined) return;
+    expect(first.x).toBeGreaterThan(start.x + CANVAS_LAYOUT.start.width);
+    expect(frame.x).toBeGreaterThan(first.x + CANVAS_LAYOUT.step.width);
+    expect(Math.abs(first.y - start.y)).toBeLessThan(CANVAS_LAYOUT.step.height);
+  });
+});
+
+describe("檢測作業畫布情境內版面", () => {
+  const nodes: InspectionCanvasNode[] = [
+    { node_id: "entry-1", kind: "operation", text: "" },
+    { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+  ];
+
+  it("沒有儲存位置時依節點順序由左至右排入情境框", () => {
+    const layout = buildCanvasLayout(
+      normalizeWorkStructure({ common_steps: [], scenarios: [scenario("s1", "", nodes)] }),
+    );
+
+    const frame = layout.scenarios["s1"];
+    const entry = layout.operations["entry-1"];
+    const result = layout.operations["result-1"];
+    expect(frame).toBeDefined();
+    expect(entry).toBeDefined();
+    expect(result).toBeDefined();
+    if (frame === undefined || entry === undefined || result === undefined) return;
+    expect(entry.y).toBe(result.y);
+    expect(result.x).toBeGreaterThan(entry.x);
+    expect(result.x - entry.x).toBe(CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.nodeGap);
+    const size = layout.scenarioSizes["s1"];
+    expect(size).toBeDefined();
+    if (size === undefined) return;
+    expect(result.x + CANVAS_LAYOUT.result.width).toBeLessThanOrEqual(frame.x + size.width);
+    expect(result.y + CANVAS_LAYOUT.result.height).toBeLessThanOrEqual(frame.y + size.height);
+  });
+
+  it("已儲存位置優先於預設順序位置", () => {
+    const moved: InspectionCanvasNode[] = [
+      { node_id: "entry-1", kind: "operation", text: "", position: { x: 300, y: 120 } },
+    ];
+    const layout = buildCanvasLayout(
+      normalizeWorkStructure({ common_steps: [], scenarios: [scenario("s1", "", moved)] }),
+    );
+
+    const frame = layout.scenarios["s1"];
+    const entry = layout.operations["entry-1"];
+    expect(frame).toBeDefined();
+    expect(entry).toBeDefined();
+    if (frame === undefined || entry === undefined) return;
+    expect(entry.x).toBe(frame.x + 300);
+    expect(entry.y).toBe(frame.y + 120);
+  });
+
+  it("節點接近邊界時情境框向右與向下擴張且全部情境同寬", () => {
+    const far: InspectionCanvasNode[] = [
+      { node_id: "entry-1", kind: "operation", text: "", position: { x: 700, y: 40 } },
+    ];
+    const layout = buildCanvasLayout(
+      normalizeWorkStructure({
+        common_steps: [],
+        scenarios: [scenario("s1", "", far), scenario("s2")],
+      }),
+    );
+
+    const first = layout.scenarioSizes["s1"];
+    const second = layout.scenarioSizes["s2"];
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    if (first === undefined || second === undefined) return;
+    expect(first.width).toBeGreaterThan(700 + CANVAS_LAYOUT.operation.width);
+    expect(first.width).toBe(second.width);
+
+    const firstFrame = layout.scenarios["s1"];
+    const secondFrame = layout.scenarios["s2"];
+    expect(firstFrame).toBeDefined();
+    expect(secondFrame).toBeDefined();
+    if (firstFrame === undefined || secondFrame === undefined) return;
+    expect(secondFrame.y).toBe(firstFrame.y + first.height + CANVAS_LAYOUT.scenarioGap);
+  });
+
+  it("情境內連線輸出來源與目標方向", () => {
+    const edges = buildInnerEdges(
+      scenario(
+        "s1",
+        "",
+        [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+        ],
+        [
+          {
+            connection_id: "conn-1",
+            source_node_id: "entry-1",
+            target_node_id: "result-1",
+            source_handle: "bottom",
+            target_handle: "top",
+          },
+        ],
+      ),
+    );
+
+    expect(edges).toEqual([
+      {
+        id: "conn-1",
+        source: "entry-1",
+        target: "result-1",
+        sourceHandle: "bottom",
+        targetHandle: "top",
+      },
+    ]);
+  });
+});

@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { expect, test } from "@playwright/test";
 
+import { openProjectInformation } from "./workspace-helpers";
+
 const parentRoot = path.resolve("test-results/e2e-guard-projects");
 const sharedDataRoot = path.resolve("test-results/e2e-shared-data");
 
@@ -134,6 +136,7 @@ test("專案工作區有未儲存變更時頁內導覽先提醒", async ({ page,
   await page.goto(`/projects/workspace?path=${encodeURIComponent(created.path)}`);
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
 
+  await openProjectInformation(page);
   await page.getByLabel("專案名稱").fill("E2E 守門改名");
   await expect(page.getByText("未儲存", { exact: true })).toBeVisible();
 

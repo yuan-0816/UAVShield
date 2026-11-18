@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { expect, test } from "@playwright/test";
 
+import { openProjectInformation } from "./workspace-helpers";
+
 const parentRoot = path.resolve("test-results/e2e-atomic-projects");
 const customerRoot = path.resolve("test-results/e2e-atomic-customers");
 const sharedDataRoot = path.resolve("test-results/e2e-shared-data");
@@ -182,6 +184,7 @@ test("原子儲存提交名稱資訊範圍照片與宣告表並重開驗證", as
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
   await expect(page.getByText(created.project_id)).toBeVisible();
 
+  await openProjectInformation(page);
   await page.getByLabel("專案名稱").fill("E2E 原子改名");
   await page.getByLabel("原子委託單位").fill("手動暫定值");
   await expect(page.getByText("未儲存", { exact: true })).toBeVisible();
@@ -237,6 +240,7 @@ test("原子儲存提交名稱資訊範圍照片與宣告表並重開驗證", as
   // 重開驗證：名稱、值、範圍、照片、宣告表皆持久。
   await page.reload();
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await openProjectInformation(page);
   await expect(page.getByLabel("專案名稱")).toHaveValue("E2E 原子改名");
   await expect(page.getByLabel("原子委託單位")).toHaveValue("原子甲公司");
   await expect(page.getByText("customer-a.docx")).toBeVisible();
@@ -296,6 +300,7 @@ test("儲存失敗回滾並保留畫面編輯供重試", async ({ page, request 
 
   await page.goto(`/projects/workspace?path=${encodeURIComponent(created.path)}`);
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await openProjectInformation(page);
 
   await page.getByLabel("專案名稱").fill("E2E 回滾改名");
   const upload = path.join(customerRoot, "upload-rollback.png");

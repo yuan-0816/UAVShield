@@ -1,25 +1,52 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Input, Modal, Radio, Segmented, Spin, Tag } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ApiRequestError } from "../api/client";
 import {
+  createInspectionCommonStep,
+  createInspectionScenario,
+  createInspectionScenarioNode,
+  createInspectionScenarioStep,
+  deleteInspectionScenario,
+  deleteInspectionScenarioConnection,
+  deleteInspectionScenarioNode,
+  excludeInspectionScenario,
   fetchInspectionWork,
   fetchInspectionWorkspace,
+  fetchScenarioDeleteImpact,
+  orderInspectionScenarios,
+  restoreInspectionScenario,
+  saveInspectionScenarioConnection,
   saveInspectionWork,
   switchInspectionMode,
+  type InspectionCanvasNode,
   type InspectionMode,
   type InspectionPeriod,
+  type InspectionResultType,
+  type InspectionScenario,
   type InspectionTestItemNav,
   type InspectionWorkResponse,
   type InspectionWorkTarget,
+  type InspectionWorkToolState,
   type InspectionWorkspaceResponse,
+  type ScenarioDeleteImpact,
 } from "../api/inspectionWork";
 import { PeriodFields } from "../components/PeriodFields";
-import { translateApiError } from "../api/messages";
+import { translateApiError, translateApiIssues } from "../api/messages";
+import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
 import { customPeriodIssue, formatPeriod, periodEquals, type PeriodIssue } from "../period";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
+import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
+import { InspectionWorkCanvas } from "./InspectionWorkCanvas";
+import {
+  normalizeWorkStructure,
+  type CanvasPoint,
+  type WorkStructure,
+} from "./inspectionCanvasLayout";
+import type { NormalizedConnection } from "./inspectionConnections";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
@@ -27,10 +54,19 @@ type Selection = { testItemId: string; target: InspectionWorkTarget };
 
 type PeriodMode = "inherit" | "custom";
 
-type WorkDraft = {
-  note: string;
-  period: InspectionPeriod | null;
-};
+function byNameThenVersion(a: ProjectTool, b: ProjectTool): number {
+  const left = a.name.toLowerCase();
+  const right = b.name.toLowerCase();
+  if (left !== right) {
+    return left < right ? -1 : 1;
+  }
+  const leftVersion = a.version.toLowerCase();
+  const rightVersion = b.version.toLowerCase();
+  if (leftVersion === rightVersion) {
+    return 0;
+  }
+  return leftVersion < rightVersion ? -1 : 1;
+}
 
 function defaultTarget(item: InspectionTestItemNav): InspectionWorkTarget {
   const active = item.works.filter((work) => work.is_active);
@@ -176,17 +212,33 @@ function ModeSwitcher({
   );
 }
 
-export function ProjectInspectionWorkTab({ projectPath }: { projectPath: string }) {
+export function ProjectInspectionWorkTab({
+  projectPath,
+  onSelectionChange,
+}: {
+  projectPath: string;
+  onSelectionChange?: (testItemId: string | null) => void;
+}) {
   const { t } = useTranslation();
   const workspaceQuery = useQuery({
     queryKey: ["inspection-workspace", projectPath],
     queryFn: () => fetchInspectionWorkspace(projectPath),
     retry: false,
   });
+  const projectToolsQuery = useQuery({
+    queryKey: ["inspection-tools-project", projectPath],
+    queryFn: () => fetchProjectTools(projectPath),
+    retry: false,
+  });
   const [selection, setSelection] = useState<Selection | null>(null);
   const [expandedChapters, setExpandedChapters] = useState<ReadonlySet<string>>(new Set());
   const [blocked, setBlocked] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<Selection | null>(null);
+
+  // 專案工具頁籤以目前測項作為新增工具的預設加入測項。
+  useEffect(() => {
+    onSelectionChange?.(selection?.testItemId ?? null);
+  }, [selection, onSelectionChange]);
 
   function toggleChapter(chapterId: string): void {
     setExpandedChapters((previous) => {
@@ -295,6 +347,8 @@ export function ProjectInspectionWorkTab({ projectPath }: { projectPath: string 
           projectPath={projectPath}
           item={selectedItem}
           target={selection.target}
+          projectTools={projectToolsQuery.data?.tools ?? []}
+          toolsLoadFailed={projectToolsQuery.isError}
           onTargetChange={(target) =>
             requestSelection({ testItemId: selectedItem.test_item_id, target })
           }
@@ -325,12 +379,16 @@ function WorkPane({
   projectPath,
   item,
   target,
+  projectTools,
+  toolsLoadFailed,
   onTargetChange,
   onBlockedChange,
 }: {
   projectPath: string;
   item: InspectionTestItemNav;
   target: InspectionWorkTarget;
+  projectTools: ProjectTool[];
+  toolsLoadFailed: boolean;
   onTargetChange: (target: InspectionWorkTarget) => void;
   onBlockedChange: (blocked: boolean) => void;
 }) {
@@ -389,6 +447,8 @@ function WorkPane({
           key={workQuery.data.work_id}
           projectPath={projectPath}
           work={workQuery.data}
+          projectTools={projectTools}
+          toolsLoadFailed={toolsLoadFailed}
           onSaved={(updated) => {
             queryClient.setQueryData(queryKey, updated);
             void queryClient.invalidateQueries({
@@ -398,18 +458,63 @@ function WorkPane({
           onBlockedChange={onBlockedChange}
         />
       )}
+      <ProjectInspectionWorkMaterials
+        projectPath={projectPath}
+        testItemId={item.test_item_id}
+        target={target}
+        copyTargets={activeTargets
+          .map((work) => work.target)
+          .filter((workTarget) => workTarget !== target)}
+      />
     </section>
   );
+}
+
+type WorkSnapshot = {
+  note: string;
+  period: InspectionPeriod | null;
+  common_steps: InspectionCanvasNode[];
+  scenarios: InspectionScenario[];
+  toolsState: InspectionWorkToolState;
+  toolIds: string[];
+};
+
+function buildSnapshot(
+  note: string,
+  period: InspectionPeriod | null,
+  structure: WorkStructure,
+  toolsState: InspectionWorkToolState,
+  toolIds: string[],
+): WorkSnapshot {
+  return {
+    note,
+    period,
+    common_steps: structure.common_steps,
+    scenarios: structure.scenarios,
+    toolsState,
+    toolIds,
+  };
+}
+
+function sameStructure(
+  a: { common_steps: InspectionCanvasNode[]; scenarios: InspectionScenario[] },
+  b: { common_steps: InspectionCanvasNode[]; scenarios: InspectionScenario[] },
+): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 function WorkEditor({
   projectPath,
   work,
+  projectTools,
+  toolsLoadFailed,
   onSaved,
   onBlockedChange,
 }: {
   projectPath: string;
   work: InspectionWorkResponse;
+  projectTools: ProjectTool[];
+  toolsLoadFailed: boolean;
   onSaved: (work: InspectionWorkResponse) => void;
   onBlockedChange: (blocked: boolean) => void;
 }) {
@@ -419,10 +524,31 @@ function WorkEditor({
   const [periodStart, setPeriodStart] = useState<string | null>(work.period?.start ?? null);
   const [periodEnd, setPeriodEnd] = useState<string | null>(work.period?.end ?? null);
   const locked = work.status === "completed";
-  const autosave = useAutosave<WorkDraft, InspectionWorkResponse>({
+  const [structure, setStructure] = useState<WorkStructure>(() => normalizeWorkStructure(work));
+  const [toolsState, setToolsState] = useState<InspectionWorkToolState>(
+    work.tools_state ?? "unconfirmed",
+  );
+  const [toolIds, setToolIds] = useState<string[]>(work.tool_ids ?? []);
+  const [commandError, setCommandError] = useState<string | null>(null);
+  const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
+  const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
+  const revisionRef = useRef(work.revision);
+  const structureRef = useRef(structure);
+  const lastSentRef = useRef<WorkSnapshot | null>(null);
+
+  useEffect(() => {
+    structureRef.current = structure;
+  }, [structure]);
+
+  const workStructure = normalizeWorkStructure(work);
+
+  const autosave = useAutosave<WorkSnapshot, InspectionWorkResponse>({
     revision: work.revision,
-    send: (expectedRevision, body) =>
-      saveInspectionWork({
+    send: (expectedRevision, body) => {
+      lastSentRef.current = body;
+      return saveInspectionWork({
         path: projectPath,
         test_item_id: work.test_item_id,
         target: work.target,
@@ -430,9 +556,19 @@ function WorkEditor({
         note: body.note,
         // Completed works keep their stored period; only notes stay editable.
         ...(locked ? {} : { period: body.period }),
-      }),
+        common_steps: body.common_steps,
+        scenarios: body.scenarios,
+        tools_state: body.toolsState,
+        tool_ids: body.toolIds,
+      });
+    },
     onSaved: (updated) => {
+      revisionRef.current = updated.revision;
       onSaved(updated);
+      const sent = lastSentRef.current;
+      if (sent !== null && sameStructure(structureRef.current, sent)) {
+        setStructure(normalizeWorkStructure(updated));
+      }
       return updated.revision;
     },
   });
@@ -442,10 +578,27 @@ function WorkEditor({
     mode === "inherit" ? null : { start: periodStart, end: periodEnd };
   const periodDiffers = !periodEquals(draftPeriod, work.period ?? null);
   const issue = issueForPeriod(draftPeriod);
-  const dirty = note !== work.note || periodDiffers || phase === "unsaved";
-  const blocked = dirty || phase === "saving" || phase === "failed";
+  const workToolIds = new Set(work.tool_ids ?? []);
+  const sameToolSelection =
+    toolIds.length === workToolIds.size && toolIds.every((id) => workToolIds.has(id));
+  const toolsValid = toolsState === "using" ? toolIds.length > 0 : toolIds.length === 0;
+  const dirty =
+    note !== work.note ||
+    periodDiffers ||
+    !sameStructure(structure, workStructure) ||
+    toolsState !== (work.tools_state ?? "unconfirmed") ||
+    !sameToolSelection ||
+    phase === "unsaved";
+  const blocked = !toolsValid || dirty || phase === "saving" || phase === "failed";
   const displayState: SaveState =
     phase === "saving" ? "saving" : phase === "failed" ? "failed" : dirty ? "unsaved" : "saved";
+  // Completed works lock scenario lifecycle and canvas edits until reopened.
+  const commandsBlocked = phase !== "saved" || work.status === "completed";
+  const failureIssues = translateApiIssues(t, error);
+
+  const candidates = projectTools
+    .filter((tool) => (tool.test_item_ids ?? []).includes(work.test_item_id))
+    .sort(byNameThenVersion);
 
   useEffect(() => {
     onBlockedChange(blocked);
@@ -459,22 +612,434 @@ function WorkEditor({
     return customPeriodIssue(period.start ?? null, period.end ?? null);
   }
 
-  function scheduleDraft(period: InspectionPeriod | null): void {
-    // An invalid draft stays local with its inline error until it is fixed.
-    if (issueForPeriod(period) !== null) return;
-    if (note === work.note && periodEquals(period, work.period ?? null)) return;
-    autosave.schedule({ note, period });
-  }
-
   function applyPeriod(next: { mode: PeriodMode; start: string | null; end: string | null }): void {
     setMode(next.mode);
     setPeriodStart(next.start);
     setPeriodEnd(next.end);
-    scheduleDraft(next.mode === "inherit" ? null : { start: next.start, end: next.end });
+    const nextPeriod = next.mode === "inherit" ? null : { start: next.start, end: next.end };
+    if (issueForPeriod(nextPeriod) !== null || periodEquals(nextPeriod, work.period ?? null)) {
+      return;
+    }
+    scheduleSnapshot(note, structure, toolsState, toolIds, nextPeriod);
+  }
+
+  function scheduleSnapshot(
+    nextNote: string,
+    nextStructure: WorkStructure,
+    nextState: InspectionWorkToolState,
+    nextIds: string[],
+    nextPeriod: InspectionPeriod | null,
+  ): void {
+    const valid = nextState === "using" ? nextIds.length > 0 : nextIds.length === 0;
+    if (!valid) {
+      return;
+    }
+    // An invalid period draft stays local with its inline error until fixed.
+    if (issueForPeriod(nextPeriod) !== null) {
+      return;
+    }
+    autosave.schedule(buildSnapshot(nextNote, nextPeriod, nextStructure, nextState, nextIds));
   }
 
   function scheduleNote(): void {
-    scheduleDraft(draftPeriod);
+    if (note !== work.note) {
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod);
+    }
+  }
+
+  function renameScenario(scenarioId: string, name: string): void {
+    setStructure((previous) => ({
+      ...previous,
+      scenarios: previous.scenarios.map((scenario) =>
+        scenario.scenario_id === scenarioId ? { ...scenario, name } : scenario,
+      ),
+    }));
+  }
+
+  function commitScenarioRename(): void {
+    if (!sameStructure(structure, workStructure)) {
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod);
+    }
+  }
+
+  function lifecycleCommand(
+    endpoint: (request: {
+      path: string;
+      test_item_id: string;
+      target: InspectionWorkTarget;
+      expected_revision: number;
+      scenario_id: string;
+    }) => Promise<InspectionWorkResponse>,
+    scenarioId: string,
+  ): void {
+    void runCommand(() =>
+      endpoint({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+      }),
+    );
+  }
+
+  function excludeScenario(scenarioId: string): void {
+    lifecycleCommand(excludeInspectionScenario, scenarioId);
+  }
+
+  function restoreScenario(scenarioId: string): void {
+    lifecycleCommand(restoreInspectionScenario, scenarioId);
+  }
+
+  function reorderScenarios(scenarioIds: string[]): void {
+    void runCommand(() =>
+      orderInspectionScenarios({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_ids: scenarioIds,
+      }),
+    );
+  }
+
+  function applyWorkUpdate(updated: InspectionWorkResponse): void {
+    revisionRef.current = updated.revision;
+    autosave.sync(updated.revision);
+    setStructure(normalizeWorkStructure(updated));
+    onSaved(updated);
+  }
+
+  function openScenarioDelete(scenarioId: string): void {
+    setCommandError(null);
+    setDeleteFailure(null);
+    void (async () => {
+      try {
+        const impact = await fetchScenarioDeleteImpact(
+          projectPath,
+          work.test_item_id,
+          work.target,
+          scenarioId,
+        );
+        if (impact.empty) {
+          await runCommand(() =>
+            deleteInspectionScenario({
+              path: projectPath,
+              test_item_id: work.test_item_id,
+              target: work.target,
+              expected_revision: revisionRef.current,
+              scenario_id: scenarioId,
+              confirm: false,
+            }),
+          );
+          return;
+        }
+        setDeleteImpact(impact);
+      } catch (caught) {
+        setCommandError(translateApiError(t, caught));
+      }
+    })();
+  }
+
+  function closeScenarioDelete(): void {
+    setDeleteImpact(null);
+    setDeleteFailure(null);
+  }
+
+  async function confirmScenarioDelete(): Promise<void> {
+    if (deleteImpact === null || deleteSubmitting) {
+      return;
+    }
+    setDeleteSubmitting(true);
+    setDeleteFailure(null);
+    try {
+      const updated = await deleteInspectionScenario({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: deleteImpact.scenario_id,
+        confirm: true,
+      });
+      applyWorkUpdate(updated);
+      setDeleteImpact(null);
+    } catch (caught) {
+      setDeleteFailure(translateApiError(t, caught));
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  }
+
+  function deleteCommonStep(nodeId: string): void {
+    const next: WorkStructure = {
+      ...structure,
+      common_steps: structure.common_steps.filter((step) => step.node_id !== nodeId),
+    };
+    setStructure(next);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod);
+  }
+
+  async function runCommand(
+    command: () => Promise<InspectionWorkResponse>,
+    onSuccess?: (updated: WorkStructure) => void,
+  ): Promise<void> {
+    setCommandError(null);
+    try {
+      const updated = await command();
+      applyWorkUpdate(updated);
+      const next = normalizeWorkStructure(updated);
+      if (onSuccess !== undefined) {
+        onSuccess(next);
+      }
+    } catch (caught) {
+      setCommandError(translateApiError(t, caught));
+    }
+  }
+
+  function addScenario(): void {
+    void runCommand(
+      () =>
+        createInspectionScenario({
+          path: projectPath,
+          test_item_id: work.test_item_id,
+          target: work.target,
+          expected_revision: revisionRef.current,
+        }),
+      (next) => {
+        const created = next.scenarios[next.scenarios.length - 1];
+        setFocusScenarioId(created === undefined ? null : created.scenario_id);
+      },
+    );
+  }
+
+  function addCommonStep(): void {
+    void runCommand(() =>
+      createInspectionCommonStep({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+      }),
+    );
+  }
+
+  function addFirstStep(scenarioId: string): void {
+    void runCommand(() =>
+      createInspectionScenarioStep({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+      }),
+    );
+  }
+
+  function editNodeText(nodeId: string, text: string): void {
+    setStructure((previous) => ({
+      common_steps: previous.common_steps.map((step) =>
+        step.node_id === nodeId ? { ...step, text } : step,
+      ),
+      scenarios: previous.scenarios.map((scenario) => ({
+        ...scenario,
+        nodes: scenario.nodes.map((node) => (node.node_id === nodeId ? { ...node, text } : node)),
+      })),
+    }));
+  }
+
+  function commitNodeText(): void {
+    if (!sameStructure(structure, workStructure)) {
+      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod);
+    }
+  }
+
+  function addNode(
+    scenarioId: string,
+    sourceNodeId: string,
+    kind: "operation" | "result",
+    resultType: InspectionResultType | null,
+  ): void {
+    void runCommand(() =>
+      createInspectionScenarioNode({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+        source_node_id: sourceNodeId,
+        kind,
+        result_type: resultType,
+        source_handle: "right",
+        target_handle: "left",
+      }),
+    );
+  }
+
+  function deleteNode(scenarioId: string, nodeId: string): void {
+    const scenario = structure.scenarios.find((entry) => entry.scenario_id === scenarioId);
+    const node = scenario?.nodes.find((entry) => entry.node_id === nodeId);
+    if (scenario === undefined || node === undefined) {
+      return;
+    }
+    const affectedConnections = scenario.connections.filter(
+      (connection) => connection.source_node_id === nodeId || connection.target_node_id === nodeId,
+    ).length;
+    const run = (): void => {
+      void runCommand(() =>
+        deleteInspectionScenarioNode({
+          path: projectPath,
+          test_item_id: work.test_item_id,
+          target: work.target,
+          expected_revision: revisionRef.current,
+          scenario_id: scenarioId,
+          node_id: nodeId,
+        }),
+      );
+    };
+    if (node.text.trim() === "") {
+      run();
+      return;
+    }
+    Modal.confirm({
+      title: t("inspectionWork.canvas.deleteNode"),
+      content: (
+        <ul>
+          <li>{t("inspectionWork.canvas.deleteNodeHasText")}</li>
+          {affectedConnections > 0 && (
+            <li>
+              {t("inspectionWork.canvas.deleteNodeConnections", { count: affectedConnections })}
+            </li>
+          )}
+        </ul>
+      ),
+      okText: t("inspectionWork.canvas.deleteNodeConfirm"),
+      cancelText: t("inspectionWork.canvas.cancel"),
+      onOk: run,
+    });
+  }
+
+  function connectNode(scenarioId: string, candidate: NormalizedConnection): void {
+    void runCommand(() =>
+      saveInspectionScenarioConnection({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+        source_node_id: candidate.source,
+        target_node_id: candidate.target,
+        source_handle: candidate.sourceHandle,
+        target_handle: candidate.targetHandle,
+      }),
+    );
+  }
+
+  function reconnectNode(
+    scenarioId: string,
+    connectionId: string,
+    candidate: NormalizedConnection,
+  ): void {
+    void runCommand(() =>
+      saveInspectionScenarioConnection({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+        connection_id: connectionId,
+        source_node_id: candidate.source,
+        target_node_id: candidate.target,
+        source_handle: candidate.sourceHandle,
+        target_handle: candidate.targetHandle,
+      }),
+    );
+  }
+
+  function deleteConnection(scenarioId: string, connectionId: string): void {
+    void runCommand(() =>
+      deleteInspectionScenarioConnection({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+        scenario_id: scenarioId,
+        connection_id: connectionId,
+      }),
+    );
+  }
+
+  function moveNode(nodeId: string, position: CanvasPoint, scenarioId: string | null): void {
+    const current =
+      scenarioId === null
+        ? structure.common_steps.find((step) => step.node_id === nodeId)?.position
+        : structure.scenarios
+            .find((scenario) => scenario.scenario_id === scenarioId)
+            ?.nodes.find((node) => node.node_id === nodeId)?.position;
+    if (
+      current !== undefined &&
+      current !== null &&
+      current.x === position.x &&
+      current.y === position.y
+    ) {
+      return;
+    }
+    const next: WorkStructure = {
+      common_steps:
+        scenarioId === null
+          ? structure.common_steps.map((step) =>
+              step.node_id === nodeId ? { ...step, position } : step,
+            )
+          : structure.common_steps,
+      scenarios:
+        scenarioId === null
+          ? structure.scenarios
+          : structure.scenarios.map((scenario) =>
+              scenario.scenario_id === scenarioId
+                ? {
+                    ...scenario,
+                    nodes: scenario.nodes.map((node) =>
+                      node.node_id === nodeId ? { ...node, position } : node,
+                    ),
+                  }
+                : scenario,
+            ),
+    };
+    setStructure(next);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod);
+  }
+
+  const fieldErrors: Record<string, string> = {};
+  const deleteUsages = deleteImpact?.material_usages ?? [];
+  if (phase === "failed" && error instanceof ApiRequestError) {
+    for (const issue of error.issues) {
+      if (issue.field_path !== undefined && issue.field_path !== null) {
+        fieldErrors[issue.field_path] = t(issue.message_key, issue.params ?? {});
+      }
+    }
+  }
+
+  function handleStateChange(next: InspectionWorkToolState): void {
+    if (next === toolsState) {
+      return;
+    }
+    if (next === "using") {
+      setToolsState("using");
+      if (toolIds.length > 0) {
+        scheduleSnapshot(note, structure, "using", toolIds, draftPeriod);
+      }
+      return;
+    }
+    // 未確認與 N/A 都清空工具選擇。
+    setToolsState(next);
+    setToolIds([]);
+    scheduleSnapshot(note, structure, next, [], draftPeriod);
+  }
+
+  function handleToolToggle(next: string[]): void {
+    setToolIds(next);
+    if (toolsState === "using" && next.length > 0) {
+      scheduleSnapshot(note, structure, "using", next, draftPeriod);
+    }
   }
 
   return (
@@ -497,6 +1062,15 @@ function WorkEditor({
         <Alert
           type="error"
           message={translateApiError(t, error)}
+          description={
+            failureIssues.length > 0 ? (
+              <ul>
+                {failureIssues.map((issue) => (
+                  <li key={issue}>{issue}</li>
+                ))}
+              </ul>
+            ) : undefined
+          }
           showIcon
           action={
             <Button size="small" onClick={() => autosave.retry()}>
@@ -505,6 +1079,45 @@ function WorkEditor({
           }
         />
       )}
+      <section aria-label={t("inspectionWork.tools.areaLabel")}>
+        <h4>{t("inspectionWork.tools.title")}</h4>
+        <div role="group" aria-label={t("inspectionWork.tools.stateLabel")}>
+          <Radio.Group
+            name="work-tools-state"
+            value={toolsState}
+            onChange={(event) => handleStateChange(event.target.value as InspectionWorkToolState)}
+            options={[
+              { value: "unconfirmed", label: t("inspectionWork.tools.states.unconfirmed") },
+              { value: "using", label: t("inspectionWork.tools.states.using") },
+              { value: "na", label: t("inspectionWork.tools.states.na") },
+            ]}
+          />
+        </div>
+        {toolsState === "using" && (
+          <div>
+            {toolsLoadFailed ? (
+              <Alert type="error" message={t("inspectionWork.tools.loadFailed")} showIcon />
+            ) : candidates.length === 0 ? (
+              <p role="alert">{t("inspectionWork.tools.noCandidates")}</p>
+            ) : (
+              <Checkbox.Group
+                aria-label={t("inspectionWork.tools.candidatesLabel")}
+                value={toolIds}
+                onChange={(checked) => handleToolToggle(checked as string[])}
+                options={candidates.map((tool) => ({
+                  value: tool.tool_id,
+                  label: `${tool.name}／${tool.version}`,
+                }))}
+              />
+            )}
+            {toolIds.length === 0 && (
+              <p role="alert">{t("inspectionWork.tools.usingRequiresOne")}</p>
+            )}
+          </div>
+        )}
+        {toolsState === "na" && <p>{t("inspectionWork.tools.naHint")}</p>}
+        {toolsState === "unconfirmed" && <p>{t("inspectionWork.tools.unconfirmedHint")}</p>}
+      </section>
       <div data-field-path="note">
         <label>
           <span>{t("inspectionWork.note")}</span>
@@ -562,6 +1175,95 @@ function WorkEditor({
         )}
         {locked && <p>{t("inspectionPeriod.locked")}</p>}
       </div>
+      <InspectionWorkCanvas
+        structure={structure}
+        fieldErrors={fieldErrors}
+        commandError={commandError}
+        commandsBlocked={commandsBlocked}
+        focusScenarioId={focusScenarioId}
+        onDismissCommandError={() => setCommandError(null)}
+        onAddScenario={addScenario}
+        onRenameScenario={renameScenario}
+        onCommitScenarioRename={commitScenarioRename}
+        onExcludeScenario={excludeScenario}
+        onRestoreScenario={restoreScenario}
+        onDeleteScenario={openScenarioDelete}
+        onReorderScenarios={reorderScenarios}
+        onAddCommonStep={addCommonStep}
+        onDeleteCommonStep={deleteCommonStep}
+        onAddFirstStep={addFirstStep}
+        onEditText={editNodeText}
+        onCommitText={commitNodeText}
+        onAddNode={addNode}
+        onDeleteNode={deleteNode}
+        onConnect={connectNode}
+        onReconnect={reconnectNode}
+        onDeleteConnection={deleteConnection}
+        onMoveNode={moveNode}
+      />
+      {deleteImpact !== null && (
+        <Modal
+          open
+          title={t("inspectionWork.canvas.deleteScenarioTitle")}
+          okText={t("inspectionWork.canvas.deleteScenarioConfirm")}
+          cancelText={t("inspectionWork.canvas.deleteScenarioCancel")}
+          okButtonProps={{
+            danger: true,
+            autoInsertSpace: false,
+            loading: deleteSubmitting,
+          }}
+          cancelButtonProps={{ autoInsertSpace: false, disabled: deleteSubmitting }}
+          onOk={() => void confirmScenarioDelete()}
+          onCancel={closeScenarioDelete}
+        >
+          <p>
+            {t("inspectionWork.canvas.deleteScenarioLead", {
+              name: deleteImpact.name,
+            })}
+          </p>
+          <ul>
+            <li>{t("inspectionWork.canvas.impactNodes", { count: deleteImpact.node_count })}</li>
+            <li>
+              {t("inspectionWork.canvas.impactConnections", {
+                count: deleteImpact.connection_count,
+              })}
+            </li>
+            <li>
+              {t("inspectionWork.canvas.impactResults", { count: deleteImpact.result_count })}
+            </li>
+            <li>
+              {t("inspectionWork.canvas.impactFields", { count: deleteImpact.field_value_count })}
+            </li>
+            <li>
+              {t("inspectionWork.canvas.impactAnswers", { count: deleteImpact.answer_count })}
+            </li>
+            <li>
+              {t("inspectionWork.canvas.impactFigureGroups", {
+                count: deleteImpact.figure_group_count,
+              })}
+            </li>
+            <li>
+              {t("inspectionWork.canvas.impactMaterials", {
+                count: deleteUsages.reduce((total, usage) => total + usage.usage_count, 0),
+              })}
+            </li>
+          </ul>
+          {deleteUsages.length > 0 && (
+            <ul>
+              {deleteUsages.map((usage) => (
+                <li key={usage.material_id}>
+                  {t("inspectionWork.canvas.materialUsageRow", {
+                    name: usage.display_name,
+                    count: usage.usage_count,
+                  })}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p>{t("inspectionWork.canvas.deleteScenarioMaterialsNote")}</p>
+          {deleteFailure !== null && <Alert type="error" message={deleteFailure} showIcon />}
+        </Modal>
+      )}
     </div>
   );
 }

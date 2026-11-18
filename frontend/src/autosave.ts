@@ -30,6 +30,8 @@ export type AutosaveController<TBody> = {
   schedule: (body: TBody) => void;
   /** Resend the snapshot kept after a failure. */
   retry: () => void;
+  /** Adopt a revision produced by a structure command outside this coordinator. */
+  sync: (revision: number) => void;
 };
 
 export function useAutosave<TBody, TResponse>(
@@ -110,5 +112,13 @@ export function useAutosave<TBody, TResponse>(
     void flush();
   }
 
-  return { state, schedule, retry };
+  function sync(revision: number): void {
+    const context = contextRef.current;
+    if (context === null) {
+      return;
+    }
+    context.revision = revision;
+  }
+
+  return { state, schedule, retry, sync };
 }

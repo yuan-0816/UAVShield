@@ -8,3 +8,11 @@ export function translateApiError(t: TFunction, error: unknown): string {
   }
   return t("errors.unexpected");
 }
+
+/** Translate every structured issue of an API error, in order. */
+export function translateApiIssues(t: TFunction, error: unknown): string[] {
+  if (error instanceof ApiRequestError) {
+    return error.issues.map((issue) => t(issue.message_key, issue.params ?? {}));
+  }
+  return [];
+}

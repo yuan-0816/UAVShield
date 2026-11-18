@@ -1,4 +1,5 @@
-import { apiRequest } from "./client";
+import { ApiRequestError, apiRequest } from "./client";
+import type { ApiError } from "./client";
 import type { components } from "./generated";
 
 export type InspectionWorkspaceResponse = components["schemas"]["InspectionWorkspaceResponse"];
@@ -9,9 +10,42 @@ export type InspectionWorkResponse = components["schemas"]["InspectionWorkRespon
 export type InspectionWorkSaveRequest = components["schemas"]["InspectionWorkSaveRequest"];
 export type InspectionModeSwitchRequest = components["schemas"]["InspectionModeSwitchRequest"];
 export type InspectionPeriod = components["schemas"]["InspectionPeriod"];
+export type InspectionCanvasNode = components["schemas"]["InspectionCanvasNode"];
+export type InspectionScenario = components["schemas"]["InspectionScenario"];
+export type InspectionCanvasCommandRequest =
+  components["schemas"]["InspectionCanvasCommandRequest"];
+export type InspectionScenarioNodeRequest = components["schemas"]["InspectionScenarioNodeRequest"];
+export type InspectionScenarioNodeDeleteRequest =
+  components["schemas"]["InspectionScenarioNodeDeleteRequest"];
+export type InspectionScenarioConnectionRequest =
+  components["schemas"]["InspectionScenarioConnectionRequest"];
+export type InspectionScenarioConnectionDeleteRequest =
+  components["schemas"]["InspectionScenarioConnectionDeleteRequest"];
+export type InspectionScenarioCommandRequest =
+  components["schemas"]["InspectionScenarioCommandRequest"];
+export type InspectionScenarioOrderRequest =
+  components["schemas"]["InspectionScenarioOrderRequest"];
+export type InspectionScenarioDeleteRequest =
+  components["schemas"]["InspectionScenarioDeleteRequest"];
+export type ScenarioDeleteImpact = components["schemas"]["ScenarioDeleteImpact"];
+export type InspectionConnection = components["schemas"]["InspectionConnection"];
+export type InspectionResultType = NonNullable<
+  components["schemas"]["InspectionCanvasNode"]["result_type"]
+>;
+export type InspectionHandleSide = InspectionConnection["source_handle"];
 export type InspectionMode = InspectionModeSwitchRequest["mode"];
 export type InspectionWorkTarget = InspectionWorkResponse["target"];
 export type InspectionWorkStatus = InspectionWorkResponse["status"];
+export type InspectionWorkToolState = InspectionWorkSaveRequest["tools_state"];
+export type InspectionMaterialRecord = components["schemas"]["InspectionMaterialRecord"];
+export type InspectionMaterialListResponse =
+  components["schemas"]["InspectionMaterialListResponse"];
+export type InspectionMaterialDescriptionRequest =
+  components["schemas"]["InspectionMaterialDescriptionRequest"];
+export type MaterialTrashRecord = components["schemas"]["MaterialTrashRecord"];
+export type InspectionMaterialTrashListResponse =
+  components["schemas"]["InspectionMaterialTrashListResponse"];
+export type InspectionMaterialCopyRequest = components["schemas"]["InspectionMaterialCopyRequest"];
 
 export function fetchInspectionWorkspace(path: string): Promise<InspectionWorkspaceResponse> {
   const params = new URLSearchParams({ path });
@@ -47,4 +81,297 @@ export function switchInspectionMode(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
+}
+
+/** Shared body shape of every canvas command endpoint (ticket 10 added the
+  scenario lifecycle commands, which reuse the same posting style). */
+function postCanvasCommand(
+  path: string,
+  request: { path: string; test_item_id: string; target: InspectionWorkTarget },
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function createInspectionScenario(
+  request: InspectionCanvasCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario", request);
+}
+
+export function createInspectionCommonStep(
+  request: InspectionCanvasCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/common-step", request);
+}
+
+export function createInspectionScenarioStep(
+  request: InspectionCanvasCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-step", request);
+}
+
+export function createInspectionScenarioNode(
+  request: InspectionScenarioNodeRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-node", request);
+}
+
+export function deleteInspectionScenarioNode(
+  request: InspectionScenarioNodeDeleteRequest,
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>("/api/inspection-work/scenario-node", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function saveInspectionScenarioConnection(
+  request: InspectionScenarioConnectionRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-connection", request);
+}
+
+export function deleteInspectionScenarioConnection(
+  request: InspectionScenarioConnectionDeleteRequest,
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>("/api/inspection-work/scenario-connection", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function excludeInspectionScenario(
+  request: InspectionScenarioCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-exclude", request);
+}
+
+export function restoreInspectionScenario(
+  request: InspectionScenarioCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-restore", request);
+}
+
+export function orderInspectionScenarios(
+  request: InspectionScenarioOrderRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-order", request);
+}
+
+export function fetchScenarioDeleteImpact(
+  path: string,
+  testItemId: string,
+  target: InspectionWorkTarget,
+  scenarioId: string,
+): Promise<ScenarioDeleteImpact> {
+  const params = new URLSearchParams({
+    path,
+    test_item_id: testItemId,
+    target,
+    scenario_id: scenarioId,
+  });
+  return apiRequest<ScenarioDeleteImpact>(
+    `/api/inspection-work/scenario-delete-impact?${params.toString()}`,
+  );
+}
+
+export function deleteInspectionScenario(
+  request: InspectionScenarioDeleteRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-delete", request);
+}
+
+export function fetchInspectionMaterials(
+  path: string,
+  testItemId: string,
+  target: InspectionWorkTarget,
+): Promise<InspectionMaterialListResponse> {
+  const params = new URLSearchParams({ path, test_item_id: testItemId, target });
+  return apiRequest<InspectionMaterialListResponse>(
+    `/api/inspection-work/materials?${params.toString()}`,
+  );
+}
+
+export function scanInspectionMaterials(
+  request: {
+    path: string;
+    test_item_id: string;
+    target: InspectionWorkTarget;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<InspectionMaterialListResponse> {
+  return apiRequest<InspectionMaterialListResponse>("/api/inspection-work/materials/scan", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+    signal: options?.signal,
+  });
+}
+
+export function confirmInspectionMaterialMissing(request: {
+  path: string;
+  test_item_id: string;
+  target: InspectionWorkTarget;
+  material_id: string;
+}): Promise<InspectionMaterialRecord> {
+  return apiRequest<InspectionMaterialRecord>("/api/inspection-work/materials/confirm-missing", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+type MaterialAddressRequest = {
+  path: string;
+  test_item_id: string;
+  target: InspectionWorkTarget;
+  material_id: string;
+};
+
+export function fetchInspectionMaterialTrash(
+  path: string,
+  testItemId: string,
+  target: InspectionWorkTarget,
+): Promise<InspectionMaterialTrashListResponse> {
+  const params = new URLSearchParams({ path, test_item_id: testItemId, target });
+  return apiRequest<InspectionMaterialTrashListResponse>(
+    `/api/inspection-work/materials/trash?${params.toString()}`,
+  );
+}
+
+export function deleteInspectionMaterial(
+  request: MaterialAddressRequest,
+): Promise<MaterialTrashRecord> {
+  return apiRequest<MaterialTrashRecord>("/api/inspection-work/materials/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function restoreInspectionMaterial(
+  request: MaterialAddressRequest,
+): Promise<InspectionMaterialRecord> {
+  return apiRequest<InspectionMaterialRecord>("/api/inspection-work/materials/restore", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function purgeInspectionMaterial(
+  request: MaterialAddressRequest & { confirm: boolean },
+): Promise<MaterialTrashRecord> {
+  return apiRequest<MaterialTrashRecord>("/api/inspection-work/materials/purge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function copyInspectionMaterial(
+  request: InspectionMaterialCopyRequest,
+): Promise<InspectionMaterialRecord> {
+  return apiRequest<InspectionMaterialRecord>("/api/inspection-work/materials/copy", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+function uploadError(request: XMLHttpRequest): ApiRequestError {
+  const body = request.response as ApiError | null;
+  if (body !== null && typeof body === "object" && "code" in body) {
+    return new ApiRequestError(body);
+  }
+  return new ApiRequestError({
+    code: "upload_failed",
+    message_key: "errors.unexpected",
+    field_path: null,
+    params: {},
+  });
+}
+
+/** Single file upload with progress: XHR is used because fetch cannot report
+ * upload progress for large material. An aborted signal cancels the transfer
+ * so the backend can clear its unfinished staging file. */
+export function uploadInspectionMaterial(options: {
+  path: string;
+  testItemId: string;
+  target: InspectionWorkTarget;
+  file: File;
+  onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
+}): Promise<InspectionMaterialRecord> {
+  const { path, testItemId, target, file, onProgress, signal } = options;
+  return new Promise<InspectionMaterialRecord>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    const params = new URLSearchParams({ path, test_item_id: testItemId, target });
+    request.open("POST", `/api/inspection-work/materials/upload?${params.toString()}`);
+    request.responseType = "json";
+    request.upload.addEventListener("progress", (event) => {
+      if (onProgress !== undefined && event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+      }
+    });
+    const settle = (action: () => void) => {
+      signal?.removeEventListener("abort", onAbort);
+      action();
+    };
+    function onAbort(): void {
+      request.abort();
+    }
+    request.addEventListener("load", () => {
+      settle(() => {
+        if (request.status >= 200 && request.status < 300) {
+          resolve(request.response as InspectionMaterialRecord);
+        } else {
+          reject(uploadError(request));
+        }
+      });
+    });
+    request.addEventListener("error", () => settle(() => reject(uploadError(request))));
+    request.addEventListener("abort", () => settle(() => reject(uploadError(request))));
+    if (signal !== undefined) {
+      if (signal.aborted) {
+        reject(uploadError(request));
+        return;
+      }
+      signal.addEventListener("abort", onAbort);
+    }
+    const form = new FormData();
+    form.append("file", file, file.name);
+    request.send(form);
+  });
+}
+
+export function updateInspectionMaterialDescription(
+  request: InspectionMaterialDescriptionRequest,
+): Promise<InspectionMaterialRecord> {
+  return apiRequest<InspectionMaterialRecord>("/api/inspection-work/materials/description", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function inspectionMaterialContentUrl(
+  path: string,
+  testItemId: string,
+  target: InspectionWorkTarget,
+  materialId: string,
+): string {
+  const params = new URLSearchParams({
+    path,
+    test_item_id: testItemId,
+    target,
+    material_id: materialId,
+  });
+  return `/api/inspection-work/materials/content?${params.toString()}`;
 }

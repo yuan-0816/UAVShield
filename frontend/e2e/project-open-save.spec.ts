@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { expect, test } from "@playwright/test";
 
+import { openProjectInformation } from "./workspace-helpers";
+
 const parentRoot = path.resolve("test-results/e2e-project-open");
 const sharedDataRoot = path.resolve("test-results/e2e-shared-data");
 
@@ -211,6 +213,7 @@ test("開啟既有專案可編輯名稱資訊與範圍並以一次儲存提交",
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
   await expect(page.getByText(created.project_id)).toBeVisible();
   await expect(page.getByText("E2E 開啟儲存規範 1.0")).toBeVisible();
+  await openProjectInformation(page);
   await expect(page.getByLabel("專案名稱")).toHaveValue("E2E 開啟專案");
   await expect(page.getByLabel("開啟委託單位")).toHaveValue("原始單位");
 
@@ -227,6 +230,7 @@ test("開啟既有專案可編輯名稱資訊與範圍並以一次儲存提交",
   await expect(page.getByText("已儲存", { exact: true })).toBeVisible();
 
   await page.goto(`/projects/workspace?path=${encodeURIComponent(created.path)}`);
+  await openProjectInformation(page);
   await expect(page.getByLabel("專案名稱")).toHaveValue("E2E 改名專案");
   await expect(page.getByLabel("開啟委託單位")).toHaveValue("新單位");
   await expect(page.getByLabel("開啟檢測日期")).toHaveValue("2026-10-28");
@@ -246,6 +250,7 @@ test("基本照片可選擇暫存儲存並在重開後顯示縮圖", async ({ pa
 
   await page.goto(`/projects/workspace?path=${encodeURIComponent(created.path)}`);
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await openProjectInformation(page);
   await expect(page.getByLabel("選擇照片：UAV 正面")).toBeVisible();
 
   await page.getByLabel("選擇照片：UAV 正面").setInputFiles(uploadPath);
@@ -265,6 +270,7 @@ test("基本照片可選擇暫存儲存並在重開後顯示縮圖", async ({ pa
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await openProjectInformation(page);
   await expect(page.getByText("uav.front.png")).toBeVisible();
 });
 
