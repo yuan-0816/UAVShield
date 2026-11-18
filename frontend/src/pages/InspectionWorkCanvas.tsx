@@ -59,6 +59,12 @@ import {
   type FieldValueScope,
 } from "./inspectionFieldTokens";
 import { locateTargets, type FlowProblem } from "./inspectionFlowProblems";
+import {
+  InspectionCanvasToolbar,
+  type CanvasTool,
+  type ToolbarScenarioOption,
+} from "./InspectionCanvasToolbar";
+import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
 
 type StartData = Record<string, never>;
 type FinalData = {
@@ -195,6 +201,13 @@ export type FlowProblemLocateRequest = {
   token: number;
 };
 
+/** Persisted move of one node; multi-select drags submit several at once. */
+export type CanvasNodeMove = {
+  nodeId: string;
+  position: CanvasPoint;
+  scenarioId: string | null;
+};
+
 const DRAG_HANDLE_SELECTOR = ".inspection-canvas-node__drag";
 const SCENARIO_DRAG_SELECTOR = ".inspection-canvas-scenario__drag";
 const HANDLE_POSITIONS = {
@@ -214,6 +227,23 @@ const RESULT_ORDER = [
   "fail",
   "not_applicable",
 ] as const satisfies readonly InspectionResultType[];
+
+/** Text-entry controls keep their own browser shortcuts (US92). */
+function isTextEntryElement(element: Element | null): boolean {
+  if (!(element instanceof HTMLElement)) {
+    return false;
+  }
+  if (element.isContentEditable || element.tagName === "TEXTAREA") {
+    return true;
+  }
+  if (element.tagName === "INPUT") {
+    const type = (element as HTMLInputElement).type;
+    return !["button", "checkbox", "radio", "reset", "submit", "range", "color", "file", "image"].includes(
+      type,
+    );
+  }
+  return false;
+}
 
 function DragGrip() {
   const { t } = useTranslation();
@@ -981,9 +1011,18 @@ export type InspectionWorkCanvasProps = {
   onConnect: (scenarioId: string, candidate: NormalizedConnection) => void;
   onReconnect: (scenarioId: string, connectionId: string, candidate: NormalizedConnection) => void;
   onDeleteConnection: (scenarioId: string, connectionId: string) => void;
-  onMoveNode: (nodeId: string, position: CanvasPoint, scenarioId: string | null) => void;
+  onMoveNodes: (moves: CanvasNodeMove[]) => void;
   infoMessage: string | null;
   onDismissInfo: () => void;
+  /** Session undo/redo of canvas commands; history lives in the page (ticket 09). */
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  /** One auto-layout run: the parent applies positions once and records once. */
+  onAutoLayout: (scope: AutoLayoutScope) => void;
+  /** Rightmost primary button; flow problems gate it until ticket 22 lands. */
+  onCompleteInspection: () => void;
 };
 
 export function InspectionWorkCanvas(props: InspectionWorkCanvasProps) {
@@ -1040,9 +1079,15 @@ function CanvasFlow({
   onConnect,
   onReconnect,
   onDeleteConnection,
-  onMoveNode,
+  onMoveNodes,
   infoMessage,
   onDismissInfo,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  onAutoLayout,
+  onCompleteInspection,
 }: InspectionWorkCanvasProps) {
   const { t } = useTranslation();
   const flow = useReactFlow();
@@ -1051,6 +1096,10 @@ function CanvasFlow({
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [reconnectId, setReconnectId] = useState<string | null>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
+  // Session view state: never persisted, reset on every mount (ticket 09).
+  const [tool, setTool] = useState<CanvasTool>("select");
+  const [currentScenarioId, setCurrentScenarioId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
 
   const pathByScenario = new Map(
     structure.scenarios.map((scenario) => [scenario.scenario_id, computeScenarioPath(scenario)]),
@@ -1087,8 +1136,141 @@ function CanvasFlow({
     if (focusScenarioId === null) {
       return;
     }
-    void flow.fitView({ nodes: [{ id: focusScenarioId }], padding: 0.4, duration: 200 });
-  }, [focusScenarioId, flow]);
+    void flowRef.current.fitView({ nodes: [{ id: focusScenarioId }], padding: 0.4, duration: 200 });
+  }, [focusScenarioId]);
+
+  /** Scenario quick-locate: moves the viewport and sets the current scenario. */
+  function locateScenario(scenarioId: string): void {
+    setCurrentScenarioId(scenarioId);
+    void flow.fitView({ nodes: [{ id: scenarioId }], padding: 0.4, duration: 200 });
+  }
+
+  function changeZoom(delta: number): void {
+    const next = Math.min(2, Math.max(0.2, Math.round((zoom + delta) * 10) / 10));
+    setZoom(next);
+    void flow.zoomTo(next);
+  }
+
+  function resetZoom(): void {
+    setZoom(1);
+    void flow.zoomTo(1);
+  }
+
+  function fitViewport(): void {
+    void flow.fitView({ padding: 0.2, duration: 200 });
+  }
+
+  /** Ctrl+A selects every selectable node of the current canvas. */
+  function selectAllNodes(): void {
+    const ids = new Set<string>();
+    for (const step of structure.common_steps) {
+      ids.add(step.node_id);
+    }
+    for (const scenario of structure.scenarios) {
+      if (scenario.excluded) {
+        continue;
+      }
+      for (const node of scenario.nodes) {
+        ids.add(node.node_id);
+      }
+    }
+    setSelectedIds(ids);
+  }
+
+  /** Delete key: exactly one selected node or connection, never a batch. */
+  function deleteSingleSelection(): void {
+    if (commandsBlocked || selectedIds.size !== 1) {
+      return;
+    }
+    const [id] = [...selectedIds];
+    if (id === undefined) {
+      return;
+    }
+    if (structure.common_steps.some((step) => step.node_id === id)) {
+      onDeleteCommonStep(id);
+      return;
+    }
+    const scenario = scenarioOfNode(structure, id);
+    if (scenario !== undefined) {
+      onDeleteNode(scenario.scenario_id, id);
+      return;
+    }
+    const edgeScenario = structure.scenarios.find(
+      (entry) =>
+        !entry.excluded && entry.connections.some((link) => link.connection_id === id),
+    );
+    if (edgeScenario !== undefined) {
+      onDeleteConnection(edgeScenario.scenario_id, id);
+    }
+  }
+
+  /** Latest handlers for the document-scoped canvas keyboard listener. */
+  const keyboardRef = useRef({
+    undo: onUndo,
+    redo: onRedo,
+    deleteSingle: deleteSingleSelection,
+    selectAll: selectAllNodes,
+  });
+  useEffect(() => {
+    keyboardRef.current = {
+      undo: onUndo,
+      redo: onRedo,
+      deleteSingle: deleteSingleSelection,
+      selectAll: selectAllNodes,
+    };
+  });
+
+  // Keyboard rules (US90-92): while a text field has focus every canvas
+  // shortcut stays inert so text editing keeps its browser commands. The
+  // Delete key also stays out of the way while a confirmation dialog is open.
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent): void {
+      if (event.defaultPrevented || event.altKey) {
+        return;
+      }
+      const active = document.activeElement;
+      if (isTextEntryElement(active)) {
+        return;
+      }
+      const keys = keyboardRef.current;
+      const key = event.key.toLowerCase();
+      if (event.ctrlKey || event.metaKey) {
+        if (key === "z") {
+          event.preventDefault();
+          if (event.shiftKey) {
+            keys.redo();
+          } else {
+            keys.undo();
+          }
+          return;
+        }
+        if (key === "y") {
+          event.preventDefault();
+          keys.redo();
+          return;
+        }
+        if (key === "a") {
+          event.preventDefault();
+          keys.selectAll();
+          return;
+        }
+        return;
+      }
+      if (key === "escape") {
+        setSelectedIds(new Set());
+        return;
+      }
+      if (key === "delete") {
+        if (document.body.querySelector(".ant-modal") !== null) {
+          return;
+        }
+        event.preventDefault();
+        keys.deleteSingle();
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   /** One locate click: pan and zoom to the problem's elements, then select them. */
   useEffect(() => {
@@ -1182,34 +1364,36 @@ function CanvasFlow({
       if (nextOrder.some((id, index) => id !== currentOrder[index])) {
         onReorderScenarios(nextOrder);
       }
-      setDragPositions((previous) => {
-        const next = { ...previous };
-        delete next[node.id];
-        for (const inner of frame.nodes) {
-          delete next[inner.node_id];
-        }
-        return next;
-      });
+      setDragPositions({});
       return;
     }
-    // Prefer the applied drag state: the store value can lag one render behind.
-    const position = dragPositions[node.id] ?? node.position;
-    const scenario = scenarioOfNode(structure, node.id);
-    const origin = scenario === undefined ? undefined : layout.scenarios[scenario.scenario_id];
-    if (scenario !== undefined && origin !== undefined) {
-      onMoveNode(
-        node.id,
-        { x: position.x - origin.x, y: position.y - origin.y },
-        scenario.scenario_id,
-      );
-    } else if (structure.common_steps.some((step) => step.node_id === node.id)) {
-      onMoveNode(node.id, position, null);
+    // One gesture can move a whole selection: collect every applied drag state
+    // so the parent persists the positions together in a single save entry.
+    // The applied drag state wins over the store value, which can lag a render;
+    // the dragged node itself falls back to the store position when the state
+    // update has not committed yet.
+    const appliedPositions: Record<string, CanvasPoint> = { ...dragPositions };
+    if (appliedPositions[node.id] === undefined) {
+      appliedPositions[node.id] = node.position;
     }
-    setDragPositions((previous) => {
-      const next = { ...previous };
-      delete next[node.id];
-      return next;
-    });
+    const moves: CanvasNodeMove[] = [];
+    for (const [id, position] of Object.entries(appliedPositions)) {
+      const scenario = scenarioOfNode(structure, id);
+      const origin = scenario === undefined ? undefined : layout.scenarios[scenario.scenario_id];
+      if (scenario !== undefined && origin !== undefined) {
+        moves.push({
+          nodeId: id,
+          position: { x: position.x - origin.x, y: position.y - origin.y },
+          scenarioId: scenario.scenario_id,
+        });
+      } else if (structure.common_steps.some((step) => step.node_id === id)) {
+        moves.push({ nodeId: id, position, scenarioId: null });
+      }
+    }
+    if (moves.length > 0) {
+      onMoveNodes(moves);
+    }
+    setDragPositions({});
   }
 
   function isValidConnection(connection: Edge | Connection): boolean {
@@ -1339,7 +1523,8 @@ function CanvasFlow({
       type: "scenarioFrame",
       position: dragPositions[scenarioId] ?? layout.scenarios[scenarioId] ?? { x: 0, y: 0 },
       dragHandle: SCENARIO_DRAG_SELECTOR,
-      draggable: !commandsBlocked,
+      draggable: tool === "select" && !commandsBlocked,
+      selectable: false,
       data: {
         index,
         name: scenario.name,
@@ -1543,12 +1728,29 @@ function CanvasFlow({
         type: "scenarioFlow",
         className: `inspection-path--${scenarioPath.edges[id] ?? "inactive"}${hasProblem ? " inspection-path--error" : ""}`,
         selected: selectedIds.has(id),
-        reconnectable: true,
+        reconnectable: tool === "select",
         markerEnd: { type: MarkerType.ArrowClosed },
         data: { onDelete: () => onDeleteConnection(scenario.scenario_id, id), hasProblem },
       });
     }
   }
+
+  const scenarioOptions: ToolbarScenarioOption[] = participatingScenarios(structure.scenarios).map(
+    (scenario) => ({
+      value: scenario.scenario_id,
+      label:
+        scenario.name.trim() === ""
+          ? t("inspectionWork.canvas.unnamedScenario")
+          : scenario.name,
+    }),
+  );
+  // Derived, not effectful: a current scenario that leaves the canvas stops
+  // counting until it is located again, so layout never targets a ghost frame.
+  const activeScenarioId =
+    currentScenarioId !== null &&
+    scenarioOptions.some((option) => option.value === currentScenarioId)
+      ? currentScenarioId
+      : null;
 
   return (
     <div className="inspection-work-canvas">
@@ -1560,12 +1762,19 @@ function CanvasFlow({
           edgeTypes={edgeTypes}
           onNodesChange={handleNodesChange}
           onEdgesChange={handleEdgesChange}
+          onNodeDragStart={() => setDragPositions({})}
           onNodeDragStop={handleNodeDragStop}
           onConnect={handleConnect}
           isValidConnection={isValidConnection}
           onReconnect={handleReconnect}
           onReconnectStart={(_event, edge) => setReconnectId(edge.id)}
           onReconnectEnd={() => setReconnectId(null)}
+          onMove={(_event, viewport) => setZoom(viewport.zoom)}
+          nodesDraggable={tool === "select"}
+          nodesConnectable={tool === "select"}
+          selectionOnDrag={tool === "select"}
+          selectionKeyCode={tool === "select" ? "Shift" : null}
+          panOnDrag={tool === "pan"}
           fitView
           minZoom={0.2}
           deleteKeyCode={null}
@@ -1613,6 +1822,30 @@ function CanvasFlow({
           </Panel>
         </ReactFlow>
       </div>
+      <InspectionCanvasToolbar
+        tool={tool}
+        onToolChange={setTool}
+        zoom={zoom}
+        onZoomIn={() => changeZoom(0.1)}
+        onZoomOut={() => changeZoom(-0.1)}
+        onZoomReset={resetZoom}
+        onFitView={fitViewport}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        commandsBlocked={commandsBlocked}
+        currentScenarioId={activeScenarioId}
+        scenarioOptions={scenarioOptions}
+        onLocateScenario={locateScenario}
+        onAutoLayout={onAutoLayout}
+        onAddScenario={onAddScenario}
+        onOpenRemoved={() => setRemovedOpen(true)}
+        flowProblemsCount={flowProblems.length}
+        flowProblemsExpanded={flowProblemsExpanded}
+        onToggleFlowProblems={onToggleFlowProblems}
+        onCompleteInspection={onCompleteInspection}
+      />
       {infoMessage !== null && (
         <Alert type="info" message={infoMessage} showIcon closable onClose={onDismissInfo} />
       )}
@@ -1625,21 +1858,6 @@ function CanvasFlow({
           onClose={onDismissCommandError}
         />
       )}
-      <div className="inspection-canvas-toolbar">
-        <Button disabled={commandsBlocked} onClick={onAddScenario}>
-          {t("inspectionWork.canvas.addScenario")}
-        </Button>
-        <Button onClick={() => setRemovedOpen(true)}>
-          {t("inspectionWork.canvas.removedScenarios")}
-        </Button>
-        <Button
-          aria-expanded={flowProblemsExpanded}
-          danger={flowProblems.length > 0}
-          onClick={onToggleFlowProblems}
-        >
-          {t("inspectionWork.flow.countButton", { count: flowProblems.length })}
-        </Button>
-      </div>
       {removedOpen && (
         <Modal
           open

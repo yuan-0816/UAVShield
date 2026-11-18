@@ -696,10 +696,41 @@ body {
 }
 
 .inspection-canvas-toolbar {
-  display: flex;
-  justify-content: center;
-  gap: 8px;
+  overflow-x: auto;
   padding: 8px 0;
+}
+
+.inspection-canvas-toolbar__row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  margin: 0 auto;
+}
+
+.inspection-canvas-toolbar__group {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.inspection-canvas-toolbar__group + .inspection-canvas-toolbar__group {
+  padding-left: 8px;
+  border-left: 1px solid #d0d7de;
+}
+
+.inspection-canvas-toolbar__zoom {
+  min-width: 56px;
+}
+
+.inspection-canvas-toolbar__hint {
+  margin: 0;
+  padding: 0 4px 8px;
+  color: #57606a;
+  font-size: 13px;
 }
 
 .inspection-canvas-node {

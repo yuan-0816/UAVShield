@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { InspectionCanvasNode, InspectionScenario } from "../api/inspectionWork";
+import type { InspectionCanvasNode } from "../api/inspectionWork";
 import {
   canRedoCanvasHistory,
   canUndoCanvasHistory,
@@ -10,14 +10,14 @@ import {
   undoCanvasHistory,
   type CanvasHistory,
 } from "./inspectionCanvasHistory";
-import type { WorkStructure } from "./inspectionCanvasLayout";
+import { type CanvasScenario, type WorkStructure } from "./inspectionCanvasLayout";
 
 function node(id: string, text: string): InspectionCanvasNode {
   return { node_id: id, kind: "operation", text };
 }
 
 function structureWith(nodes: InspectionCanvasNode[]): WorkStructure {
-  const scenario: InspectionScenario = {
+  const scenario: CanvasScenario = {
     scenario_id: "scenario-1",
     name: "情境一",
     fields: {},
@@ -89,11 +89,11 @@ describe("畫布復原歷史", () => {
     expect(firstScenarioTexts(second!.entry.before)).toEqual([]);
     expect(canUndoCanvasHistory(second!.history)).toBe(false);
 
-    const firstRedo = redoCanvasHistory(second.history);
+    const firstRedo = redoCanvasHistory(second!.history);
     expect(firstScenarioTexts(firstRedo!.entry.after)).toEqual(["一"]);
     const secondRedo = redoCanvasHistory(firstRedo!.history);
     expect(firstScenarioTexts(secondRedo!.entry.after)).toEqual(["一", "二"]);
-    expect(canRedoCanvasHistory(secondRedo.history)).toBe(false);
+    expect(canRedoCanvasHistory(secondRedo!.history)).toBe(false);
   });
 
   it("復原後記錄新命令會清除重做堆疊", () => {

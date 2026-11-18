@@ -52,7 +52,21 @@ import { useUnsavedChanges } from "../useUnsavedChanges";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 import { InspectionFlowProblemList } from "./InspectionFlowProblemList";
-import { InspectionWorkCanvas, type FlowProblemLocateRequest } from "./InspectionWorkCanvas";
+import { InspectionWorkCanvas, type CanvasNodeMove, type FlowProblemLocateRequest } from "./InspectionWorkCanvas";
+import {
+  applyLayoutPositions,
+  layoutWorkStructure,
+  type AutoLayoutScope,
+} from "./inspectionCanvasAutoLayout";
+import {
+  canRedoCanvasHistory,
+  canUndoCanvasHistory,
+  emptyCanvasHistory,
+  recordCanvasHistory,
+  redoCanvasHistory,
+  undoCanvasHistory,
+  type CanvasHistory,
+} from "./inspectionCanvasHistory";
 import {
   computeWorkingResult,
   judgmentMissing,
@@ -64,7 +78,11 @@ import {
   type CanvasPoint,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
-import { collectFlowProblems, type FlowProblem } from "./inspectionFlowProblems";
+import {
+  collectFlowProblems,
+  guardCompletionByFlowProblems,
+  type FlowProblem,
+} from "./inspectionFlowProblems";
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
 
@@ -637,6 +655,12 @@ function WorkEditor({
   const commonFieldValuesRef = useRef(commonFieldValues);
   const lastSentRef = useRef<WorkSnapshot | null>(null);
   const answerInFlightRef = useRef(false);
+  // Canvas undo/redo history lives only in this page session: remounting this
+  // editor (work switch, reload, navigation) drops it without touching saved data.
+  const historyRef = useRef<CanvasHistory<WorkStructure>>(emptyCanvasHistory());
+  const [, setHistoryTick] = useState(0);
+  // A typing burst becomes one history entry at its commit boundary.
+  const pendingTextEditRef = useRef<WorkStructure | null>(null);
 
   useEffect(() => {
     structureRef.current = structure;
@@ -789,6 +813,87 @@ function WorkEditor({
     );
   }
 
+  /** One canvas command becomes one undo entry; equal content is skipped. */
+  function recordCanvasCommand(before: WorkStructure, after: WorkStructure): void {
+    if (before === after || sameStructure(before, after)) {
+      return;
+    }
+    historyRef.current = recordCanvasHistory(historyRef.current, { before, after });
+    setHistoryTick((tick) => tick + 1);
+  }
+
+  /** Restore one snapshot and save it; restoring never records a new entry. */
+  function restoreFromHistory(next: WorkStructure): void {
+    structureRef.current = next;
+    setStructure(next);
+    setHistoryTick((tick) => tick + 1);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
+  }
+
+  function undoCanvasCommand(): void {
+    if (commandsBlocked) {
+      return;
+    }
+    const step = undoCanvasHistory(historyRef.current);
+    if (step === null) {
+      return;
+    }
+    historyRef.current = step.history;
+    restoreFromHistory(step.entry.before);
+  }
+
+  function redoCanvasCommand(): void {
+    if (commandsBlocked) {
+      return;
+    }
+    const step = redoCanvasHistory(historyRef.current);
+    if (step === null) {
+      return;
+    }
+    historyRef.current = step.history;
+    restoreFromHistory(step.entry.after);
+  }
+
+  /** Open a typing burst; its commit later records one history entry. */
+  function markTextEdit(): void {
+    if (pendingTextEditRef.current === null) {
+      pendingTextEditRef.current = structureRef.current;
+    }
+  }
+
+  function commitTextEdit(): void {
+    const before = pendingTextEditRef.current;
+    pendingTextEditRef.current = null;
+    if (before !== null) {
+      recordCanvasCommand(before, structureRef.current);
+    }
+  }
+
+  /** One auto-layout run: positions applied once, saved once, one undo entry. */
+  async function applyAutoLayout(scope: AutoLayoutScope): Promise<void> {
+    if (commandsBlocked) {
+      return;
+    }
+    const before = structureRef.current;
+    const positions = await layoutWorkStructure(before, scope);
+    const next = applyLayoutPositions(before, positions);
+    if (next === before) {
+      return;
+    }
+    structureRef.current = next;
+    setStructure(next);
+    recordCanvasCommand(before, next);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
+  }
+
+  /** Flow problems gate completion; ticket 22 replaces this with the command. */
+  function completeInspection(): void {
+    if (guardCompletionByFlowProblems(flowProblems, () => setFlowProblemsExpanded(true))) {
+      return;
+    }
+    setInfoMessage(t("inspectionWork.complete.pending"));
+  }
+
   function applyCommonFieldValues(next: Record<string, string>): void {
     commonFieldValuesRef.current = next;
     setCommonFieldValues(next);
@@ -799,6 +904,7 @@ function WorkEditor({
       applyCommonFieldValues({ ...commonFieldValuesRef.current, [fieldId]: value });
       return;
     }
+    markTextEdit();
     setStructure((previous) => ({
       ...previous,
       scenarios: previous.scenarios.map((scenario) =>
@@ -810,6 +916,7 @@ function WorkEditor({
   }
 
   function commitFieldValues(): void {
+    commitTextEdit();
     if (
       !sameStructure(structure, workStructure) ||
       !sameValues(commonFieldValuesRef.current, work.common_field_values ?? {})
@@ -850,6 +957,7 @@ function WorkEditor({
     revisionRef.current = updated.revision;
     autosave.sync(updated.revision);
     const next = normalizeWorkStructure(updated);
+    recordCanvasCommand(structureRef.current, next);
     // Written synchronously: a token insert in the same tick must keep up.
     structureRef.current = next;
     setStructure(next);
@@ -923,6 +1031,7 @@ function WorkEditor({
   }
 
   function renameScenario(scenarioId: string, name: string): void {
+    markTextEdit();
     setStructure((previous) => ({
       ...previous,
       scenarios: previous.scenarios.map((scenario) =>
@@ -932,6 +1041,7 @@ function WorkEditor({
   }
 
   function commitScenarioRename(): void {
+    commitTextEdit();
     if (!sameStructure(structure, workStructure)) {
       scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
     }
@@ -987,7 +1097,10 @@ function WorkEditor({
   function applyWorkUpdate(updated: InspectionWorkResponse): void {
     revisionRef.current = updated.revision;
     autosave.sync(updated.revision);
-    setStructure(normalizeWorkStructure(updated));
+    const next = normalizeWorkStructure(updated);
+    recordCanvasCommand(structureRef.current, next);
+    structureRef.current = next;
+    setStructure(next);
     onSaved(updated);
   }
 
@@ -1056,6 +1169,7 @@ function WorkEditor({
       ...structure,
       common_steps: structure.common_steps.filter((step) => step.node_id !== nodeId),
     };
+    recordCanvasCommand(structure, next);
     setStructure(next);
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
@@ -1117,6 +1231,7 @@ function WorkEditor({
   }
 
   function editNodeText(nodeId: string, text: string): void {
+    markTextEdit();
     // The ref is written synchronously so an insert can edit and commit in one
     // tick without the commit seeing the pre-edit structure.
     const next: WorkStructure = {
@@ -1133,6 +1248,7 @@ function WorkEditor({
   }
 
   function commitNodeText(): void {
+    commitTextEdit();
     if (!sameStructure(structureRef.current, workStructure)) {
       scheduleSnapshot(note, structureRef.current, toolsState, toolIds, draftPeriod, judgment);
     }
@@ -1263,6 +1379,7 @@ function WorkEditor({
   }
 
   function editQuestion(nodeId: string, question: string): void {
+    markTextEdit();
     setStructure((previous) => ({
       common_steps: previous.common_steps,
       scenarios: previous.scenarios.map((scenario) => ({
@@ -1275,6 +1392,7 @@ function WorkEditor({
   }
 
   function editOptionText(nodeId: string, optionId: string, text: string): void {
+    markTextEdit();
     setStructure((previous) => ({
       common_steps: previous.common_steps,
       scenarios: previous.scenarios.map((scenario) => ({
@@ -1373,6 +1491,7 @@ function WorkEditor({
           : scenario,
       ),
     };
+    recordCanvasCommand(structure, next);
     setStructure(next);
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
@@ -1417,9 +1536,14 @@ function WorkEditor({
       onSaved(updated);
       const serverStructure = normalizeWorkStructure(updated);
       if (sameStructure(structureRef.current, before)) {
+        recordCanvasCommand(before, serverStructure);
+        structureRef.current = serverStructure;
         setStructure(serverStructure);
       } else {
-        setStructure((current) => mergeScenarioAnswers(current, serverStructure, scenarioId));
+        const merged = mergeScenarioAnswers(structureRef.current, serverStructure, scenarioId);
+        recordCanvasCommand(before, merged);
+        structureRef.current = merged;
+        setStructure(merged);
       }
       if (previous !== null) {
         setInfoMessage(t("inspectionWork.canvas.pathSwitchHint"));
@@ -1433,11 +1557,17 @@ function WorkEditor({
     }
   }
 
-  function moveNode(nodeId: string, position: CanvasPoint, scenarioId: string | null): void {
+  /** Pure position update for one node; returns the input when unchanged. */
+  function nodeMoved(
+    source: WorkStructure,
+    nodeId: string,
+    position: CanvasPoint,
+    scenarioId: string | null,
+  ): WorkStructure {
     const current =
       scenarioId === null
-        ? structure.common_steps.find((step) => step.node_id === nodeId)?.position
-        : structure.scenarios
+        ? source.common_steps.find((step) => step.node_id === nodeId)?.position
+        : source.scenarios
             .find((scenario) => scenario.scenario_id === scenarioId)
             ?.nodes.find((node) => node.node_id === nodeId)?.position;
     if (
@@ -1446,19 +1576,19 @@ function WorkEditor({
       current.x === position.x &&
       current.y === position.y
     ) {
-      return;
+      return source;
     }
-    const next: WorkStructure = {
+    return {
       common_steps:
         scenarioId === null
-          ? structure.common_steps.map((step) =>
+          ? source.common_steps.map((step) =>
               step.node_id === nodeId ? { ...step, position } : step,
             )
-          : structure.common_steps,
+          : source.common_steps,
       scenarios:
         scenarioId === null
-          ? structure.scenarios
-          : structure.scenarios.map((scenario) =>
+          ? source.scenarios
+          : source.scenarios.map((scenario) =>
               scenario.scenario_id === scenarioId
                 ? {
                     ...scenario,
@@ -1469,6 +1599,23 @@ function WorkEditor({
                 : scenario,
             ),
     };
+  }
+
+  /** One drag gesture, however many nodes it moved: one save, one undo entry. */
+  function moveNodes(moves: readonly CanvasNodeMove[]): void {
+    if (moves.length === 0) {
+      return;
+    }
+    const before = structureRef.current;
+    let next = before;
+    for (const move of moves) {
+      next = nodeMoved(next, move.nodeId, move.position, move.scenarioId);
+    }
+    if (next === before) {
+      return;
+    }
+    recordCanvasCommand(before, next);
+    structureRef.current = next;
     setStructure(next);
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
@@ -1823,9 +1970,15 @@ function WorkEditor({
         onConnect={connectNode}
         onReconnect={reconnectNode}
         onDeleteConnection={deleteConnection}
-        onMoveNode={moveNode}
+        onMoveNodes={moveNodes}
         infoMessage={infoMessage}
         onDismissInfo={() => setInfoMessage(null)}
+        canUndo={canUndoCanvasHistory(historyRef.current)}
+        canRedo={canRedoCanvasHistory(historyRef.current)}
+        onUndo={undoCanvasCommand}
+        onRedo={redoCanvasCommand}
+        onAutoLayout={(scope) => void applyAutoLayout(scope)}
+        onCompleteInspection={completeInspection}
       />
       {deleteImpact !== null && (
         <Modal

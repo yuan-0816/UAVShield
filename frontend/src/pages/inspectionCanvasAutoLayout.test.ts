@@ -6,7 +6,7 @@ import {
   layoutWorkStructure,
   type AutoLayoutScope,
 } from "./inspectionCanvasAutoLayout";
-import { nodeSize, type WorkStructure } from "./inspectionCanvasLayout";
+import { nodeSize, type CanvasScenario, type WorkStructure } from "./inspectionCanvasLayout";
 
 function operation(id: string, text: string): InspectionCanvasNode {
   return { node_id: id, kind: "operation", text, position: { x: 600, y: 400 } };
@@ -41,7 +41,7 @@ function link(
   source: string,
   target: string,
   sourceOptionId: string | null = null,
-): InspectionScenario["connections"][number] {
+): NonNullable<InspectionScenario["connections"]>[number] {
   return {
     connection_id: id,
     source_node_id: source,
@@ -52,7 +52,9 @@ function link(
   };
 }
 
-function scenarioOf(partial: Partial<InspectionScenario> & { scenario_id: string }): InspectionScenario {
+function scenarioOf(
+  partial: Partial<CanvasScenario> & { scenario_id: string },
+): CanvasScenario {
   return {
     name: "情境",
     fields: {},
@@ -65,7 +67,7 @@ function scenarioOf(partial: Partial<InspectionScenario> & { scenario_id: string
   };
 }
 
-function structureOf(...scenarios: InspectionScenario[]): WorkStructure {
+function structureOf(...scenarios: CanvasScenario[]): WorkStructure {
   return { common_steps: [], scenarios };
 }
 
