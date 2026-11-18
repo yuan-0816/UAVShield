@@ -550,6 +550,16 @@ export const zhTW = {
         nestedBlocked: "文件含巢狀控制項，已阻擋整份匯入，未產生任何待套用檔案或值。",
         stagedHint: "已暫存為待提交檔案，正式提升與封存將由儲存交易完成。",
       },
+      qrUpload: {
+        open: "外部上傳",
+        title: "其他設備上傳",
+        loading: "產生上傳連結中",
+        hint: "此連結只在專案本次開啟期間有效；關閉專案或退出系統後立即失效。",
+        linkLabel: "上傳連結",
+        copy: "複製連結",
+        copied: "已複製連結",
+        copyFailed: "無法複製連結，請手動選取連結複製",
+      },
     },
     projectOpen: {
       title: "開啟專案",
@@ -709,6 +719,8 @@ export const zhTW = {
         fieldTypeInvalid: "欄位值格式不正確",
         writeFailed: "專案建立失敗，請確認磁碟狀態後重試",
         saveFailed: "專案儲存失敗，請確認磁碟狀態後重試",
+        uploadSessionNotFound: "目前沒有有效的外部上傳工作階段",
+        uploadSessionUnavailable: "外部上傳入口尚未啟動，請稍後再試",
       },
       photos: {
         slotUnknown: "找不到照片槽位定義",
@@ -756,6 +768,9 @@ export const zhTW = {
         materialNotFound: "找不到指定的素材",
         materialNotMissing: "此素材檔案仍存在，無法確認遺失",
         materialWriteFailed: "素材寫入失敗，請確認磁碟狀態後重試",
+      },
+      uploadIngress: {
+        invalidSession: "上傳連結已失效，請重新掃描專案中的 QR Code",
       },
       inspectionTools: {
         notFound: "找不到檢測工具",
@@ -981,6 +996,22 @@ export const zhTW = {
       delete: "刪除",
       deleteConfirm: "確認刪除本案工具？",
       deleteConfirmOk: "確認刪除",
+    },
+    externalUpload: {
+      title: "外部設備上傳",
+      missingToken: "連結缺少上傳憑證，請重新掃描專案中的 QR Code。",
+      loading: "載入可上傳的測項中",
+      loadFailed: "無法載入上傳目的地",
+      noDestinations: "目前沒有可上傳的測項與檢測對象",
+      testItem: "測項",
+      target: "檢測對象",
+      selectTestItem: "選擇測項",
+      selectTarget: "選擇檢測對象",
+      fileLabel: "要上傳的檔案",
+      upload: "上傳",
+      uploading: "上傳中",
+      chooseFileFirst: "請先選擇測項、檢測對象與檔案",
+      success: "已上傳 {{name}} 至 {{testItem}}・{{target}}",
     },
   },
 } as const;

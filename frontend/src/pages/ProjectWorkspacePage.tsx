@@ -1,16 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Input, Spin, Tabs, Tag } from "antd";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useSearchParams } from "react-router-dom";
 
 import { ApiRequestError, type ApiIssue } from "../api/client";
 import { translateApiError } from "../api/messages";
 import { fetchProjectInfoCatalog } from "../api/projectInformation";
-import { discardStagedPhotos, openProject, saveProject, stagePhoto } from "../api/projects";
+import {
+  closeProject,
+  discardStagedPhotos,
+  openProject,
+  saveProject,
+  stagePhoto,
+} from "../api/projects";
 import type { PhotoChange, ProjectCreateResponse, ProjectOpenResponse } from "../api/projects";
 import { discardStagedDeclaration } from "../api/declarations";
 import { fetchStandard } from "../api/standards";
+import { ExternalUploadQr } from "../components/ExternalUploadQr";
 import { ProjectMainNav, type ProjectSection } from "../components/ProjectMainNav";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { useUnsavedChanges } from "../useUnsavedChanges";
@@ -180,6 +187,22 @@ function WorkspaceLoader({
         }
       : undefined,
   });
+
+  // Leaving the workspace closes the project, which revokes the external
+  // upload session so an old QR link stops working immediately.
+  const openedPath = openQuery.data?.path ?? null;
+  useEffect(() => {
+    if (openedPath === null) {
+      return;
+    }
+    return () => {
+      try {
+        void closeProject(openedPath).catch(() => undefined);
+      } catch {
+        // A closed or unreachable session must never block leaving the project.
+      }
+    };
+  }, [openedPath]);
 
   if (openQuery.isPending) {
     return (
@@ -761,6 +784,8 @@ function ProjectForm({
         {dirty && <span>{t("projectWorkspace.unsavedHint")}</span>}
         {successMessage && <span>{successMessage}</span>}
       </div>
+
+      <ExternalUploadQr projectPath={project.path} />
 
       {failureMessage !== null && <Alert type="error" message={failureMessage} showIcon />}
       {issues.length > 0 && (
