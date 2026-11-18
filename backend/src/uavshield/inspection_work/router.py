@@ -15,6 +15,7 @@ from uavshield.inspection_work.material_storage import (
 from uavshield.inspection_work.models import (
     InspectionAnswerRequest,
     InspectionCanvasCommandRequest,
+    InspectionCompletionBlocked,
     InspectionFieldCreateRequest,
     InspectionFieldDeleteRequest,
     InspectionFieldsResponse,
@@ -47,6 +48,7 @@ from uavshield.inspection_work.models import (
     InspectionScenarioOptionDeleteRequest,
     InspectionScenarioOptionRequest,
     InspectionScenarioOrderRequest,
+    InspectionStatusCommandRequest,
     InspectionTestItemNav,
     InspectionWorkResponse,
     InspectionWorkSaveRequest,
@@ -65,7 +67,9 @@ from uavshield.inspection_work.service import (
     InspectionModeNotApplicableError,
     InspectionWorkCompletedError,
     InspectionWorkInactiveError,
+    InspectionWorkIncompleteError,
     InspectionWorkInvalidError,
+    InspectionWorkNotCompletedError,
     InspectionWorkNotFoundError,
     InspectionWorkPeriodLockedError,
     InspectionWorkRevisionConflictError,
@@ -215,6 +219,19 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         return error_response(
             409, "inspection_work_completed", "errors.inspectionWork.workCompleted"
         )
+    except InspectionWorkIncompleteError as error:
+        return JSONResponse(
+            status_code=422,
+            content=InspectionCompletionBlocked(
+                code="inspection_work_incomplete",
+                message_key="errors.inspectionWork.incomplete",
+                problems=error.problems,
+            ).model_dump(),
+        )
+    except InspectionWorkNotCompletedError:
+        return error_response(
+            409, "inspection_work_not_completed", "errors.inspectionWork.notCompleted"
+        )
     except InspectionModeNotApplicableError:
         return error_response(
             422,
@@ -344,6 +361,22 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         path: str, test_item_id: str, target: WorkTarget
     ) -> InspectionFlowProblemsResponse | JSONResponse:
         return _run(lambda: service.flow_problems(path, test_item_id, target))
+
+    @router.post(
+        "/inspection-work/complete",
+        response_model=InspectionWorkResponse,
+        responses={422: {"model": InspectionCompletionBlocked}},
+    )
+    def complete_work(
+        request: InspectionStatusCommandRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.complete_work(request))
+
+    @router.post("/inspection-work/reopen", response_model=InspectionWorkResponse)
+    def reopen_work(
+        request: InspectionStatusCommandRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.reopen_work(request))
 
     @router.post("/inspection-work/scenario", response_model=InspectionWorkResponse)
     def add_scenario(

@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol, cast
 
+from uavshield.inspection_work.completion import collect_completion_problems
 from uavshield.inspection_work.field_tokens import field_ids_in, figure_ids_in, normalize_node_text
 from uavshield.inspection_work.flow_validation import collect_flow_problems
 from uavshield.inspection_work.judgment import (
@@ -36,6 +37,7 @@ from uavshield.inspection_work.models import (
     MAX_FIELD_NAME_LENGTH,
     MAX_MATERIAL_DESCRIPTION_LENGTH,
     MAX_NOTE_LENGTH,
+    CompletionProblem,
     InspectionAnswerRequest,
     InspectionCanvasCommandRequest,
     InspectionCanvasNode,
@@ -81,6 +83,7 @@ from uavshield.inspection_work.models import (
     InspectionScenarioOptionDeleteRequest,
     InspectionScenarioOptionRequest,
     InspectionScenarioOrderRequest,
+    InspectionStatusCommandRequest,
     InspectionTestItemNav,
     InspectionTestItemWork,
     InspectionWorkData,
@@ -111,6 +114,7 @@ from uavshield.projects.service import (
     resolve_project_path,
 )
 from uavshield.projects.validation import (
+    TAIPEI,
     ProjectIssue,
     normalize_single_line,
     validate_period,
@@ -146,7 +150,19 @@ class InspectionWorkInactiveError(Exception):
 
 
 class InspectionWorkCompletedError(Exception):
-    """Scenario lifecycle commands are locked until the work is reopened."""
+    """A completed work keeps its content locked until it is reopened."""
+
+
+class InspectionWorkIncompleteError(Exception):
+    """Completion validation failed; every gap of the saved work is reported."""
+
+    def __init__(self, problems: list[CompletionProblem]) -> None:
+        super().__init__("inspection work is incomplete")
+        self.problems = problems
+
+
+class InspectionWorkNotCompletedError(Exception):
+    """Reopen was asked for a work that is not completed."""
 
 
 class InspectionModeNotApplicableError(Exception):
@@ -1557,6 +1573,88 @@ class InspectionWorkService:
                 count=len(problems),
             )
 
+    def complete_work(self, request: InspectionStatusCommandRequest) -> InspectionWorkResponse:
+        """Validate the saved work and lock it as completed (ticket 22).
+
+        Every rule runs again against stored data: the client's problem
+        list and working result are never trusted. One failure reports the
+        whole gap set, a success saves the formal judgment and the
+        completion time and locks only this inspection target work.
+        """
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            chapter_id, work = self._locate(
+                document, standard, request.test_item_id, request.target
+            )
+            if request.expected_revision != work.revision:
+                raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
+            if work.status == "completed":
+                raise InspectionWorkCompletedError
+            _, item = self._require_item(document, standard, request.test_item_id)
+            entry = document.inspection_work.test_items[request.test_item_id]
+            problems = collect_completion_problems(
+                item,
+                work,
+                entry.common_fields,
+                effective_period(work.period, document.inspection_period),
+                figure_completion_issues(work),
+            )
+            if problems:
+                raise InspectionWorkIncompleteError(problems)
+            updated = work.model_copy(
+                update={
+                    "status": "completed",
+                    "formal_result": compute_working_result(
+                        item.criteria,
+                        item.criteria_logic,
+                        work.condition_values,
+                        work.not_applicable,
+                    ),
+                    "completed_at": datetime.now(TAIPEI).isoformat(),
+                    "revision": work.revision + 1,
+                }
+            )
+            document = self._replace_work(document, request.test_item_id, request.target, updated)
+            self._persist(resolved, document)
+            return self._work_response(
+                document, chapter_id, request.test_item_id, updated, standard
+            )
+
+    def reopen_work(self, request: InspectionStatusCommandRequest) -> InspectionWorkResponse:
+        """Clear the completion lock and return the work to in progress (ticket 22).
+
+        Reopening keeps every saved inspection byte: only the status and
+        the completion metadata written by the completion command are
+        cleared, so the work leaves the completed counts until it passes
+        validation again.
+        """
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            chapter_id, work = self._locate(
+                document, standard, request.test_item_id, request.target
+            )
+            if request.expected_revision != work.revision:
+                raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
+            if work.status != "completed":
+                raise InspectionWorkNotCompletedError
+            updated = work.model_copy(
+                update={
+                    "status": "in_progress",
+                    "formal_result": None,
+                    "completed_at": None,
+                    "revision": work.revision + 1,
+                }
+            )
+            document = self._replace_work(document, request.test_item_id, request.target, updated)
+            self._persist(resolved, document)
+            return self._work_response(
+                document, chapter_id, request.test_item_id, updated, standard
+            )
+
     def save_work(self, request: InspectionWorkSaveRequest) -> InspectionWorkResponse:
         resolved = self._resolve(request.path)
         with project_lock(resolved):
@@ -1686,6 +1784,17 @@ class InspectionWorkService:
             )
             update["condition_values"] = dict(request.condition_values)
             update["not_applicable"] = request.not_applicable
+            if work.status == "completed" and (
+                structure_changed
+                or values_changed
+                or request.tools_state != work.tools_state
+                or tool_ids != list(work.tool_ids)
+                or dict(request.condition_values) != work.condition_values
+                or request.not_applicable != work.not_applicable
+            ):
+                # The note stays editable on a completed work; every other
+                # field belongs to the completion lock until it is reopened.
+                raise InspectionWorkCompletedError
             update["status"] = next_status(
                 work.status,
                 note,
@@ -2098,6 +2207,7 @@ class InspectionWorkService:
             )
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
+            require_editable(work)
             updated = change(work)
             entry = document.inspection_work.test_items[request.test_item_id]
             issues = validate_canvas(updated.common_steps, updated.scenarios)
@@ -3423,6 +3533,8 @@ class InspectionWorkService:
                 work.condition_values,
                 work.not_applicable,
             ),
+            formal_result=work.formal_result,
+            completed_at=work.completed_at,
         )
 
     @staticmethod

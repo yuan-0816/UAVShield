@@ -280,6 +280,9 @@ def test_work_save_roundtrip_survives_reopen(tmp_path: Path) -> None:
         "common_field_values": {},
         "condition_values": {},
         "not_applicable": False,
+        # 票 22 起完成命令保存正式判定與完成時間;尚未完成時為 null。
+        "formal_result": None,
+        "completed_at": None,
     }
     assert stored["values"] == {"client.name": "甲公司"}
 

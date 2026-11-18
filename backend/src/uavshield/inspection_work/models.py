@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from uavshield.errors import ApiError
 from uavshield.standards.models import CriterionLogic
 
 StandardTarget = Literal["UAV", "GCS"]
@@ -155,6 +156,11 @@ class InspectionWorkData(BaseModel):
     condition_values: dict[str, bool] = Field(default_factory=dict[str, bool])
     # Independent working-time choice, never derived from the conditions.
     not_applicable: bool = False
+    # Completion metadata (ticket 22): the formal judgment and the moment the
+    # completion command locked the work. Both are written only by that
+    # command and cleared again when the work is reopened.
+    formal_result: ResultType | None = None
+    completed_at: str | None = None
 
 
 class InspectionTestItemWork(BaseModel):
@@ -283,6 +289,9 @@ class InspectionWorkResponse(BaseModel):
     not_applicable: bool = False
     # Live AND/OR working result; the formal result is saved on completion.
     working_result: ResultType = "fail"
+    # Formal judgment and completion time saved by the completion command.
+    formal_result: ResultType | None = None
+    completed_at: str | None = None
 
 
 class InspectionWorkSaveRequest(BaseModel):
@@ -611,6 +620,83 @@ class InspectionFlowProblemsResponse(BaseModel):
     revision: int
     problems: list[FlowProblem] = Field(default_factory=list[FlowProblem])
     count: int = 0
+
+
+CompletionProblemType = Literal[
+    # Structural flow problems are part of the completion set as well.
+    "scenario_entry_missing",
+    "operation_blank",
+    "result_missing",
+    "result_unreachable",
+    "connection_cycle",
+    "connection_cross_scenario",
+    "connection_endpoint_invalid",
+    "connection_duplicate_successor",
+    "decision_question_blank",
+    "decision_option_count",
+    "decision_option_blank",
+    "decision_option_duplicate",
+    # Completion-specific gaps (ticket 22).
+    "scenario_missing",
+    "scenario_name_blank",
+    "scenario_name_duplicate",
+    "active_path_incomplete",
+    "result_description_blank",
+    "field_value_missing",
+    "tools_unconfirmed",
+    "period_missing",
+    "period_invalid",
+    "figure_caption_required",
+    "figure_reference_unresolved",
+    "judgment_na_scenario_required",
+    "judgment_na_path_incomplete",
+    "judgment_na_result_pass",
+    "judgment_na_result_fail",
+    "judgment_na_result_blank",
+    "judgment_single_mismatch",
+]
+CompletionProblemElementKind = Literal[
+    "scenario",
+    "node",
+    "connection",
+    "figure_group",
+    "field",
+    "work",
+]
+
+
+class CompletionProblem(BaseModel):
+    """One completion gap with stable locating data (ticket 22).
+
+    Same shape as `FlowProblem` plus the wider element kinds the completion
+    rules need: `figure_group`, `field` and `work` sections. `message_key`
+    names an i18n resource, `scenario_id` is the owning participating
+    scenario (null for work-level or shared-step problems), and
+    `element_kind` plus `element_ids` locate the element without parsing
+    the message text.
+    """
+
+    problem_type: CompletionProblemType
+    message_key: str
+    params: dict[str, str] = Field(default_factory=dict[str, str])
+    scenario_id: str | None = None
+    element_kind: CompletionProblemElementKind
+    element_ids: list[str] = Field(default_factory=list[str])
+
+
+class InspectionStatusCommandRequest(BaseModel):
+    """Address one work for the explicit complete or reopen command (ticket 22)."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+
+
+class InspectionCompletionBlocked(ApiError):
+    """422 body of the completion command: the whole gap set at once."""
+
+    problems: list[CompletionProblem] = Field(default_factory=list[CompletionProblem])
 
 
 class InspectionFieldCreateRequest(BaseModel):
