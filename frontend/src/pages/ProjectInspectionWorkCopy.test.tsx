@@ -236,6 +236,9 @@ describe("流程結構複製", () => {
         "目的素材區的照片與 Raw data 原檔會完整保留並改為未使用，不會被刪除或移入回收區。",
       ),
     ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("目的作業的作業備註與期間覆寫會保留，不會被清除。"),
+    ).toBeInTheDocument();
 
     const confirm = within(dialog).getByRole("button", { name: "完全覆蓋並複製" });
     expect(confirm).toBeDisabled();

@@ -212,6 +212,7 @@ export function ProjectInspectionWorkCopy({
                 </li>
               </ul>
               <p>{t("inspectionWork.copy.materialsKeepNote")}</p>
+              <p>{t("inspectionWork.copy.keptNote")}</p>
               <Checkbox
                 checked={acknowledged}
                 onChange={(event) => setAcknowledged(event.target.checked)}

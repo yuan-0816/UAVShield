@@ -1239,6 +1239,7 @@ export const zhTW = {
         impactStatus: "完成狀態：{{status}}",
         materialsKeepNote:
           "目的素材區的照片與 Raw data 原檔會完整保留並改為未使用，不會被刪除或移入回收區。",
+        keptNote: "目的作業的作業備註與期間覆寫會保留，不會被清除。",
         acknowledge: "我已了解完全覆蓋的影響",
         confirmCopy: "複製",
         confirmOverwrite: "完全覆蓋並複製",
