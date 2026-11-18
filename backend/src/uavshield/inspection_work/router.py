@@ -19,6 +19,7 @@ from uavshield.inspection_work.models import (
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
     InspectionMaterialRecord,
+    InspectionMaterialRestoreRequest,
     InspectionMaterialTargetRequest,
     InspectionMaterialTrashListResponse,
     InspectionModeSwitchRequest,
@@ -38,6 +39,7 @@ from uavshield.inspection_work.service import (
     InspectionWorkService,
     InspectionWorkWriteError,
     MaterialDescriptionInvalidError,
+    MaterialInUseError,
     MaterialNotFoundError,
     MaterialNotMissingError,
 )
@@ -65,6 +67,18 @@ def _issues(issues: list[ProjectIssue]) -> list[ApiIssue]:
     return [
         ApiIssue(field_path=issue.field_path, message_key=issue.message_key, params={})
         for issue in issues
+    ]
+
+
+def _usage_issues(usages: list[str]) -> list[ApiIssue]:
+    """One structured issue per location that still references the photo."""
+    return [
+        ApiIssue(
+            field_path="material_id",
+            message_key="errors.inspectionWork.materialInUseLocation",
+            params={"location": usage},
+        )
+        for usage in usages
     ]
 
 
@@ -153,6 +167,15 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             "material_not_missing",
             "errors.inspectionWork.materialNotMissing",
             field_path="material_id",
+        )
+    except MaterialInUseError as error:
+        return error_response(
+            409,
+            "material_in_use",
+            "errors.inspectionWork.materialInUse",
+            field_path="material_id",
+            params={"usages": ", ".join(error.usages)},
+            issues=_usage_issues(error.usages),
         )
     except MaterialWriteError:
         return error_response(
@@ -252,6 +275,15 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionMaterialDeleteRequest,
     ) -> MaterialTrashRecord | JSONResponse:
         return _run(lambda: service.delete_material(request))
+
+    @router.post(
+        "/inspection-work/materials/restore",
+        response_model=InspectionMaterialRecord,
+    )
+    def restore_material(
+        request: InspectionMaterialRestoreRequest,
+    ) -> InspectionMaterialRecord | JSONResponse:
+        return _run(lambda: service.restore_material(request))
 
     @router.post(
         "/inspection-work/materials/upload",

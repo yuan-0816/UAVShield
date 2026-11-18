@@ -21,6 +21,7 @@ from uavshield.inspection_work.material_storage import (
     MaterialWriteError,
     classify_upload,
     media_extension,
+    restore_entry_name,
     safe_suffix,
     scan_target_folder,
     trash_entry_name,
@@ -36,6 +37,7 @@ from uavshield.inspection_work.models import (
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
     InspectionMaterialRecord,
+    InspectionMaterialRestoreRequest,
     InspectionMaterialTrashListResponse,
     InspectionMode,
     InspectionModeSwitchRequest,
@@ -114,6 +116,14 @@ class MaterialDescriptionInvalidError(Exception):
 
 class MaterialNotMissingError(Exception):
     """The addressed material still exists, so its loss cannot be confirmed."""
+
+
+class MaterialInUseError(Exception):
+    """A photo still referenced by figure groups or steps cannot be deleted."""
+
+    def __init__(self, usages: list[str]) -> None:
+        super().__init__("material is still referenced")
+        self.usages = usages
 
 
 def format_material_display_name(kind: MaterialKind, serial: int, description: str) -> str:
@@ -755,6 +765,8 @@ class InspectionWorkService:
             else:
                 raise MaterialNotFoundError
             record = bucket[request.material_id]
+            if record.usage_ids:
+                raise MaterialInUseError(list(record.usage_ids))
 
             storage = MaterialStorage(resolved)
             now = datetime.now()
@@ -809,6 +821,83 @@ class InspectionWorkService:
                         os.replace(trash_folder / trash_name, source)
                 raise MaterialWriteError from error
             return trash_record
+
+    def restore_material(
+        self, request: InspectionMaterialRestoreRequest
+    ) -> InspectionMaterialRecord:
+        """Return one trashed material to its photo area or file room.
+
+        Usage links are never rebuilt: a restored photo starts as unused, and
+        a conflicting destination name is numbered automatically instead of
+        overwriting the material that is already there.
+        """
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, request.test_item_id, request.target)
+            materials = self._target_materials(document, request.test_item_id, request.target)
+            trash_bucket = dict(materials.trash)
+            entry = trash_bucket.get(request.material_id)
+            if entry is None:
+                raise MaterialNotFoundError
+            photos = dict(materials.photos)
+            files = dict(materials.files)
+            bucket = photos if entry.kind == "photo" else files
+
+            storage = MaterialStorage(resolved)
+            destination_dir = storage.material_dir(request.test_item_id, request.target, entry.kind)
+            try:
+                destination_dir.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise MaterialWriteError from error
+            restored_name = restore_entry_name(
+                destination_dir, entry.original_filename, entry.stored_filename
+            )
+            source = self._existing_material_path(storage, entry.relative_path)
+            if source is not None:
+                storage.move_file(source, destination_dir / restored_name)
+                presence: MaterialPresence = "normal"
+            elif entry.presence == "missing_confirmed":
+                presence = "missing_confirmed"
+            else:
+                presence = "missing"
+
+            record = MaterialRecordData(
+                material_id=entry.material_id,
+                serial=entry.serial,
+                description=entry.description,
+                display_name=entry.display_name,
+                original_filename=entry.original_filename,
+                stored_filename=restored_name,
+                relative_path=storage.relative_path(
+                    request.test_item_id, request.target, entry.kind, restored_name
+                ),
+                size_bytes=entry.size_bytes,
+                content_type=entry.content_type,
+                presence=presence,
+                usage_ids=[],
+            )
+            del trash_bucket[request.material_id]
+            bucket[record.material_id] = record
+            updated = materials.model_copy(
+                update={"photos": photos, "files": files, "trash": trash_bucket}
+            )
+            try:
+                self._persist(
+                    resolved,
+                    self._replace_target_materials(
+                        document, request.test_item_id, request.target, updated
+                    ),
+                )
+            except InspectionWorkWriteError as error:
+                if source is not None:
+                    with contextlib.suppress(OSError):
+                        os.replace(destination_dir / restored_name, source)
+                raise MaterialWriteError from error
+            return record_response(record, entry.kind)
 
     def list_material_trash(
         self, raw_path: str, test_item_id: str, target: WorkTarget
