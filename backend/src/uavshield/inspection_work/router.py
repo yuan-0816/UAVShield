@@ -221,11 +221,12 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         outcome = _run(lambda: service.material_content(path, test_item_id, target, material_id))
         if isinstance(outcome, JSONResponse):
             return outcome
-        resolved, media, kind = outcome
+        resolved, media, kind, original_filename = outcome
         disposition = "attachment" if kind == "file" else "inline"
         return FileResponse(
             str(resolved),
             media_type=media,
+            filename=original_filename or None,
             content_disposition_type=disposition,
         )
 

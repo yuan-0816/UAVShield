@@ -15,6 +15,7 @@ from typing import BinaryIO
 from uavshield.inspection_work.material_storage import (
     MaterialPathInvalidError,
     MaterialStorage,
+    MaterialWriteError,
     classify_upload,
     media_extension,
     safe_suffix,
@@ -302,9 +303,12 @@ class InspectionWorkService:
         resolved = self._resolve(raw_path)
         with project_lock(resolved):
             document, standard = self._load(resolved)
-            document, prepared = self._ensure_works(document, standard)
-            if prepared:
-                self._persist(resolved, document)
+            try:
+                document, prepared = self._ensure_works(document, standard)
+                if prepared:
+                    self._persist(resolved, document)
+            except InspectionWorkWriteError as error:
+                raise MaterialWriteError from error
             self._locate(document, standard, test_item_id, target)
 
             storage = MaterialStorage(resolved)
@@ -343,9 +347,9 @@ class InspectionWorkService:
                 )
                 try:
                     self._persist(resolved, updated)
-                except Exception:
+                except InspectionWorkWriteError as error:
                     storage.remove(relative_path)
-                    raise
+                    raise MaterialWriteError from error
                 return record_response(record, kind)
             finally:
                 storage.discard(staged)
@@ -395,7 +399,7 @@ class InspectionWorkService:
 
     def material_content(
         self, raw_path: str, test_item_id: str, target: WorkTarget, material_id: str
-    ) -> tuple[Path, str, MaterialKind]:
+    ) -> tuple[Path, str, MaterialKind, str]:
         resolved = self._resolve(raw_path)
         with project_lock(resolved):
             document, standard = self._load(resolved)
@@ -419,7 +423,7 @@ class InspectionWorkService:
                 raise MaterialNotFoundError from error
             if not path.is_file():
                 raise MaterialNotFoundError
-            return path, record.content_type, kind
+            return path, record.content_type, kind, record.original_filename
 
     def _resolve(self, raw_path: str) -> Path:
         resolved, path_issues = resolve_project_path(raw_path)
