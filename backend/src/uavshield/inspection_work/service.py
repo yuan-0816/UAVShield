@@ -7,8 +7,11 @@ may be rewritten lives here.
 
 from __future__ import annotations
 
+import contextlib
+import os
 import uuid
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -20,6 +23,7 @@ from uavshield.inspection_work.material_storage import (
     media_extension,
     safe_suffix,
     scan_target_folder,
+    trash_entry_name,
 )
 from uavshield.inspection_work.models import (
     MAX_MATERIAL_DESCRIPTION_LENGTH,
@@ -28,9 +32,11 @@ from uavshield.inspection_work.models import (
     InspectionCanvasNode,
     InspectionChapterNav,
     InspectionMaterialConfirmMissingRequest,
+    InspectionMaterialDeleteRequest,
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
     InspectionMaterialRecord,
+    InspectionMaterialTrashListResponse,
     InspectionMode,
     InspectionModeSwitchRequest,
     InspectionScenario,
@@ -44,6 +50,7 @@ from uavshield.inspection_work.models import (
     MaterialKind,
     MaterialPresence,
     MaterialRecordData,
+    MaterialTrashRecord,
     TargetMaterials,
     WorkStatus,
     WorkTarget,
@@ -554,7 +561,7 @@ class InspectionWorkService:
                     document,
                     test_item_id,
                     target,
-                    TargetMaterials(photos=photos, files=files),
+                    materials.model_copy(update={"photos": photos, "files": files}),
                 )
                 self._persist(resolved, updated)
             return InspectionMaterialListResponse(
@@ -631,7 +638,7 @@ class InspectionWorkService:
                     document,
                     test_item_id,
                     target,
-                    TargetMaterials(photos=photos, files=files),
+                    materials.model_copy(update={"photos": photos, "files": files}),
                 )
                 try:
                     self._persist(resolved, updated)
@@ -680,7 +687,7 @@ class InspectionWorkService:
                 document,
                 request.test_item_id,
                 request.target,
-                TargetMaterials(photos=photos, files=files),
+                materials.model_copy(update={"photos": photos, "files": files}),
             )
             self._persist(resolved, updated_document)
             return record_response(updated_record, kind)
@@ -717,10 +724,121 @@ class InspectionWorkService:
                     document,
                     request.test_item_id,
                     request.target,
-                    TargetMaterials(photos=photos, files=files),
+                    materials.model_copy(update={"photos": photos, "files": files}),
                 )
                 self._persist(resolved, updated_document)
             return record_response(record, kind)
+
+    def delete_material(self, request: InspectionMaterialDeleteRequest) -> MaterialTrashRecord:
+        """Move one unreferenced material into this target's own trash folder.
+
+        The physical file and its metadata move together: the file is renamed
+        first and the metadata commit rolls it back, so a failed write never
+        leaves a material that only exists on one side.
+        """
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, request.test_item_id, request.target)
+            materials = self._target_materials(document, request.test_item_id, request.target)
+            photos = dict(materials.photos)
+            files = dict(materials.files)
+            if request.material_id in photos:
+                kind: MaterialKind = "photo"
+                bucket = photos
+            elif request.material_id in files:
+                kind = "file"
+                bucket = files
+            else:
+                raise MaterialNotFoundError
+            record = bucket[request.material_id]
+
+            storage = MaterialStorage(resolved)
+            now = datetime.now()
+            deleted_date = now.strftime("%Y-%m-%d")
+            trash_folder = storage.trash_dir(
+                request.test_item_id, request.target, kind, deleted_date
+            )
+            try:
+                trash_folder.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise MaterialWriteError from error
+
+            trash_name = trash_entry_name(
+                trash_folder, record.original_filename, record.stored_filename, now
+            )
+            source = self._existing_material_path(storage, record.relative_path)
+            if source is not None:
+                storage.move_file(source, trash_folder / trash_name)
+
+            trash_record = MaterialTrashRecord(
+                material_id=record.material_id,
+                kind=kind,
+                serial=record.serial,
+                description=record.description,
+                display_name=record.display_name,
+                original_filename=record.original_filename,
+                stored_filename=trash_name,
+                relative_path=storage.trash_relative_path(
+                    request.test_item_id, request.target, kind, deleted_date, trash_name
+                ),
+                original_relative_path=record.relative_path,
+                size_bytes=record.size_bytes,
+                content_type=record.content_type,
+                presence=record.presence,
+                deleted_date=deleted_date,
+                deleted_at=now.strftime("%Y-%m-%dT%H:%M:%S"),
+            )
+            del bucket[request.material_id]
+            trash_bucket = dict(materials.trash)
+            trash_bucket[record.material_id] = trash_record
+            updated = self._replace_target_materials(
+                document,
+                request.test_item_id,
+                request.target,
+                TargetMaterials(photos=photos, files=files, trash=trash_bucket),
+            )
+            try:
+                self._persist(resolved, updated)
+            except InspectionWorkWriteError as error:
+                if source is not None:
+                    with contextlib.suppress(OSError):
+                        os.replace(trash_folder / trash_name, source)
+                raise MaterialWriteError from error
+            return trash_record
+
+    def list_material_trash(
+        self, raw_path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionMaterialTrashListResponse:
+        """Read this target's own trash, newest deletion date first."""
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, test_item_id, target)
+            materials = self._target_materials(document, test_item_id, target)
+            ordered = sorted(materials.trash.values(), key=lambda entry: (entry.kind, entry.serial))
+            ordered = sorted(ordered, key=lambda entry: entry.deleted_date, reverse=True)
+            return InspectionMaterialTrashListResponse(
+                project_id=document.project_id,
+                test_item_id=test_item_id,
+                target=target,
+                items=ordered,
+            )
+
+    @staticmethod
+    def _existing_material_path(storage: MaterialStorage, relative_path: str) -> Path | None:
+        """The physical file of a stored path, or None when it is absent."""
+        try:
+            candidate = storage.resolve(relative_path)
+        except MaterialPathInvalidError:
+            return None
+        return candidate if candidate.is_file() else None
 
     def material_content(
         self, raw_path: str, test_item_id: str, target: WorkTarget, material_id: str

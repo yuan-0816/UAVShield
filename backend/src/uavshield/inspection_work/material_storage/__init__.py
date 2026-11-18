@@ -19,6 +19,10 @@ from uavshield.inspection_work.material_storage.storage import (
     StagedMaterial,
     safe_suffix,
 )
+from uavshield.inspection_work.material_storage.trash import (
+    restore_entry_name,
+    trash_entry_name,
+)
 
 __all__ = [
     "MATERIALS_DIR_NAME",
@@ -32,6 +36,8 @@ __all__ = [
     "classify_upload",
     "detect_image_media",
     "media_extension",
+    "restore_entry_name",
     "safe_suffix",
     "scan_target_folder",
+    "trash_entry_name",
 ]

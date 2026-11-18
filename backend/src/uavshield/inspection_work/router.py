@@ -15,15 +15,18 @@ from uavshield.inspection_work.material_storage import (
 from uavshield.inspection_work.models import (
     InspectionCanvasCommandRequest,
     InspectionMaterialConfirmMissingRequest,
+    InspectionMaterialDeleteRequest,
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
     InspectionMaterialRecord,
     InspectionMaterialTargetRequest,
+    InspectionMaterialTrashListResponse,
     InspectionModeSwitchRequest,
     InspectionTestItemNav,
     InspectionWorkResponse,
     InspectionWorkSaveRequest,
     InspectionWorkspaceResponse,
+    MaterialTrashRecord,
     WorkTarget,
 )
 from uavshield.inspection_work.service import (
@@ -231,6 +234,24 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionMaterialConfirmMissingRequest,
     ) -> InspectionMaterialRecord | JSONResponse:
         return _run(lambda: service.confirm_material_missing(request))
+
+    @router.get(
+        "/inspection-work/materials/trash",
+        response_model=InspectionMaterialTrashListResponse,
+    )
+    def list_material_trash(
+        path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionMaterialTrashListResponse | JSONResponse:
+        return _run(lambda: service.list_material_trash(path, test_item_id, target))
+
+    @router.post(
+        "/inspection-work/materials/delete",
+        response_model=MaterialTrashRecord,
+    )
+    def delete_material(
+        request: InspectionMaterialDeleteRequest,
+    ) -> MaterialTrashRecord | JSONResponse:
+        return _run(lambda: service.delete_material(request))
 
     @router.post(
         "/inspection-work/materials/upload",

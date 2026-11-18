@@ -72,11 +72,36 @@ class MaterialRecordData(BaseModel):
     usage_ids: list[str] = Field(default_factory=list)
 
 
+class MaterialTrashRecord(BaseModel):
+    """Recycled metadata of one material deleted from a single target area.
+
+    The metadata keeps the original display name, original filename, deletion
+    time, and original location even when the physical file was renamed to
+    avoid a collision inside the trash folder.
+    """
+
+    material_id: str
+    kind: MaterialKind
+    serial: int
+    description: str = ""
+    display_name: str
+    original_filename: str
+    stored_filename: str
+    relative_path: str
+    original_relative_path: str
+    size_bytes: int
+    content_type: str
+    presence: MaterialPresence = "normal"
+    deleted_date: str
+    deleted_at: str
+
+
 class TargetMaterials(BaseModel):
     """Photo area and file room of one test item and inspection target."""
 
     photos: dict[str, MaterialRecordData] = Field(default_factory=dict)
     files: dict[str, MaterialRecordData] = Field(default_factory=dict)
+    trash: dict[str, MaterialTrashRecord] = Field(default_factory=dict)
 
 
 class InspectionWorkDocument(BaseModel):
@@ -207,3 +232,39 @@ class InspectionMaterialTargetRequest(BaseModel):
 
 class InspectionMaterialConfirmMissingRequest(InspectionMaterialTargetRequest):
     material_id: str
+
+
+class InspectionMaterialDeleteRequest(InspectionMaterialTargetRequest):
+    """Move one unreferenced material of the addressed target into its trash."""
+
+    material_id: str
+
+
+class InspectionMaterialRestoreRequest(InspectionMaterialTargetRequest):
+    """Return one trashed material to the photo area or file room it came from."""
+
+    material_id: str
+
+
+class InspectionMaterialPurgeRequest(InspectionMaterialTargetRequest):
+    """Permanently delete one trashed material; confirmation is mandatory."""
+
+    material_id: str
+    confirm: bool = False
+
+
+class InspectionMaterialCopyRequest(BaseModel):
+    """Explicit cross-target copy: the destination gets an independent material."""
+
+    path: str
+    test_item_id: str
+    source_target: WorkTarget
+    destination_target: WorkTarget
+    material_id: str
+
+
+class InspectionMaterialTrashListResponse(BaseModel):
+    project_id: str
+    test_item_id: str
+    target: WorkTarget
+    items: list[MaterialTrashRecord] = Field(default_factory=list[MaterialTrashRecord])
