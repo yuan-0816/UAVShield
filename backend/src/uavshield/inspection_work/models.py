@@ -8,8 +8,25 @@ StandardTarget = Literal["UAV", "GCS"]
 WorkTarget = Literal["UAV", "GCS", "UAV_GCS"]
 WorkStatus = Literal["not_started", "in_progress", "completed"]
 InspectionMode = Literal["separate", "joint"]
+NodeKind = Literal["operation", "decision", "result"]
 
 MAX_NOTE_LENGTH = 500
+
+
+class InspectionCanvasNode(BaseModel):
+    """One node inside the shared-step chain or a scenario decision tree."""
+
+    node_id: str
+    kind: NodeKind
+    text: str = ""
+
+
+class InspectionScenario(BaseModel):
+    """One scenario frame of an inspection target work."""
+
+    scenario_id: str
+    name: str = ""
+    nodes: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
 
 
 class InspectionWorkData(BaseModel):
@@ -20,6 +37,8 @@ class InspectionWorkData(BaseModel):
     status: WorkStatus = "not_started"
     revision: int = 0
     note: str = ""
+    common_steps: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
+    scenarios: list[InspectionScenario] = Field(default_factory=list[InspectionScenario])
 
 
 class InspectionTestItemWork(BaseModel):
@@ -75,6 +94,8 @@ class InspectionWorkResponse(BaseModel):
     status: WorkStatus
     revision: int
     note: str
+    common_steps: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
+    scenarios: list[InspectionScenario] = Field(default_factory=list[InspectionScenario])
 
 
 class InspectionWorkSaveRequest(BaseModel):
@@ -83,6 +104,9 @@ class InspectionWorkSaveRequest(BaseModel):
     target: WorkTarget
     expected_revision: int
     note: str = ""
+    # Omitted structure keeps the stored canvas; provided structure replaces it.
+    common_steps: list[InspectionCanvasNode] | None = None
+    scenarios: list[InspectionScenario] | None = None
 
 
 class InspectionModeSwitchRequest(BaseModel):
@@ -91,3 +115,16 @@ class InspectionModeSwitchRequest(BaseModel):
     path: str
     test_item_id: str
     mode: InspectionMode
+
+
+class InspectionCanvasCommandRequest(BaseModel):
+    """Command that appends canvas elements whose stable IDs the backend mints.
+
+    `scenario_id` is only used by the scenario entry-step command.
+    """
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str | None = None

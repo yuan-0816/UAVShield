@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from uavshield.errors import ApiError, ApiIssue, error_response
 from uavshield.inspection_work.models import (
+    InspectionCanvasCommandRequest,
     InspectionModeSwitchRequest,
     InspectionTestItemNav,
     InspectionWorkResponse,
@@ -130,6 +131,24 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionWorkSaveRequest,
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.save_work(request))
+
+    @router.post("/inspection-work/scenario", response_model=InspectionWorkResponse)
+    def add_scenario(
+        request: InspectionCanvasCommandRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.add_scenario(request))
+
+    @router.post("/inspection-work/common-step", response_model=InspectionWorkResponse)
+    def add_common_step(
+        request: InspectionCanvasCommandRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.add_common_step(request))
+
+    @router.post("/inspection-work/scenario-step", response_model=InspectionWorkResponse)
+    def add_scenario_step(
+        request: InspectionCanvasCommandRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.add_scenario_step(request))
 
     @router.post("/inspection-work/mode", response_model=InspectionTestItemNav)
     def switch_mode(
