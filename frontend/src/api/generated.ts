@@ -1691,6 +1691,25 @@ export interface components {
             test_items: components["schemas"]["InspectionTestItemNav"][];
         };
         /**
+         * InspectionChapterProgress
+         * @description Raw overview counts of one in-scope chapter, measured per test item.
+         *
+         *     A test item counts once no matter how many of its works are active;
+         *     its status is derived from the currently enabled works.
+         */
+        InspectionChapterProgress: {
+            /** Chapter Id */
+            chapter_id: string;
+            /** Name */
+            name: string;
+            /** Completed */
+            completed: number;
+            /** Total */
+            total: number;
+            /** In Progress */
+            in_progress: number;
+        };
+        /**
          * InspectionCompletionBlocked
          * @description 422 body of the completion command: the whole gap set at once.
          */
@@ -2265,6 +2284,16 @@ export interface components {
             end?: string | null;
         };
         /**
+         * InspectionProgressOverview
+         * @description Project overview projection: raw counts only, never a percentage.
+         */
+        InspectionProgressOverview: {
+            /** Targets */
+            targets?: components["schemas"]["InspectionTargetProgress"][];
+            /** Chapters */
+            chapters?: components["schemas"]["InspectionChapterProgress"][];
+        };
+        /**
          * InspectionScenario
          * @description One scenario frame of an inspection target work.
          */
@@ -2721,6 +2750,26 @@ export interface components {
              */
             overwrite: boolean;
         };
+        /**
+         * InspectionTargetProgress
+         * @description Raw overview counts of one inspection target (ticket 23).
+         *
+         *     A joint UAV_GCS work contributes to both UAV and GCS; no percentage
+         *     field exists, so nothing here can drift from the stored statuses.
+         */
+        InspectionTargetProgress: {
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Completed */
+            completed: number;
+            /** Total */
+            total: number;
+            /** In Progress */
+            in_progress: number;
+        };
         /** InspectionTestItemNav */
         InspectionTestItemNav: {
             /** Test Item Id */
@@ -2921,6 +2970,7 @@ export interface components {
             chapter_ids: string[];
             /** Chapters */
             chapters: components["schemas"]["InspectionChapterNav"][];
+            progress: components["schemas"]["InspectionProgressOverview"];
         };
         /**
          * MaterialTrashRecord
