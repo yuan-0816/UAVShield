@@ -47,6 +47,8 @@ from uavshield.inspection_work.models import (
     InspectionScenarioOptionDeleteRequest,
     InspectionScenarioOptionRequest,
     InspectionScenarioOrderRequest,
+    InspectionStructureCopyImpact,
+    InspectionStructureCopyRequest,
     InspectionTestItemNav,
     InspectionWorkResponse,
     InspectionWorkSaveRequest,
@@ -56,6 +58,8 @@ from uavshield.inspection_work.models import (
     WorkTarget,
 )
 from uavshield.inspection_work.service import (
+    InspectionCopyPairInvalidError,
+    InspectionCopyTargetOccupiedError,
     InspectionFieldConfirmRequiredError,
     InspectionFieldInUseError,
     InspectionFieldNotFoundError,
@@ -221,6 +225,20 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             "inspection_mode_not_applicable",
             "errors.inspectionWork.modeNotApplicable",
             field_path="mode",
+        )
+    except InspectionCopyPairInvalidError:
+        return error_response(
+            422,
+            "inspection_copy_pair_invalid",
+            "errors.inspectionWork.copyPairInvalid",
+            field_path="source_target",
+        )
+    except InspectionCopyTargetOccupiedError:
+        return error_response(
+            409,
+            "inspection_copy_target_occupied",
+            "errors.inspectionWork.copyTargetOccupied",
+            field_path="overwrite",
         )
     except InspectionWorkRevisionConflictError as error:
         return error_response(
@@ -443,6 +461,28 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionModeSwitchRequest,
     ) -> InspectionTestItemNav | JSONResponse:
         return _run(lambda: service.switch_mode(request))
+
+    @router.post("/inspection-work/structure-copy", response_model=InspectionWorkResponse)
+    def copy_structure(
+        request: InspectionStructureCopyRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.structure_copy(request))
+
+    @router.get(
+        "/inspection-work/structure-copy-impact",
+        response_model=InspectionStructureCopyImpact,
+    )
+    def structure_copy_impact(
+        path: str,
+        test_item_id: str,
+        source_target: WorkTarget,
+        destination_target: WorkTarget,
+    ) -> InspectionStructureCopyImpact | JSONResponse:
+        return _run(
+            lambda: service.structure_copy_impact(
+                path, test_item_id, source_target, destination_target
+            )
+        )
 
     @router.get("/inspection-work/fields", response_model=InspectionFieldsResponse)
     def fields(

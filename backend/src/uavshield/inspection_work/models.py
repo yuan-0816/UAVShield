@@ -315,6 +315,48 @@ class InspectionModeSwitchRequest(BaseModel):
     mode: InspectionMode
 
 
+class InspectionStructureCopyRequest(BaseModel):
+    """Dedicated command copying flow structure between two works (ticket 21).
+
+    Both ends are named explicitly, so the backend never guesses a source and
+    never merges the two split works: only joint to a single target or a
+    single target to joint is a legal direction.
+    """
+
+    path: str
+    test_item_id: str
+    source_target: WorkTarget
+    destination_target: WorkTarget
+    # A destination that already holds content is only replaced by an
+    # explicitly confirmed complete overwrite.
+    overwrite: bool = False
+
+
+class InspectionStructureCopyImpact(BaseModel):
+    """What a complete overwrite would clear on the destination (ticket 21).
+
+    The confirmation dialog lists these counts before a destination that
+    already holds content may be replaced. Physical materials are never
+    touched; only their usage links disappear with the old structure.
+    """
+
+    source_target: WorkTarget
+    destination_target: WorkTarget
+    destination_status: WorkStatus
+    common_step_count: int
+    scenario_count: int
+    node_count: int
+    connection_count: int
+    field_value_count: int
+    tool_count: int
+    tools_state: WorkToolState
+    answer_count: int
+    result_count: int
+    condition_count: int
+    figure_usage_count: int
+    empty: bool
+
+
 class InspectionCanvasCommandRequest(BaseModel):
     """Command that appends canvas elements whose stable IDs the backend mints.
 

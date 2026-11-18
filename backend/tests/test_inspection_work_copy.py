@@ -1,0 +1,461 @@
+"""Cross-target flow structure copy and complete overwrite (ticket 21)."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from test_inspection_work_canvas import prepare
+from test_inspection_work_materials import PNG_BYTES, upload
+from test_inspection_work_tools import add_project_tool
+from uavshield.inspection_work.field_tokens import (
+    TOKEN_END,
+    TOKEN_START,
+    field_ids_in,
+    figure_ids_in,
+    serialize_field_token,
+    serialize_figure_token,
+)
+
+
+def switch_mode(client: TestClient, target: Path, mode: str) -> Any:
+    return client.post(
+        "/api/inspection-work/mode",
+        json={"path": str(target), "test_item_id": "6.1.2", "mode": mode},
+    )
+
+
+def save_work(
+    client: TestClient,
+    target: Path,
+    work_target: str,
+    expected_revision: int,
+    **overrides: Any,
+) -> Any:
+    payload: dict[str, Any] = {
+        "path": str(target),
+        "test_item_id": "6.1.2",
+        "target": work_target,
+        "expected_revision": expected_revision,
+        "note": "",
+    }
+    payload.update(overrides)
+    return client.put("/api/inspection-work/work", json=payload)
+
+
+def read_work(client: TestClient, target: Path, work_target: str) -> Any:
+    return client.get(
+        "/api/inspection-work/work",
+        params={"path": str(target), "test_item_id": "6.1.2", "target": work_target},
+    )
+
+
+def copy_structure(
+    client: TestClient,
+    target: Path,
+    source: str,
+    destination: str,
+    overwrite: bool = False,
+) -> Any:
+    return client.post(
+        "/api/inspection-work/structure-copy",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.2",
+            "source_target": source,
+            "destination_target": destination,
+            "overwrite": overwrite,
+        },
+    )
+
+
+def create_common_field(
+    client: TestClient, target: Path, name: str, work_target: str = "UAV_GCS"
+) -> Any:
+    return client.post(
+        "/api/inspection-work/field",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.2",
+            "target": work_target,
+            "name": name,
+        },
+    )
+
+
+def copy_impact(
+    client: TestClient,
+    target: Path,
+    source: str,
+    destination: str,
+) -> Any:
+    return client.get(
+        "/api/inspection-work/structure-copy-impact",
+        params={
+            "path": str(target),
+            "test_item_id": "6.1.2",
+            "source_target": source,
+            "destination_target": destination,
+        },
+    )
+
+
+def without_tokens(text: str) -> str:
+    """Drop structured tokens so texts with freshly minted ids stay comparable."""
+    parts = text.split(TOKEN_START)
+    cleaned = [parts[0]]
+    for part in parts[1:]:
+        cleaned.append(part.split(TOKEN_END, 1)[-1] if TOKEN_END in part else part)
+    return "".join(cleaned)
+
+
+def joint_structure(field_id: str, photo_id: str, tool_id: str) -> dict[str, Any]:
+    return {
+        "common_steps": [
+            {
+                "node_id": "step-1",
+                "kind": "operation",
+                "text": (
+                    f"查驗{serialize_field_token(field_id)}文件{serialize_figure_token('group-a')}"
+                ),
+                "figure_groups": [
+                    {
+                        "group_id": "group-a",
+                        "layout": "double",
+                        "caption": "外觀照片",
+                        "usages": [{"usage_id": "usage-1", "material_id": photo_id}],
+                    }
+                ],
+            }
+        ],
+        "scenarios": [
+            {
+                "scenario_id": "scenario-1",
+                "name": "USB 情境",
+                "fields": {"field-a": {"field_id": "field-a", "name": "設備序號"}},
+                "field_values": {"field-a": "ABC-123"},
+                "nodes": [
+                    {
+                        "node_id": "entry-1",
+                        "kind": "operation",
+                        "text": f"插入測試隨身碟並輸入{serialize_field_token('field-a')}",
+                    },
+                    {
+                        "node_id": "decision-1",
+                        "kind": "decision",
+                        "question": "是否阻擋資料外洩",
+                        "options": [
+                            {"option_id": "option-1", "text": "阻擋"},
+                            {"option_id": "option-2", "text": "未阻擋"},
+                        ],
+                    },
+                    {
+                        "node_id": "result-1",
+                        "kind": "result",
+                        "result_type": "pass",
+                        "text": "通過",
+                    },
+                ],
+                "connections": [
+                    {
+                        "connection_id": "link-1",
+                        "source_node_id": "entry-1",
+                        "target_node_id": "decision-1",
+                    },
+                    {
+                        "connection_id": "link-2",
+                        "source_node_id": "decision-1",
+                        "target_node_id": "result-1",
+                        "source_option_id": "option-1",
+                    },
+                ],
+                "answers": {"decision-1": "option-1"},
+            }
+        ],
+        "tools_state": "using",
+        "tool_ids": [tool_id],
+        "condition_values": {"0": True},
+        "common_field_values": {field_id: "已填值"},
+        "note": "共同作業紀錄",
+        "period": {"start": "2026-03-05T14:00:00+08:00", "end": "2026-03-05T15:00:00+08:00"},
+    }
+
+
+def prepare_joint_work(tmp_path: Path) -> tuple[TestClient, Path, dict[str, Any]]:
+    """Client, project path and the stored joint source work of test item 6.1.2."""
+    client, target = prepare(tmp_path)
+    assert switch_mode(client, target, "joint").status_code == 200
+    field_id = create_common_field(client, target, "受測設備型號").json()["common_fields"][0][
+        "field_id"
+    ]
+    photo = upload(
+        client, target, "證據.png", PNG_BYTES, "image/png", test_item_id="6.1.2", target="UAV_GCS"
+    ).json()
+    tool = add_project_tool(client, target, "6.1.2")
+    saved = save_work(
+        client,
+        target,
+        "UAV_GCS",
+        0,
+        **joint_structure(field_id, photo["material_id"], tool["tool_id"]),
+    )
+    assert saved.status_code == 200, saved.text
+    return (
+        client,
+        target,
+        {
+            "field_id": field_id,
+            "material_id": photo["material_id"],
+            "tool_id": tool["tool_id"],
+        },
+    )
+
+
+def test_copy_joint_structure_reaches_empty_uav_work_with_fresh_ids(
+    tmp_path: Path,
+) -> None:
+    client, target, seed = prepare_joint_work(tmp_path)
+
+    response = copy_structure(client, target, "UAV_GCS", "UAV")
+
+    assert response.status_code == 200, response.text
+    copied = response.json()
+    assert copied["target"] == "UAV"
+    assert copied["status"] == "not_started"
+    assert copied["revision"] == 1
+
+    source = read_work(client, target, "UAV_GCS").json()
+    # The source keeps its own structure, ids and execution data untouched.
+    assert source["revision"] == 1
+    assert source["status"] == "in_progress"
+    assert source["scenarios"][0]["scenario_id"] == "scenario-1"
+
+    # Structure mirrors the source while every instance id is re-minted.
+    assert [without_tokens(step["text"]) for step in copied["common_steps"]] == [
+        without_tokens(step["text"]) for step in source["common_steps"]
+    ]
+    assert copied["common_steps"][0]["node_id"] != "step-1"
+    group = copied["common_steps"][0]["figure_groups"][0]
+    assert group["group_id"] != "group-a"
+    assert group["layout"] == "double"
+    assert group["caption"] == "外觀照片"
+    assert group["usages"] == []
+
+    copied_scenario = copied["scenarios"][0]
+    source_scenario = source["scenarios"][0]
+    assert copied_scenario["scenario_id"] != "scenario-1"
+    assert copied_scenario["name"] == "USB 情境"
+    assert [node["kind"] for node in copied_scenario["nodes"]] == [
+        node["kind"] for node in source_scenario["nodes"]
+    ]
+    assert copied_scenario["nodes"][1]["question"] == "是否阻擋資料外洩"
+    assert [option["text"] for option in copied_scenario["nodes"][1]["options"]] == [
+        "阻擋",
+        "未阻擋",
+    ]
+    assert copied_scenario["nodes"][2]["text"] == "通過"
+    assert copied_scenario["answers"] == {}
+    assert copied_scenario["field_values"] == {}
+
+    # The source material keeps its usage link; the destination never gains one.
+    materials = json.loads((target / "project.json").read_text(encoding="utf-8"))[
+        "inspection_work"
+    ]["materials"]["6.1.2"]
+    assert materials["UAV_GCS"]["photos"][seed["material_id"]]["usage_ids"] == ["usage-1"]
+    assert materials.get("UAV", {}).get("photos", {}) == {}
+
+
+def test_copy_rebuilds_field_definitions_and_drops_execution_data(tmp_path: Path) -> None:
+    client, target, seed = prepare_joint_work(tmp_path)
+
+    copied = copy_structure(client, target, "UAV_GCS", "UAV").json()
+
+    # Test-item common fields stay shared: same id, blank value in the copy.
+    assert copied["common_field_values"] == {}
+    common_step_text = copied["common_steps"][0]["text"]
+    assert field_ids_in(common_step_text) == [seed["field_id"]]
+
+    # Scenario fields are rebuilt as independent definitions with blank values.
+    copied_scenario = copied["scenarios"][0]
+    [definition] = copied_scenario["fields"].values()
+    assert definition["name"] == "設備序號"
+    assert definition["field_id"] != "field-a"
+    assert copied_scenario["field_values"] == {}
+    assert field_ids_in(copied_scenario["nodes"][0]["text"]) == [definition["field_id"]]
+
+    # Figure group references follow the freshly minted group id.
+    [group] = copied["common_steps"][0]["figure_groups"]
+    assert group["group_id"] != "group-a"
+    assert figure_ids_in(common_step_text) == [group["group_id"]]
+
+    # Nothing executable crosses over: tools, judgment, note and period.
+    assert copied["tools_state"] == "unconfirmed"
+    assert copied["tool_ids"] == []
+    assert copied["condition_values"] == {}
+    assert copied["not_applicable"] is False
+    assert copied["note"] == ""
+    assert copied["period"] is None
+
+
+def split_structure(field_id: str, photo_id: str, tool_id: str) -> dict[str, Any]:
+    """A filled split-mode UAV work: structure, values, tools and a usage."""
+    return {
+        "common_steps": [
+            {
+                "node_id": "uav-step",
+                "kind": "operation",
+                "text": "查驗安規文件",
+                "figure_groups": [
+                    {
+                        "group_id": "uav-group",
+                        "caption": "外觀照片",
+                        "usages": [{"usage_id": "uav-usage", "material_id": photo_id}],
+                    }
+                ],
+            }
+        ],
+        "scenarios": [
+            {
+                "scenario_id": "uav-scenario",
+                "name": "UAV 情境",
+                "fields": {"uav-field": {"field_id": "uav-field", "name": "機身序號"}},
+                "field_values": {"uav-field": "UAV-001"},
+                "nodes": [
+                    {"node_id": "uav-entry", "kind": "operation", "text": "確認機身標示"},
+                    {
+                        "node_id": "uav-decision",
+                        "kind": "decision",
+                        "question": "是否符合規範",
+                        "options": [
+                            {"option_id": "uav-option-1", "text": "符合"},
+                            {"option_id": "uav-option-2", "text": "不符合"},
+                        ],
+                    },
+                    {
+                        "node_id": "uav-result",
+                        "kind": "result",
+                        "result_type": "fail",
+                        "text": "未通過",
+                    },
+                ],
+                "connections": [
+                    {
+                        "connection_id": "uav-link-1",
+                        "source_node_id": "uav-entry",
+                        "target_node_id": "uav-decision",
+                    },
+                    {
+                        "connection_id": "uav-link-2",
+                        "source_node_id": "uav-decision",
+                        "target_node_id": "uav-result",
+                        "source_option_id": "uav-option-1",
+                    },
+                ],
+                "answers": {"uav-decision": "uav-option-1"},
+            }
+        ],
+        "tools_state": "using",
+        "tool_ids": [tool_id],
+        "condition_values": {"0": True},
+        "common_field_values": {field_id: "UAV 型號"},
+        "note": "UAV 作業備註",
+        "period": {"start": "2026-03-05T14:00:00+08:00", "end": "2026-03-05T15:00:00+08:00"},
+    }
+
+
+def prepare_split_and_joint(tmp_path: Path) -> tuple[TestClient, Path, dict[str, Any]]:
+    """Both works exist: a filled UAV work, then a joint work, back to split."""
+    client, target = prepare(tmp_path)
+    field_id = create_common_field(client, target, "受測設備型號", work_target="UAV").json()[
+        "common_fields"
+    ][0]["field_id"]
+    photo = upload(
+        client, target, "UAV證據.png", PNG_BYTES, "image/png", test_item_id="6.1.2", target="UAV"
+    ).json()
+    tool = add_project_tool(client, target, "6.1.2")
+    saved = save_work(
+        client, target, "UAV", 0, **split_structure(field_id, photo["material_id"], tool["tool_id"])
+    )
+    assert saved.status_code == 200, saved.text
+
+    assert switch_mode(client, target, "joint").status_code == 200
+    joint_photo = upload(
+        client,
+        target,
+        "共同證據.png",
+        PNG_BYTES,
+        "image/png",
+        test_item_id="6.1.2",
+        target="UAV_GCS",
+    ).json()
+    saved_joint = save_work(
+        client,
+        target,
+        "UAV_GCS",
+        0,
+        **joint_structure(field_id, joint_photo["material_id"], tool["tool_id"]),
+    )
+    assert saved_joint.status_code == 200, saved_joint.text
+
+    # Back to split mode: the copy runs from the now-disabled joint work.
+    assert switch_mode(client, target, "separate").status_code == 200
+    return (
+        client,
+        target,
+        {
+            "field_id": field_id,
+            "uav_material_id": photo["material_id"],
+            "joint_material_id": joint_photo["material_id"],
+            "tool_id": tool["tool_id"],
+        },
+    )
+
+
+def test_overwrite_impact_lists_every_category_of_the_confirmation(
+    tmp_path: Path,
+) -> None:
+    client, target, _seed = prepare_split_and_joint(tmp_path)
+
+    response = copy_impact(client, target, "UAV_GCS", "UAV")
+
+    assert response.status_code == 200, response.text
+    impact = response.json()
+    assert impact["source_target"] == "UAV_GCS"
+    assert impact["destination_target"] == "UAV"
+    assert impact["destination_status"] == "in_progress"
+    assert impact["common_step_count"] == 1
+    assert impact["scenario_count"] == 1
+    # One shared step node plus the three nodes of the scenario.
+    assert impact["node_count"] == 4
+    assert impact["connection_count"] == 2
+    # One scenario value plus the shared field value of this work.
+    assert impact["field_value_count"] == 2
+    assert impact["tool_count"] == 1
+    assert impact["tools_state"] == "using"
+    assert impact["answer_count"] == 1
+    assert impact["result_count"] == 1
+    assert impact["condition_count"] == 1
+    assert impact["figure_usage_count"] == 1
+    assert impact["empty"] is False
+
+
+def test_impact_reports_a_blank_destination_as_directly_copyable(
+    tmp_path: Path,
+) -> None:
+    client, target, _seed = prepare_joint_work(tmp_path)
+
+    impact = copy_impact(client, target, "UAV_GCS", "UAV").json()
+
+    assert impact["destination_status"] == "not_started"
+    assert impact["empty"] is True
+    assert impact["common_step_count"] == 0
+    assert impact["scenario_count"] == 0
+    assert impact["node_count"] == 0
+    assert impact["connection_count"] == 0
+    assert impact["field_value_count"] == 0
+    assert impact["tool_count"] == 0
+    assert impact["answer_count"] == 0
+    assert impact["result_count"] == 0
+    assert impact["condition_count"] == 0
+    assert impact["figure_usage_count"] == 0

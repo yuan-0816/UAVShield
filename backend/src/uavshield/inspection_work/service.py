@@ -15,7 +15,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol, cast
 
-from uavshield.inspection_work.field_tokens import field_ids_in, figure_ids_in, normalize_node_text
+from uavshield.inspection_work.field_tokens import (
+    field_ids_in,
+    figure_ids_in,
+    normalize_node_text,
+    remap_tokens,
+)
 from uavshield.inspection_work.flow_validation import collect_flow_problems
 from uavshield.inspection_work.judgment import (
     compute_working_result,
@@ -81,6 +86,8 @@ from uavshield.inspection_work.models import (
     InspectionScenarioOptionDeleteRequest,
     InspectionScenarioOptionRequest,
     InspectionScenarioOrderRequest,
+    InspectionStructureCopyImpact,
+    InspectionStructureCopyRequest,
     InspectionTestItemNav,
     InspectionTestItemWork,
     InspectionWorkData,
@@ -151,6 +158,14 @@ class InspectionWorkCompletedError(Exception):
 
 class InspectionModeNotApplicableError(Exception):
     """Only test items that apply to both UAV and GCS can switch mode."""
+
+
+class InspectionCopyPairInvalidError(Exception):
+    """The named source and destination are not one of the two copy directions."""
+
+
+class InspectionCopyTargetOccupiedError(Exception):
+    """The destination holds content, so a plain copy must not replace it."""
 
 
 class InspectionWorkPeriodLockedError(Exception):
@@ -1509,6 +1524,153 @@ def build_scenario_impact(
     )
 
 
+COPY_PAIRS: frozenset[tuple[WorkTarget, WorkTarget]] = frozenset(
+    {
+        ("UAV_GCS", "UAV"),
+        ("UAV_GCS", "GCS"),
+        ("UAV", "UAV_GCS"),
+        ("GCS", "UAV_GCS"),
+    }
+)
+
+
+def legal_copy_pair(source: WorkTarget, destination: WorkTarget) -> bool:
+    """Joint to one split target, or one split target to joint: never a merge.
+
+    The two split works are never a source for each other, so the command can
+    only run in an explicitly named direction and never guesses or combines.
+    """
+    return (source, destination) in COPY_PAIRS
+
+
+def work_has_content(work: InspectionWorkData) -> bool:
+    """Anything beyond a freshly prepared blank work needs an overwrite.
+
+    Structure, a note, a period override, tool confirmation, field values and
+    judgment inputs all mean the inspector has already worked here, so a plain
+    copy must not silently replace them.
+    """
+    return bool(
+        work.status != "not_started"
+        or work.note
+        or has_period_values(work.period)
+        or work.common_steps
+        or work.scenarios
+        or work.tools_state != "unconfirmed"
+        or work.tool_ids
+        or any(work.common_field_values.values())
+        or work.condition_values
+        or work.not_applicable
+    )
+
+
+def copy_work_structure(
+    source: InspectionWorkData, destination: InspectionWorkData
+) -> InspectionWorkData:
+    """Rebuild the source flow inside the destination with fresh instance ids.
+
+    Only re-executable structure crosses over: shared steps, scenario names
+    and order, nodes, options, connections, their texts, empty report figure
+    group positions and the field definitions plus structured references those
+    texts use. Test-item common field definitions stay shared, so their tokens
+    keep their id while every scenario field definition is minted anew.
+    Execution data never crosses: answers, effective paths, field values,
+    material usages, tool choices, judgment inputs and the completion state
+    are dropped, leaving the destination back at 未開始 with its own note and
+    period intact.
+    """
+    figure_map = {
+        group.group_id: uuid.uuid4().hex
+        for node in [
+            *source.common_steps,
+            *(node for scenario in source.scenarios for node in scenario.nodes),
+        ]
+        for group in node.figure_groups
+    }
+    scenario_field_maps = {
+        scenario.scenario_id: {field_id: uuid.uuid4().hex for field_id in scenario.fields}
+        for scenario in source.scenarios
+    }
+
+    def copied_node(node: InspectionCanvasNode, field_map: dict[str, str]) -> InspectionCanvasNode:
+        return node.model_copy(
+            update={
+                "node_id": uuid.uuid4().hex,
+                "text": remap_tokens(node.text, field_map, figure_map),
+                "options": [
+                    option.model_copy(update={"option_id": uuid.uuid4().hex})
+                    for option in node.options
+                ],
+                "figure_groups": [
+                    group.model_copy(
+                        update={
+                            "group_id": figure_map[group.group_id],
+                            # Evidence never crosses works: the position stays,
+                            # the photo link does not.
+                            "usages": [],
+                        }
+                    )
+                    for group in node.figure_groups
+                ],
+            }
+        )
+
+    def copied_scenario(scenario: InspectionScenario) -> InspectionScenario:
+        field_map = scenario_field_maps[scenario.scenario_id]
+        node_ids: dict[str, str] = {}
+        option_ids: dict[str, str] = {}
+        nodes: list[InspectionCanvasNode] = []
+        for node in scenario.nodes:
+            copied = copied_node(node, field_map)
+            node_ids[node.node_id] = copied.node_id
+            for original, minted in zip(node.options, copied.options, strict=True):
+                option_ids[original.option_id] = minted.option_id
+            nodes.append(copied)
+        return InspectionScenario(
+            scenario_id=uuid.uuid4().hex,
+            name=scenario.name,
+            fields={
+                field_map[field_id]: InspectionFieldDefinition(
+                    field_id=field_map[field_id], name=definition.name
+                )
+                for field_id, definition in scenario.fields.items()
+            },
+            field_values={},
+            excluded=scenario.excluded,
+            nodes=nodes,
+            connections=[
+                connection.model_copy(
+                    update={
+                        "connection_id": uuid.uuid4().hex,
+                        "source_node_id": node_ids[connection.source_node_id],
+                        "target_node_id": node_ids[connection.target_node_id],
+                        "source_option_id": (
+                            None
+                            if connection.source_option_id is None
+                            else option_ids[connection.source_option_id]
+                        ),
+                    }
+                )
+                for connection in scenario.connections
+            ],
+            answers={},
+        )
+
+    return destination.model_copy(
+        update={
+            "common_steps": [copied_node(step, {}) for step in source.common_steps],
+            "scenarios": [copied_scenario(scenario) for scenario in source.scenarios],
+            "status": "not_started",
+            "revision": destination.revision + 1,
+            "tools_state": "unconfirmed",
+            "tool_ids": [],
+            "common_field_values": {},
+            "condition_values": {},
+            "not_applicable": False,
+        }
+    )
+
+
 class InspectionWorkService:
     def __init__(self, standards: StandardsRepository) -> None:
         self._standards = standards
@@ -2284,6 +2446,107 @@ class InspectionWorkService:
             if prepared or mode_changed or created:
                 self._persist(resolved, document)
             return self._item_nav(item, document.inspection_work.test_items[request.test_item_id])
+
+    def structure_copy(self, request: InspectionStructureCopyRequest) -> InspectionWorkResponse:
+        """Copy re-executable flow structure across works as one command (ticket 21).
+
+        Both works are addressed explicitly and the direction must be legal,
+        so nothing is guessed or merged. An empty destination accepts the copy
+        directly; a destination that already holds content is only replaced
+        when the caller confirms the complete overwrite. The whole change -
+        structure, execution data reset and the material usage links derived
+        from it - is written in one atomic save, so a failure leaves both the
+        destination work and its materials exactly as they were.
+        """
+        if not legal_copy_pair(request.source_target, request.destination_target):
+            raise InspectionCopyPairInvalidError
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            chapter_id, _ = self._require_item(document, standard, request.test_item_id)
+            entry, source, destination = self._copy_works(
+                document,
+                standard,
+                request.test_item_id,
+                request.source_target,
+                request.destination_target,
+            )
+            if work_has_content(destination) and not request.overwrite:
+                raise InspectionCopyTargetOccupiedError
+
+            updated = copy_work_structure(source, destination)
+            issues = validate_canvas(updated.common_steps, updated.scenarios)
+            issues.extend(
+                validate_field_references(
+                    entry.common_fields, updated.common_steps, updated.scenarios
+                )
+            )
+            materials = self._target_materials(
+                document, request.test_item_id, request.destination_target
+            )
+            issues.extend(
+                validate_figure_groups(
+                    updated.common_steps, updated.scenarios, set(materials.photos)
+                )
+            )
+            issues.extend(validate_figure_references(updated.common_steps, updated.scenarios))
+            if issues:
+                raise InspectionWorkInvalidError(issues)
+
+            document = self._replace_work(
+                document, request.test_item_id, request.destination_target, updated
+            )
+            self._persist(resolved, document)
+            return self._work_response(
+                document, chapter_id, request.test_item_id, updated, standard
+            )
+
+    def structure_copy_impact(
+        self, raw_path: str, test_item_id: str, source: WorkTarget, destination: WorkTarget
+    ) -> InspectionStructureCopyImpact:
+        """Count every category a complete overwrite would clear (ticket 21).
+
+        The counts feed the confirmation dialog, so they describe the
+        destination work only; the source is checked for existence so the
+        dialog can never be opened for an impossible copy.
+        """
+        if not legal_copy_pair(source, destination):
+            raise InspectionCopyPairInvalidError
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            _entry, _source, work = self._copy_works(
+                document, standard, test_item_id, source, destination
+            )
+            scenario_nodes = [node for scenario in work.scenarios for node in scenario.nodes]
+            field_value_count = sum(
+                1 for value in work.common_field_values.values() if value
+            ) + sum(
+                1
+                for scenario in work.scenarios
+                for value in scenario.field_values.values()
+                if value
+            )
+            return InspectionStructureCopyImpact(
+                source_target=source,
+                destination_target=destination,
+                destination_status=work.status,
+                common_step_count=len(work.common_steps),
+                scenario_count=len(work.scenarios),
+                node_count=len(work.common_steps) + len(scenario_nodes),
+                connection_count=sum(len(scenario.connections) for scenario in work.scenarios),
+                field_value_count=field_value_count,
+                tool_count=len(work.tool_ids),
+                tools_state=work.tools_state,
+                answer_count=sum(len(scenario.answers) for scenario in work.scenarios),
+                result_count=sum(1 for node in scenario_nodes if node.kind == "result"),
+                condition_count=sum(1 for value in work.condition_values.values() if value)
+                + (1 if work.not_applicable else 0),
+                figure_usage_count=len(work_figure_usages(work)),
+                empty=not work_has_content(work),
+            )
 
     def fields(
         self, raw_path: str, test_item_id: str, target: WorkTarget
@@ -3178,6 +3441,33 @@ class InspectionWorkService:
         if work is None:
             raise InspectionWorkNotFoundError
         return chapter_id, work
+
+    def _copy_works(
+        self,
+        document: ProjectDocument,
+        standard: StandardDocument,
+        test_item_id: str,
+        source_target: WorkTarget,
+        destination_target: WorkTarget,
+    ) -> tuple[InspectionTestItemWork, InspectionWorkData, InspectionWorkData]:
+        """Resolve both ends of a copy command.
+
+        Unlike `_locate`, disabled works stay addressable: a copy is exactly
+        the operation that moves structure in or out of the mode that is
+        currently switched off.
+        """
+        _, item = self._require_item(document, standard, test_item_id)
+        entry = document.inspection_work.test_items[test_item_id]
+        source = entry.works.get(source_target)
+        destination = entry.works.get(destination_target)
+        if (
+            source is None
+            or destination is None
+            or source_target not in legal_work_targets(item)
+            or destination_target not in legal_work_targets(item)
+        ):
+            raise InspectionWorkNotFoundError
+        return entry, source, destination
 
     def _require_item(
         self,
