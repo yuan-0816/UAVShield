@@ -1,9 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router-dom";
 
 import "../i18n";
+import { NavigationGuard } from "../components/NavigationGuard";
+import { UnsavedChangesProvider } from "../unsavedChanges";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 
 function jsonResponse(body: unknown): Response {
@@ -88,6 +91,41 @@ function renderTab() {
   );
 }
 
+function renderTabWithGuard() {
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/",
+        element: (
+          <UnsavedChangesProvider>
+            <NavigationGuard />
+            <Outlet />
+          </UnsavedChangesProvider>
+        ),
+        children: [
+          {
+            index: true,
+            element: (
+              <div>
+                <ProjectInspectionWorkTab projectPath="C:\projects\測試專案" />
+                <Link to="/home">回首頁</Link>
+              </div>
+            ),
+          },
+          { path: "home", element: <h1>首頁</h1> },
+        ],
+      },
+    ],
+    { initialEntries: ["/"] },
+  );
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -152,6 +190,388 @@ describe("檢測作業頁籤", () => {
     });
     expect(await screen.findByText("作業版本 4")).toBeInTheDocument();
     expect(input).toHaveValue("新的紀錄");
+  });
+
+  it("保存請求序列化且慢回應不把較新內容標示為已儲存", async () => {
+    const putBodies: Record<string, unknown>[] = [];
+    const resolvers: Array<(response: Response) => void> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putBodies.push(body);
+        if (putBodies.length <= 2) {
+          return await new Promise<Response>((resolve) => {
+            resolvers.push(resolve);
+          });
+        }
+        return jsonResponse(
+          workBody({ note: String(body["note"]), revision: Number(body["expected_revision"]) + 1 }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+
+    await user.type(input, "甲");
+    await user.tab();
+    expect(await screen.findByText("儲存中")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]).toMatchObject({ expected_revision: 3, note: "甲" });
+
+    await user.clear(input);
+    await user.type(input, "甲乙");
+    await user.tab();
+    expect(await screen.findByText("未儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(1);
+
+    resolvers[0]?.(jsonResponse(workBody({ note: "甲", revision: 4 })));
+    await waitFor(() => expect(putBodies).toHaveLength(2));
+    expect(putBodies[1]).toMatchObject({ expected_revision: 4, note: "甲乙" });
+    expect(screen.getByText("儲存中")).toBeInTheDocument();
+    expect(screen.queryByText("已儲存")).not.toBeInTheDocument();
+
+    resolvers[1]?.(jsonResponse(workBody({ note: "甲乙", revision: 5 })));
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(await screen.findByText("作業版本 5")).toBeInTheDocument();
+    expect(input).toHaveValue("甲乙");
+  });
+
+  it("保存失敗後保留內容並可重新儲存成功", async () => {
+    const putBodies: Record<string, unknown>[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putBodies.push(body);
+        if (putBodies.length === 1) {
+          return errorResponse(500, {
+            code: "inspection_work_write_failed",
+            message_key: "errors.inspectionWork.writeFailed",
+            field_path: null,
+            params: {},
+            issues: [],
+          });
+        }
+        return jsonResponse(
+          workBody({ note: String(body["note"]), revision: Number(body["expected_revision"]) + 1 }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "失敗內容");
+    await user.tab();
+
+    expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
+    expect(await screen.findByText("檢測作業儲存失敗，請確認磁碟狀態後重試")).toBeInTheDocument();
+    expect(input).toHaveValue("失敗內容");
+
+    await user.click(screen.getByRole("button", { name: "重新儲存" }));
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1]).toMatchObject({ expected_revision: 3, note: "失敗內容" });
+    expect(screen.queryByText("儲存失敗")).not.toBeInTheDocument();
+  });
+
+  it("保存失敗後的後續編輯累積並在失焦後重新排程保存", async () => {
+    const putBodies: Record<string, unknown>[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putBodies.push(body);
+        if (putBodies.length === 1) {
+          return errorResponse(500, {
+            code: "inspection_work_write_failed",
+            message_key: "errors.inspectionWork.writeFailed",
+            field_path: null,
+            params: {},
+            issues: [],
+          });
+        }
+        return jsonResponse(
+          workBody({ note: String(body["note"]), revision: Number(body["expected_revision"]) + 1 }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "第一次");
+    await user.tab();
+    expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
+
+    await user.click(input);
+    await user.type(input, "累積");
+    await user.tab();
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1]).toMatchObject({ expected_revision: 3, note: "第一次累積" });
+    expect(input).toHaveValue("第一次累積");
+  });
+
+  it("有未儲存內容時切換測項會警告", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        if (url.includes("test_item_id=6.1.2")) {
+          return jsonResponse(workBody({ test_item_id: "6.1.2", note: "已完成備註", revision: 5 }));
+        }
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "尚未儲存的內容");
+
+    await user.click(screen.getByRole("button", { name: /地面站盤查/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("尚有未儲存的變更")).toBeInTheDocument();
+    expect(screen.getByText("測項 6.1.1・UAV")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "繼續編輯" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("測項 6.1.1・UAV")).toBeInTheDocument();
+    expect(input).toHaveValue("尚未儲存的內容");
+
+    await user.click(screen.getByRole("button", { name: /地面站盤查/ }));
+    const secondDialog = await screen.findByRole("dialog");
+    await user.click(within(secondDialog).getByRole("button", { name: "放棄變更並離開" }));
+
+    expect(await screen.findByText("測項 6.1.2・UAV")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("保存成功後重新查詢工作區並更新測項狀態", async () => {
+    let workspaceCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        workspaceCalls += 1;
+        if (workspaceCalls === 1) {
+          return jsonResponse(workspaceBody);
+        }
+        return jsonResponse({
+          ...workspaceBody,
+          chapters: [
+            {
+              chapter_id: "6",
+              name: "無人機系統",
+              test_items: [
+                {
+                  test_item_id: "6.1.1",
+                  name: "機體盤查",
+                  targets: ["UAV"],
+                  mode: null,
+                  works: [
+                    {
+                      target: "UAV",
+                      work_id: "work-1",
+                      status: "in_progress",
+                      revision: 4,
+                      is_active: true,
+                    },
+                  ],
+                },
+                {
+                  test_item_id: "6.1.2",
+                  name: "地面站盤查",
+                  targets: ["UAV", "GCS"],
+                  mode: "separate",
+                  works: [
+                    {
+                      target: "UAV",
+                      work_id: "work-2",
+                      status: "completed",
+                      revision: 5,
+                      is_active: true,
+                    },
+                    {
+                      target: "GCS",
+                      work_id: "work-3",
+                      status: "in_progress",
+                      revision: 2,
+                      is_active: true,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse(
+          workBody({
+            note: String(body["note"]),
+            revision: Number(body["expected_revision"]) + 1,
+            status: "in_progress",
+          }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    expect(screen.getByText("UAV 未開始")).toBeInTheDocument();
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "第一筆內容");
+    await user.tab();
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(await screen.findByText("UAV 進行中")).toBeInTheDocument();
+    expect(workspaceCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it("未儲存、儲存中或保存失敗時離開專案與重新載入都會警告", async () => {
+    const resolvers: Array<(response: Response) => void> = [];
+    let putCount = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        putCount += 1;
+        if (putCount === 1) {
+          return await new Promise<Response>((resolve) => {
+            resolvers.push(resolve);
+          });
+        }
+        return errorResponse(500, {
+          code: "inspection_work_write_failed",
+          message_key: "errors.inspectionWork.writeFailed",
+          field_path: null,
+          params: {},
+          issues: [],
+        });
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTabWithGuard();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "進行中的內容");
+
+    const unsavedWarning = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unsavedWarning);
+    expect(unsavedWarning.defaultPrevented).toBe(true);
+
+    await user.click(screen.getByRole("link", { name: "回首頁" }));
+    const guard = await screen.findByRole("dialog");
+    expect(within(guard).getByText("尚有未儲存的變更")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "首頁" })).not.toBeInTheDocument();
+    await user.click(within(guard).getByRole("button", { name: "繼續編輯" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // 失焦後保存進行中，仍未離開。
+    expect(await screen.findByText("儲存中")).toBeInTheDocument();
+    const savingWarning = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(savingWarning);
+    expect(savingWarning.defaultPrevented).toBe(true);
+
+    resolvers[0]?.(
+      errorResponse(500, {
+        code: "inspection_work_write_failed",
+        message_key: "errors.inspectionWork.writeFailed",
+        field_path: null,
+        params: {},
+        issues: [],
+      }),
+    );
+    expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
+    const failedWarning = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(failedWarning);
+    expect(failedWarning.defaultPrevented).toBe(true);
+
+    await user.click(screen.getByRole("link", { name: "回首頁" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "首頁" })).not.toBeInTheDocument();
+  });
+
+  it("保存成功後不再阻擋離開專案", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse(
+          workBody({ note: String(body["note"]), revision: Number(body["expected_revision"]) + 1 }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTabWithGuard();
+
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "已保存的內容");
+    await user.tab();
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    const cleanWarning = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(cleanWarning);
+    expect(cleanWarning.defaultPrevented).toBe(false);
+
+    await user.click(screen.getByRole("link", { name: "回首頁" }));
+    expect(await screen.findByRole("heading", { name: "首頁" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("保存失敗時保留輸入並顯示可理解原因", async () => {
