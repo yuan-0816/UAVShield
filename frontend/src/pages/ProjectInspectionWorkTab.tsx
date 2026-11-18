@@ -575,6 +575,9 @@ function WorkEditor({
   }, [structure]);
 
   const workStructure = normalizeWorkStructure(work);
+  // Ticket 22 reuses this payload with guardCompletionByFlowProblems(
+  // flowProblems, () => setFlowProblemsExpanded(true)) to block completion
+  // and auto-expand the list while problems remain.
   const flowProblems = collectFlowProblems(structure);
 
   const autosave = useAutosave<WorkSnapshot, InspectionWorkResponse>({
