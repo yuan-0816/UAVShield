@@ -7,7 +7,6 @@ may be rewritten lives here.
 
 from __future__ import annotations
 
-import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -20,6 +19,7 @@ from uavshield.inspection_work.material_storage import (
     classify_upload,
     media_extension,
     safe_suffix,
+    scan_target_folder,
 )
 from uavshield.inspection_work.models import (
     MAX_MATERIAL_DESCRIPTION_LENGTH,
@@ -28,6 +28,7 @@ from uavshield.inspection_work.models import (
     InspectionCanvasNode,
     InspectionChapterNav,
     InspectionConnection,
+    InspectionMaterialConfirmMissingRequest,
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
     InspectionMaterialRecord,
@@ -46,12 +47,15 @@ from uavshield.inspection_work.models import (
     InspectionWorkspaceResponse,
     InspectionWorkSummary,
     MaterialKind,
+    MaterialPresence,
     MaterialRecordData,
     ResultType,
     TargetMaterials,
     WorkStatus,
     WorkTarget,
+    WorkToolState,
 )
+from uavshield.project_locks import project_lock
 from uavshield.projects.models import ProjectDocument
 from uavshield.projects.service import (
     ProjectPathInvalidError,
@@ -116,6 +120,10 @@ class MaterialDescriptionInvalidError(Exception):
     """The edited material description does not satisfy the naming rules."""
 
 
+class MaterialNotMissingError(Exception):
+    """The addressed material still exists, so its loss cannot be confirmed."""
+
+
 def format_material_display_name(kind: MaterialKind, serial: int, description: str) -> str:
     """Fixed prefix, three digit serial, editable description; no item or target."""
     prefix = "照片" if kind == "photo" else "檔案"
@@ -156,29 +164,24 @@ def sorted_records(
     return [record_response(record, kind) for record in ordered]
 
 
-_PROJECT_LOCKS: dict[str, threading.Lock] = {}
-_PROJECT_LOCKS_GUARD = threading.Lock()
-
-
-def project_lock(resolved: Path) -> threading.Lock:
-    """One serialization lock per project: saves queue instead of racing."""
-    key = str(resolved)
-    with _PROJECT_LOCKS_GUARD:
-        lock = _PROJECT_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _PROJECT_LOCKS[key] = lock
-        return lock
-
-
 def default_mode(item: TestItem) -> InspectionMode | None:
     """Dual-target test items start with split inspection; single-target items have no mode."""
     return "separate" if len(item.targets) > 1 else None
 
 
-def next_status(status: WorkStatus, note: str, structure_changed: bool = False) -> WorkStatus:
-    """Saving actual content or structure starts a work; deleting content never resets it."""
-    if status == "not_started" and (note or structure_changed):
+def next_status(
+    status: WorkStatus,
+    note: str,
+    structure_changed: bool = False,
+    tools_state: WorkToolState = "unconfirmed",
+) -> WorkStatus:
+    """Saving actual content, structure, or tool confirmation starts a work.
+
+    Deleting content never resets it. Confirming tool usage or N/A counts as
+    content as well; staying unconfirmed with a blank note and unchanged
+    structure never starts a work.
+    """
+    if status == "not_started" and (note or structure_changed or tools_state != "unconfirmed"):
         return "in_progress"
     return status
 
@@ -635,6 +638,8 @@ class InspectionWorkService:
                 raise InspectionWorkInvalidError(
                     [ProjectIssue("note", "errors.inspectionWork.noteTooLong")]
                 )
+            tool_ids = list(dict.fromkeys(request.tool_ids))
+            self._validate_tools(document, request.test_item_id, request.tools_state, tool_ids)
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
@@ -672,7 +677,11 @@ class InspectionWorkService:
                 ) != structure_signature(work.common_steps, work.scenarios)
                 update["common_steps"] = common_steps
                 update["scenarios"] = scenarios
-            update["status"] = next_status(work.status, note, structure_changed)
+            update["tools_state"] = request.tools_state
+            update["tool_ids"] = tool_ids
+            update["status"] = next_status(
+                work.status, note, structure_changed, request.tools_state
+            )
             updated = work.model_copy(update=update)
             document = self._replace_work(document, request.test_item_id, request.target, updated)
             self._persist(resolved, document)
@@ -910,6 +919,91 @@ class InspectionWorkService:
                 files=sorted_records(materials.files, "file"),
             )
 
+    def scan_materials(
+        self, raw_path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionMaterialListResponse:
+        """Reconcile the material list with the physical target folder.
+
+        Files written directly by external tools become registered materials;
+        registered records whose physical file disappeared keep their metadata
+        and are marked missing instead of being removed.
+        """
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, test_item_id, target)
+            materials = self._target_materials(document, test_item_id, target)
+            photos = dict(materials.photos)
+            files = dict(materials.files)
+            storage = MaterialStorage(resolved)
+            try:
+                discovered = scan_target_folder(storage, test_item_id, target)
+            except OSError as error:
+                raise MaterialWriteError from error
+
+            known = {
+                record.relative_path for bucket in (photos, files) for record in bucket.values()
+            }
+            changed = False
+            for item in discovered:
+                if item.relative_path in known:
+                    continue
+                bucket = photos if item.kind == "photo" else files
+                serial = next_material_serial(bucket)
+                record = MaterialRecordData(
+                    material_id=uuid.uuid4().hex,
+                    serial=serial,
+                    display_name=format_material_display_name(item.kind, serial, ""),
+                    original_filename=item.stored_filename,
+                    stored_filename=item.stored_filename,
+                    relative_path=item.relative_path,
+                    size_bytes=item.size,
+                    content_type=item.content_type,
+                )
+                bucket[record.material_id] = record
+                changed = True
+
+            for bucket in (photos, files):
+                for material_id, record in bucket.items():
+                    exists = self._material_file_exists(storage, record)
+                    desired: MaterialPresence
+                    if exists:
+                        desired = "normal"
+                    elif record.presence == "missing_confirmed":
+                        desired = "missing_confirmed"
+                    else:
+                        desired = "missing"
+                    if record.presence != desired:
+                        bucket[material_id] = record.model_copy(update={"presence": desired})
+                        changed = True
+
+            if changed:
+                updated = self._replace_target_materials(
+                    document,
+                    test_item_id,
+                    target,
+                    TargetMaterials(photos=photos, files=files),
+                )
+                self._persist(resolved, updated)
+            return InspectionMaterialListResponse(
+                project_id=document.project_id,
+                test_item_id=test_item_id,
+                target=target,
+                photos=sorted_records(photos, "photo"),
+                files=sorted_records(files, "file"),
+            )
+
+    @staticmethod
+    def _material_file_exists(storage: MaterialStorage, record: MaterialRecordData) -> bool:
+        try:
+            path = storage.resolve(record.relative_path)
+        except MaterialPathInvalidError:
+            return False
+        return path.is_file()
+
     def upload_material(
         self,
         raw_path: str,
@@ -1022,6 +1116,43 @@ class InspectionWorkService:
             self._persist(resolved, updated_document)
             return record_response(updated_record, kind)
 
+    def confirm_material_missing(
+        self, request: InspectionMaterialConfirmMissingRequest
+    ) -> InspectionMaterialRecord:
+        """Hide one lost record from the general list without deleting history."""
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, request.test_item_id, request.target)
+            materials = self._target_materials(document, request.test_item_id, request.target)
+            photos = dict(materials.photos)
+            files = dict(materials.files)
+            if request.material_id in photos:
+                kind: MaterialKind = "photo"
+                bucket = photos
+            elif request.material_id in files:
+                kind = "file"
+                bucket = files
+            else:
+                raise MaterialNotFoundError
+            record = bucket[request.material_id]
+            if record.presence == "normal":
+                raise MaterialNotMissingError
+            if record.presence != "missing_confirmed":
+                record = record.model_copy(update={"presence": "missing_confirmed"})
+                bucket[request.material_id] = record
+                updated_document = self._replace_target_materials(
+                    document,
+                    request.test_item_id,
+                    request.target,
+                    TargetMaterials(photos=photos, files=files),
+                )
+                self._persist(resolved, updated_document)
+            return record_response(record, kind)
+
     def material_content(
         self, raw_path: str, test_item_id: str, target: WorkTarget, material_id: str
     ) -> tuple[Path, str, MaterialKind, str]:
@@ -1055,6 +1186,42 @@ class InspectionWorkService:
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
         return resolved
+
+    @staticmethod
+    def _validate_tools(
+        document: ProjectDocument,
+        test_item_id: str,
+        tools_state: WorkToolState,
+        tool_ids: list[str],
+    ) -> None:
+        """Enforce the three mutually exclusive tool states of one work.
+
+        Unconfirmed keeps the selection empty, using needs at least one
+        project tool that joined this test item, and N/A forbids any tool.
+        """
+        if tools_state == "using" and not tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tools_state", "errors.inspectionWork.toolsRequired")]
+            )
+        if tools_state == "na" and tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tool_ids", "errors.inspectionWork.toolsNotApplicable")]
+            )
+        if tools_state == "unconfirmed" and tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tools_state", "errors.inspectionWork.toolsUnconfirmed")]
+            )
+        known = {tool.tool_id: tool for tool in document.tools}
+        for tool_id in tool_ids:
+            tool = known.get(tool_id)
+            if tool is None:
+                raise InspectionWorkInvalidError(
+                    [ProjectIssue("tool_ids", "errors.inspectionWork.toolUnknown")]
+                )
+            if test_item_id not in tool.test_item_ids:
+                raise InspectionWorkInvalidError(
+                    [ProjectIssue("tool_ids", "errors.inspectionWork.toolNotAvailable")]
+                )
 
     def _load(self, resolved: Path) -> tuple[ProjectDocument, StandardDocument]:
         document = load_project_document(resolved)
@@ -1236,6 +1403,8 @@ class InspectionWorkService:
             note=work.note,
             common_steps=work.common_steps,
             scenarios=work.scenarios,
+            tools_state=work.tools_state,
+            tool_ids=list(work.tool_ids),
         )
 
     @staticmethod

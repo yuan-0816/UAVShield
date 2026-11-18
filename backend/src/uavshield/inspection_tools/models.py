@@ -51,3 +51,39 @@ class ProjectTool(BaseModel):
     name: str
     version: str
     test_item_ids: list[str] = Field(default_factory=list[str])
+
+
+class ProjectToolsResponse(BaseModel):
+    """Project tool list of one open project, name-sorted."""
+
+    tools: list[ProjectTool] = Field(default_factory=list[ProjectTool])
+
+
+class ProjectToolAddRequest(BaseModel):
+    """Add a tool to one project, joining exactly one current test item.
+
+    Either source_tool_id (import the latest global name and version) or an
+    explicit name/version pair (project-local tool) must be provided. Both
+    paths only ever modify the current project.
+    """
+
+    path: str
+    test_item_id: str
+    source_tool_id: str | None = None
+    name: str | None = None
+    version: str | None = None
+
+
+class ProjectToolUpdateRequest(BaseModel):
+    path: str
+    name: str
+    version: str
+
+
+class WorkToolReference(BaseModel):
+    """One inspection target work that references a project tool."""
+
+    test_item_id: str
+    test_item_name: str
+    target: str
+    status: str

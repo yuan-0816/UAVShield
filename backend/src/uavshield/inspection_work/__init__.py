@@ -1,4 +1,11 @@
-"""Formal inspection work domain: workspace projection and single work read/write."""
+"""Formal inspection work domain: workspace projection and single work read/write.
+
+Only the contract models are re-exported here. Importing the service from
+the package root would make `uavshield.inspection_work` pull
+`projects.service`, which itself imports `projects.models`, which imports
+`inspection_work.models` — a cycle that breaks whichever package is
+initialized first. Use `uavshield.inspection_work.service` directly.
+"""
 
 from uavshield.inspection_work.models import (
     InspectionChapterNav,
@@ -15,13 +22,6 @@ from uavshield.inspection_work.models import (
     WorkStatus,
     WorkTarget,
 )
-from uavshield.inspection_work.service import (
-    InspectionWorkInvalidError,
-    InspectionWorkNotFoundError,
-    InspectionWorkRevisionConflictError,
-    InspectionWorkService,
-    InspectionWorkWriteError,
-)
 
 __all__ = [
     "InspectionChapterNav",
@@ -30,14 +30,9 @@ __all__ = [
     "InspectionTestItemWork",
     "InspectionWorkData",
     "InspectionWorkDocument",
-    "InspectionWorkInvalidError",
-    "InspectionWorkNotFoundError",
     "InspectionWorkResponse",
-    "InspectionWorkRevisionConflictError",
     "InspectionWorkSaveRequest",
-    "InspectionWorkService",
     "InspectionWorkSummary",
-    "InspectionWorkWriteError",
     "InspectionWorkspaceResponse",
     "StandardTarget",
     "WorkStatus",

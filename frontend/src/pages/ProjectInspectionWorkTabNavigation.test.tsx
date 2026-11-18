@@ -183,7 +183,9 @@ describe("測項狀態呈現與預設選擇", () => {
 
     await user.click(row);
     expect(await screen.findByRole("heading", { name: "測項 6.1.1・UAV" })).toBeInTheDocument();
-    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    // 單一對象測項不顯示對象切換 radio（工具狀態 radio 不屬於對象切換）。
+    expect(screen.queryByRole("radio", { name: "UAV" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "GCS" })).not.toBeInTheDocument();
   });
 
   it("單一 GCS 測項顯示 GCS 狀態並直接開啟 GCS 作業", async () => {
@@ -197,7 +199,9 @@ describe("測項狀態呈現與預設選擇", () => {
 
     await user.click(row);
     expect(await screen.findByRole("heading", { name: "測項 8.1.1・GCS" })).toBeInTheDocument();
-    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    // 單一對象測項不顯示對象切換 radio（工具狀態 radio 不屬於對象切換）。
+    expect(screen.queryByRole("radio", { name: "GCS" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "UAV" })).not.toBeInTheDocument();
   });
 
   it("分開檢測測項顯示 UAV 與 GCS 狀態，點擊狀態文字仍以 UAV 為預設", async () => {

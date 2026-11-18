@@ -79,6 +79,7 @@ type ProgressEventLike = {
 
 class FakeUploadRequest {
   static latest: FakeUploadRequest | null = null;
+  static all: FakeUploadRequest[] = [];
 
   status = 0;
   response: unknown = null;
@@ -86,6 +87,7 @@ class FakeUploadRequest {
   method = "";
   url = "";
   body: unknown = null;
+  aborted = false;
   upload = {
     listeners: [] as Array<(event: ProgressEventLike) => void>,
     addEventListener: (type: string, listener: (event: ProgressEventLike) => void) => {
@@ -102,6 +104,14 @@ class FakeUploadRequest {
   send(body: unknown): void {
     this.body = body;
     FakeUploadRequest.latest = this;
+    FakeUploadRequest.all.push(this);
+  }
+
+  abort(): void {
+    this.aborted = true;
+    for (const listener of this.listeners["abort"] ?? []) {
+      listener();
+    }
   }
 
   addEventListener(type: string, listener: () => void): void {
@@ -127,17 +137,51 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   FakeUploadRequest.latest = null;
+  FakeUploadRequest.all = [];
 });
+
+function uploadRequestAt(index: number): FakeUploadRequest {
+  const request = FakeUploadRequest.all[index];
+  if (request === undefined) {
+    throw new Error(`missing upload request at index ${index}`);
+  }
+  return request;
+}
+
+type ScanCall = { body: string };
+
+function mockMaterialsFetch(options: {
+  list: () => Response;
+  scan?: () => Response;
+  confirm?: () => Response;
+  onScan?: (call: ScanCall) => void;
+  onConfirm?: (call: ScanCall) => void;
+}) {
+  const state = { list: 0, scan: 0, confirm: 0 };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.includes("/api/inspection-work/materials/confirm-missing")) {
+      state.confirm += 1;
+      options.onConfirm?.({ body: String(init?.body ?? "") });
+      return options.confirm?.() ?? options.list();
+    }
+    if (url.includes("/api/inspection-work/materials/scan")) {
+      state.scan += 1;
+      options.onScan?.({ body: String(init?.body ?? "") });
+      return options.scan?.() ?? options.list();
+    }
+    if (url.includes("/api/inspection-work/materials?")) {
+      state.list += 1;
+      return options.list();
+    }
+    throw new Error(`unexpected ${url}`);
+  });
+  return state;
+}
 
 describe("檢測對象素材區", () => {
   it("照片區與檔案室分開顯示且只有照片標示使用狀態", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = String(input);
-      if (url.includes("/api/inspection-work/materials?")) {
-        return jsonResponse(listBody([photoRecord()], [fileRecord()]));
-      }
-      throw new Error(`unexpected ${url}`);
-    });
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([photoRecord()], [fileRecord()])) });
     renderMaterials();
 
     const section = await screen.findByRole("region", { name: "素材區" });
@@ -169,6 +213,9 @@ describe("檢測對象素材區", () => {
     let listCalls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
       if (url.includes("/api/inspection-work/materials?")) {
         listCalls += 1;
         return listCalls === 1
@@ -208,6 +255,9 @@ describe("檢測對象素材區", () => {
     let listCalls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
       if (url.includes("/api/inspection-work/materials?")) {
         listCalls += 1;
         return jsonResponse(listBody([], []));
@@ -252,6 +302,9 @@ describe("檢測對象素材區", () => {
         patchBodies.push(body);
         return jsonResponse(patched);
       }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([photoRecord()], []));
+      }
       if (url.includes("/api/inspection-work/materials?")) {
         return jsonResponse(listBody([photoRecord()], []));
       }
@@ -281,6 +334,9 @@ describe("檢測對象素材區", () => {
   it("清單載入失敗時在素材區顯示可理解原因", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
       if (url.includes("/api/inspection-work/materials?")) {
         return errorResponse(500, {
           code: "material_write_failed",
@@ -296,5 +352,143 @@ describe("檢測對象素材區", () => {
 
     expect(await screen.findByText("無法載入素材清單")).toBeInTheDocument();
     expect(screen.getByText("素材寫入失敗，請確認磁碟狀態後重試")).toBeInTheDocument();
+  });
+
+  it("大量選取交由受控佇列逐檔上傳並可個別重試", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeUploadRequest);
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([], [])) });
+    const user = userEvent.setup();
+    const { container } = renderMaterials();
+    await screen.findByText("尚無照片");
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(["1"], "照片一.png", { type: "image/png" }),
+          new File(["2"], "照片二.png", { type: "image/png" }),
+          new File(["3"], "照片三.png", { type: "image/png" }),
+          new File(["4"], "照片四.png", { type: "image/png" }),
+        ],
+      },
+    });
+
+    await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText("上傳中 0%")).toHaveLength(2));
+    expect(screen.getAllByText("等待中")).toHaveLength(2);
+    expect(FakeUploadRequest.all).toHaveLength(2);
+
+    uploadRequestAt(0).progress(50, 100);
+    expect(await screen.findByText("上傳中 50%")).toBeInTheDocument();
+
+    uploadRequestAt(0).respond(201, photoRecord({ material_id: "d".repeat(32) }));
+    expect(await screen.findByText("上傳成功")).toBeInTheDocument();
+    await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(3));
+
+    uploadRequestAt(1).respond(422, {
+      code: "material_image_content_invalid",
+      message_key: "errors.inspectionWork.imageContentInvalid",
+      field_path: "file",
+      params: {},
+      issues: [],
+    });
+    expect(await screen.findByText("素材上傳失敗")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "檔案內容不是支援的圖片格式（JPEG、PNG、WebP、HEIC、HEIF），未存入照片區",
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(4));
+    expect(screen.getAllByText("上傳成功")).toHaveLength(1);
+
+    uploadRequestAt(2).respond(201, photoRecord({ material_id: "f".repeat(32), serial: 2 }));
+    uploadRequestAt(3).respond(201, photoRecord({ material_id: "g".repeat(32), serial: 3 }));
+    await waitFor(() => expect(screen.getAllByText("上傳成功")).toHaveLength(3));
+
+    await user.click(screen.getByRole("button", { name: "重新上傳" }));
+    await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(5));
+    const retried = uploadRequestAt(4);
+    expect((retried.body as FormData).get("file")).toBeInstanceOf(File);
+
+    retried.respond(201, photoRecord({ material_id: "e".repeat(32), serial: 4 }));
+    await waitFor(() => expect(screen.getAllByText("上傳成功")).toHaveLength(4));
+  });
+
+  it("開啟素材區自動掃描一次並可手動重新整理", async () => {
+    const user = userEvent.setup();
+    const scans: string[] = [];
+    const state = mockMaterialsFetch({
+      list: () => jsonResponse(listBody([], [fileRecord()])),
+      onScan: (call) => scans.push(call.body),
+    });
+    renderMaterials();
+
+    expect(await screen.findByText("檔案_001")).toBeInTheDocument();
+    await waitFor(() => expect(scans).toHaveLength(1));
+    expect(scans[0]).toContain("6.1.1");
+    expect(scans[0]).toContain("UAV");
+    expect(scans[0]).toContain("測試專案");
+    expect(state.list).toBeGreaterThanOrEqual(1);
+
+    await user.click(screen.getByRole("button", { name: "重新整理" }));
+    await waitFor(() => expect(scans).toHaveLength(2));
+  });
+
+  it("檔案遺失標示、確認隱藏並可由已確認遺失篩選查看", async () => {
+    const user = userEvent.setup();
+    const normal = photoRecord();
+    const missing = fileRecord({
+      material_id: "c".repeat(32),
+      display_name: "檔案_002",
+      presence: "missing",
+    });
+    const confirmed = fileRecord({
+      material_id: "d".repeat(32),
+      display_name: "檔案_003",
+      presence: "missing_confirmed",
+    });
+    const confirmBodies: string[] = [];
+    const state = mockMaterialsFetch({
+      list: () => jsonResponse(listBody([normal], [missing, confirmed])),
+      confirm: () => jsonResponse({ ...missing, presence: "missing_confirmed" }),
+      onConfirm: (call) => confirmBodies.push(call.body),
+    });
+    renderMaterials();
+
+    expect(await screen.findByText("照片_001")).toBeInTheDocument();
+    expect(screen.queryByText("檔案_003")).toBeNull();
+    expect(screen.getByText("檔案_002")).toBeInTheDocument();
+    expect(screen.getByText("檔案遺失")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "確認遺失" }));
+    await waitFor(() => expect(state.confirm).toBe(1));
+    expect(confirmBodies[0]).toContain("c".repeat(32));
+    expect(confirmBodies[0]).toContain("6.1.1");
+    expect(await screen.findByText("照片_001")).toBeInTheDocument();
+    expect(screen.queryByText("檔案_002")).toBeNull();
+
+    await user.click(screen.getByText("已確認遺失"));
+    expect(await screen.findByText("檔案_003")).toBeInTheDocument();
+    expect(screen.queryByText("照片_001")).toBeNull();
+    const confirmedItem = screen.getByText("檔案_003").closest("li");
+    expect(confirmedItem).not.toBeNull();
+    expect(within(confirmedItem as HTMLElement).getByText("已確認遺失")).toBeInTheDocument();
+  });
+
+  it("離開素材區時中斷傳輸中的上傳", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeUploadRequest);
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([], [])) });
+    const { container, unmount } = renderMaterials();
+    await screen.findByText("尚無照片");
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File(["x"], "進行中.png", { type: "image/png" })] },
+    });
+    await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(1));
+
+    unmount();
+
+    expect(uploadRequestAt(0).aborted).toBe(true);
   });
 });

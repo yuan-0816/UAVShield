@@ -78,15 +78,39 @@ function workBody(overrides: Record<string, unknown> = {}): Record<string, unkno
     status: "not_started",
     revision: 0,
     note: "",
+    tools_state: "unconfirmed",
+    tool_ids: [],
     ...overrides,
   };
 }
 
-function renderTab() {
+const projectToolsBody = {
+  tools: [
+    {
+      tool_id: "tool-wireshark",
+      source_tool_id: null,
+      name: "Wireshark",
+      version: "4.4.5",
+      test_item_ids: ["6.1.1"],
+    },
+    {
+      tool_id: "tool-burp",
+      source_tool_id: null,
+      name: "burp suite",
+      version: "2026.1",
+      test_item_ids: ["6.1.1"],
+    },
+  ],
+};
+
+function renderTab(props: { onSelectionChange?: (testItemId: string | null) => void } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <ProjectInspectionWorkTab projectPath="C:\projects\測試專案" />
+      <ProjectInspectionWorkTab
+        projectPath="C:\projects\測試專案"
+        onSelectionChange={props.onSelectionChange}
+      />
     </QueryClientProvider>,
   );
 }
@@ -621,5 +645,146 @@ describe("檢測作業頁籤", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("儲存失敗")).toBeInTheDocument();
     expect(input).toHaveValue("衝突內容");
+  });
+});
+
+describe("作業工具選擇", () => {
+  function mockFetchWithTools(
+    putBodies: Record<string, unknown>[],
+    workOverrides: Record<string, unknown> = {},
+  ): void {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-tools/project")) {
+        return jsonResponse(projectToolsBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putBodies.push(body);
+        return jsonResponse(
+          workBody({
+            ...workOverrides,
+            note: String(body["note"]),
+            tools_state: body["tools_state"],
+            tool_ids: body["tool_ids"],
+            revision: Number(body["expected_revision"]) + 1,
+          }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody(workOverrides));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+  }
+
+  it("右側本作業使用工具固定展開並依名稱排序顯示候選", async () => {
+    const putBodies: Record<string, unknown>[] = [];
+    mockFetchWithTools(putBodies, { revision: 3 });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+
+    // 進入作業時工具區已展開, 不需要再點任何展開控制。
+    const stateGroup = await screen.findByRole("group", { name: "工具狀態" });
+    expect(within(stateGroup).getByRole("radio", { name: "尚未確認" })).toBeInTheDocument();
+    expect(within(stateGroup).getByRole("radio", { name: "使用工具" })).toBeInTheDocument();
+    expect(within(stateGroup).getByRole("radio", { name: "未使用工具（N/A）" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /展開/ })).not.toBeInTheDocument();
+
+    await user.click(within(stateGroup).getByRole("radio", { name: "使用工具" }));
+
+    const firstTool = await screen.findByRole("checkbox", { name: /burp suite／2026.1/ });
+    const secondTool = screen.getByRole("checkbox", { name: /Wireshark／4.4.5/ });
+    expect(
+      (firstTool.compareDocumentPosition(secondTool) & Node.DOCUMENT_POSITION_FOLLOWING) > 0,
+    ).toBe(true);
+
+    await user.click(secondTool);
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]).toMatchObject({
+      expected_revision: 3,
+      tools_state: "using",
+      tool_ids: ["tool-wireshark"],
+    });
+  });
+
+  it("三態互斥: 使用工具至少一項, N/A 與未確認清空工具選擇", async () => {
+    const putBodies: Record<string, unknown>[] = [];
+    mockFetchWithTools(putBodies);
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const stateGroup = await screen.findByRole("group", { name: "工具狀態" });
+
+    // 使用工具但尚未勾選: 顯示缺漏且不送出保存。
+    await user.click(within(stateGroup).getByRole("radio", { name: "使用工具" }));
+    expect(await screen.findByText("使用工具時至少須勾選一項。")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(0);
+
+    await user.click(await screen.findByRole("checkbox", { name: /burp suite／2026.1/ }));
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]).toMatchObject({
+      tools_state: "using",
+      tool_ids: ["tool-burp"],
+    });
+
+    // N/A 清空工具選擇並禁止勾選。
+    await user.click(within(stateGroup).getByRole("radio", { name: "未使用工具（N/A）" }));
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /burp suite／2026.1/ })).not.toBeInTheDocument();
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1]).toMatchObject({ tools_state: "na", tool_ids: [] });
+
+    // 未確認保存時同樣清空工具選擇。
+    await user.click(within(stateGroup).getByRole("radio", { name: "尚未確認" }));
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(3);
+    expect(putBodies[2]).toMatchObject({ tools_state: "unconfirmed", tool_ids: [] });
+    expect(screen.getByRole("radio", { name: "尚未確認" })).toBeChecked();
+  });
+
+  it("尚未確認狀態可保存備註且形成未確認的進行中資料", async () => {
+    const putBodies: Record<string, unknown>[] = [];
+    mockFetchWithTools(putBodies, { note: "", tools_state: "unconfirmed", tool_ids: [] });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    await user.type(input, "進行中備註");
+    await user.tab();
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]).toMatchObject({
+      note: "進行中備註",
+      tools_state: "unconfirmed",
+      tool_ids: [],
+    });
+    expect(screen.getByRole("radio", { name: "尚未確認" })).toBeChecked();
+  });
+
+  it("選擇測項後通知目前測項供專案工具頁籤作為預設加入測項", async () => {
+    const onSelectionChange = vi.fn();
+    mockFetchWithTools([]);
+    const user = userEvent.setup();
+    renderTab({ onSelectionChange });
+
+    expect(onSelectionChange).toHaveBeenCalledWith(null);
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    expect(await screen.findByRole("heading", { name: "測項 6.1.1・UAV" })).toBeInTheDocument();
+    expect(onSelectionChange).toHaveBeenLastCalledWith("6.1.1");
   });
 });

@@ -12,6 +12,7 @@ NodeKind = Literal["operation", "decision", "result"]
 ScenarioNodeKind = Literal["operation", "result"]
 ResultType = Literal["pass", "fail", "not_applicable"]
 HandleSide = Literal["top", "bottom", "left", "right"]
+WorkToolState = Literal["unconfirmed", "using", "na"]
 MaterialKind = Literal["photo", "file"]
 MaterialPresence = Literal["normal", "missing", "missing_confirmed"]
 
@@ -67,6 +68,8 @@ class InspectionWorkData(BaseModel):
     note: str = ""
     common_steps: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
     scenarios: list[InspectionScenario] = Field(default_factory=list[InspectionScenario])
+    tools_state: WorkToolState = "unconfirmed"
+    tool_ids: list[str] = Field(default_factory=list[str])
 
 
 class InspectionTestItemWork(BaseModel):
@@ -148,9 +151,13 @@ class InspectionWorkResponse(BaseModel):
     note: str
     common_steps: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
     scenarios: list[InspectionScenario] = Field(default_factory=list[InspectionScenario])
+    tools_state: WorkToolState = "unconfirmed"
+    tool_ids: list[str] = Field(default_factory=list[str])
 
 
 class InspectionWorkSaveRequest(BaseModel):
+    """Full edit snapshot of one work, guarded by the expected revision."""
+
     path: str
     test_item_id: str
     target: WorkTarget
@@ -159,6 +166,8 @@ class InspectionWorkSaveRequest(BaseModel):
     # Omitted structure keeps the stored canvas; provided structure replaces it.
     common_steps: list[InspectionCanvasNode] | None = None
     scenarios: list[InspectionScenario] | None = None
+    tools_state: WorkToolState = "unconfirmed"
+    tool_ids: list[str] = Field(default_factory=list[str])
 
 
 class InspectionModeSwitchRequest(BaseModel):
@@ -268,3 +277,15 @@ class InspectionMaterialDescriptionRequest(BaseModel):
     target: WorkTarget
     material_id: str
     description: str
+
+
+class InspectionMaterialTargetRequest(BaseModel):
+    """Address one target material area without naming a single material."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+
+
+class InspectionMaterialConfirmMissingRequest(InspectionMaterialTargetRequest):
+    material_id: str

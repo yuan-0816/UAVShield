@@ -14,9 +14,11 @@ from uavshield.inspection_work.material_storage import (
 )
 from uavshield.inspection_work.models import (
     InspectionCanvasCommandRequest,
+    InspectionMaterialConfirmMissingRequest,
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
     InspectionMaterialRecord,
+    InspectionMaterialTargetRequest,
     InspectionModeSwitchRequest,
     InspectionScenarioConnectionDeleteRequest,
     InspectionScenarioConnectionRequest,
@@ -38,6 +40,7 @@ from uavshield.inspection_work.service import (
     InspectionWorkWriteError,
     MaterialDescriptionInvalidError,
     MaterialNotFoundError,
+    MaterialNotMissingError,
 )
 from uavshield.projects.service import (
     ProjectCorruptError,
@@ -145,6 +148,13 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         )
     except MaterialNotFoundError:
         return error_response(404, "material_not_found", "errors.inspectionWork.materialNotFound")
+    except MaterialNotMissingError:
+        return error_response(
+            422,
+            "material_not_missing",
+            "errors.inspectionWork.materialNotMissing",
+            field_path="material_id",
+        )
     except MaterialWriteError:
         return error_response(
             500, "material_write_failed", "errors.inspectionWork.materialWriteFailed"
@@ -229,6 +239,26 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         path: str, test_item_id: str, target: WorkTarget
     ) -> InspectionMaterialListResponse | JSONResponse:
         return _run(lambda: service.list_materials(path, test_item_id, target))
+
+    @router.post(
+        "/inspection-work/materials/scan",
+        response_model=InspectionMaterialListResponse,
+    )
+    def scan_materials(
+        request: InspectionMaterialTargetRequest,
+    ) -> InspectionMaterialListResponse | JSONResponse:
+        return _run(
+            lambda: service.scan_materials(request.path, request.test_item_id, request.target)
+        )
+
+    @router.post(
+        "/inspection-work/materials/confirm-missing",
+        response_model=InspectionMaterialRecord,
+    )
+    def confirm_material_missing(
+        request: InspectionMaterialConfirmMissingRequest,
+    ) -> InspectionMaterialRecord | JSONResponse:
+        return _run(lambda: service.confirm_material_missing(request))
 
     @router.post(
         "/inspection-work/materials/upload",

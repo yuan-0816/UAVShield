@@ -28,6 +28,7 @@ export type InspectionHandleSide = InspectionConnection["source_handle"];
 export type InspectionMode = InspectionModeSwitchRequest["mode"];
 export type InspectionWorkTarget = InspectionWorkResponse["target"];
 export type InspectionWorkStatus = InspectionWorkResponse["status"];
+export type InspectionWorkToolState = InspectionWorkSaveRequest["tools_state"];
 export type InspectionMaterialRecord = components["schemas"]["InspectionMaterialRecord"];
 export type InspectionMaterialListResponse =
   components["schemas"]["InspectionMaterialListResponse"];
@@ -142,6 +143,35 @@ export function fetchInspectionMaterials(
   );
 }
 
+export function scanInspectionMaterials(
+  request: {
+    path: string;
+    test_item_id: string;
+    target: InspectionWorkTarget;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<InspectionMaterialListResponse> {
+  return apiRequest<InspectionMaterialListResponse>("/api/inspection-work/materials/scan", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+    signal: options?.signal,
+  });
+}
+
+export function confirmInspectionMaterialMissing(request: {
+  path: string;
+  test_item_id: string;
+  target: InspectionWorkTarget;
+  material_id: string;
+}): Promise<InspectionMaterialRecord> {
+  return apiRequest<InspectionMaterialRecord>("/api/inspection-work/materials/confirm-missing", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
 function uploadError(request: XMLHttpRequest): ApiRequestError {
   const body = request.response as ApiError | null;
   if (body !== null && typeof body === "object" && "code" in body) {
@@ -156,15 +186,17 @@ function uploadError(request: XMLHttpRequest): ApiRequestError {
 }
 
 /** Single file upload with progress: XHR is used because fetch cannot report
- * upload progress for large material. */
+ * upload progress for large material. An aborted signal cancels the transfer
+ * so the backend can clear its unfinished staging file. */
 export function uploadInspectionMaterial(options: {
   path: string;
   testItemId: string;
   target: InspectionWorkTarget;
   file: File;
   onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
 }): Promise<InspectionMaterialRecord> {
-  const { path, testItemId, target, file, onProgress } = options;
+  const { path, testItemId, target, file, onProgress, signal } = options;
   return new Promise<InspectionMaterialRecord>((resolve, reject) => {
     const request = new XMLHttpRequest();
     const params = new URLSearchParams({ path, test_item_id: testItemId, target });
@@ -175,15 +207,31 @@ export function uploadInspectionMaterial(options: {
         onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
       }
     });
+    const settle = (action: () => void) => {
+      signal?.removeEventListener("abort", onAbort);
+      action();
+    };
+    function onAbort(): void {
+      request.abort();
+    }
     request.addEventListener("load", () => {
-      if (request.status >= 200 && request.status < 300) {
-        resolve(request.response as InspectionMaterialRecord);
-      } else {
-        reject(uploadError(request));
-      }
+      settle(() => {
+        if (request.status >= 200 && request.status < 300) {
+          resolve(request.response as InspectionMaterialRecord);
+        } else {
+          reject(uploadError(request));
+        }
+      });
     });
-    request.addEventListener("error", () => reject(uploadError(request)));
-    request.addEventListener("abort", () => reject(uploadError(request)));
+    request.addEventListener("error", () => settle(() => reject(uploadError(request))));
+    request.addEventListener("abort", () => settle(() => reject(uploadError(request))));
+    if (signal !== undefined) {
+      if (signal.aborted) {
+        reject(uploadError(request));
+        return;
+      }
+      signal.addEventListener("abort", onAbort);
+    }
     const form = new FormData();
     form.append("file", file, file.name);
     request.send(form);
