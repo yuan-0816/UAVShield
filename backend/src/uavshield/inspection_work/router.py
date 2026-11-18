@@ -289,6 +289,12 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.exclude_scenario(request))
 
+    @router.post("/inspection-work/scenario-restore", response_model=InspectionWorkResponse)
+    def restore_scenario(
+        request: InspectionScenarioCommandRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.restore_scenario(request))
+
     @router.post("/inspection-work/mode", response_model=InspectionTestItemNav)
     def switch_mode(
         request: InspectionModeSwitchRequest,

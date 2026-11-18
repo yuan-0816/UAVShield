@@ -265,8 +265,10 @@ def validate_canvas(
 ) -> list[ProjectIssue]:
     """Canvas rules: unique ids/names, node kinds, result types, legal links.
 
-    Scenario names are unique per work after normalization, ignoring case;
-    blank names are allowed while editing. Common steps stay operation-only;
+    Scenario names are unique per work after normalization, ignoring case,
+    among the scenarios that currently participate in the inspection; a
+    scenario moved out may keep a duplicated name until it is restored.
+    Blank names are allowed while editing. Common steps stay operation-only;
     scenarios accept operation and result nodes (decision nodes arrive with a
     later ticket), the entry must be an operation, and every connection must
     keep the decision tree executable: same scenario, no cycles, one successor
@@ -301,15 +303,16 @@ def validate_canvas(
     for index, scenario in enumerate(scenarios):
         claim_id(scenario.scenario_id, f"scenarios.{index}.scenario_id")
         key = scenario.name.casefold()
-        if key and key in seen:
-            issues.append(
-                ProjectIssue(
-                    f"scenarios.{index}.name",
-                    "errors.inspectionWork.duplicateScenarioName",
+        if not scenario.excluded:
+            if key and key in seen:
+                issues.append(
+                    ProjectIssue(
+                        f"scenarios.{index}.name",
+                        "errors.inspectionWork.duplicateScenarioName",
+                    )
                 )
-            )
-        if key:
-            seen.add(key)
+            if key:
+                seen.add(key)
         if scenario.nodes and scenario.nodes[0].kind != "operation":
             issues.append(
                 ProjectIssue(
@@ -903,6 +906,41 @@ class InspectionWorkService:
                             ]
                         )
                     scenario = scenario.model_copy(update={"excluded": True})
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def restore_scenario(
+        self, request: InspectionScenarioCommandRequest
+    ) -> InspectionWorkResponse:
+        """Return one moved-out scenario to the current inspection (ticket 10).
+
+        The scenario keeps its slot in the scenario array, so restoring brings
+        back the original ordering semantics with every stored field intact.
+        A name that now collides with another participating scenario blocks
+        the restore until the conflict is resolved.
+        """
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            require_editable(work)
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    if not scenario.excluded:
+                        raise InspectionWorkInvalidError(
+                            [
+                                ProjectIssue(
+                                    "scenario_id",
+                                    "errors.inspectionWork.scenarioNotExcluded",
+                                )
+                            ]
+                        )
+                    scenario = scenario.model_copy(update={"excluded": False})
                 scenarios.append(scenario)
             if not found:
                 raise InspectionWorkNotFoundError

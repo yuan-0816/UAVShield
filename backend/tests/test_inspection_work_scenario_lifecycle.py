@@ -166,3 +166,84 @@ def test_completed_work_rejects_exclusion_until_reopened(tmp_path: Path) -> None
     assert payload["code"] == "inspection_work_completed"
     assert payload["message_key"] == "errors.inspectionWork.workCompleted"
     assert read_work(client, target).json()["scenarios"][0]["excluded"] is False
+
+
+def test_restore_brings_back_full_data_at_the_original_slot(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    seeded = seed_two_scenarios(client, target)
+    original_first = seeded.json()["scenarios"][0]
+
+    excluded = post_command(
+        client, target, "scenario-exclude", expected_revision=1, scenario_id="scenario-1"
+    )
+    assert excluded.status_code == 200, excluded.text
+
+    restored = post_command(
+        client, target, "scenario-restore", expected_revision=2, scenario_id="scenario-1"
+    )
+    assert restored.status_code == 200, restored.text
+    body = restored.json()
+    assert body["revision"] == 3
+    first = body["scenarios"][0]
+    assert first["excluded"] is False
+    assert first["scenario_id"] == "scenario-1"
+    assert first["name"] == original_first["name"]
+    assert first["nodes"] == original_first["nodes"]
+    assert first["connections"] == original_first["connections"]
+    assert [entry["scenario_id"] for entry in body["scenarios"]] == [
+        "scenario-1",
+        "scenario-2",
+    ]
+
+    reopened = read_work(client, target)
+    assert reopened.json()["scenarios"][0]["excluded"] is False
+
+
+def test_restore_rejects_participating_and_duplicate_names(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    seed_two_scenarios(client, target)
+
+    participating = post_command(
+        client, target, "scenario-restore", expected_revision=1, scenario_id="scenario-1"
+    )
+    assert participating.status_code == 422, participating.text
+    payload = participating.json()
+    assert payload["code"] == "inspection_work_invalid"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.scenarioNotExcluded"
+
+    missing = post_command(
+        client, target, "scenario-restore", expected_revision=1, scenario_id="missing"
+    )
+    assert missing.status_code == 404
+
+
+def test_excluded_scenario_may_share_a_name_and_restore_reports_the_conflict(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    saved = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {"scenario_id": "scenario-1", "name": "USB-A", "nodes": []},
+            {
+                "scenario_id": "scenario-2",
+                "name": "  usb-a  ",
+                "excluded": True,
+                "nodes": [],
+            },
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["scenarios"][1]["excluded"] is True
+
+    restored = post_command(
+        client, target, "scenario-restore", expected_revision=1, scenario_id="scenario-2"
+    )
+    assert restored.status_code == 422, restored.text
+    payload = restored.json()
+    assert payload["code"] == "inspection_work_invalid"
+    assert payload["field_path"] == "scenarios.1.name"
+    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.duplicateScenarioName"
+    assert read_work(client, target).json()["scenarios"][1]["excluded"] is True

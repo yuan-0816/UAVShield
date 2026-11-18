@@ -740,6 +740,7 @@ export const zhTW = {
         inactiveWork: "此作業目前已停用，請先切換檢測方式",
         workCompleted: "已完成作業的情境已鎖定，請先重新開啟作業再操作",
         scenarioAlreadyExcluded: "此情境已移出本次檢測",
+        scenarioNotExcluded: "此情境仍在目前檢測中，無需恢復",
         modeNotApplicable: "此測項只適用單一檢測對象，無法切換檢測方式",
         duplicateScenarioName: "情境名稱重複，請改用不同名稱",
         entryMustBeOperation: "情境必須以操作節點開始，不能用判斷或結果節點起始",
