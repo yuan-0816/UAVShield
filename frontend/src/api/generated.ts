@@ -2036,6 +2036,29 @@ export interface components {
             tools_state: "unconfirmed" | "using" | "na";
             /** Tool Ids */
             tool_ids?: string[];
+            /** Criteria */
+            criteria?: string[];
+            /**
+             * Criteria Logic
+             * @default AND
+             * @enum {string}
+             */
+            criteria_logic: "AND" | "OR";
+            /** Condition Values */
+            condition_values?: {
+                [key: string]: boolean;
+            };
+            /**
+             * Not Applicable
+             * @default false
+             */
+            not_applicable: boolean;
+            /**
+             * Working Result
+             * @default fail
+             * @enum {string}
+             */
+            working_result: "pass" | "fail" | "not_applicable";
         };
         /**
          * InspectionWorkSaveRequest
@@ -2070,6 +2093,15 @@ export interface components {
             tools_state: "unconfirmed" | "using" | "na";
             /** Tool Ids */
             tool_ids?: string[];
+            /** Condition Values */
+            condition_values?: {
+                [key: string]: boolean;
+            };
+            /**
+             * Not Applicable
+             * @default false
+             */
+            not_applicable: boolean;
         };
         /** InspectionWorkSummary */
         InspectionWorkSummary: {

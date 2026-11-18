@@ -42,6 +42,12 @@ import { useUnsavedChanges } from "../useUnsavedChanges";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 import { InspectionWorkCanvas } from "./InspectionWorkCanvas";
 import {
+  computeWorkingResult,
+  judgmentMissing,
+  type JudgmentMissing,
+  type WorkJudgment,
+} from "./inspectionJudgment";
+import {
   normalizeWorkStructure,
   type CanvasPoint,
   type WorkStructure,
@@ -474,6 +480,7 @@ type WorkSnapshot = {
   scenarios: InspectionScenario[];
   toolsState: InspectionWorkToolState;
   toolIds: string[];
+  judgment: WorkJudgment;
 };
 
 function buildSnapshot(
@@ -481,6 +488,7 @@ function buildSnapshot(
   structure: WorkStructure,
   toolsState: InspectionWorkToolState,
   toolIds: string[],
+  judgment: WorkJudgment,
 ): WorkSnapshot {
   return {
     note,
@@ -488,7 +496,30 @@ function buildSnapshot(
     scenarios: structure.scenarios,
     toolsState,
     toolIds,
+    judgment,
   };
+}
+
+/** Compare checkbox state over the bound criteria; missing keys mean unchecked. */
+function sameConditionValues(
+  local: Record<string, boolean>,
+  saved: Record<string, boolean>,
+  criteria: string[],
+): boolean {
+  return criteria.every(
+    (_, index) => (local[String(index)] === true) === (saved[String(index)] === true),
+  );
+}
+
+function sameJudgment(
+  local: WorkJudgment,
+  work: InspectionWorkResponse,
+  criteria: string[],
+): boolean {
+  return (
+    local.notApplicable === (work.not_applicable ?? false) &&
+    sameConditionValues(local.conditionValues, work.condition_values ?? {}, criteria)
+  );
 }
 
 function sameStructure(
@@ -554,6 +585,10 @@ function WorkEditor({
     work.tools_state ?? "unconfirmed",
   );
   const [toolIds, setToolIds] = useState<string[]>(work.tool_ids ?? []);
+  const [judgment, setJudgment] = useState<WorkJudgment>(() => ({
+    conditionValues: { ...(work.condition_values ?? {}) },
+    notApplicable: work.not_applicable ?? false,
+  }));
   const [commandError, setCommandError] = useState<string | null>(null);
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
   const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
@@ -585,6 +620,8 @@ function WorkEditor({
         scenarios: body.scenarios,
         tools_state: body.toolsState,
         tool_ids: body.toolIds,
+        condition_values: body.judgment.conditionValues,
+        not_applicable: body.judgment.notApplicable,
       });
     },
     onSaved: (updated) => {
@@ -608,6 +645,7 @@ function WorkEditor({
     !sameStructure(structure, workStructure) ||
     toolsState !== (work.tools_state ?? "unconfirmed") ||
     !sameToolSelection ||
+    !sameJudgment(judgment, work, work.criteria ?? []) ||
     phase === "unsaved";
   const blocked = !toolsValid || dirty || phase === "saving" || phase === "failed";
   const displayState: SaveState =
@@ -632,17 +670,18 @@ function WorkEditor({
     nextStructure: WorkStructure,
     nextState: InspectionWorkToolState,
     nextIds: string[],
+    nextJudgment: WorkJudgment,
   ): void {
     const valid = nextState === "using" ? nextIds.length > 0 : nextIds.length === 0;
     if (!valid) {
       return;
     }
-    autosave.schedule(buildSnapshot(nextNote, nextStructure, nextState, nextIds));
+    autosave.schedule(buildSnapshot(nextNote, nextStructure, nextState, nextIds, nextJudgment));
   }
 
   function scheduleNote(): void {
     if (note !== work.note) {
-      scheduleSnapshot(note, structure, toolsState, toolIds);
+      scheduleSnapshot(note, structure, toolsState, toolIds, judgment);
     }
   }
 
@@ -657,7 +696,7 @@ function WorkEditor({
 
   function commitScenarioRename(): void {
     if (!sameStructure(structure, workStructure)) {
-      scheduleSnapshot(note, structure, toolsState, toolIds);
+      scheduleSnapshot(note, structure, toolsState, toolIds, judgment);
     }
   }
 
@@ -775,7 +814,7 @@ function WorkEditor({
       common_steps: structure.common_steps.filter((step) => step.node_id !== nodeId),
     };
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds);
+    scheduleSnapshot(note, next, toolsState, toolIds, judgment);
   }
 
   async function runCommand(
@@ -848,7 +887,7 @@ function WorkEditor({
 
   function commitNodeText(): void {
     if (!sameStructure(structure, workStructure)) {
-      scheduleSnapshot(note, structure, toolsState, toolIds);
+      scheduleSnapshot(note, structure, toolsState, toolIds, judgment);
     }
   }
 
@@ -1088,7 +1127,7 @@ function WorkEditor({
       ),
     };
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds);
+    scheduleSnapshot(note, next, toolsState, toolIds, judgment);
   }
 
   /** Switch the single active path only after local edits are safely saved. */
@@ -1184,7 +1223,7 @@ function WorkEditor({
             ),
     };
     setStructure(next);
-    scheduleSnapshot(note, next, toolsState, toolIds);
+    scheduleSnapshot(note, next, toolsState, toolIds, judgment);
   }
 
   const fieldErrors: Record<string, string> = {};
@@ -1204,21 +1243,86 @@ function WorkEditor({
     if (next === "using") {
       setToolsState("using");
       if (toolIds.length > 0) {
-        scheduleSnapshot(note, structure, "using", toolIds);
+        scheduleSnapshot(note, structure, "using", toolIds, judgment);
       }
       return;
     }
     // 未確認與 N/A 都清空工具選擇。
     setToolsState(next);
     setToolIds([]);
-    scheduleSnapshot(note, structure, next, []);
+    scheduleSnapshot(note, structure, next, [], judgment);
   }
 
   function handleToolToggle(next: string[]): void {
     setToolIds(next);
     if (toolsState === "using" && next.length > 0) {
-      scheduleSnapshot(note, structure, "using", next);
+      scheduleSnapshot(note, structure, "using", next, judgment);
     }
+  }
+
+  const criteria = work.criteria ?? [];
+  const criteriaLogic = work.criteria_logic ?? "AND";
+  const workingResult = computeWorkingResult(criteria, criteriaLogic, judgment);
+  const missingItems = judgmentMissing(criteria, criteriaLogic, judgment, structure.scenarios);
+
+  function scenarioLabelOf(scenarioId: string): string {
+    const scenario = structure.scenarios.find((entry) => entry.scenario_id === scenarioId);
+    const name = scenario?.name.trim() ?? "";
+    return name === "" ? t("inspectionWork.canvas.unnamedScenario") : name;
+  }
+
+  function formatMissing(item: JudgmentMissing): string {
+    switch (item.kind) {
+      case "no_scenario":
+        return t("inspectionWork.judgment.naScenarioRequired");
+      case "unchecked_conditions":
+        return t("inspectionWork.judgment.missingConditions", { count: item.count });
+      case "scenario_pending":
+        return t("inspectionWork.judgment.naScenarioPathIncomplete", {
+          name: scenarioLabelOf(item.scenarioId),
+        });
+      case "scenario_other_result":
+        return item.resultType === "fail"
+          ? t("inspectionWork.judgment.naScenarioResultFail", {
+              name: scenarioLabelOf(item.scenarioId),
+            })
+          : t("inspectionWork.judgment.naScenarioResultPass", {
+              name: scenarioLabelOf(item.scenarioId),
+            });
+      case "scenario_blank":
+        return t("inspectionWork.judgment.naScenarioResultBlank", {
+          name: scenarioLabelOf(item.scenarioId),
+        });
+      case "single_mismatch":
+        return t("inspectionWork.judgment.singleScenarioMismatch");
+    }
+  }
+
+  const missingTexts = missingItems.map(formatMissing);
+  // 最終作業結果節點只列尚未到達不適用的原因；條件是否成立由判定區顯示。
+  const canvasMissing = judgment.notApplicable ? missingTexts : [];
+
+  function handleConditionToggle(checked: (string | number | boolean)[]): void {
+    const selected = new Set(checked.map(String));
+    const conditionValues: Record<string, boolean> = {};
+    criteria.forEach((_, index) => {
+      conditionValues[String(index)] = selected.has(String(index));
+    });
+    const nextJudgment: WorkJudgment = {
+      conditionValues,
+      notApplicable: judgment.notApplicable,
+    };
+    setJudgment(nextJudgment);
+    scheduleSnapshot(note, structure, toolsState, toolIds, nextJudgment);
+  }
+
+  function handleNotApplicableToggle(checked: boolean): void {
+    const nextJudgment: WorkJudgment = {
+      conditionValues: judgment.conditionValues,
+      notApplicable: checked,
+    };
+    setJudgment(nextJudgment);
+    scheduleSnapshot(note, structure, toolsState, toolIds, nextJudgment);
   }
 
   return (
@@ -1297,6 +1401,49 @@ function WorkEditor({
         {toolsState === "na" && <p>{t("inspectionWork.tools.naHint")}</p>}
         {toolsState === "unconfirmed" && <p>{t("inspectionWork.tools.unconfirmedHint")}</p>}
       </section>
+      <section aria-label={t("inspectionWork.judgment.areaLabel")}>
+        <h4>{t("inspectionWork.judgment.title")}</h4>
+        <div>
+          <Checkbox
+            checked={judgment.notApplicable}
+            onChange={(event) => handleNotApplicableToggle(event.target.checked)}
+          >
+            {t("inspectionWork.judgment.notApplicable")}
+          </Checkbox>
+        </div>
+        <div role="group" aria-label={t("inspectionWork.judgment.conditionsLabel")}>
+          {criteria.length === 0 ? (
+            <p>{t("inspectionWork.judgment.noCriteria")}</p>
+          ) : (
+            <Checkbox.Group
+              value={criteria
+                .map((_, index) => String(index))
+                .filter((key) => judgment.conditionValues[key] === true)}
+              onChange={(checked) =>
+                handleConditionToggle(checked as (string | number | boolean)[])
+              }
+              disabled={judgment.notApplicable}
+              options={criteria.map((criterion, index) => ({
+                value: String(index),
+                label: criterion,
+              }))}
+            />
+          )}
+        </div>
+        {judgment.notApplicable && <p>{t("inspectionWork.judgment.naHint")}</p>}
+        {missingTexts.length > 0 && (
+          <ul>
+            {missingTexts.map((reason, index) => (
+              <li key={`${index}-${reason}`}>{reason}</li>
+            ))}
+          </ul>
+        )}
+        <p>
+          {t("inspectionWork.judgment.resultLabel")}：
+          {t(`inspectionWork.canvas.result.${workingResult}`)}
+        </p>
+        <p>{t("inspectionWork.judgment.workingHint")}</p>
+      </section>
       <div data-field-path="note">
         <label>
           <span>{t("inspectionWork.note")}</span>
@@ -1315,6 +1462,7 @@ function WorkEditor({
         commandError={commandError}
         commandsBlocked={commandsBlocked}
         focusScenarioId={focusScenarioId}
+        judgment={{ result: workingResult, missing: canvasMissing }}
         onDismissCommandError={() => setCommandError(null)}
         onAddScenario={addScenario}
         onRenameScenario={renameScenario}
@@ -1372,7 +1520,9 @@ function WorkEditor({
                 count: deleteImpact.connection_count,
               })}
             </li>
-            <li>{t("inspectionWork.canvas.impactResults", { count: deleteImpact.result_count })}</li>
+            <li>
+              {t("inspectionWork.canvas.impactResults", { count: deleteImpact.result_count })}
+            </li>
             <li>
               {t("inspectionWork.canvas.impactFields", { count: deleteImpact.field_value_count })}
             </li>
