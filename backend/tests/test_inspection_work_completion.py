@@ -370,6 +370,13 @@ def case_na_open_path(client: TestClient, target: Path) -> list[str]:
     return ["judgment_na_path_incomplete"]
 
 
+def case_na_without_scenario(client: TestClient, target: Path) -> list[str]:
+    """The scenario rule is reported once, not twice by the NA rules."""
+    saved = save_valid(client, target, not_applicable=True, scenarios=[])
+    assert saved.status_code == 200, saved.text
+    return ["scenario_missing"]
+
+
 def case_na_wrong_result(client: TestClient, target: Path) -> list[str]:
     saved = save_valid(client, target, not_applicable=True)
     assert saved.status_code == 200, saved.text
@@ -404,6 +411,7 @@ GAP_CASES = [
     case_unresolved_figure_reference,
     case_single_scenario_mismatch,
     case_na_open_path,
+    case_na_without_scenario,
     case_na_wrong_result,
     case_na_blank_description,
 ]
