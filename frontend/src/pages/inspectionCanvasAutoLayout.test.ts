@@ -52,9 +52,7 @@ function link(
   };
 }
 
-function scenarioOf(
-  partial: Partial<CanvasScenario> & { scenario_id: string },
-): CanvasScenario {
+function scenarioOf(partial: Partial<CanvasScenario> & { scenario_id: string }): CanvasScenario {
   return {
     name: "情境",
     fields: {},
@@ -77,7 +75,13 @@ function branchingStructure(): WorkStructure {
     scenarioOf({
       scenario_id: "scenario-1",
       name: "分支情境",
-      nodes: [operation("entry", "開始"), decision("ask"), operation("yes-path", "是路徑"), operation("no-path", "否路徑"), result("done")],
+      nodes: [
+        operation("entry", "開始"),
+        decision("ask"),
+        operation("yes-path", "是路徑"),
+        operation("no-path", "否路徑"),
+        result("done"),
+      ],
       connections: [
         link("c1", "entry", "ask"),
         link("c2", "ask", "yes-path", "opt-a"),

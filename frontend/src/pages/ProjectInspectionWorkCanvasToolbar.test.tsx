@@ -110,7 +110,13 @@ function reversedScenario(): InspectionScenario[] {
       nodes: [
         { node_id: "entry", kind: "operation", text: "開始執行", position: { x: 600, y: 80 } },
         { node_id: "mid", kind: "operation", text: "檢查中", position: { x: 300, y: 80 } },
-        { node_id: "done", kind: "result", text: "通過", result_type: "pass", position: { x: 40, y: 80 } },
+        {
+          node_id: "done",
+          kind: "result",
+          text: "通過",
+          result_type: "pass",
+          position: { x: 40, y: 80 },
+        },
       ],
       connections: [connection("conn-1", "entry", "mid"), connection("conn-2", "mid", "done")],
       answers: {},
@@ -130,7 +136,10 @@ function sparesScenario(): InspectionScenario[] {
         { node_id: "spare-1", kind: "operation", text: "" },
         { node_id: "spare-2", kind: "operation", text: "" },
       ],
-      connections: [connection("conn-1", "entry", "spare-1"), connection("conn-2", "spare-1", "spare-2")],
+      connections: [
+        connection("conn-1", "entry", "spare-1"),
+        connection("conn-2", "spare-1", "spare-2"),
+      ],
       answers: {},
     },
   ];
@@ -327,8 +336,7 @@ function flowNodeProps(nodeId: string): { selected?: boolean } | undefined {
 
 function driveChanges(changes: unknown[]): void {
   const onNodesChange = capturedFlow.current?.onNodesChange as
-    | ((changes: unknown[]) => void)
-    | undefined;
+    ((changes: unknown[]) => void) | undefined;
   expect(onNodesChange).toBeTypeOf("function");
   act(() => {
     onNodesChange?.(changes);
@@ -371,7 +379,8 @@ describe("畫布工具列", () => {
     expect(flow).not.toBeNull();
     const toolbar = toolbarOf();
     const followsCanvas =
-      flow !== null && (flow.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      flow !== null &&
+      (flow.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     expect(followsCanvas).toBe(true);
 
     const labels = Array.from(toolbar.querySelectorAll('[role="group"][aria-label]')).map((group) =>
@@ -466,7 +475,9 @@ describe("畫布工具列", () => {
     await user.click(within(groupOf("情境定位與管理")).getByRole("combobox"));
     await user.click(await screen.findByRole("option", { name: "分支情境" }));
     await waitFor(() =>
-      expect(fitViewSpy).toHaveBeenCalledWith(expect.objectContaining({ nodes: [{ id: "scenario-1" }] })),
+      expect(fitViewSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ nodes: [{ id: "scenario-1" }] }),
+      ),
     );
     expect(api.putBodies).toHaveLength(0);
 
@@ -621,8 +632,7 @@ describe("畫布工具列", () => {
       { type: "position", id: "mid", position: { x: 500, y: 120 }, dragging: true },
     ]);
     const onNodeDragStop = capturedFlow.current?.onNodeDragStop as
-      | ((event: unknown, node: { id: string }) => void)
-      | undefined;
+      ((event: unknown, node: { id: string }) => void) | undefined;
     expect(onNodeDragStop).toBeTypeOf("function");
     act(() => {
       onNodeDragStop?.(null, { id: "entry" });
@@ -676,7 +686,9 @@ describe("畫布工具列", () => {
     expect(countButton).toHaveAttribute("aria-expanded", "false");
     await user.click(complete);
     await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "true"));
-    expect(screen.queryByText("流程問題已全部排除；完成作業驗證尚未啟用，暫時無法完成檢測。")).toBeNull();
+    expect(
+      screen.queryByText("流程問題已全部排除；完成作業驗證尚未啟用，暫時無法完成檢測。"),
+    ).toBeNull();
   });
 
   it("沒有流程問題時完成檢測顯示尚未啟用提示", async () => {

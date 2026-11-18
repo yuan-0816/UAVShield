@@ -52,7 +52,11 @@ import { useUnsavedChanges } from "../useUnsavedChanges";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 import { InspectionFlowProblemList } from "./InspectionFlowProblemList";
-import { InspectionWorkCanvas, type CanvasNodeMove, type FlowProblemLocateRequest } from "./InspectionWorkCanvas";
+import {
+  InspectionWorkCanvas,
+  type CanvasNodeMove,
+  type FlowProblemLocateRequest,
+} from "./InspectionWorkCanvas";
 import {
   applyLayoutPositions,
   layoutWorkStructure,

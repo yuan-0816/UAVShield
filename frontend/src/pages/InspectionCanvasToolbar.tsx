@@ -1,3 +1,4 @@
+import { useReactFlow, useStore } from "@xyflow/react";
 import { Button, Radio, Select } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -12,11 +13,6 @@ export type ToolbarScenarioOption = { value: string; label: string };
 export type InspectionCanvasToolbarProps = {
   tool: CanvasTool;
   onToolChange: (tool: CanvasTool) => void;
-  zoom: number;
-  onZoomIn: () => void;
-  onZoomOut: () => void;
-  onZoomReset: () => void;
-  onFitView: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -38,13 +34,25 @@ export type InspectionCanvasToolbarProps = {
 
   Groups render in the spec order and stay on one line: the row keeps its
   natural width and the outer strip scrolls horizontally when space runs out.
-  The completion button is always the rightmost primary text button.
+  The completion button is always the rightmost primary text button. Zoom reads
+  the viewport store directly so panning never re-renders the canvas itself.
 */
 export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
   const { t } = useTranslation();
+  const flow = useReactFlow();
+  const zoom = useStore((state) => state.transform[2]);
   const [missingScenario, setMissingScenario] = useState(false);
   const blocked = props.commandsBlocked;
-  const percent = Math.round(props.zoom * 100);
+  const percent = Math.round(zoom * 100);
+
+  function changeZoom(delta: number): void {
+    const next = Math.min(2, Math.max(0.2, Math.round((zoom + delta) * 10) / 10));
+    void flow.zoomTo(next);
+  }
+
+  function resetZoom(): void {
+    void flow.zoomTo(1);
+  }
 
   function handleLayoutCurrent(): void {
     if (props.currentScenarioId === null) {
@@ -103,20 +111,22 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
             role="group"
             aria-label={t("inspectionWork.canvas.zoomGroup")}
           >
-            <Button autoInsertSpace={false} onClick={props.onZoomOut}>
+            <Button autoInsertSpace={false} onClick={() => changeZoom(-0.1)}>
               {t("inspectionWork.canvas.zoomOut")}
             </Button>
             <Button
               className="inspection-canvas-toolbar__zoom"
               title={t("inspectionWork.canvas.zoomReset")}
-              onClick={props.onZoomReset}
+              onClick={resetZoom}
             >
               {percent}%
             </Button>
-            <Button autoInsertSpace={false} onClick={props.onZoomIn}>
+            <Button autoInsertSpace={false} onClick={() => changeZoom(0.1)}>
               {t("inspectionWork.canvas.zoomIn")}
             </Button>
-            <Button onClick={props.onFitView}>{t("inspectionWork.canvas.zoomFit")}</Button>
+            <Button onClick={() => void flow.fitView({ padding: 0.2, duration: 200 })}>
+              {t("inspectionWork.canvas.zoomFit")}
+            </Button>
           </div>
           <div
             className="inspection-canvas-toolbar__group"

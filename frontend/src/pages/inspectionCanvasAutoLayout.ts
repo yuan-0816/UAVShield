@@ -1,4 +1,9 @@
-import ELK, { type ELK as ElkClient, type ElkExtendedEdge, type ElkNode, type ElkPort } from "elkjs";
+import ELK, {
+  type ELK as ElkClient,
+  type ElkExtendedEdge,
+  type ElkNode,
+  type ElkPort,
+} from "elkjs";
 
 import type { InspectionCanvasNode, InspectionConnection } from "../api/inspectionWork";
 import {
@@ -50,7 +55,10 @@ function optionRank(node: InspectionCanvasNode, connection: InspectionConnection
 }
 
 /** ELK graph for the entry-rooted part of one scenario frame. */
-function buildScenarioGraph(scenario: CanvasScenario, rootedNodes: InspectionCanvasNode[]): ElkNode {
+function buildScenarioGraph(
+  scenario: CanvasScenario,
+  rootedNodes: InspectionCanvasNode[],
+): ElkNode {
   const rootedIds = new Set(rootedNodes.map((node) => node.node_id));
   const connections = scenario.connections.filter(
     (connection) =>

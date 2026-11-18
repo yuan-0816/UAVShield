@@ -238,9 +238,17 @@ function isTextEntryElement(element: Element | null): boolean {
   }
   if (element.tagName === "INPUT") {
     const type = (element as HTMLInputElement).type;
-    return !["button", "checkbox", "radio", "reset", "submit", "range", "color", "file", "image"].includes(
-      type,
-    );
+    return ![
+      "button",
+      "checkbox",
+      "radio",
+      "reset",
+      "submit",
+      "range",
+      "color",
+      "file",
+      "image",
+    ].includes(type);
   }
   return false;
 }
@@ -1099,7 +1107,6 @@ function CanvasFlow({
   // Session view state: never persisted, reset on every mount (ticket 09).
   const [tool, setTool] = useState<CanvasTool>("select");
   const [currentScenarioId, setCurrentScenarioId] = useState<string | null>(null);
-  const [zoom, setZoom] = useState(1);
 
   const pathByScenario = new Map(
     structure.scenarios.map((scenario) => [scenario.scenario_id, computeScenarioPath(scenario)]),
@@ -1145,21 +1152,6 @@ function CanvasFlow({
     void flow.fitView({ nodes: [{ id: scenarioId }], padding: 0.4, duration: 200 });
   }
 
-  function changeZoom(delta: number): void {
-    const next = Math.min(2, Math.max(0.2, Math.round((zoom + delta) * 10) / 10));
-    setZoom(next);
-    void flow.zoomTo(next);
-  }
-
-  function resetZoom(): void {
-    setZoom(1);
-    void flow.zoomTo(1);
-  }
-
-  function fitViewport(): void {
-    void flow.fitView({ padding: 0.2, duration: 200 });
-  }
-
   /** Ctrl+A selects every selectable node of the current canvas. */
   function selectAllNodes(): void {
     const ids = new Set<string>();
@@ -1196,8 +1188,7 @@ function CanvasFlow({
       return;
     }
     const edgeScenario = structure.scenarios.find(
-      (entry) =>
-        !entry.excluded && entry.connections.some((link) => link.connection_id === id),
+      (entry) => !entry.excluded && entry.connections.some((link) => link.connection_id === id),
     );
     if (edgeScenario !== undefined) {
       onDeleteConnection(edgeScenario.scenario_id, id);
@@ -1739,9 +1730,7 @@ function CanvasFlow({
     (scenario) => ({
       value: scenario.scenario_id,
       label:
-        scenario.name.trim() === ""
-          ? t("inspectionWork.canvas.unnamedScenario")
-          : scenario.name,
+        scenario.name.trim() === "" ? t("inspectionWork.canvas.unnamedScenario") : scenario.name,
     }),
   );
   // Derived, not effectful: a current scenario that leaves the canvas stops
@@ -1769,7 +1758,6 @@ function CanvasFlow({
           onReconnect={handleReconnect}
           onReconnectStart={(_event, edge) => setReconnectId(edge.id)}
           onReconnectEnd={() => setReconnectId(null)}
-          onMove={(_event, viewport) => setZoom(viewport.zoom)}
           nodesDraggable={tool === "select"}
           nodesConnectable={tool === "select"}
           selectionOnDrag={tool === "select"}
@@ -1825,11 +1813,6 @@ function CanvasFlow({
       <InspectionCanvasToolbar
         tool={tool}
         onToolChange={setTool}
-        zoom={zoom}
-        onZoomIn={() => changeZoom(0.1)}
-        onZoomOut={() => changeZoom(-0.1)}
-        onZoomReset={resetZoom}
-        onFitView={fitViewport}
         canUndo={canUndo}
         canRedo={canRedo}
         onUndo={onUndo}
