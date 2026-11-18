@@ -8,6 +8,7 @@ export type InspectionWorkSummary = components["schemas"]["InspectionWorkSummary
 export type InspectionWorkResponse = components["schemas"]["InspectionWorkResponse"];
 export type InspectionWorkSaveRequest = components["schemas"]["InspectionWorkSaveRequest"];
 export type InspectionModeSwitchRequest = components["schemas"]["InspectionModeSwitchRequest"];
+export type InspectionPeriod = components["schemas"]["InspectionPeriod"];
 export type InspectionMode = InspectionModeSwitchRequest["mode"];
 export type InspectionWorkTarget = InspectionWorkResponse["target"];
 export type InspectionWorkStatus = InspectionWorkResponse["status"];

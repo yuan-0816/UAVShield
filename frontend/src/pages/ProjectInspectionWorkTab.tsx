@@ -9,18 +9,28 @@ import {
   saveInspectionWork,
   switchInspectionMode,
   type InspectionMode,
+  type InspectionPeriod,
   type InspectionTestItemNav,
   type InspectionWorkResponse,
   type InspectionWorkTarget,
   type InspectionWorkspaceResponse,
 } from "../api/inspectionWork";
+import { PeriodFields } from "../components/PeriodFields";
 import { translateApiError } from "../api/messages";
+import { customPeriodIssue, formatPeriod, periodEquals, type PeriodIssue } from "../period";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
 type Selection = { testItemId: string; target: InspectionWorkTarget };
+
+type PeriodMode = "inherit" | "custom";
+
+type WorkDraft = {
+  note: string;
+  period: InspectionPeriod | null;
+};
 
 function defaultTarget(item: InspectionTestItemNav): InspectionWorkTarget {
   const active = item.works.filter((work) => work.is_active);
@@ -405,7 +415,11 @@ function WorkEditor({
 }) {
   const { t } = useTranslation();
   const [note, setNote] = useState(work.note);
-  const autosave = useAutosave<string, InspectionWorkResponse>({
+  const [mode, setMode] = useState<PeriodMode>(work.period ? "custom" : "inherit");
+  const [periodStart, setPeriodStart] = useState<string | null>(work.period?.start ?? null);
+  const [periodEnd, setPeriodEnd] = useState<string | null>(work.period?.end ?? null);
+  const locked = work.status === "completed";
+  const autosave = useAutosave<WorkDraft, InspectionWorkResponse>({
     revision: work.revision,
     send: (expectedRevision, body) =>
       saveInspectionWork({
@@ -413,7 +427,9 @@ function WorkEditor({
         test_item_id: work.test_item_id,
         target: work.target,
         expected_revision: expectedRevision,
-        note: body,
+        note: body.note,
+        // Completed works keep their stored period; only notes stay editable.
+        ...(locked ? {} : { period: body.period }),
       }),
     onSaved: (updated) => {
       onSaved(updated);
@@ -422,7 +438,11 @@ function WorkEditor({
   });
 
   const { phase, error } = autosave.state;
-  const dirty = note !== work.note || phase === "unsaved";
+  const draftPeriod: InspectionPeriod | null =
+    mode === "inherit" ? null : { start: periodStart, end: periodEnd };
+  const periodDiffers = !periodEquals(draftPeriod, work.period ?? null);
+  const issue = issueForPeriod(draftPeriod);
+  const dirty = note !== work.note || periodDiffers || phase === "unsaved";
   const blocked = dirty || phase === "saving" || phase === "failed";
   const displayState: SaveState =
     phase === "saving" ? "saving" : phase === "failed" ? "failed" : dirty ? "unsaved" : "saved";
@@ -434,10 +454,27 @@ function WorkEditor({
 
   useUnsavedChanges(blocked);
 
+  function issueForPeriod(period: InspectionPeriod | null): PeriodIssue | null {
+    if (period === null || periodEquals(period, work.period ?? null)) return null;
+    return customPeriodIssue(period.start ?? null, period.end ?? null);
+  }
+
+  function scheduleDraft(period: InspectionPeriod | null): void {
+    // An invalid draft stays local with its inline error until it is fixed.
+    if (issueForPeriod(period) !== null) return;
+    if (note === work.note && periodEquals(period, work.period ?? null)) return;
+    autosave.schedule({ note, period });
+  }
+
+  function applyPeriod(next: { mode: PeriodMode; start: string | null; end: string | null }): void {
+    setMode(next.mode);
+    setPeriodStart(next.start);
+    setPeriodEnd(next.end);
+    scheduleDraft(next.mode === "inherit" ? null : { start: next.start, end: next.end });
+  }
+
   function scheduleNote(): void {
-    if (note !== work.note) {
-      autosave.schedule(note);
-    }
+    scheduleDraft(draftPeriod);
   }
 
   return (
@@ -479,6 +516,51 @@ function WorkEditor({
             status={displayState === "failed" ? "error" : undefined}
           />
         </label>
+      </div>
+      <div data-field-path="period">
+        <h4>{t("inspectionPeriod.workTitle")}</h4>
+        <Checkbox
+          checked={mode === "custom"}
+          onChange={(event) =>
+            applyPeriod({
+              mode: event.target.checked ? "custom" : "inherit",
+              start: null,
+              end: null,
+            })
+          }
+          disabled={locked}
+        >
+          {t("inspectionPeriod.custom")}
+        </Checkbox>
+        {mode === "inherit" ? (
+          <p>
+            {work.effective_period?.start != null && work.effective_period?.end != null
+              ? t("inspectionPeriod.inheritEffective", {
+                  start: formatPeriod(work.effective_period.start),
+                  end: formatPeriod(work.effective_period.end),
+                })
+              : t("inspectionPeriod.inheritMissing")}
+          </p>
+        ) : (
+          <div>
+            <PeriodFields
+              start={periodStart}
+              end={periodEnd}
+              onChange={(start, end) => applyPeriod({ mode: "custom", start, end })}
+              fieldPath="period"
+              disabled={locked}
+              issue={issue}
+            />
+            <Button
+              size="small"
+              onClick={() => applyPeriod({ mode: "inherit", start: null, end: null })}
+              disabled={locked}
+            >
+              {t("inspectionPeriod.restoreDefault")}
+            </Button>
+          </div>
+        )}
+        {locked && <p>{t("inspectionPeriod.locked")}</p>}
       </div>
     </div>
   );

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useSearchParams } from "react-router-dom";
 
 import { ApiRequestError, type ApiIssue } from "../api/client";
+import type { InspectionPeriod } from "../api/inspectionWork";
 import { translateApiError } from "../api/messages";
 import { fetchProjectInfoCatalog } from "../api/projectInformation";
 import { discardStagedPhotos, openProject, saveProject, stagePhoto } from "../api/projects";
@@ -15,6 +16,8 @@ import { ProjectMainNav, type ProjectSection } from "../components/ProjectMainNa
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { formatTaipeiDateTime } from "../format";
+import { defaultPeriodIssue } from "../period";
+import { ProjectInspectionPeriod } from "./ProjectInspectionPeriod";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 import { ProjectWorkspaceOverview } from "./ProjectWorkspaceOverview";
 import {
@@ -312,10 +315,17 @@ function ProjectForm({
   const [pendingPhotos, setPendingPhotos] = useState<Record<string, PhotoPending>>({});
   const [stagingSlot, setStagingSlot] = useState<string | null>(null);
   const [photoNonce, setPhotoNonce] = useState(0);
+  const [savedPeriod, setSavedPeriod] = useState<InspectionPeriod | null>(
+    project.inspection_period ?? null,
+  );
 
   const [name, setName] = useState(project.name);
   const [values, setValues] = useState<Record<string, string>>(initialValues);
   const [chapterIds, setChapterIds] = useState<string[]>([...project.chapter_ids]);
+  const [periodStart, setPeriodStart] = useState<string | null>(
+    project.inspection_period?.start ?? null,
+  );
+  const [periodEnd, setPeriodEnd] = useState<string | null>(project.inspection_period?.end ?? null);
   const [issues, setIssues] = useState<FieldError[]>([]);
   const [failureMessage, setFailureMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -420,8 +430,12 @@ function ProjectForm({
   const declarationDirty = pendingDeclaration !== null || removalPending;
   const valuesDirty =
     savedName !== name || JSON.stringify(savedValues) !== JSON.stringify(values) || scopeDirty;
-  const dirty = valuesDirty || photosDirty || declarationDirty;
+  const periodDirty =
+    (periodStart ?? null) !== (savedPeriod?.start ?? null) ||
+    (periodEnd ?? null) !== (savedPeriod?.end ?? null);
+  const dirty = valuesDirty || photosDirty || declarationDirty || periodDirty;
   const displayState = saving ? "saving" : saveFailed ? "failed" : dirty ? "unsaved" : "saved";
+  const periodIssue = defaultPeriodIssue(periodStart, periodEnd);
 
   const discardWorkspaceStaged = useCallback(async () => {
     const stagedIds = Object.values(pendingPhotos).flatMap((pending) =>
@@ -610,6 +624,12 @@ function ProjectForm({
     if (chapterIds.length === 0) {
       local.push({ path: "chapter_ids", message: t("errors.projects.chapterRequired") });
     }
+    if (periodIssue !== null) {
+      local.push({
+        path: "inspection_period",
+        message: t(`errors.inspectionPeriod.${periodIssue}`),
+      });
+    }
     if (local.length > 0) {
       setIssues(local);
       setFailureMessage(t("projectWorkspace.saveError"));
@@ -657,6 +677,10 @@ function ProjectForm({
         declaration_staged_id: pendingDeclaration?.stagedId ?? null,
         declaration_file_name: pendingDeclaration?.fileName ?? null,
         declaration_remove: removalPending,
+        inspection_period:
+          periodStart !== null && periodEnd !== null
+            ? { start: periodStart, end: periodEnd }
+            : null,
       });
       const nextValues: Record<string, string> = {};
       const stored = (saved.values ?? {}) as Record<string, unknown>;
@@ -673,6 +697,9 @@ function ProjectForm({
         current_path: (saved.declaration?.current_path ?? null) as string | null,
         confirmed_at: (saved.declaration?.confirmed_at ?? null) as string | null,
       });
+      setSavedPeriod(saved.inspection_period ?? null);
+      setPeriodStart(saved.inspection_period?.start ?? null);
+      setPeriodEnd(saved.inspection_period?.end ?? null);
       setPendingPhotos({});
       setPhotoNonce((nonce) => nonce + 1);
       setName(saved.name);
@@ -706,6 +733,8 @@ function ProjectForm({
     setName(savedName);
     setValues(savedValues);
     setChapterIds([...savedChapters]);
+    setPeriodStart(savedPeriod?.start ?? null);
+    setPeriodEnd(savedPeriod?.end ?? null);
     setPendingPhotos({});
     setPendingDeclaration(null);
     setRemovalPending(false);
@@ -809,6 +838,15 @@ function ProjectForm({
                         </label>
                         {issueByPath.get("name") && <p role="alert">{issueByPath.get("name")}</p>}
                       </div>
+                      <ProjectInspectionPeriod
+                        start={periodStart}
+                        end={periodEnd}
+                        onChange={(start, end) => {
+                          setPeriodStart(start);
+                          setPeriodEnd(end);
+                        }}
+                        issue={periodIssue}
+                      />
                       <section aria-label={t("projectWorkspace.values")}>
                         <h2>{t("projectWorkspace.values")}</h2>
                         {incompleteCount > 0 && (

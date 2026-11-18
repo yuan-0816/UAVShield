@@ -740,6 +740,12 @@ export const zhTW = {
         inactiveWork: "此作業目前已停用，請先切換檢測方式",
         modeNotApplicable: "此測項只適用單一檢測對象，無法切換檢測方式",
       },
+      inspectionPeriod: {
+        incomplete: "開始與結束必須同時填寫",
+        endBeforeStart: "結束時間不得早於開始時間",
+        invalid: "日期時間格式不正確，請重新選擇日期時間",
+        locked: "已完成作業的期間已鎖定，請先重新開啟作業後再修改",
+      },
       inspectionTools: {
         notFound: "找不到檢測工具",
         nameRequired: "請填寫工具名稱",
@@ -839,6 +845,19 @@ export const zhTW = {
       delete: "刪除",
       deleteConfirm: "確認永久刪除這筆工具？",
       deleteConfirmOk: "確認刪除",
+    },
+    inspectionPeriod: {
+      defaultTitle: "專案預設檢測期間",
+      defaultDescription: "尚未設定個別期間的作業會沿用這段時間；建立專案時不預先填入檢測期間。",
+      workTitle: "作業期間",
+      start: "開始時間",
+      end: "結束時間",
+      now: "取得台北目前整點",
+      custom: "自訂期間",
+      restoreDefault: "恢復使用專案預設期間",
+      inheritEffective: "沿用專案預設期間（生效期間 {{start}} ～ {{end}}）",
+      inheritMissing: "沿用專案預設期間（尚未設定檢測期間）",
+      locked: "已完成作業的期間已鎖定，須先重新開啟作業後才能修改期間。",
     },
   },
 } as const;
