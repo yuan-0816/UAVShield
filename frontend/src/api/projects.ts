@@ -59,11 +59,30 @@ export function photoContentUrl(path: string, slotId: string, nonce: number): st
 
 export type ProjectUploadSessionResponse = components["schemas"]["ProjectUploadSessionResponse"];
 export type ProjectCloseResponse = components["schemas"]["ProjectCloseResponse"];
+export type ProjectUploadEvent = components["schemas"]["ProjectUploadEvent"];
+export type ProjectUploadEventsResponse = components["schemas"]["ProjectUploadEventsResponse"];
 
 export function fetchUploadSession(path: string): Promise<ProjectUploadSessionResponse> {
   const params = new URLSearchParams({ path });
   return apiRequest<ProjectUploadSessionResponse>(
     `/api/projects/upload-session?${params.toString()}`,
+  );
+}
+
+/**
+ * Cursor feed of external uploads; without `after` the backend only
+ * returns the current cursor as a baseline.
+ */
+export function fetchProjectUploadEvents(
+  path: string,
+  after?: number,
+): Promise<ProjectUploadEventsResponse> {
+  const params = new URLSearchParams({ path });
+  if (after !== undefined) {
+    params.set("after", String(after));
+  }
+  return apiRequest<ProjectUploadEventsResponse>(
+    `/api/projects/upload-events?${params.toString()}`,
   );
 }
 

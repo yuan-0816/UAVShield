@@ -1081,5 +1081,10 @@ export const zhTW = {
       chooseFileFirst: "請先選擇測項、檢測對象與檔案",
       success: "已上傳 {{name}} 至 {{testItem}}・{{target}}",
     },
+    uploadRealtime: {
+      noticeLabel: "外部上傳即時提示",
+      materialsReceived: "收到外部上傳素材 {{count}} 個：{{testItem}}・{{target}}",
+      dismiss: "關閉提示",
+    },
   },
 } as const;

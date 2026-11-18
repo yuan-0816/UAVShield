@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router-dom";
 
 import "../i18n";
+import type { InspectionWorkTarget } from "../api/inspectionWork";
 import { NavigationGuard } from "../components/NavigationGuard";
 import { UnsavedChangesProvider } from "../unsavedChanges";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
@@ -103,7 +104,14 @@ const projectToolsBody = {
   ],
 };
 
-function renderTab(props: { onSelectionChange?: (testItemId: string | null) => void } = {}) {
+function renderTab(
+  props: {
+    onSelectionChange?: (
+      testItemId: string | null,
+      target: InspectionWorkTarget | null,
+    ) => void;
+  } = {},
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -781,10 +789,10 @@ describe("作業工具選擇", () => {
     const user = userEvent.setup();
     renderTab({ onSelectionChange });
 
-    expect(onSelectionChange).toHaveBeenCalledWith(null);
+    expect(onSelectionChange).toHaveBeenCalledWith(null, null);
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
     expect(await screen.findByRole("heading", { name: "測項 6.1.1・UAV" })).toBeInTheDocument();
-    expect(onSelectionChange).toHaveBeenLastCalledWith("6.1.1");
+    expect(onSelectionChange).toHaveBeenLastCalledWith("6.1.1", "UAV");
   });
 });
