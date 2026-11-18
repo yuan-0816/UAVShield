@@ -73,43 +73,39 @@ describe("檢測工具管理", () => {
     expect(rows[2]).toHaveTextContent("啟用");
     expect(rows[2]).toHaveTextContent("7.95");
     expect(rows[3]).toHaveTextContent("Wireshark");
-    const cells = within(rows[3]).getAllByRole("cell");
+    const cells = within(rows[3] as HTMLElement).getAllByRole("cell");
     expect(cells[1]).toHaveTextContent("4.4.6");
     expect(cells[3]).toHaveTextContent("4.4.5");
     expect(cells[3]).toHaveTextContent("4.4.6");
   });
 
   it("新增工具送出名稱與版本並顯示新項目", async () => {
-    const stored: ToolBody[] = [
-      { tool_id: "t1", name: "Nmap", active: true, versions: ["7.95"] },
-    ];
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async (input, init) => {
-        const url = String(input);
-        if (url === "/api/tools" && (!init?.method || init.method === "GET")) {
-          return jsonResponse({ tools: stored });
-        }
-        if (url === "/api/tools" && init?.method === "POST") {
-          const body = JSON.parse(String(init.body)) as { name: string; version: string };
-          stored.push({
+    const stored: ToolBody[] = [{ tool_id: "t1", name: "Nmap", active: true, versions: ["7.95"] }];
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/tools" && (!init?.method || init.method === "GET")) {
+        return jsonResponse({ tools: stored });
+      }
+      if (url === "/api/tools" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { name: string; version: string };
+        stored.push({
+          tool_id: "created",
+          name: body.name,
+          active: true,
+          versions: [body.version],
+        });
+        return jsonResponse(
+          {
             tool_id: "created",
             name: body.name,
             active: true,
             versions: [body.version],
-          });
-          return jsonResponse(
-            {
-              tool_id: "created",
-              name: body.name,
-              active: true,
-              versions: [body.version],
-            },
-            201,
-          );
-        }
-        return jsonResponse({});
-      });
+          },
+          201,
+        );
+      }
+      return jsonResponse({});
+    });
     const user = userEvent.setup();
 
     renderPage();
@@ -121,8 +117,7 @@ describe("檢測工具管理", () => {
     await waitFor(() =>
       expect(
         fetchMock.mock.calls.some(
-          (call) =>
-            String(call[0]) === "/api/tools" && call[1]?.method === "POST",
+          (call) => String(call[0]) === "/api/tools" && call[1]?.method === "POST",
         ),
       ).toBe(true),
     );
@@ -159,13 +154,11 @@ describe("檢測工具管理", () => {
   });
 
   it("停用工具時送出啟用狀態切換", async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(
-        jsonResponse({
-          tools: [{ tool_id: "t2", name: "Wireshark", active: true, versions: ["4.4.5"] }],
-        }),
-      );
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      jsonResponse({
+        tools: [{ tool_id: "t2", name: "Wireshark", active: true, versions: ["4.4.5"] }],
+      }),
+    );
     const user = userEvent.setup();
 
     renderPage();
@@ -177,42 +170,38 @@ describe("檢測工具管理", () => {
     await waitFor(() =>
       expect(
         fetchMock.mock.calls.some(
-          (call) =>
-            String(call[0]) === "/api/tools/t2/deactivate" &&
-            call[1]?.method === "POST",
+          (call) => String(call[0]) === "/api/tools/t2/deactivate" && call[1]?.method === "POST",
         ),
       ).toBe(true),
     );
   });
 
   it("刪除仍被規範引用的工具時列出引用位置", async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async (input, init) => {
-        const url = String(input);
-        if (url === "/api/tools/t1" && init?.method === "DELETE") {
-          return jsonResponse(
-            errorBody("errors.inspectionTools.inUse", null, [
-              {
-                field_path: "standards.svid.6.6.1.1",
-                message_key: "errors.inspectionTools.reference",
-                params: {
-                  standard: "無人機資安規範",
-                  chapter: "無人機系統",
-                  testItem: "機體盤查",
-                },
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/tools/t1" && init?.method === "DELETE") {
+        return jsonResponse(
+          errorBody("errors.inspectionTools.inUse", null, [
+            {
+              field_path: "standards.svid.6.6.1.1",
+              message_key: "errors.inspectionTools.reference",
+              params: {
+                standard: "無人機資安規範",
+                chapter: "無人機系統",
+                testItem: "機體盤查",
               },
-            ]),
-            409,
-          );
-        }
-        if (url === "/api/tools" && (!init?.method || init.method === "GET")) {
-          return jsonResponse({
-            tools: [{ tool_id: "t1", name: "Wireshark", active: true, versions: ["4.4.5"] }],
-          });
-        }
-        return jsonResponse({});
-      });
+            },
+          ]),
+          409,
+        );
+      }
+      if (url === "/api/tools" && (!init?.method || init.method === "GET")) {
+        return jsonResponse({
+          tools: [{ tool_id: "t1", name: "Wireshark", active: true, versions: ["4.4.5"] }],
+        });
+      }
+      return jsonResponse({});
+    });
     const user = userEvent.setup();
 
     renderPage();
@@ -224,9 +213,7 @@ describe("檢測工具管理", () => {
     expect(
       await screen.findByText("此工具仍被下列規範測項引用，請先從測項移除關聯"),
     ).toBeInTheDocument();
-    expect(
-      await screen.findByText("無人機資安規範／無人機系統／機體盤查"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("無人機資安規範／無人機系統／機體盤查")).toBeInTheDocument();
     await waitFor(() =>
       expect(
         fetchMock.mock.calls.some(

@@ -185,9 +185,7 @@ describe("規範草稿身分編輯", () => {
     renderPage();
 
     expect(await screen.findByText("格式 YYYY-MM-DD，例如 2026-01-15")).toBeInTheDocument();
-    expect(
-      screen.getByText("完整單行文字，例如 數位韌性字第1155000517號"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("完整單行文字，例如 數位韌性字第1155000517號")).toBeInTheDocument();
     expect(screen.getByText("完整單行文字，例如 交航字第11500099111號")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "選擇日期" })).toBeInTheDocument();
   });
