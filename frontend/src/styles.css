@@ -778,3 +778,42 @@ body {
 .inspection-canvas-node--operation {
   background: #f6f8fa;
 }
+
+/* Drag grip: the only element that moves a node; text and figure areas use
+   .nodrag so editing never drags the node. */
+.inspection-canvas-node__drag {
+  flex: none;
+  height: 10px;
+  margin: -4px 0 2px;
+  cursor: grab;
+  border-radius: 4px;
+  background-image: radial-gradient(#afb8c1 1.2px, transparent 1.2px);
+  background-size: 7px 7px;
+  background-position: center;
+  background-repeat: repeat-x;
+}
+
+.inspection-canvas-node__textarea {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1f2328;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: none;
+}
+
+.inspection-canvas-node__textarea::placeholder {
+  color: #8b949e;
+}
+
+.inspection-canvas-edge-label {
+  position: absolute;
+  pointer-events: all;
+}

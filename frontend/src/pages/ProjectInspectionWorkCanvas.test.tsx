@@ -1,15 +1,37 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../i18n";
-import type { InspectionCanvasNode, InspectionScenario } from "../api/inspectionWork";
+import type {
+  InspectionCanvasNode,
+  InspectionConnection,
+  InspectionScenario,
+} from "../api/inspectionWork";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 
 // React Flow rendering makes these interaction tests heavier than average, and
 // the shared machine load pushes the default 5s limit into flake territory.
 vi.setConfig({ testTimeout: 15000 });
+
+// jsdom cannot reproduce pointer geometry, so the engine callbacks that a real
+// drag would invoke are driven directly; everything below them is our code.
+const capturedFlow = vi.hoisted(() => ({
+  current: null as Record<string, unknown> | null,
+}));
+
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@xyflow/react")>();
+  const React = await import("react");
+  return {
+    ...actual,
+    ReactFlow: (props: Record<string, unknown>) => {
+      capturedFlow.current = props;
+      return React.createElement(actual.ReactFlow as never, props as never);
+    },
+  };
+});
 
 function jsonResponse(body: unknown): Response {
   return { ok: true, status: 200, json: async () => body } as Response;
@@ -80,7 +102,134 @@ type ApiMockOptions = {
   onPut?: (body: Record<string, unknown>, server: ServerWork) => Response | null;
 };
 
-type RecordedPost = { path: string; body: Record<string, unknown> };
+type RecordedPost = { path: string; body: Record<string, unknown>; method: string };
+
+function applyNodeCommand(server: ServerWork, body: Record<string, unknown>): void {
+  const scenarioId = String(body["scenario_id"]);
+  const sourceId = String(body["source_node_id"]);
+  const kind = String(body["kind"] ?? "operation");
+  const resultType =
+    body["result_type"] === null || body["result_type"] === undefined
+      ? null
+      : (String(body["result_type"]) as NonNullable<InspectionCanvasNode["result_type"]>);
+  server.scenarios = server.scenarios.map((entry) => {
+    if (entry.scenario_id !== scenarioId) {
+      return entry;
+    }
+    const nodes = [...(entry.nodes ?? [])];
+    const connections = [...(entry.connections ?? [])];
+    const sourceIndex = nodes.findIndex((node) => node.node_id === sourceId);
+    const successor = connections.find((link) => link.source_node_id === sourceId);
+    let targetId: string;
+    if (kind === "result" && resultType !== null) {
+      const existing = nodes.find(
+        (node) => node.kind === "result" && node.result_type === resultType,
+      );
+      if (existing !== undefined) {
+        targetId = existing.node_id;
+      } else {
+        targetId = `node-${server.revision}`;
+        nodes.push({ node_id: targetId, kind: "result", text: "", result_type: resultType });
+      }
+    } else {
+      targetId = `node-${server.revision}`;
+      nodes.splice(sourceIndex + 1, 0, { node_id: targetId, kind: "operation", text: "" });
+      if (successor !== undefined) {
+        connections.forEach((link) => {
+          if (link.connection_id === successor.connection_id) {
+            link.source_node_id = targetId;
+          }
+        });
+      }
+    }
+    connections.push({
+      connection_id: `conn-${server.revision}`,
+      source_node_id: sourceId,
+      target_node_id: targetId,
+      source_handle: "right",
+      target_handle: "left",
+    });
+    return { ...entry, nodes, connections };
+  });
+}
+
+function applyConnectionCommand(server: ServerWork, body: Record<string, unknown>): void {
+  const scenarioId = String(body["scenario_id"]);
+  server.scenarios = server.scenarios.map((entry) => {
+    if (entry.scenario_id !== scenarioId) {
+      return entry;
+    }
+    const connections = [...(entry.connections ?? [])];
+    const connectionId =
+      typeof body["connection_id"] === "string"
+        ? (body["connection_id"] as string)
+        : `conn-${server.revision}`;
+    const record = {
+      connection_id: connectionId,
+      source_node_id: String(body["source_node_id"]),
+      target_node_id: String(body["target_node_id"]),
+      source_handle: (body["source_handle"] ?? "right") as InspectionConnection["source_handle"],
+      target_handle: (body["target_handle"] ?? "left") as InspectionConnection["target_handle"],
+    };
+    const index = connections.findIndex((link) => link.connection_id === connectionId);
+    if (index >= 0) {
+      connections[index] = record;
+    } else {
+      connections.push(record);
+    }
+    return { ...entry, connections };
+  });
+}
+
+function applyNodeDeletion(server: ServerWork, body: Record<string, unknown>): void {
+  const scenarioId = String(body["scenario_id"]);
+  const nodeId = String(body["node_id"]);
+  server.scenarios = server.scenarios.map((entry) => {
+    if (entry.scenario_id !== scenarioId) {
+      return entry;
+    }
+    const nodes = (entry.nodes ?? []).filter((node) => node.node_id !== nodeId);
+    const links = entry.connections ?? [];
+    const incoming = links.filter((link) => link.target_node_id === nodeId);
+    const outgoing = links.filter((link) => link.source_node_id === nodeId);
+    let connections = links.filter(
+      (link) => link.source_node_id !== nodeId && link.target_node_id !== nodeId,
+    );
+    const inLink = incoming[0];
+    const outLink = outgoing[0];
+    if (
+      inLink !== undefined &&
+      outLink !== undefined &&
+      inLink.source_node_id !== outLink.target_node_id
+    ) {
+      connections = [
+        ...connections,
+        {
+          connection_id: `conn-${server.revision}`,
+          source_node_id: inLink.source_node_id,
+          target_node_id: outLink.target_node_id,
+          source_handle: inLink.source_handle,
+          target_handle: outLink.target_handle,
+        },
+      ];
+    }
+    return { ...entry, nodes, connections };
+  });
+}
+
+function applyConnectionDeletion(server: ServerWork, body: Record<string, unknown>): void {
+  const scenarioId = String(body["scenario_id"]);
+  const connectionId = String(body["connection_id"]);
+  server.scenarios = server.scenarios.map((entry) => {
+    if (entry.scenario_id !== scenarioId) {
+      return entry;
+    }
+    return {
+      ...entry,
+      connections: (entry.connections ?? []).filter((link) => link.connection_id !== connectionId),
+    };
+  });
+}
 
 function mockInspectionApi(options: ApiMockOptions = {}) {
   const server = initialServerWork();
@@ -89,6 +238,7 @@ function mockInspectionApi(options: ApiMockOptions = {}) {
 
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
+    const method = init?.method ?? "GET";
     if (url.includes("/api/inspection-work/workspace")) {
       return jsonResponse(workspaceBody);
     }
@@ -101,9 +251,20 @@ function mockInspectionApi(options: ApiMockOptions = {}) {
         files: [],
       });
     }
-    if (init?.method === "POST") {
-      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-      posts.push({ path: url, body });
+    if (method === "DELETE") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      posts.push({ path: url, body, method });
+      server.revision += 1;
+      if (url.includes("scenario-node")) {
+        applyNodeDeletion(server, body);
+      } else if (url.includes("scenario-connection")) {
+        applyConnectionDeletion(server, body);
+      }
+      return jsonResponse({ ...server });
+    }
+    if (method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      posts.push({ path: url, body, method });
       server.revision += 1;
       if (url.includes("/inspection-work/scenario-step")) {
         const scenarioId = String(body["scenario_id"]);
@@ -123,16 +284,20 @@ function mockInspectionApi(options: ApiMockOptions = {}) {
           ...server.common_steps,
           { node_id: `step-${server.revision}`, kind: "operation", text: "" },
         ];
+      } else if (url.includes("/inspection-work/scenario-node")) {
+        applyNodeCommand(server, body);
+      } else if (url.includes("/inspection-work/scenario-connection")) {
+        applyConnectionCommand(server, body);
       } else if (url.includes("/inspection-work/scenario")) {
         server.scenarios = [
           ...server.scenarios,
-          { scenario_id: `scenario-${server.revision}`, name: "", nodes: [] },
+          { scenario_id: `scenario-${server.revision}`, name: "", nodes: [], connections: [] },
         ];
       }
       return jsonResponse({ ...server });
     }
-    if (init?.method === "PUT") {
-      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    if (method === "PUT") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       putBodies.push(body);
       const custom = options.onPut?.(body, server);
       if (custom !== null && custom !== undefined) {
@@ -215,7 +380,7 @@ describe("檢測作業畫布", () => {
     expect(screen.getByText("作業結果")).toBeInTheDocument();
     expect(screen.getByText("共用步驟 1")).toBeInTheDocument();
     expect(screen.getByDisplayValue("USB-A")).toBeInTheDocument();
-    expect(screen.getByText("操作步驟")).toBeInTheDocument();
+    expect(screen.getAllByPlaceholderText("尚未填寫操作內容")).toHaveLength(2);
     expect(
       within(frameOf("scenario-2")).getByPlaceholderText("請輸入情境名稱"),
     ).toBeInTheDocument();
@@ -313,7 +478,7 @@ describe("檢測作業畫布", () => {
     await waitFor(() =>
       expect(within(frame).queryByRole("button", { name: "新增第一個步驟" })).toBeNull(),
     );
-    expect(screen.getByText("操作步驟")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("尚未填寫操作內容")).toBeInTheDocument();
   });
 
   it("新增與刪除共用步驟後恢復起始點直連入口", async () => {
@@ -387,5 +552,362 @@ describe("檢測作業畫布", () => {
     expect(alert).toHaveTextContent("情境名稱重複，請改用不同名稱");
     expect(screen.getByText("儲存失敗")).toBeInTheDocument();
     expect(within(frame).getByDisplayValue("重複")).toBeInTheDocument();
+  });
+});
+
+function nodeOf(nodeId: string): HTMLElement {
+  const node = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
+  if (!(node instanceof HTMLElement)) {
+    throw new Error(`node ${nodeId} not found`);
+  }
+  return node;
+}
+
+async function addScenarioAndEntry(
+  user: ReturnType<typeof userEvent.setup>,
+  api: ReturnType<typeof mockInspectionApi>,
+): Promise<void> {
+  await user.click(await screen.findByRole("button", { name: "新增情境" }));
+  await waitFor(() => expect(api.posts).toHaveLength(1));
+  const frame = await waitFor(() => frameOf("scenario-1"));
+  await user.click(within(frame).getByRole("button", { name: "新增第一個步驟" }));
+  await waitFor(() => expect(api.posts).toHaveLength(2));
+  await waitFor(() =>
+    expect(document.querySelector('.react-flow__node[data-id="node-2"]')).not.toBeNull(),
+  );
+}
+
+describe("檢測作業畫布操作與結果節點", () => {
+  it("操作節點直接編輯多行文字並可保存空白內容", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    const textarea = screen.getByPlaceholderText("尚未填寫操作內容");
+    await user.type(textarea, "查驗步驟{Enter}第二行");
+    expect(api.putBodies).toHaveLength(0);
+    await user.tab();
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    expect(scenarios[0]?.nodes?.[0]?.text).toBe("查驗步驟\n第二行");
+    expect(screen.getByText("已儲存")).toBeInTheDocument();
+
+    await user.clear(textarea);
+    await user.tab();
+    await waitFor(() => expect(api.putBodies).toHaveLength(2));
+    const blank = api.putBodies[1]?.["scenarios"] as InspectionScenario[];
+    expect(blank[0]?.nodes?.[0]?.text).toBe("");
+  });
+
+  it("操作節點的＋提供新增操作與三種結果並立即連線", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    await user.click(screen.getByRole("button", { name: "新增後續節點" }));
+    expect(await screen.findByRole("menuitem", { name: "新增操作節點" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "新增通過結果" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "新增未通過結果" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "新增不適用結果" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("menuitem", { name: "新增通過結果" }));
+    await waitFor(() => expect(api.posts).toHaveLength(3));
+    expect(api.posts[2]?.path).toContain("/api/inspection-work/scenario-node");
+    expect(api.posts[2]?.body).toMatchObject({
+      scenario_id: "scenario-1",
+      source_node_id: "node-2",
+      kind: "result",
+      result_type: "pass",
+    });
+    await waitFor(() => expect(screen.getByText("通過")).toBeInTheDocument());
+    const scenario = api.server.scenarios[0];
+    expect(scenario?.nodes?.map((node) => node.kind)).toEqual(["operation", "result"]);
+    expect(scenario?.connections ?? []).toHaveLength(1);
+    expect(scenario?.connections?.[0]?.source_node_id).toBe("node-2");
+    expect(scenario?.connections?.[0]?.target_node_id).toBe(scenario?.nodes?.[1]?.node_id);
+  });
+
+  it("已有後續時＋只提供插入操作節點並自動改接前後流程", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    await user.click(screen.getByRole("button", { name: "新增後續節點" }));
+    await user.click(await screen.findByRole("menuitem", { name: "新增操作節點" }));
+    await waitFor(() => expect(api.posts).toHaveLength(3));
+    expect(screen.getAllByPlaceholderText("尚未填寫操作內容")).toHaveLength(2);
+
+    await user.click(screen.getAllByRole("button", { name: "新增後續節點" })[0] as HTMLElement);
+    expect(await screen.findByRole("menuitem", { name: "插入操作節點" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "新增操作節點" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "新增通過結果" })).toBeNull();
+
+    await user.click(screen.getByRole("menuitem", { name: "插入操作節點" }));
+    await waitFor(() => expect(api.posts).toHaveLength(4));
+    expect(api.posts[3]?.body).toMatchObject({
+      scenario_id: "scenario-1",
+      source_node_id: "node-2",
+      kind: "operation",
+    });
+    await waitFor(() => expect(screen.getAllByPlaceholderText("尚未填寫操作內容")).toHaveLength(3));
+    const scenario = api.server.scenarios[0];
+    expect(scenario?.nodes?.map((node) => node.node_id)).toEqual(["node-2", "node-4", "node-3"]);
+    expect(scenario?.connections ?? []).toHaveLength(2);
+    expect(
+      scenario?.connections?.find((link) => link.connection_id === "conn-3")?.source_node_id,
+    ).toBe("node-4");
+    expect(
+      scenario?.connections?.find((link) => link.connection_id === "conn-4")?.target_node_id,
+    ).toBe("node-4");
+  });
+
+  it("既有結果類型由＋連接至同一個結果節點", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      {
+        scenario_id: "scenario-1",
+        name: "情境",
+        nodes: [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "op-1", kind: "operation", text: "" },
+          { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+        ],
+        connections: [
+          {
+            connection_id: "conn-1",
+            source_node_id: "entry-1",
+            target_node_id: "op-1",
+            source_handle: "right",
+            target_handle: "left",
+          },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const triggers = screen.getAllByRole("button", { name: "新增後續節點" });
+    await user.click(triggers[1] as HTMLElement);
+    expect(await screen.findByRole("menuitem", { name: "連接至通過結果" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "新增通過結果" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "新增未通過結果" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("menuitem", { name: "連接至通過結果" }));
+    await waitFor(() => expect(api.posts).toHaveLength(1));
+    expect(api.posts[0]?.path).toContain("/api/inspection-work/scenario-node");
+    expect(api.posts[0]?.body).toMatchObject({
+      kind: "result",
+      result_type: "pass",
+      source_node_id: "op-1",
+    });
+    const scenario = api.server.scenarios[0];
+    expect(scenario?.nodes?.filter((node) => node.kind === "result")).toHaveLength(1);
+    expect(scenario?.connections ?? []).toHaveLength(2);
+    expect(
+      scenario?.connections?.filter((link) => link.target_node_id === "result-1"),
+    ).toHaveLength(1);
+  });
+
+  it("結果節點顯示類型與敘述且沒有後續新增入口", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      {
+        scenario_id: "scenario-1",
+        name: "情境",
+        nodes: [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+        ],
+        connections: [
+          {
+            connection_id: "conn-1",
+            source_node_id: "entry-1",
+            target_node_id: "result-1",
+            source_handle: "right",
+            target_handle: "left",
+          },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const entryNode = nodeOf("entry-1");
+    const resultNode = nodeOf("result-1");
+    expect(within(resultNode).getByText("通過")).toBeInTheDocument();
+    within(resultNode).getByPlaceholderText("尚未填寫結果敘述");
+    expect(within(resultNode).queryByRole("button", { name: "新增後續節點" })).toBeNull();
+    expect(resultNode.querySelectorAll(".react-flow__handle")).toHaveLength(4);
+    expect(entryNode.querySelectorAll(".react-flow__handle")).toHaveLength(8);
+    const handleIds = Array.from(entryNode.querySelectorAll(".react-flow__handle")).map((handle) =>
+      handle.getAttribute("data-handleid"),
+    );
+    expect(handleIds.sort()).toEqual([
+      "bottom",
+      "bottom",
+      "left",
+      "left",
+      "right",
+      "right",
+      "top",
+      "top",
+    ]);
+    expect(within(entryNode).queryByRole("button", { name: "刪除節點" })).toBeNull();
+    expect(within(resultNode).getByRole("button", { name: "刪除節點" })).toBeDisabled();
+
+    const narrative = within(resultNode).getByPlaceholderText("尚未填寫結果敘述");
+    await user.type(narrative, "查驗通過");
+    await user.tab();
+    await waitFor(() => {
+      const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[] | undefined;
+      expect(scenarios?.[0]?.nodes?.find((node) => node.node_id === "result-1")?.text).toBe(
+        "查驗通過",
+      );
+    });
+  });
+
+  it("刪除有文字的節點先確認影響，空白節點直接刪除並接回前後流程", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      {
+        scenario_id: "scenario-1",
+        name: "情境",
+        nodes: [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "op-1", kind: "operation", text: "查驗步驟" },
+          { node_id: "op-2", kind: "operation", text: "" },
+        ],
+        connections: [
+          {
+            connection_id: "conn-1",
+            source_node_id: "entry-1",
+            target_node_id: "op-1",
+            source_handle: "right",
+            target_handle: "left",
+          },
+          {
+            connection_id: "conn-2",
+            source_node_id: "op-1",
+            target_node_id: "op-2",
+            source_handle: "right",
+            target_handle: "left",
+          },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await user.click(within(nodeOf("op-1")).getByRole("button", { name: "刪除節點" }));
+    expect(await screen.findByText("此節點已填寫文字，刪除後將一併移除。")).toBeInTheDocument();
+    expect(screen.getByText("將同時移除或改接 2 條連線。")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "確認刪除" }));
+    await waitFor(() =>
+      expect(
+        api.posts.some(
+          (post) =>
+            post.method === "DELETE" &&
+            post.path.includes("scenario-node") &&
+            post.body["node_id"] === "op-1",
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(screen.getAllByPlaceholderText("尚未填寫操作內容")).toHaveLength(2));
+    const scenario = api.server.scenarios[0];
+    expect(scenario?.nodes?.map((node) => node.node_id)).toEqual(["entry-1", "op-2"]);
+    expect(scenario?.connections ?? []).toHaveLength(1);
+    expect(scenario?.connections?.[0]?.source_node_id).toBe("entry-1");
+    expect(scenario?.connections?.[0]?.target_node_id).toBe("op-2");
+
+    await user.click(within(nodeOf("op-2")).getByRole("button", { name: "刪除節點" }));
+    await waitFor(() =>
+      expect(
+        api.posts.some((post) => post.body["node_id"] === "op-2" && post.method === "DELETE"),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(screen.getAllByPlaceholderText("尚未填寫操作內容")).toHaveLength(1));
+    expect(api.server.scenarios[0]?.connections ?? []).toHaveLength(0);
+  });
+
+  it("沒有連入線的結果節點可以直接刪除", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      {
+        scenario_id: "scenario-1",
+        name: "情境",
+        nodes: [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+        ],
+        connections: [],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await user.click(within(nodeOf("result-1")).getByRole("button", { name: "刪除節點" }));
+    await waitFor(() =>
+      expect(
+        api.posts.some(
+          (post) =>
+            post.method === "DELETE" &&
+            post.path.includes("scenario-node") &&
+            post.body["node_id"] === "result-1",
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(screen.queryByText("通過")).toBeNull());
+    expect(api.server.scenarios[0]?.nodes ?? []).toHaveLength(1);
+  });
+
+  it("節點以拖曳把手移動並在放開後保存一次位置", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    const textareas = document.querySelectorAll(".inspection-canvas-node__textarea");
+    expect(textareas.length).toBeGreaterThan(0);
+    textareas.forEach((textarea) => expect(textarea.classList).toContain("nodrag"));
+    const grips = document.querySelectorAll(".inspection-canvas-node__drag");
+    expect(grips).toHaveLength(1);
+
+    const entryNode = nodeOf("node-2");
+    const grip = entryNode.querySelector(".inspection-canvas-node__drag");
+    expect(grip).not.toBeNull();
+
+    const flow = capturedFlow.current as {
+      onNodesChange?: (changes: unknown[]) => void;
+      onNodeDragStop?: (
+        event: unknown,
+        node: { id: string; position: { x: number; y: number } },
+      ) => void;
+    } | null;
+    expect(flow).not.toBeNull();
+    act(() => {
+      flow?.onNodesChange?.([
+        { type: "position", id: "node-2", position: { x: 628, y: 124 }, dragging: true },
+      ]);
+      flow?.onNodeDragStop?.(null, { id: "node-2", position: { x: 628, y: 124 } });
+    });
+
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    const position = scenarios[0]?.nodes?.[0]?.position;
+    expect(position).not.toBeNull();
+    expect(position?.x ?? 0).toBeGreaterThan(16);
+    expect(position?.y ?? 0).toBeGreaterThanOrEqual(64);
+    expect(api.putBodies).toHaveLength(1);
   });
 });

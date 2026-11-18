@@ -7,10 +7,13 @@ may be rewritten lives here.
 
 from __future__ import annotations
 
+import contextlib
+import os
 import uuid
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Protocol
 
 from uavshield.inspection_work.material_storage import (
     MaterialPathInvalidError,
@@ -18,8 +21,10 @@ from uavshield.inspection_work.material_storage import (
     MaterialWriteError,
     classify_upload,
     media_extension,
+    restore_entry_name,
     safe_suffix,
     scan_target_folder,
+    trash_entry_name,
 )
 from uavshield.inspection_work.models import (
     MAX_MATERIAL_DESCRIPTION_LENGTH,
@@ -27,13 +32,23 @@ from uavshield.inspection_work.models import (
     InspectionCanvasCommandRequest,
     InspectionCanvasNode,
     InspectionChapterNav,
+    InspectionConnection,
     InspectionMaterialConfirmMissingRequest,
+    InspectionMaterialCopyRequest,
+    InspectionMaterialDeleteRequest,
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
+    InspectionMaterialPurgeRequest,
     InspectionMaterialRecord,
+    InspectionMaterialRestoreRequest,
+    InspectionMaterialTrashListResponse,
     InspectionMode,
     InspectionModeSwitchRequest,
     InspectionScenario,
+    InspectionScenarioConnectionDeleteRequest,
+    InspectionScenarioConnectionRequest,
+    InspectionScenarioNodeDeleteRequest,
+    InspectionScenarioNodeRequest,
     InspectionTestItemNav,
     InspectionTestItemWork,
     InspectionWorkData,
@@ -44,6 +59,8 @@ from uavshield.inspection_work.models import (
     MaterialKind,
     MaterialPresence,
     MaterialRecordData,
+    MaterialTrashRecord,
+    ResultType,
     TargetMaterials,
     WorkStatus,
     WorkTarget,
@@ -97,6 +114,15 @@ class InspectionWorkWriteError(Exception):
     pass
 
 
+class StructureCommandRequest(Protocol):
+    """Fields every canvas structure command shares for lock/revision handling."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+
+
 class MaterialNotFoundError(Exception):
     """The addressed material does not exist for this target work."""
 
@@ -107,6 +133,26 @@ class MaterialDescriptionInvalidError(Exception):
 
 class MaterialNotMissingError(Exception):
     """The addressed material still exists, so its loss cannot be confirmed."""
+
+
+class MaterialInUseError(Exception):
+    """A photo still referenced by figure groups or steps cannot be deleted."""
+
+    def __init__(self, usages: list[str]) -> None:
+        super().__init__("material is still referenced")
+        self.usages = usages
+
+
+class MaterialPurgeConfirmRequiredError(Exception):
+    """Permanent deletion is only allowed after an explicit confirmation."""
+
+
+class MaterialCopySameTargetError(Exception):
+    """A cross-target copy must name a destination other than the source."""
+
+
+class MaterialCopySourceInvalidError(Exception):
+    """The source material has no physical file, so nothing can be copied."""
 
 
 def format_material_display_name(kind: MaterialKind, serial: int, description: str) -> str:
@@ -176,27 +222,50 @@ def structure_signature(
 ) -> tuple[Any, ...]:
     """Layout-independent canvas content used to detect real structure edits."""
     return (
-        tuple((node.node_id, node.kind, node.text) for node in common_steps),
+        tuple(_node_signature(node) for node in common_steps),
         tuple(
             (
                 scenario.scenario_id,
                 scenario.name,
-                tuple((node.node_id, node.kind, node.text) for node in scenario.nodes),
+                tuple(_node_signature(node) for node in scenario.nodes),
+                tuple(_connection_signature(connection) for connection in scenario.connections),
             )
             for scenario in scenarios
         ),
     )
 
 
+def _node_signature(node: InspectionCanvasNode) -> tuple[Any, ...]:
+    position = None if node.position is None else (node.position.x, node.position.y)
+    return (node.node_id, node.kind, node.text, node.result_type, position)
+
+
+def _connection_signature(connection: InspectionConnection) -> tuple[Any, ...]:
+    return (
+        connection.connection_id,
+        connection.source_node_id,
+        connection.target_node_id,
+        connection.source_handle,
+        connection.target_handle,
+    )
+
+
+def normalize_node_text(text: str) -> str:
+    """Trim only the outer whitespace of an operation/result text block."""
+    return text.strip()
+
+
 def validate_canvas(
     common_steps: list[InspectionCanvasNode], scenarios: list[InspectionScenario]
 ) -> list[ProjectIssue]:
-    """Ticket-05 canvas rules: unique names, operation-only nodes, operation entry.
+    """Canvas rules: unique ids/names, node kinds, result types, legal links.
 
-    Scenario names are unique per work after normalization, ignoring case; blank
-    names are allowed while editing. Until later tickets land, every node must be
-    an operation node, and a scenario that already has nodes must begin with its
-    unique operation entry node.
+    Scenario names are unique per work after normalization, ignoring case;
+    blank names are allowed while editing. Common steps stay operation-only;
+    scenarios accept operation and result nodes (decision nodes arrive with a
+    later ticket), the entry must be an operation, and every connection must
+    keep the decision tree executable: same scenario, no cycles, one successor
+    per node, and no merging into a non-result node.
     """
     issues: list[ProjectIssue] = []
     element_ids: set[str] = set()
@@ -214,6 +283,13 @@ def validate_canvas(
                 ProjectIssue(
                     f"common_steps.{index}.kind",
                     "errors.inspectionWork.invalidNodeKind",
+                )
+            )
+        if step.result_type is not None:
+            issues.append(
+                ProjectIssue(
+                    f"common_steps.{index}.result_type",
+                    "errors.inspectionWork.resultTypeNotAllowed",
                 )
             )
     seen: set[str] = set()
@@ -236,18 +312,305 @@ def validate_canvas(
                     "errors.inspectionWork.entryMustBeOperation",
                 )
             )
+        seen_result_types: set[ResultType] = set()
         for position, node in enumerate(scenario.nodes):
             claim_id(node.node_id, f"scenarios.{index}.nodes.{position}.node_id")
-            if position == 0:
-                continue
-            if node.kind != "operation":
+            field = f"scenarios.{index}.nodes.{position}"
+            if position > 0 and node.kind not in ("operation", "result"):
                 issues.append(
                     ProjectIssue(
-                        f"scenarios.{index}.nodes.{position}.kind",
-                        "errors.inspectionWork.invalidNodeKind",
+                        f"{field}.kind",
+                        "errors.inspectionWork.invalidScenarioNodeKind",
                     )
                 )
+            if node.kind == "operation" and node.result_type is not None:
+                issues.append(
+                    ProjectIssue(
+                        f"{field}.result_type",
+                        "errors.inspectionWork.resultTypeNotAllowed",
+                    )
+                )
+            if node.kind == "result":
+                if node.result_type is None:
+                    issues.append(
+                        ProjectIssue(
+                            f"{field}.result_type",
+                            "errors.inspectionWork.resultTypeRequired",
+                        )
+                    )
+                elif node.result_type in seen_result_types:
+                    issues.append(
+                        ProjectIssue(
+                            f"{field}.result_type",
+                            "errors.inspectionWork.duplicateResultType",
+                        )
+                    )
+                else:
+                    seen_result_types.add(node.result_type)
+        issues.extend(_validate_connections(index, scenario, claim_id))
     return issues
+
+
+def _validate_connections(
+    scenario_index: int,
+    scenario: InspectionScenario,
+    claim_id: Callable[[str, str], None],
+) -> list[ProjectIssue]:
+    """Legal in-scenario links: valid endpoints, one successor, no merge, no cycle."""
+    issues: list[ProjectIssue] = []
+    node_by_id = {node.node_id: node for node in scenario.nodes}
+    outgoing: dict[str, list[tuple[int, InspectionConnection]]] = {}
+    incoming: dict[str, list[tuple[int, InspectionConnection]]] = {}
+    graph: dict[str, list[str]] = {}
+
+    for position, connection in enumerate(scenario.connections):
+        field = f"scenarios.{scenario_index}.connections.{position}"
+        claim_id(connection.connection_id, f"{field}.connection_id")
+        source = node_by_id.get(connection.source_node_id)
+        target = node_by_id.get(connection.target_node_id)
+        if source is None or target is None:
+            endpoint_field = (
+                f"{field}.source_node_id" if source is None else f"{field}.target_node_id"
+            )
+            issues.append(
+                ProjectIssue(endpoint_field, "errors.inspectionWork.connectionEndpointInvalid")
+            )
+            continue
+        if connection.source_node_id == connection.target_node_id:
+            issues.append(
+                ProjectIssue(f"{field}.target_node_id", "errors.inspectionWork.connectionSelf")
+            )
+            continue
+        if source.kind == "result":
+            issues.append(
+                ProjectIssue(
+                    f"{field}.source_node_id",
+                    "errors.inspectionWork.connectionSourceInvalid",
+                )
+            )
+            continue
+        outgoing.setdefault(source.node_id, []).append((position, connection))
+        incoming.setdefault(target.node_id, []).append((position, connection))
+        graph.setdefault(source.node_id, []).append(target.node_id)
+
+    for links in outgoing.values():
+        if len(links) > 1:
+            position = links[1][0]
+            issues.append(
+                ProjectIssue(
+                    f"scenarios.{scenario_index}.connections.{position}.source_node_id",
+                    "errors.inspectionWork.duplicateSuccessor",
+                )
+            )
+    for node_id, links in incoming.items():
+        node = node_by_id.get(node_id)
+        if node is not None and node.kind == "operation" and len(links) > 1:
+            position = links[1][0]
+            issues.append(
+                ProjectIssue(
+                    f"scenarios.{scenario_index}.connections.{position}.target_node_id",
+                    "errors.inspectionWork.mergeIntoOperation",
+                )
+            )
+    if _has_cycle(graph):
+        issues.append(
+            ProjectIssue(
+                f"scenarios.{scenario_index}.connections",
+                "errors.inspectionWork.connectionCycle",
+            )
+        )
+    return issues
+
+
+def _has_cycle(graph: dict[str, list[str]]) -> bool:
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(node_id: str) -> bool:
+        if node_id in visiting:
+            return True
+        if node_id in visited:
+            return False
+        visiting.add(node_id)
+        for successor in graph.get(node_id, []):
+            if visit(successor):
+                return True
+        visiting.discard(node_id)
+        visited.add(node_id)
+        return False
+
+    return any(visit(node_id) for node_id in graph)
+
+
+def wire_new_node(
+    scenario: InspectionScenario, request: InspectionScenarioNodeRequest
+) -> InspectionScenario:
+    """Insert the requested node after its source and repair the links."""
+    source_position = next(
+        (
+            position
+            for position, node in enumerate(scenario.nodes)
+            if node.node_id == request.source_node_id
+        ),
+        None,
+    )
+    if source_position is None:
+        raise InspectionWorkNotFoundError
+    source = scenario.nodes[source_position]
+    if source.kind == "result":
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("source_node_id", "errors.inspectionWork.connectionSourceInvalid")]
+        )
+    successor = next(
+        (
+            connection
+            for connection in scenario.connections
+            if connection.source_node_id == source.node_id
+        ),
+        None,
+    )
+    nodes = list(scenario.nodes)
+    connections = list(scenario.connections)
+    source_handle = request.source_handle
+    target_handle = request.target_handle
+
+    if request.kind == "operation":
+        new_node = InspectionCanvasNode(node_id=uuid.uuid4().hex, kind="operation")
+        nodes.insert(source_position + 1, new_node)
+        target_id = new_node.node_id
+        if successor is not None:
+            connections = [
+                connection.model_copy(update={"source_node_id": new_node.node_id})
+                if connection.connection_id == successor.connection_id
+                else connection
+                for connection in connections
+            ]
+    else:
+        result_type = request.result_type
+        if result_type is None:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("result_type", "errors.inspectionWork.resultTypeRequired")]
+            )
+        if successor is not None:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("source_node_id", "errors.inspectionWork.resultHasSuccessor")]
+            )
+        existing = next(
+            (node for node in nodes if node.kind == "result" and node.result_type == result_type),
+            None,
+        )
+        if existing is None:
+            new_node = InspectionCanvasNode(
+                node_id=uuid.uuid4().hex, kind="result", result_type=result_type
+            )
+            nodes.append(new_node)
+            target_id = new_node.node_id
+        else:
+            target_id = existing.node_id
+
+    connections.append(
+        InspectionConnection(
+            connection_id=uuid.uuid4().hex,
+            source_node_id=source.node_id,
+            target_node_id=target_id,
+            source_handle=source_handle,
+            target_handle=target_handle,
+        )
+    )
+    return scenario.model_copy(update={"nodes": nodes, "connections": connections})
+
+
+def remove_scenario_node(scenario: InspectionScenario, node_id: str) -> InspectionScenario:
+    """Remove one node; a unique predecessor/successor pair is joined again."""
+    position = next(
+        (index for index, node in enumerate(scenario.nodes) if node.node_id == node_id),
+        None,
+    )
+    if position is None:
+        raise InspectionWorkNotFoundError
+    if position == 0:
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("node_id", "errors.inspectionWork.entryNotDeletable")]
+        )
+    node = scenario.nodes[position]
+    incoming = [
+        connection for connection in scenario.connections if connection.target_node_id == node_id
+    ]
+    outgoing = [
+        connection for connection in scenario.connections if connection.source_node_id == node_id
+    ]
+    if node.kind == "result" and incoming:
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("node_id", "errors.inspectionWork.resultReferenced")]
+        )
+    remaining = [
+        connection
+        for connection in scenario.connections
+        if connection.source_node_id != node_id and connection.target_node_id != node_id
+    ]
+    if len(incoming) == 1 and len(outgoing) == 1:
+        predecessor = incoming[0].source_node_id
+        successor = outgoing[0].target_node_id
+        if predecessor != successor:
+            remaining.append(
+                InspectionConnection(
+                    connection_id=uuid.uuid4().hex,
+                    source_node_id=predecessor,
+                    target_node_id=successor,
+                    source_handle=incoming[0].source_handle,
+                    target_handle=outgoing[0].target_handle,
+                )
+            )
+    nodes = [entry for entry in scenario.nodes if entry.node_id != node_id]
+    return scenario.model_copy(update={"nodes": nodes, "connections": remaining})
+
+
+def apply_connection_change(
+    scenario: InspectionScenario, request: InspectionScenarioConnectionRequest
+) -> InspectionScenario:
+    """Append a new connection or replace the addressed one, keeping its id."""
+    connections = list(scenario.connections)
+    if request.connection_id is None:
+        connections.append(
+            InspectionConnection(
+                connection_id=uuid.uuid4().hex,
+                source_node_id=request.source_node_id,
+                target_node_id=request.target_node_id,
+                source_handle=request.source_handle,
+                target_handle=request.target_handle,
+            )
+        )
+    else:
+        position = next(
+            (
+                index
+                for index, connection in enumerate(connections)
+                if connection.connection_id == request.connection_id
+            ),
+            None,
+        )
+        if position is None:
+            raise InspectionWorkNotFoundError
+        connections[position] = connections[position].model_copy(
+            update={
+                "source_node_id": request.source_node_id,
+                "target_node_id": request.target_node_id,
+                "source_handle": request.source_handle,
+                "target_handle": request.target_handle,
+            }
+        )
+    return scenario.model_copy(update={"connections": connections})
+
+
+def drop_connection(scenario: InspectionScenario, connection_id: str) -> InspectionScenario:
+    connections = [
+        connection
+        for connection in scenario.connections
+        if connection.connection_id != connection_id
+    ]
+    if len(connections) == len(scenario.connections):
+        raise InspectionWorkNotFoundError
+    return scenario.model_copy(update={"connections": connections})
 
 
 def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
@@ -320,9 +683,21 @@ class InspectionWorkService:
                 common_steps = (
                     request.common_steps if request.common_steps is not None else work.common_steps
                 )
+                common_steps = [
+                    step.model_copy(update={"text": normalize_node_text(step.text)})
+                    for step in common_steps
+                ]
                 scenarios = request.scenarios if request.scenarios is not None else work.scenarios
                 scenarios = [
-                    scenario.model_copy(update={"name": normalize_single_line(scenario.name)})
+                    scenario.model_copy(
+                        update={
+                            "name": normalize_single_line(scenario.name),
+                            "nodes": [
+                                node.model_copy(update={"text": normalize_node_text(node.text)})
+                                for node in scenario.nodes
+                            ],
+                        }
+                    )
                     for scenario in scenarios
                 ]
                 issues = validate_canvas(common_steps, scenarios)
@@ -411,9 +786,93 @@ class InspectionWorkService:
 
         return self._apply_structure_change(request, change)
 
+    def add_scenario_node(self, request: InspectionScenarioNodeRequest) -> InspectionWorkResponse:
+        """Create one operation or result node wired to its source (ticket 06).
+
+        Without a successor the node is appended and connected. With a
+        successor an operation node is inserted and the original connection is
+        rewired through it; result nodes are never inserted, and an existing
+        result type is reused instead of duplicated.
+        """
+        if request.kind == "result" and request.result_type is None:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("result_type", "errors.inspectionWork.resultTypeRequired")]
+            )
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    scenario = wire_new_node(scenario, request)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def delete_scenario_node(
+        self, request: InspectionScenarioNodeDeleteRequest
+    ) -> InspectionWorkResponse:
+        """Delete one scenario node; a middle operation rewires its chain (ticket 06)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    scenario = remove_scenario_node(scenario, request.node_id)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def save_scenario_connection(
+        self, request: InspectionScenarioConnectionRequest
+    ) -> InspectionWorkResponse:
+        """Create one connection, or reconnect the addressed one in place (ticket 06)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    scenario = apply_connection_change(scenario, request)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def delete_scenario_connection(
+        self, request: InspectionScenarioConnectionDeleteRequest
+    ) -> InspectionWorkResponse:
+        """Drop one connection while keeping both endpoint nodes (ticket 06)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    scenario = drop_connection(scenario, request.connection_id)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
     def _apply_structure_change(
         self,
-        request: InspectionCanvasCommandRequest,
+        request: StructureCommandRequest,
         change: Callable[[InspectionWorkData], InspectionWorkData],
     ) -> InspectionWorkResponse:
         """Run one structure command under the project lock with revision protection."""
@@ -427,6 +886,9 @@ class InspectionWorkService:
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
             updated = change(work)
+            issues = validate_canvas(updated.common_steps, updated.scenarios)
+            if issues:
+                raise InspectionWorkInvalidError(issues)
             updated = updated.model_copy(
                 update={
                     "revision": work.revision + 1,
@@ -554,7 +1016,7 @@ class InspectionWorkService:
                     document,
                     test_item_id,
                     target,
-                    TargetMaterials(photos=photos, files=files),
+                    materials.model_copy(update={"photos": photos, "files": files}),
                 )
                 self._persist(resolved, updated)
             return InspectionMaterialListResponse(
@@ -631,7 +1093,7 @@ class InspectionWorkService:
                     document,
                     test_item_id,
                     target,
-                    TargetMaterials(photos=photos, files=files),
+                    materials.model_copy(update={"photos": photos, "files": files}),
                 )
                 try:
                     self._persist(resolved, updated)
@@ -680,7 +1142,7 @@ class InspectionWorkService:
                 document,
                 request.test_item_id,
                 request.target,
-                TargetMaterials(photos=photos, files=files),
+                materials.model_copy(update={"photos": photos, "files": files}),
             )
             self._persist(resolved, updated_document)
             return record_response(updated_record, kind)
@@ -717,10 +1179,339 @@ class InspectionWorkService:
                     document,
                     request.test_item_id,
                     request.target,
-                    TargetMaterials(photos=photos, files=files),
+                    materials.model_copy(update={"photos": photos, "files": files}),
                 )
                 self._persist(resolved, updated_document)
             return record_response(record, kind)
+
+    def delete_material(self, request: InspectionMaterialDeleteRequest) -> MaterialTrashRecord:
+        """Move one unreferenced material into this target's own trash folder.
+
+        The physical file and its metadata move together: the file is renamed
+        first and the metadata commit rolls it back, so a failed write never
+        leaves a material that only exists on one side.
+        """
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, request.test_item_id, request.target)
+            materials = self._target_materials(document, request.test_item_id, request.target)
+            photos = dict(materials.photos)
+            files = dict(materials.files)
+            if request.material_id in photos:
+                kind: MaterialKind = "photo"
+                bucket = photos
+            elif request.material_id in files:
+                kind = "file"
+                bucket = files
+            else:
+                raise MaterialNotFoundError
+            record = bucket[request.material_id]
+            if record.usage_ids:
+                raise MaterialInUseError(list(record.usage_ids))
+
+            storage = MaterialStorage(resolved)
+            now = datetime.now()
+            deleted_date = now.strftime("%Y-%m-%d")
+            trash_folder = storage.trash_dir(
+                request.test_item_id, request.target, kind, deleted_date
+            )
+            try:
+                trash_folder.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise MaterialWriteError from error
+
+            trash_name = trash_entry_name(
+                trash_folder, record.original_filename, record.stored_filename, now
+            )
+            source = self._existing_material_path(storage, record.relative_path)
+            if source is not None:
+                storage.move_file(source, trash_folder / trash_name)
+
+            trash_record = MaterialTrashRecord(
+                material_id=record.material_id,
+                kind=kind,
+                serial=record.serial,
+                description=record.description,
+                display_name=record.display_name,
+                original_filename=record.original_filename,
+                stored_filename=trash_name,
+                relative_path=storage.trash_relative_path(
+                    request.test_item_id, request.target, kind, deleted_date, trash_name
+                ),
+                original_relative_path=record.relative_path,
+                size_bytes=record.size_bytes,
+                content_type=record.content_type,
+                presence=record.presence,
+                deleted_date=deleted_date,
+                deleted_at=now.strftime("%Y-%m-%dT%H:%M:%S"),
+            )
+            del bucket[request.material_id]
+            trash_bucket = dict(materials.trash)
+            trash_bucket[record.material_id] = trash_record
+            updated = self._replace_target_materials(
+                document,
+                request.test_item_id,
+                request.target,
+                TargetMaterials(photos=photos, files=files, trash=trash_bucket),
+            )
+            try:
+                self._persist(resolved, updated)
+            except InspectionWorkWriteError as error:
+                if source is not None:
+                    with contextlib.suppress(OSError):
+                        os.replace(trash_folder / trash_name, source)
+                raise MaterialWriteError from error
+            return trash_record
+
+    def restore_material(
+        self, request: InspectionMaterialRestoreRequest
+    ) -> InspectionMaterialRecord:
+        """Return one trashed material to its photo area or file room.
+
+        Usage links are never rebuilt: a restored photo starts as unused, and
+        a conflicting destination name is numbered automatically instead of
+        overwriting the material that is already there.
+        """
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, request.test_item_id, request.target)
+            materials = self._target_materials(document, request.test_item_id, request.target)
+            trash_bucket = dict(materials.trash)
+            entry = trash_bucket.get(request.material_id)
+            if entry is None:
+                raise MaterialNotFoundError
+            photos = dict(materials.photos)
+            files = dict(materials.files)
+            bucket = photos if entry.kind == "photo" else files
+
+            storage = MaterialStorage(resolved)
+            destination_dir = storage.material_dir(request.test_item_id, request.target, entry.kind)
+            try:
+                destination_dir.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise MaterialWriteError from error
+            restored_name = restore_entry_name(
+                destination_dir, entry.original_filename, entry.stored_filename
+            )
+            source = self._existing_material_path(storage, entry.relative_path)
+            if source is not None:
+                storage.move_file(source, destination_dir / restored_name)
+                presence: MaterialPresence = "normal"
+            elif entry.presence == "missing_confirmed":
+                presence = "missing_confirmed"
+            else:
+                presence = "missing"
+
+            record = MaterialRecordData(
+                material_id=entry.material_id,
+                serial=entry.serial,
+                description=entry.description,
+                display_name=entry.display_name,
+                original_filename=entry.original_filename,
+                stored_filename=restored_name,
+                relative_path=storage.relative_path(
+                    request.test_item_id, request.target, entry.kind, restored_name
+                ),
+                size_bytes=entry.size_bytes,
+                content_type=entry.content_type,
+                presence=presence,
+                usage_ids=[],
+            )
+            del trash_bucket[request.material_id]
+            bucket[record.material_id] = record
+            updated = materials.model_copy(
+                update={"photos": photos, "files": files, "trash": trash_bucket}
+            )
+            try:
+                self._persist(
+                    resolved,
+                    self._replace_target_materials(
+                        document, request.test_item_id, request.target, updated
+                    ),
+                )
+            except InspectionWorkWriteError as error:
+                if source is not None:
+                    with contextlib.suppress(OSError):
+                        os.replace(destination_dir / restored_name, source)
+                raise MaterialWriteError from error
+            return record_response(record, entry.kind)
+
+    def copy_material(self, request: InspectionMaterialCopyRequest) -> InspectionMaterialRecord:
+        """Create an independent material copy in another inspection target.
+
+        The copy gets a new material id, its own physical file, and its own
+        metadata without any usage link, so both materials live separate
+        lifecycles from here on.
+        """
+        if request.source_target == request.destination_target:
+            raise MaterialCopySameTargetError
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, request.test_item_id, request.source_target)
+            self._locate(document, standard, request.test_item_id, request.destination_target)
+
+            source_materials = self._target_materials(
+                document, request.test_item_id, request.source_target
+            )
+            if request.material_id in source_materials.photos:
+                kind: MaterialKind = "photo"
+                source_record = source_materials.photos[request.material_id]
+            elif request.material_id in source_materials.files:
+                kind = "file"
+                source_record = source_materials.files[request.material_id]
+            else:
+                raise MaterialNotFoundError
+
+            storage = MaterialStorage(resolved)
+            if self._existing_material_path(storage, source_record.relative_path) is None:
+                raise MaterialCopySourceInvalidError
+
+            destination_materials = self._target_materials(
+                document, request.test_item_id, request.destination_target
+            )
+            photos = dict(destination_materials.photos)
+            files = dict(destination_materials.files)
+            bucket = photos if kind == "photo" else files
+            serial = next_material_serial(bucket)
+            copy_id = uuid.uuid4().hex
+            suffix = stored_suffix(
+                kind, source_record.content_type, source_record.original_filename
+            )
+            stored_name = f"{copy_id}{suffix}"
+            relative_path = storage.clone_file(
+                source_record.relative_path,
+                request.test_item_id,
+                request.destination_target,
+                kind,
+                stored_name,
+            )
+            record = MaterialRecordData(
+                material_id=copy_id,
+                serial=serial,
+                description=source_record.description,
+                display_name=format_material_display_name(kind, serial, source_record.description),
+                original_filename=source_record.original_filename,
+                stored_filename=stored_name,
+                relative_path=relative_path,
+                size_bytes=source_record.size_bytes,
+                content_type=source_record.content_type,
+                presence="normal",
+                usage_ids=[],
+            )
+            bucket[copy_id] = record
+            updated = destination_materials.model_copy(update={"photos": photos, "files": files})
+            try:
+                self._persist(
+                    resolved,
+                    self._replace_target_materials(
+                        document, request.test_item_id, request.destination_target, updated
+                    ),
+                )
+            except InspectionWorkWriteError as error:
+                storage.remove(relative_path)
+                raise MaterialWriteError from error
+            return record_response(record, kind)
+
+    def purge_material(self, request: InspectionMaterialPurgeRequest) -> MaterialTrashRecord:
+        """Permanently delete one trashed material as a single operation.
+
+        The file is first renamed to a tombstone, then the metadata commit
+        decides the outcome: a failed commit renames the file back, and only
+        a committed metadata removal deletes the tombstone for good, so no
+        half state survives either failure.
+        """
+        if not request.confirm:
+            raise MaterialPurgeConfirmRequiredError
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, request.test_item_id, request.target)
+            materials = self._target_materials(document, request.test_item_id, request.target)
+            trash_bucket = dict(materials.trash)
+            entry = trash_bucket.get(request.material_id)
+            if entry is None:
+                raise MaterialNotFoundError
+
+            storage = MaterialStorage(resolved)
+            source = self._existing_material_path(storage, entry.relative_path)
+            tombstone: Path | None = None
+            if source is not None:
+                tombstone = source.with_name(f".{source.name}.deleting-{uuid.uuid4().hex}")
+                try:
+                    os.replace(source, tombstone)
+                except OSError as error:
+                    raise MaterialWriteError from error
+
+            del trash_bucket[request.material_id]
+            updated = self._replace_target_materials(
+                document,
+                request.test_item_id,
+                request.target,
+                materials.model_copy(update={"trash": trash_bucket}),
+            )
+            try:
+                self._persist(resolved, updated)
+            except InspectionWorkWriteError as error:
+                if tombstone is not None and source is not None:
+                    with contextlib.suppress(OSError):
+                        os.replace(tombstone, source)
+                raise MaterialWriteError from error
+
+            if tombstone is not None and source is not None:
+                try:
+                    tombstone.unlink()
+                except OSError as error:
+                    with contextlib.suppress(InspectionWorkWriteError):
+                        self._persist(resolved, document)
+                    with contextlib.suppress(OSError):
+                        os.replace(tombstone, source)
+                    raise MaterialWriteError from error
+            return entry
+
+    def list_material_trash(
+        self, raw_path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionMaterialTrashListResponse:
+        """Read this target's own trash, newest deletion date first."""
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, test_item_id, target)
+            materials = self._target_materials(document, test_item_id, target)
+            ordered = sorted(materials.trash.values(), key=lambda entry: (entry.kind, entry.serial))
+            ordered = sorted(ordered, key=lambda entry: entry.deleted_date, reverse=True)
+            return InspectionMaterialTrashListResponse(
+                project_id=document.project_id,
+                test_item_id=test_item_id,
+                target=target,
+                items=ordered,
+            )
+
+    @staticmethod
+    def _existing_material_path(storage: MaterialStorage, relative_path: str) -> Path | None:
+        """The physical file of a stored path, or None when it is absent."""
+        try:
+            candidate = storage.resolve(relative_path)
+        except MaterialPathInvalidError:
+            return None
+        return candidate if candidate.is_file() else None
 
     def material_content(
         self, raw_path: str, test_item_id: str, target: WorkTarget, material_id: str

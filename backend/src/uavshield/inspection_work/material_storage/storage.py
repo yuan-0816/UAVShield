@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -18,6 +19,7 @@ MATERIALS_DIR_NAME = "inspection-materials"
 PENDING_DIR_NAME = ".pending"
 PHOTOS_DIR_NAME = "photos"
 FILES_DIR_NAME = "files"
+TRASH_DIR_NAME = "trash"
 CHUNK_SIZE = 1024 * 1024
 HEAD_BYTES = 64
 
@@ -132,6 +134,58 @@ class MaterialStorage:
             name,
         )
         return "/".join(parts)
+
+    @staticmethod
+    def _bucket_name(kind: str) -> str:
+        return PHOTOS_DIR_NAME if kind == "photo" else FILES_DIR_NAME
+
+    def material_dir(self, test_item_id: str, target: str, kind: str) -> Path:
+        """The photo area or file room of one test item and inspection target."""
+        return self.target_dir(test_item_id, target) / self._bucket_name(kind)
+
+    def trash_dir(self, test_item_id: str, target: str, kind: str, date: str) -> Path:
+        """One target's own trash folder for a deletion date and a class."""
+        return (
+            self.target_dir(test_item_id, target)
+            / TRASH_DIR_NAME
+            / self._segment(date)
+            / self._bucket_name(kind)
+        )
+
+    def trash_relative_path(
+        self, test_item_id: str, target: str, kind: str, date: str, name: str
+    ) -> str:
+        parts = (
+            MATERIALS_DIR_NAME,
+            self._segment(test_item_id),
+            self._segment(target),
+            TRASH_DIR_NAME,
+            self._segment(date),
+            self._bucket_name(kind),
+            name,
+        )
+        return "/".join(parts)
+
+    def move_file(self, source: Path, destination: Path) -> None:
+        """Rename one promoted file to its destination inside the same project."""
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(source, destination)
+        except OSError as error:
+            raise MaterialWriteError from error
+
+    def clone_file(
+        self, source_relative_path: str, test_item_id: str, target: str, kind: str, name: str
+    ) -> str:
+        """Copy one existing material into another target folder (ticket 16)."""
+        try:
+            source = self.resolve(source_relative_path)
+            destination_dir = self.material_dir(test_item_id, target, kind)
+            destination_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination_dir / name)
+        except (OSError, MaterialPathInvalidError) as error:
+            raise MaterialWriteError from error
+        return self.relative_path(test_item_id, target, kind, name)
 
     def resolve(self, relative_path: str) -> Path:
         """Resolve a stored relative path, rejecting anything outside the area."""

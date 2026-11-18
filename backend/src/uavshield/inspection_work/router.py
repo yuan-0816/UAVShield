@@ -15,15 +15,25 @@ from uavshield.inspection_work.material_storage import (
 from uavshield.inspection_work.models import (
     InspectionCanvasCommandRequest,
     InspectionMaterialConfirmMissingRequest,
+    InspectionMaterialCopyRequest,
+    InspectionMaterialDeleteRequest,
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
+    InspectionMaterialPurgeRequest,
     InspectionMaterialRecord,
+    InspectionMaterialRestoreRequest,
     InspectionMaterialTargetRequest,
+    InspectionMaterialTrashListResponse,
     InspectionModeSwitchRequest,
+    InspectionScenarioConnectionDeleteRequest,
+    InspectionScenarioConnectionRequest,
+    InspectionScenarioNodeDeleteRequest,
+    InspectionScenarioNodeRequest,
     InspectionTestItemNav,
     InspectionWorkResponse,
     InspectionWorkSaveRequest,
     InspectionWorkspaceResponse,
+    MaterialTrashRecord,
     WorkTarget,
 )
 from uavshield.inspection_work.service import (
@@ -34,9 +44,13 @@ from uavshield.inspection_work.service import (
     InspectionWorkRevisionConflictError,
     InspectionWorkService,
     InspectionWorkWriteError,
+    MaterialCopySameTargetError,
+    MaterialCopySourceInvalidError,
     MaterialDescriptionInvalidError,
+    MaterialInUseError,
     MaterialNotFoundError,
     MaterialNotMissingError,
+    MaterialPurgeConfirmRequiredError,
 )
 from uavshield.projects.service import (
     ProjectCorruptError,
@@ -62,6 +76,18 @@ def _issues(issues: list[ProjectIssue]) -> list[ApiIssue]:
     return [
         ApiIssue(field_path=issue.field_path, message_key=issue.message_key, params={})
         for issue in issues
+    ]
+
+
+def _usage_issues(usages: list[str]) -> list[ApiIssue]:
+    """One structured issue per location that still references the photo."""
+    return [
+        ApiIssue(
+            field_path="material_id",
+            message_key="errors.inspectionWork.materialInUseLocation",
+            params={"location": usage},
+        )
+        for usage in usages
     ]
 
 
@@ -151,6 +177,36 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             "errors.inspectionWork.materialNotMissing",
             field_path="material_id",
         )
+    except MaterialInUseError as error:
+        return error_response(
+            409,
+            "material_in_use",
+            "errors.inspectionWork.materialInUse",
+            field_path="material_id",
+            params={"usages": ", ".join(error.usages)},
+            issues=_usage_issues(error.usages),
+        )
+    except MaterialPurgeConfirmRequiredError:
+        return error_response(
+            422,
+            "material_purge_confirm_required",
+            "errors.inspectionWork.materialPurgeConfirmRequired",
+            field_path="confirm",
+        )
+    except MaterialCopySameTargetError:
+        return error_response(
+            422,
+            "material_copy_same_target",
+            "errors.inspectionWork.materialCopySameTarget",
+            field_path="destination_target",
+        )
+    except MaterialCopySourceInvalidError:
+        return error_response(
+            422,
+            "material_copy_source_missing",
+            "errors.inspectionWork.materialCopySourceMissing",
+            field_path="material_id",
+        )
     except MaterialWriteError:
         return error_response(
             500, "material_write_failed", "errors.inspectionWork.materialWriteFailed"
@@ -197,6 +253,30 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.add_scenario_step(request))
 
+    @router.post("/inspection-work/scenario-node", response_model=InspectionWorkResponse)
+    def add_scenario_node(
+        request: InspectionScenarioNodeRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.add_scenario_node(request))
+
+    @router.delete("/inspection-work/scenario-node", response_model=InspectionWorkResponse)
+    def delete_scenario_node(
+        request: InspectionScenarioNodeDeleteRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.delete_scenario_node(request))
+
+    @router.post("/inspection-work/scenario-connection", response_model=InspectionWorkResponse)
+    def save_scenario_connection(
+        request: InspectionScenarioConnectionRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.save_scenario_connection(request))
+
+    @router.delete("/inspection-work/scenario-connection", response_model=InspectionWorkResponse)
+    def delete_scenario_connection(
+        request: InspectionScenarioConnectionDeleteRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.delete_scenario_connection(request))
+
     @router.post("/inspection-work/mode", response_model=InspectionTestItemNav)
     def switch_mode(
         request: InspectionModeSwitchRequest,
@@ -231,6 +311,51 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionMaterialConfirmMissingRequest,
     ) -> InspectionMaterialRecord | JSONResponse:
         return _run(lambda: service.confirm_material_missing(request))
+
+    @router.get(
+        "/inspection-work/materials/trash",
+        response_model=InspectionMaterialTrashListResponse,
+    )
+    def list_material_trash(
+        path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionMaterialTrashListResponse | JSONResponse:
+        return _run(lambda: service.list_material_trash(path, test_item_id, target))
+
+    @router.post(
+        "/inspection-work/materials/delete",
+        response_model=MaterialTrashRecord,
+    )
+    def delete_material(
+        request: InspectionMaterialDeleteRequest,
+    ) -> MaterialTrashRecord | JSONResponse:
+        return _run(lambda: service.delete_material(request))
+
+    @router.post(
+        "/inspection-work/materials/restore",
+        response_model=InspectionMaterialRecord,
+    )
+    def restore_material(
+        request: InspectionMaterialRestoreRequest,
+    ) -> InspectionMaterialRecord | JSONResponse:
+        return _run(lambda: service.restore_material(request))
+
+    @router.post(
+        "/inspection-work/materials/purge",
+        response_model=MaterialTrashRecord,
+    )
+    def purge_material(
+        request: InspectionMaterialPurgeRequest,
+    ) -> MaterialTrashRecord | JSONResponse:
+        return _run(lambda: service.purge_material(request))
+
+    @router.post(
+        "/inspection-work/materials/copy",
+        response_model=InspectionMaterialRecord,
+    )
+    def copy_material(
+        request: InspectionMaterialCopyRequest,
+    ) -> InspectionMaterialRecord | JSONResponse:
+        return _run(lambda: service.copy_material(request))
 
     @router.post(
         "/inspection-work/materials/upload",

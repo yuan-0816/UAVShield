@@ -1,10 +1,16 @@
-import type { InspectionCanvasNode, InspectionScenario } from "../api/inspectionWork";
+import type {
+  InspectionCanvasNode,
+  InspectionConnection,
+  InspectionScenario,
+} from "../api/inspectionWork";
 
-/** Pure layout for the formal inspection work canvas (ticket 05).
+/** Pure layout for the formal inspection work canvas (tickets 05 and 06).
 
-Positions are derived from the saved structure only: the system start point and
-final result sit at the edges, shared steps form one linear row, and scenario
-frames stack vertically between them with a uniform width.
+  Positions are derived from the saved structure only: the system start point and
+  final result sit at the edges, shared steps form one linear row, and scenario
+  frames stack vertically between them with a uniform width. Scenario frames
+  grow to contain their nodes; inner nodes use their saved position when present
+  and otherwise follow their order from left to right.
 */
 
 export type WorkStructure = {
@@ -12,11 +18,12 @@ export type WorkStructure = {
   scenarios: CanvasScenario[];
 };
 
-/** One scenario frame with its node list always present. */
+/** One scenario frame with its node list and connections always present. */
 export type CanvasScenario = {
   scenario_id: string;
   name: string;
   nodes: InspectionCanvasNode[];
+  connections: InspectionConnection[];
 };
 
 /** Normalize an API payload into the fully-required canvas structure. */
@@ -30,23 +37,28 @@ export function normalizeWorkStructure(raw: {
       scenario_id: scenario.scenario_id,
       name: scenario.name,
       nodes: scenario.nodes ?? [],
+      connections: scenario.connections ?? [],
     })),
   };
 }
 
 export type CanvasPoint = { x: number; y: number };
 
+export type CanvasSize = { width: number; height: number };
+
 export const CANVAS_LAYOUT = {
   start: { width: 140, height: 56 },
-  step: { width: 200, height: 88 },
+  step: { width: 200, height: 150 },
   stepGap: 64,
   addEntry: { width: 160, height: 44 },
-  scenario: { width: 480, height: 180 },
+  scenario: { width: 480, height: 220 },
   scenarioGap: 48,
   scenarioHeader: 48,
   scenarioPadding: 16,
   columnGap: 96,
-  operation: { width: 200, height: 80 },
+  operation: { width: 200, height: 132 },
+  result: { width: 200, height: 140 },
+  nodeGap: 48,
   final: { width: 160, height: 72 },
 } as const;
 
@@ -54,14 +66,79 @@ export const SYSTEM_START_ID = "system-start";
 export const SYSTEM_FINAL_ID = "system-final";
 export const ADD_COMMON_STEP_ID = "system-add-common-step";
 
+/** Fixed size used by layout math for one inner node of the given kind. */
+export function nodeSize(kind: InspectionCanvasNode["kind"]): CanvasSize {
+  return kind === "result" ? CANVAS_LAYOUT.result : CANVAS_LAYOUT.operation;
+}
+
+/** Default in-frame position for a node without a saved position. */
+export function defaultNodePosition(index: number): CanvasPoint {
+  return {
+    x:
+      CANVAS_LAYOUT.scenarioPadding +
+      index * (CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.nodeGap),
+    y: CANVAS_LAYOUT.scenarioHeader + CANVAS_LAYOUT.scenarioPadding,
+  };
+}
+
+/** Saved position relative to the scenario frame, or the ordered default. */
+export function innerNodePosition(
+  nodes: InspectionCanvasNode[],
+  nodeId: string,
+): { point: CanvasPoint; index: number } {
+  const index = nodes.findIndex((node) => node.node_id === nodeId);
+  const node = nodes[index];
+  if (node === undefined) {
+    return { point: { x: 0, y: 0 }, index: 0 };
+  }
+  const stored = node.position;
+  return {
+    point:
+      stored === null || stored === undefined
+        ? defaultNodePosition(index)
+        : { x: stored.x, y: stored.y },
+    index: index < 0 ? 0 : index,
+  };
+}
+
 export type CanvasLayout = {
   start: CanvasPoint;
   addCommonStep: CanvasPoint;
   steps: Record<string, CanvasPoint>;
   scenarios: Record<string, CanvasPoint>;
+  scenarioSizes: Record<string, CanvasSize>;
   operations: Record<string, CanvasPoint>;
   final: CanvasPoint;
 };
+
+type ScenarioPlacement = {
+  origin: CanvasPoint;
+  size: CanvasSize;
+  nodes: Record<string, CanvasPoint>;
+};
+
+/** Size one frame needs to contain its nodes, never smaller than the minimum. */
+function placeScenario(scenario: CanvasScenario): ScenarioPlacement {
+  const nodes: Record<string, CanvasPoint> = {};
+  let contentRight = 0;
+  let contentBottom = 0;
+  for (const node of scenario.nodes) {
+    const { point } = innerNodePosition(scenario.nodes, node.node_id);
+    nodes[node.node_id] = point;
+    const size = nodeSize(node.kind);
+    contentRight = Math.max(contentRight, point.x + size.width);
+    contentBottom = Math.max(contentBottom, point.y + size.height);
+  }
+  const width = Math.max(
+    CANVAS_LAYOUT.scenario.width,
+    contentRight + CANVAS_LAYOUT.scenarioPadding,
+  );
+  const height = Math.max(
+    CANVAS_LAYOUT.scenario.height,
+    contentBottom + CANVAS_LAYOUT.scenarioPadding,
+  );
+  return { origin: { x: 0, y: 0 }, size: { width, height }, nodes };
+}
 
 export function buildCanvasLayout(structure: WorkStructure): CanvasLayout {
   const { common_steps: steps, scenarios } = structure;
@@ -77,15 +154,40 @@ export function buildCanvasLayout(structure: WorkStructure): CanvasLayout {
     steps.length === 0
       ? flowEndX + CANVAS_LAYOUT.columnGap + CANVAS_LAYOUT.addEntry.width + CANVAS_LAYOUT.columnGap
       : flowEndX + CANVAS_LAYOUT.columnGap;
+
+  const placements = scenarios.map(placeScenario);
+  let uniformWidth: number = CANVAS_LAYOUT.scenario.width;
+  for (const placement of placements) {
+    uniformWidth = Math.max(uniformWidth, placement.size.width);
+  }
+
+  const scenarioPositions: Record<string, CanvasPoint> = {};
+  const scenarioSizes: Record<string, CanvasSize> = {};
+  const operationPositions: Record<string, CanvasPoint> = {};
+  let stackY = 0;
+  scenarios.forEach((scenario, index) => {
+    const placement = placements[index];
+    if (placement === undefined) {
+      return;
+    }
+    const origin = { x: scenarioX, y: stackY };
+    scenarioPositions[scenario.scenario_id] = origin;
+    scenarioSizes[scenario.scenario_id] = { width: uniformWidth, height: placement.size.height };
+    for (const node of scenario.nodes) {
+      const relative = placement.nodes[node.node_id] ?? { x: 0, y: 0 };
+      operationPositions[node.node_id] = {
+        x: origin.x + relative.x,
+        y: origin.y + relative.y,
+      };
+    }
+    stackY += placement.size.height + CANVAS_LAYOUT.scenarioGap;
+  });
+
   const finalX =
     scenarios.length > 0
-      ? scenarioX + CANVAS_LAYOUT.scenario.width + CANVAS_LAYOUT.columnGap
+      ? scenarioX + uniformWidth + CANVAS_LAYOUT.columnGap
       : flowEndX + CANVAS_LAYOUT.columnGap;
-  const stackHeight =
-    scenarios.length === 0
-      ? 0
-      : scenarios.length * CANVAS_LAYOUT.scenario.height +
-        (scenarios.length - 1) * CANVAS_LAYOUT.scenarioGap;
+  const stackHeight = stackY > 0 ? stackY - CANVAS_LAYOUT.scenarioGap : 0;
   const centerY = stackHeight / 2;
 
   const stepPositions: Record<string, CanvasPoint> = {};
@@ -96,19 +198,6 @@ export function buildCanvasLayout(structure: WorkStructure): CanvasLayout {
     };
   });
 
-  const scenarioPositions: Record<string, CanvasPoint> = {};
-  const operationPositions: Record<string, CanvasPoint> = {};
-  scenarios.forEach((scenario, index) => {
-    const scenarioY = index * (CANVAS_LAYOUT.scenario.height + CANVAS_LAYOUT.scenarioGap);
-    scenarioPositions[scenario.scenario_id] = { x: scenarioX, y: scenarioY };
-    scenario.nodes.forEach((node) => {
-      operationPositions[node.node_id] = {
-        x: scenarioX + CANVAS_LAYOUT.scenarioPadding,
-        y: scenarioY + CANVAS_LAYOUT.scenarioHeader + CANVAS_LAYOUT.scenarioPadding,
-      };
-    });
-  });
-
   return {
     start: { x: 0, y: centerY - CANVAS_LAYOUT.start.height / 2 },
     addCommonStep: {
@@ -117,6 +206,7 @@ export function buildCanvasLayout(structure: WorkStructure): CanvasLayout {
     },
     steps: stepPositions,
     scenarios: scenarioPositions,
+    scenarioSizes,
     operations: operationPositions,
     final: { x: finalX, y: centerY - CANVAS_LAYOUT.final.height / 2 },
   };
@@ -156,4 +246,23 @@ export function buildCanvasEdges(structure: WorkStructure): CanvasOuterEdge[] {
     connect(scenario.scenario_id, SYSTEM_FINAL_ID);
   }
   return edges;
+}
+
+export type CanvasInnerEdge = {
+  id: string;
+  source: string;
+  target: string;
+  sourceHandle: InspectionConnection["source_handle"];
+  targetHandle: InspectionConnection["target_handle"];
+};
+
+/** Editable decision tree connections of one scenario frame. */
+export function buildInnerEdges(scenario: CanvasScenario): CanvasInnerEdge[] {
+  return scenario.connections.map((connection) => ({
+    id: connection.connection_id,
+    source: connection.source_node_id,
+    target: connection.target_node_id,
+    sourceHandle: connection.source_handle,
+    targetHandle: connection.target_handle,
+  }));
 }

@@ -1,21 +1,27 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Progress, Radio, Tag } from "antd";
+import { Alert, Button, Input, Modal, Progress, Radio, Tag } from "antd";
 import type { TFunction } from "i18next";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
   confirmInspectionMaterialMissing,
+  copyInspectionMaterial,
+  deleteInspectionMaterial,
+  fetchInspectionMaterialTrash,
   fetchInspectionMaterials,
   inspectionMaterialContentUrl,
+  purgeInspectionMaterial,
+  restoreInspectionMaterial,
   scanInspectionMaterials,
   updateInspectionMaterialDescription,
   uploadInspectionMaterial,
   type InspectionMaterialListResponse,
   type InspectionMaterialRecord,
   type InspectionWorkTarget,
+  type MaterialTrashRecord,
 } from "../api/inspectionWork";
-import { translateApiError } from "../api/messages";
+import { translateApiError, translateApiIssues } from "../api/messages";
 
 type MaterialsProps = {
   projectPath: string;
@@ -75,9 +81,15 @@ function MaterialRow({
   target,
   record,
   onUpdated,
+  onRemoved,
+  copyTargets,
+  onCopied,
 }: MaterialsProps & {
   record: InspectionMaterialRecord;
   onUpdated: (r: InspectionMaterialRecord) => void;
+  onRemoved: () => void;
+  copyTargets: InspectionWorkTarget[];
+  onCopied: () => void;
 }) {
   const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
@@ -86,6 +98,12 @@ function MaterialRow({
   const [failure, setFailure] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [confirmFailure, setConfirmFailure] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailure, setDeleteFailure] = useState<unknown>(null);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [copyFailure, setCopyFailure] = useState<unknown>(null);
+  const [copyDestination, setCopyDestination] = useState<InspectionWorkTarget | null>(null);
 
   const kind: Kind = record.kind;
   const contentUrl = inspectionMaterialContentUrl(
@@ -132,6 +150,52 @@ function MaterialRow({
       setConfirmFailure(translateApiError(t, error));
     } finally {
       setConfirming(false);
+    }
+  }
+
+  async function moveToTrash(): Promise<void> {
+    if (deleting) return;
+    setDeleting(true);
+    setDeleteFailure(null);
+    try {
+      await deleteInspectionMaterial({
+        path: projectPath,
+        test_item_id: testItemId,
+        target,
+        material_id: record.material_id,
+      });
+      onRemoved();
+    } catch (error) {
+      setDeleteFailure(error);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function openCopy(): void {
+    setCopyDestination(copyTargets[0] ?? null);
+    setCopyFailure(null);
+    setCopyOpen(true);
+  }
+
+  async function copyToTarget(): Promise<void> {
+    if (copying || copyDestination === null) return;
+    setCopying(true);
+    setCopyFailure(null);
+    try {
+      await copyInspectionMaterial({
+        path: projectPath,
+        test_item_id: testItemId,
+        source_target: target,
+        destination_target: copyDestination,
+        material_id: record.material_id,
+      });
+      setCopyOpen(false);
+      onCopied();
+    } catch (error) {
+      setCopyFailure(error);
+    } finally {
+      setCopying(false);
     }
   }
 
@@ -218,6 +282,203 @@ function MaterialRow({
           )}
         </span>
       )}
+      <Button loading={deleting} onClick={() => void moveToTrash()}>
+        {t("inspectionWork.materials.moveToTrash")}
+      </Button>
+      <Button onClick={openCopy}>{t("inspectionWork.materials.copy")}</Button>
+      {deleteFailure !== null && (
+        <Alert
+          type="error"
+          message={t("inspectionWork.materials.deleteFailed")}
+          description={
+            <>
+              <span>{translateApiError(t, deleteFailure)}</span>
+              {translateApiIssues(t, deleteFailure).map((line) => (
+                <span key={line}>{line}</span>
+              ))}
+            </>
+          }
+          showIcon
+        />
+      )}
+      {copyOpen && (
+        <Modal
+          open
+          title={t("inspectionWork.materials.copyTitle")}
+          okText={t("inspectionWork.materials.copyConfirm")}
+          cancelText={t("inspectionWork.materials.copyCancel")}
+          okButtonProps={{ autoInsertSpace: false, disabled: copyDestination === null }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          confirmLoading={copying}
+          onOk={() => void copyToTarget()}
+          onCancel={() => {
+            setCopyOpen(false);
+            setCopyFailure(null);
+          }}
+        >
+          <p>{t("inspectionWork.materials.copyHint")}</p>
+          {copyTargets.length === 0 ? (
+            <p>{t("inspectionWork.materials.copyNoTargets")}</p>
+          ) : (
+            <Radio.Group
+              value={copyDestination}
+              onChange={(event) => setCopyDestination(event.target.value as InspectionWorkTarget)}
+              options={copyTargets.map((item) => ({
+                value: item,
+                label: t(`inspectionWork.targets.${item}`),
+              }))}
+              aria-label={t("inspectionWork.materials.copyTargetLabel")}
+            />
+          )}
+          {copyFailure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.copyFailed")}
+              description={translateApiError(t, copyFailure)}
+              showIcon
+            />
+          )}
+        </Modal>
+      )}
+    </li>
+  );
+}
+
+type TrashGroup = {
+  date: string;
+  photos: MaterialTrashRecord[];
+  files: MaterialTrashRecord[];
+};
+
+/** Newest deletion dates first, each date split into photo and file class. */
+function groupTrashItems(items: MaterialTrashRecord[]): TrashGroup[] {
+  const dates: string[] = [];
+  const byDate = new Map<string, TrashGroup>();
+  for (const item of items) {
+    let group = byDate.get(item.deleted_date);
+    if (group === undefined) {
+      group = { date: item.deleted_date, photos: [], files: [] };
+      byDate.set(item.deleted_date, group);
+      dates.push(item.deleted_date);
+    }
+    (item.kind === "photo" ? group.photos : group.files).push(item);
+  }
+  return dates
+    .sort()
+    .reverse()
+    .map((date) => byDate.get(date) as TrashGroup);
+}
+
+function TrashRow({
+  projectPath,
+  testItemId,
+  target,
+  record,
+  onRestored,
+  onPurged,
+}: MaterialsProps & {
+  record: MaterialTrashRecord;
+  onRestored: () => void;
+  onPurged: () => void;
+}) {
+  const { t } = useTranslation();
+  const [restoring, setRestoring] = useState(false);
+  const [restoreFailure, setRestoreFailure] = useState<unknown>(null);
+  const [purgeOpen, setPurgeOpen] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [purgeFailure, setPurgeFailure] = useState<unknown>(null);
+
+  async function restore(): Promise<void> {
+    if (restoring) return;
+    setRestoring(true);
+    setRestoreFailure(null);
+    try {
+      await restoreInspectionMaterial({
+        path: projectPath,
+        test_item_id: testItemId,
+        target,
+        material_id: record.material_id,
+      });
+      onRestored();
+    } catch (error) {
+      setRestoreFailure(error);
+    } finally {
+      setRestoring(false);
+    }
+  }
+
+  async function purge(): Promise<void> {
+    if (purging) return;
+    setPurging(true);
+    setPurgeFailure(null);
+    try {
+      await purgeInspectionMaterial({
+        path: projectPath,
+        test_item_id: testItemId,
+        target,
+        material_id: record.material_id,
+        confirm: true,
+      });
+      setPurgeOpen(false);
+      onPurged();
+    } catch (error) {
+      setPurgeFailure(error);
+    } finally {
+      setPurging(false);
+    }
+  }
+
+  return (
+    <li>
+      <span>{record.display_name}</span>
+      <span>{t("inspectionWork.materials.originalName", { value: record.original_filename })}</span>
+      <span>{formatSize(t, record.size_bytes)}</span>
+      <span>{t("inspectionWork.materials.deletedAt", { value: record.deleted_at })}</span>
+      <Button loading={restoring} onClick={() => void restore()}>
+        {t("inspectionWork.materials.restore")}
+      </Button>
+      <Button
+        onClick={() => {
+          setPurgeOpen(true);
+          setPurgeFailure(null);
+        }}
+      >
+        {t("inspectionWork.materials.purge")}
+      </Button>
+      {restoreFailure !== null && (
+        <Alert
+          type="error"
+          message={t("inspectionWork.materials.restoreFailed")}
+          description={translateApiError(t, restoreFailure)}
+          showIcon
+        />
+      )}
+      {purgeOpen && (
+        <Modal
+          open
+          title={t("inspectionWork.materials.purgeTitle")}
+          okText={t("inspectionWork.materials.purgeConfirm")}
+          cancelText={t("inspectionWork.materials.purgeCancel")}
+          okButtonProps={{ danger: true, autoInsertSpace: false }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          confirmLoading={purging}
+          onOk={() => void purge()}
+          onCancel={() => {
+            setPurgeOpen(false);
+            setPurgeFailure(null);
+          }}
+        >
+          <p>{t("inspectionWork.materials.purgeMessage", { name: record.display_name })}</p>
+          {purgeFailure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.purgeFailed")}
+              description={translateApiError(t, purgeFailure)}
+              showIcon
+            />
+          )}
+        </Modal>
+      )}
     </li>
   );
 }
@@ -226,7 +487,8 @@ export function ProjectInspectionWorkMaterials({
   projectPath,
   testItemId,
   target,
-}: MaterialsProps) {
+  copyTargets = [],
+}: MaterialsProps & { copyTargets?: InspectionWorkTarget[] }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const queryKey = ["inspection-materials", projectPath, testItemId, target];
@@ -236,6 +498,8 @@ export function ProjectInspectionWorkMaterials({
   const [refreshing, setRefreshing] = useState(false);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [presenceFilter, setPresenceFilter] = useState<PresenceFilter>("general");
+  const [view, setView] = useState<"list" | "trash">("list");
+  const [trashSearch, setTrashSearch] = useState("");
   const abortRef = useRef<AbortController>(new AbortController());
   const startedRef = useRef<Set<string>>(new Set());
   const counterRef = useRef(0);
@@ -248,6 +512,14 @@ export function ProjectInspectionWorkMaterials({
     enabled: scanned === destination,
   });
 
+  const trashQueryKey = ["inspection-material-trash", projectPath, testItemId, target];
+  const trashQuery = useQuery({
+    queryKey: trashQueryKey,
+    queryFn: () => fetchInspectionMaterialTrash(projectPath, testItemId, target),
+    retry: false,
+    enabled: view === "trash" && scanned === destination,
+  });
+
   // Adjust queue and scan leftovers as soon as the destination changes.
   const [previousDestination, setPreviousDestination] = useState(destination);
   if (previousDestination !== destination) {
@@ -255,6 +527,7 @@ export function ProjectInspectionWorkMaterials({
     setQueue([]);
     setScanError(null);
     setRefreshing(false);
+    setTrashSearch("");
   }
 
   /** One scan per opened material area; the plain list read follows it. */
@@ -364,6 +637,19 @@ export function ProjectInspectionWorkMaterials({
     );
   }
 
+  function handleRemoved(): void {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+
+  function handleCopied(): void {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+
+  function refreshTrash(): void {
+    void queryClient.invalidateQueries({ queryKey: trashQueryKey });
+    void queryClient.invalidateQueries({ queryKey });
+  }
+
   const allPhotos = materialsQuery.data?.photos ?? [];
   const allFiles = materialsQuery.data?.files ?? [];
   const matchesFilter = (record: InspectionMaterialRecord): boolean =>
@@ -381,9 +667,31 @@ export function ProjectInspectionWorkMaterials({
       ? "inspectionWork.materials.confirmedMissingEmpty"
       : "inspectionWork.materials.filesEmpty";
 
+  const trashItems = trashQuery.data?.items ?? [];
+  const search = trashSearch.trim().toLowerCase();
+  const matchedTrash =
+    search === ""
+      ? trashItems
+      : trashItems.filter(
+          (item) =>
+            item.original_filename.toLowerCase().includes(search) ||
+            item.display_name.toLowerCase().includes(search),
+        );
+  const trashGroups = groupTrashItems(matchedTrash);
+
   return (
     <section aria-label={t("inspectionWork.materials.sectionLabel")}>
       <h4>{t("inspectionWork.materials.title")}</h4>
+      <Radio.Group
+        value={view}
+        onChange={(event) => setView(event.target.value as "list" | "trash")}
+        optionType="button"
+        aria-label={t("inspectionWork.materials.viewToggle")}
+        options={[
+          { value: "list", label: t("inspectionWork.materials.viewList") },
+          { value: "trash", label: t("inspectionWork.materials.viewTrash") },
+        ]}
+      />
       <div>
         <input
           ref={inputRef}
@@ -455,7 +763,7 @@ export function ProjectInspectionWorkMaterials({
           showIcon
         />
       )}
-      {materialsQuery.isSuccess && (
+      {view === "list" && materialsQuery.isSuccess && (
         <div>
           <Radio.Group
             value={presenceFilter}
@@ -481,6 +789,9 @@ export function ProjectInspectionWorkMaterials({
                 target={target}
                 record={record}
                 onUpdated={handleUpdated}
+                onRemoved={handleRemoved}
+                copyTargets={copyTargets}
+                onCopied={handleCopied}
               />
             ))}
           </ul>
@@ -495,9 +806,79 @@ export function ProjectInspectionWorkMaterials({
                 target={target}
                 record={record}
                 onUpdated={handleUpdated}
+                onRemoved={handleRemoved}
+                copyTargets={copyTargets}
+                onCopied={handleCopied}
               />
             ))}
           </ul>
+        </div>
+      )}
+      {view === "trash" && (
+        <div>
+          <Input
+            value={trashSearch}
+            aria-label={t("inspectionWork.materials.trashSearchLabel")}
+            placeholder={t("inspectionWork.materials.trashSearchPlaceholder")}
+            onChange={(event) => setTrashSearch(event.target.value)}
+          />
+          {trashQuery.isError && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.loadTrashFailed")}
+              description={translateApiError(t, trashQuery.error)}
+              showIcon
+            />
+          )}
+          {trashQuery.isSuccess && (
+            <div>
+              {trashItems.length === 0 && <p>{t("inspectionWork.materials.trashEmpty")}</p>}
+              {trashItems.length > 0 && trashGroups.length === 0 && (
+                <p>{t("inspectionWork.materials.trashSearchEmpty")}</p>
+              )}
+              {trashGroups.map((group) => (
+                <div key={group.date}>
+                  <h5>{group.date}</h5>
+                  {group.photos.length > 0 && (
+                    <div>
+                      <h6>{t("inspectionWork.materials.trashKindPhoto")}</h6>
+                      <ul>
+                        {group.photos.map((record) => (
+                          <TrashRow
+                            key={record.material_id}
+                            projectPath={projectPath}
+                            testItemId={testItemId}
+                            target={target}
+                            record={record}
+                            onRestored={refreshTrash}
+                            onPurged={refreshTrash}
+                          />
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {group.files.length > 0 && (
+                    <div>
+                      <h6>{t("inspectionWork.materials.trashKindFile")}</h6>
+                      <ul>
+                        {group.files.map((record) => (
+                          <TrashRow
+                            key={record.material_id}
+                            projectPath={projectPath}
+                            testItemId={testItemId}
+                            target={target}
+                            record={record}
+                            onRestored={refreshTrash}
+                            onPurged={refreshTrash}
+                          />
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </section>
