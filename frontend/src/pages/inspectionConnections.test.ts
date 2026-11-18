@@ -138,7 +138,11 @@ function decisionNode(nodeId: string, optionIds: string[]): InspectionCanvasNode
 describe("判斷節點選項連線", () => {
   it("判斷節點只能從專屬選項連接埠拉出分支", () => {
     const state = structure(
-      scenario("s1", [operation("entry"), decisionNode("d1", ["opt-a", "opt-b"]), operation("op1")]),
+      scenario("s1", [
+        operation("entry"),
+        decisionNode("d1", ["opt-a", "opt-b"]),
+        operation("op1"),
+      ]),
     );
 
     expect(canConnect(state, { source: "d1", target: "op1", sourceHandle: "option:opt-a" })).toBe(
@@ -154,7 +158,12 @@ describe("判斷節點選項連線", () => {
     const state = structure(
       scenario(
         "s1",
-        [operation("entry"), decisionNode("d1", ["opt-a", "opt-b"]), operation("op1"), operation("op2")],
+        [
+          operation("entry"),
+          decisionNode("d1", ["opt-a", "opt-b"]),
+          operation("op1"),
+          operation("op2"),
+        ],
         [connection("conn-1", "d1", "op1")],
       ),
     );
@@ -189,9 +198,9 @@ describe("判斷節點選項連線", () => {
   it("操作節點不能使用選項連接埠", () => {
     const state = structure(scenario("s1", [operation("entry"), operation("op1")]));
 
-    expect(canConnect(state, { source: "entry", target: "op1", sourceHandle: "option:opt-a" })).toBe(
-      false,
-    );
+    expect(
+      canConnect(state, { source: "entry", target: "op1", sourceHandle: "option:opt-a" }),
+    ).toBe(false);
   });
 
   it("候選連線解析選項連接埠為選項識別碼", () => {

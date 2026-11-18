@@ -106,7 +106,8 @@ export function canConnect(
     )
   ) {
     return false;
-  }  if (
+  }
+  if (
     target.kind !== "result" &&
     connections.some((connection) => connection.target_node_id === target.node_id)
   ) {
@@ -144,8 +145,7 @@ export type NormalizedConnection = {
 */
 export function normalizeCandidate(candidate: ConnectionCandidate): NormalizedConnection {
   const rawSource = candidate.sourceHandle;
-  const fromOption =
-    typeof rawSource === "string" && rawSource.startsWith(OPTION_HANDLE_PREFIX);
+  const fromOption = typeof rawSource === "string" && rawSource.startsWith(OPTION_HANDLE_PREFIX);
   return {
     source: candidate.source,
     target: candidate.target,

@@ -22,7 +22,7 @@ import type {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Alert, Button, Dropdown, Input, Radio } from "antd";
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { InspectionHandleSide, InspectionResultType } from "../api/inspectionWork";
@@ -398,37 +398,18 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
 
 function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
   const { t } = useTranslation();
-  const [focusedOptionId, setFocusedOptionId] = useState<string | null>(null);
   const dragFromRef = useRef<number | null>(null);
-
-  // First press on a row (including its text) picks the answer; while a row's
-  // text is focused, further presses only edit it.
-  function handleRowPress(optionId: string, event: ReactMouseEvent): void {
-    const target = event.target as HTMLElement;
-    if (target.closest("button") !== null || target.closest(".react-flow__handle") !== null) {
-      return;
-    }
-    if (target instanceof HTMLInputElement && target.type === "radio") {
-      return;
-    }
-    if (focusedOptionId === optionId || data.answer === optionId) {
-      return;
-    }
-    data.onAnswer(optionId);
-  }
 
   const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
   return (
-    <div
-      className={`inspection-canvas-node inspection-canvas-node--decision nodrag${errorClass}`}
-    >
+    <div className={`inspection-canvas-node inspection-canvas-node--decision nodrag${errorClass}`}>
       <DragGrip />
       {data.pathState === "pending" && <PathPendingBadge />}
       <span className="inspection-canvas-node__label">
         {t("inspectionWork.canvas.decisionQuestionLabel")}
       </span>
       <input
-        className="inspection-canvas-node__question"
+        className="inspection-canvas-node__question nodrag"
         value={data.question}
         aria-label={t("inspectionWork.canvas.decisionQuestionLabel")}
         placeholder={t("inspectionWork.canvas.decisionQuestionPlaceholder")}
@@ -444,8 +425,7 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
         {data.options.map((option, index) => (
           <div
             key={option.option_id}
-            className="inspection-canvas-option"
-            onMouseDown={(event) => handleRowPress(option.option_id, event)}
+            className="inspection-canvas-option nodrag"
             onDragOver={(event) => event.preventDefault()}
             onDrop={(event) => {
               event.preventDefault();
@@ -481,16 +461,12 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
               }}
             />
             <input
-              className="inspection-canvas-option__text"
+              className="inspection-canvas-option__text nodrag"
               value={option.text}
               aria-label={t("inspectionWork.canvas.optionLabel", { index: index + 1 })}
               placeholder={t("inspectionWork.canvas.optionPlaceholder")}
               disabled={data.blocked}
-              onFocus={() => setFocusedOptionId(option.option_id)}
-              onBlur={() => {
-                setFocusedOptionId(null);
-                data.onCommit();
-              }}
+              onBlur={data.onCommit}
               onChange={(event) => data.onEditOption(option.option_id, event.target.value)}
             />
             <Dropdown
@@ -505,8 +481,6 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
                 size="small"
                 disabled={data.blocked}
                 aria-label={t("inspectionWork.canvas.addNextLabel")}
-                onMouseDown={(event) => event.stopPropagation()}
-                onClick={(event) => event.stopPropagation()}
               >
                 ＋
               </Button>
@@ -515,11 +489,7 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
               size="small"
               danger
               disabled={data.blocked}
-              onMouseDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                data.onDeleteOption(option.option_id);
-              }}
+              onClick={() => data.onDeleteOption(option.option_id)}
             >
               {t("inspectionWork.canvas.deleteOption")}
             </Button>
@@ -648,12 +618,7 @@ export type InspectionWorkCanvasProps = {
   onEditOption: (nodeId: string, optionId: string, text: string) => void;
   onAddOption: (scenarioId: string, nodeId: string) => void;
   onDeleteOption: (scenarioId: string, nodeId: string, optionId: string) => void;
-  onReorderOption: (
-    scenarioId: string,
-    nodeId: string,
-    fromIndex: number,
-    toIndex: number,
-  ) => void;
+  onReorderOption: (scenarioId: string, nodeId: string, fromIndex: number, toIndex: number) => void;
   onAnswer: (scenarioId: string, nodeId: string, optionId: string) => void;
   onDeleteNode: (scenarioId: string, nodeId: string) => void;
   onConnect: (scenarioId: string, candidate: NormalizedConnection) => void;
@@ -719,8 +684,7 @@ function CanvasFlow({
     structure.scenarios.map((scenario) => [scenario.scenario_id, computeScenarioPath(scenario)]),
   );
   const emptyPath: ScenarioPath = { nodes: {}, edges: {} };
-  const pathOf = (scenarioId: string): ScenarioPath =>
-    pathByScenario.get(scenarioId) ?? emptyPath;
+  const pathOf = (scenarioId: string): ScenarioPath => pathByScenario.get(scenarioId) ?? emptyPath;
 
   /** Structure errors drawn on the decision node while editing (ticket 07). */
   const decisionErrors = (question: string, options: { text: string }[]): string[] => {
@@ -974,11 +938,7 @@ function CanvasFlow({
         }),
       ];
     };
-    const handleMenuAdd = (
-      sourceId: string,
-      key: string,
-      sourceOptionId: string | null,
-    ): void => {
+    const handleMenuAdd = (sourceId: string, key: string, sourceOptionId: string | null): void => {
       if (key === "operation" || key === "decision") {
         onAddNode(scenarioId, sourceId, key, null, sourceOptionId);
       } else if (key.startsWith("result:")) {
@@ -1039,8 +999,7 @@ function CanvasFlow({
             errors: decisionErrors(question, options),
             blocked: commandsBlocked,
             onEditQuestion: (value: string) => onEditQuestion(id, value),
-            onEditOption: (optionId: string, value: string) =>
-              onEditOption(id, optionId, value),
+            onEditOption: (optionId: string, value: string) => onEditOption(id, optionId, value),
             onCommit: onCommitText,
             onAnswer: (optionId: string) => onAnswer(scenarioId, id, optionId),
             onAddOption: () => onAddOption(scenarioId, id),
@@ -1048,8 +1007,7 @@ function CanvasFlow({
             onReorderOption: (fromIndex: number, toIndex: number) =>
               onReorderOption(scenarioId, id, fromIndex, toIndex),
             optionMenuItems: (optionId: string) => menuItems(id, optionId),
-            onAddOptionNode: (optionId: string, key: string) =>
-              handleMenuAdd(id, key, optionId),
+            onAddOptionNode: (optionId: string, key: string) => handleMenuAdd(id, key, optionId),
             onDelete: () => onDeleteNode(scenarioId, id),
           },
         });
@@ -1178,13 +1136,7 @@ function CanvasFlow({
         </ReactFlow>
       </div>
       {infoMessage !== null && (
-        <Alert
-          type="info"
-          message={infoMessage}
-          showIcon
-          closable
-          onClose={onDismissInfo}
-        />
+        <Alert type="info" message={infoMessage} showIcon closable onClose={onDismissInfo} />
       )}
       {commandError !== null && (
         <Alert

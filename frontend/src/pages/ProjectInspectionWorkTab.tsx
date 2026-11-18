@@ -512,9 +512,7 @@ function mergeScenarioAnswers(
   server: WorkStructure,
   scenarioId: string,
 ): WorkStructure {
-  const serverScenario = server.scenarios.find(
-    (scenario) => scenario.scenario_id === scenarioId,
-  );
+  const serverScenario = server.scenarios.find((scenario) => scenario.scenario_id === scenarioId);
   if (serverScenario === undefined) {
     return local;
   }
@@ -942,9 +940,7 @@ function WorkEditor({
         <ul>
           {hasText && <li>{t("inspectionWork.canvas.deleteOptionHasText")}</li>}
           {branchCount > 0 && (
-            <li>
-              {t("inspectionWork.canvas.deleteOptionBranches", { count: branchCount })}
-            </li>
+            <li>{t("inspectionWork.canvas.deleteOptionBranches", { count: branchCount })}</li>
           )}
           {isCurrentAnswer && <li>{t("inspectionWork.canvas.deleteOptionAnswer")}</li>}
         </ul>
