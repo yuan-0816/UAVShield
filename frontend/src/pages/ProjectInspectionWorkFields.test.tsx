@@ -155,9 +155,64 @@ function mockInspectionApi(options: MockOptions = {}) {
       common_fields: commonFields.map((record) => ({
         ...record,
         value: server.common_field_values[record.field_id] ?? "",
+        references: fieldReferences(record.field_id),
       })),
-      scenario_fields: [],
+      scenario_fields: server.scenarios.map((scenario) => ({
+        scenario_id: scenario.scenario_id,
+        scenario_name: scenario.name,
+        fields: Object.entries(scenario.fields ?? {}).map(([fieldId, definition]) => ({
+          field_id: fieldId,
+          name: definition.name,
+          value: scenario.field_values?.[fieldId] ?? "",
+          references: fieldReferences(fieldId),
+        })),
+      })),
     };
+  }
+
+  function tokensIn(text: string): string[] {
+    const pattern = new RegExp(
+      `${FIELD_TOKEN_START}f:([^${FIELD_TOKEN_START}${FIELD_TOKEN_END}]+)${FIELD_TOKEN_END}`,
+      "g",
+    );
+    const found: string[] = [];
+    let match = pattern.exec(text);
+    while (match !== null) {
+      found.push(match[1] ?? "");
+      match = pattern.exec(text);
+    }
+    return found;
+  }
+
+  function fieldReferences(fieldId: string): unknown[] {
+    const references: unknown[] = [];
+    server.common_steps.forEach((step, index) => {
+      if (tokensIn(step.text).includes(fieldId)) {
+        references.push({
+          work_target: "UAV",
+          scenario_id: null,
+          scenario_name: "",
+          node_id: step.node_id,
+          node_kind: "common_step",
+          node_index: index,
+        });
+      }
+    });
+    server.scenarios.forEach((scenario) => {
+      (scenario.nodes ?? []).forEach((node, index) => {
+        if (tokensIn(node.text).includes(fieldId)) {
+          references.push({
+            work_target: "UAV",
+            scenario_id: scenario.scenario_id,
+            scenario_name: scenario.name,
+            node_id: node.node_id,
+            node_kind: node.kind === "result" ? "result" : "operation",
+            node_index: index,
+          });
+        }
+      });
+    });
+    return references;
   }
 
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -269,6 +324,141 @@ function mockInspectionApi(options: MockOptions = {}) {
         ];
       }
       return jsonResponse({ ...server });
+    }
+    if (method === "PATCH" || method === "DELETE") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      posts.push({ path: url, body });
+      const notFound = errorResponse(404, {
+        code: "inspection_field_not_found",
+        message_key: "errors.inspectionWork.fieldNotFound",
+        field_path: null,
+        params: {},
+        issues: [],
+      });
+      if (url.endsWith("/inspection-work/field")) {
+        const fieldId = String(body["field_id"]);
+        const index = commonFields.findIndex((record) => record.field_id === fieldId);
+        if (index < 0) {
+          return notFound;
+        }
+        if (method === "PATCH") {
+          const name = String(body["name"] ?? "").trim();
+          if (name === "") {
+            return invalidResponse("name", "errors.inspectionWork.fieldNameRequired");
+          }
+          if (
+            commonFields.some(
+              (record, position) =>
+                position !== index && record.name.toLowerCase() === name.toLowerCase(),
+            )
+          ) {
+            return invalidResponse("name", "errors.inspectionWork.duplicateFieldName");
+          }
+          commonFields[index] = { ...(commonFields[index] as FieldRecord), name };
+          return jsonResponse(fieldsResponse());
+        }
+        if (fieldReferences(fieldId).length > 0) {
+          return errorResponse(409, {
+            code: "inspection_field_in_use",
+            message_key: "errors.inspectionWork.fieldInUse",
+            field_path: "field_id",
+            params: {},
+            issues: [
+              {
+                field_path: "field_id",
+                message_key: "errors.inspectionWork.fieldInUseLocation",
+                params: { location: "UAV / 共用步驟 1" },
+              },
+            ],
+          });
+        }
+        if ((server.common_field_values[fieldId] ?? "") !== "" && body["confirm"] !== true) {
+          return errorResponse(422, {
+            code: "inspection_field_confirm_required",
+            message_key: "errors.inspectionWork.fieldConfirmRequired",
+            field_path: "confirm",
+            params: {},
+            issues: [],
+          });
+        }
+        commonFields.splice(index, 1);
+        delete server.common_field_values[fieldId];
+        return jsonResponse(fieldsResponse());
+      }
+      if (url.endsWith("/inspection-work/scenario-field")) {
+        if (Number(body["expected_revision"]) !== server.revision) {
+          return errorResponse(409, {
+            code: "inspection_work_revision_conflict",
+            message_key: "errors.inspectionWork.revisionConflict",
+            field_path: null,
+            params: {
+              expected: String(body["expected_revision"]),
+              actual: String(server.revision),
+            },
+            issues: [],
+          });
+        }
+        const scenario = server.scenarios.find(
+          (entry) => entry.scenario_id === String(body["scenario_id"]),
+        );
+        const fieldId = String(body["field_id"]);
+        if (scenario === undefined || (scenario.fields ?? {})[fieldId] === undefined) {
+          return notFound;
+        }
+        if (method === "PATCH") {
+          const name = String(body["name"] ?? "").trim();
+          if (name === "") {
+            return invalidResponse("name", "errors.inspectionWork.fieldNameRequired");
+          }
+          if (
+            Object.entries(scenario.fields ?? {}).some(
+              ([id, definition]) =>
+                id !== fieldId && definition.name.toLowerCase() === name.toLowerCase(),
+            )
+          ) {
+            return invalidResponse("name", "errors.inspectionWork.duplicateFieldName");
+          }
+          scenario.fields = {
+            ...(scenario.fields ?? {}),
+            [fieldId]: { field_id: fieldId, name },
+          };
+          server.revision += 1;
+          return jsonResponse({ ...server });
+        }
+        if (fieldReferences(fieldId).length > 0) {
+          return errorResponse(409, {
+            code: "inspection_field_in_use",
+            message_key: "errors.inspectionWork.fieldInUse",
+            field_path: "field_id",
+            params: {},
+            issues: [
+              {
+                field_path: "field_id",
+                message_key: "errors.inspectionWork.fieldInUseLocation",
+                params: { location: "UAV / USB-A / 操作節點 1" },
+              },
+            ],
+          });
+        }
+        if ((scenario.field_values?.[fieldId] ?? "") !== "" && body["confirm"] !== true) {
+          return errorResponse(422, {
+            code: "inspection_field_confirm_required",
+            message_key: "errors.inspectionWork.fieldConfirmRequired",
+            field_path: "confirm",
+            params: {},
+            issues: [],
+          });
+        }
+        const rest = { ...(scenario.fields ?? {}) };
+        delete rest[fieldId];
+        scenario.fields = rest;
+        const restValues = { ...(scenario.field_values ?? {}) };
+        delete restValues[fieldId];
+        scenario.field_values = restValues;
+        server.revision += 1;
+        return jsonResponse({ ...server });
+      }
+      throw new Error(`unexpected ${url}`);
     }
     if (method === "PUT") {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
@@ -509,5 +699,183 @@ describe("插入欄位與就地新增", () => {
     const steps = api.putBodies[api.putBodies.length - 1]?.["common_steps"] as InspectionCanvasNode[];
     expect(steps[0]?.text).toContain(token("field-3"));
     expect(within(stepNode).getByLabelText("欄位值：測試環境")).toBeInTheDocument();
+  });
+});
+
+
+describe("管理欄位面板", () => {
+  it("列出測項共用欄位與各情境專用欄位並顯示值與引用位置", async () => {
+    mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+
+    expect(within(panel).getByRole("heading", { name: "測項共用欄位" })).toBeInTheDocument();
+    expect(within(panel).getByRole("heading", { name: "USB-A 情境專用欄位" })).toBeInTheDocument();
+    expect(within(panel).getByRole("heading", { name: "SD 卡 情境專用欄位" })).toBeInTheDocument();
+
+    expect(within(panel).getByText("已引用 3 處")).toBeInTheDocument();
+    expect(within(panel).getByText("未被引用")).toBeInTheDocument();
+    expect(within(panel).getAllByLabelText("欄位值：介面名稱")).toHaveLength(2);
+    expect(within(panel).getByLabelText("欄位值：受測設備型號")).toHaveValue("DJI Matrice 300");
+    expect(within(panel).getAllByLabelText("欄位值：介面名稱")[0]).toHaveValue("USB-A");
+
+    expect(within(panel).getByText("UAV・共用步驟 1")).toBeInTheDocument();
+    expect(within(panel).getAllByText("UAV・USB-A・操作節點 1").length).toBeGreaterThan(0);
+    expect(within(panel).getByText("UAV・USB-A・結果節點 2")).toBeInTheDocument();
+
+    const modelRow = within(panel)
+      .getAllByRole("listitem")
+      .find((row) => row.textContent?.includes("受測設備型號")) as HTMLElement;
+    expect(within(modelRow).getByRole("button", { name: "刪除" })).toBeDisabled();
+  });
+
+  it("重新命名共用欄位後所有引用位置立即顯示新名稱且文字不變", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const before = (api.server.common_steps[0]?.text ?? "").length;
+    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+
+    const rows = within(panel).getAllByRole("listitem");
+    const commonRow = rows.find((row) => row.textContent?.includes("受測設備型號"));
+    expect(commonRow).toBeDefined();
+    await user.click(within(commonRow as HTMLElement).getByRole("button", { name: "重新命名" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "重新命名欄位" });
+    await user.clear(within(dialog).getByLabelText("欄位名稱"));
+    await user.type(within(dialog).getByLabelText("欄位名稱"), "產品型號");
+    await user.click(within(dialog).getByRole("button", { name: "儲存名稱" }));
+
+    expect(await within(panel).findByLabelText("欄位值：產品型號")).toBeInTheDocument();
+    expect(within(nodeOf("step-1")).getByLabelText("欄位值：產品型號")).toBeInTheDocument();
+    expect(within(nodeOf("step-1")).queryByLabelText("欄位值：受測設備型號")).toBeNull();
+    // The stored token keeps the stable id, so the text is byte-identical.
+    const stepText = api.server.common_steps[0]?.text ?? "";
+    expect(stepText.length).toBe(before);
+    expect(stepText).toContain(token("field-1"));
+    expect(
+      api.putBodies.every((body) => !String(body["common_steps"] ?? "").includes("產品型號")),
+    ).toBe(true);
+  });
+
+  it("有引用的欄位禁止刪除，未被引用但有值須確認，空值直接刪除", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    let panel = await screen.findByRole("dialog", { name: "管理欄位" });
+
+    // 受測設備型號 still has references: the delete button stays disabled.
+    const referencedRow = within(panel)
+      .getAllByRole("listitem")
+      .find((row) => row.textContent?.includes("受測設備型號")) as HTMLElement;
+    expect(within(referencedRow).getByRole("button", { name: "刪除" })).toBeDisabled();
+
+    // Give the unreferenced 序號 a value through the panel, then confirm deletion.
+    const serialRow = within(panel)
+      .getAllByRole("listitem")
+      .find((row) => row.textContent?.includes("序號")) as HTMLElement;
+    const serialValue = within(serialRow).getByLabelText("欄位值：序號");
+    await user.type(serialValue, "SN-001");
+    await user.tab();
+    await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
+    expect(api.putBodies[api.putBodies.length - 1]?.["common_field_values"]).toMatchObject({
+      "field-2": "SN-001",
+    });
+
+    await user.click(within(serialRow).getByRole("button", { name: "刪除" }));
+    const confirm = await screen.findByRole("dialog", { name: "刪除欄位" });
+    expect(within(confirm).getByText(/仍有欄位值，刪除後值將永久移除/)).toBeInTheDocument();
+    await user.click(within(confirm).getByRole("button", { name: "刪除" }));
+
+    await waitFor(() =>
+      expect(
+        within(panel)
+          .getAllByRole("listitem")
+          .some((row) => row.textContent?.includes("序號")),
+      ).toBe(false),
+    );
+    expect(api.posts.some((post) => post.path.endsWith("/inspection-work/field"))).toBe(true);
+
+    // An unreferenced field without a value deletes without confirmation.
+    await user.click(within(panel).getByRole("button", { name: "新增測項共用欄位" }));
+    const create = await screen.findByRole("dialog", { name: "新增欄位" });
+    await user.type(within(create).getByLabelText("欄位名稱"), "備用欄位");
+    await user.click(within(create).getByRole("button", { name: "建立" }));
+    await waitFor(() =>
+      expect(
+        within(panel)
+          .getAllByRole("listitem")
+          .some((row) => row.textContent?.includes("備用欄位")),
+      ).toBe(true),
+    );
+
+    panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    const backupRow = within(panel)
+      .getAllByRole("listitem")
+      .find((row) => row.textContent?.includes("備用欄位")) as HTMLElement;
+    await user.click(within(backupRow).getByRole("button", { name: "刪除" }));
+    await waitFor(() =>
+      expect(
+        within(panel)
+          .getAllByRole("listitem")
+          .some((row) => row.textContent?.includes("備用欄位")),
+      ).toBe(false),
+    );
+    expect(screen.queryByRole("dialog", { name: "刪除欄位" })).toBeNull();
+  });
+
+  it("移除最後一個引用後欄位保留並標示未被引用", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const entryTwo = await waitFor(() => nodeOf("entry-2"));
+    await user.click(within(entryTwo).getByRole("button", { name: "移除引用：介面名稱" }));
+    await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
+    expect(api.putBodies[api.putBodies.length - 1]?.["scenarios"]).toBeDefined();
+    const scenarios = api.putBodies[api.putBodies.length - 1]?.["scenarios"] as InspectionScenario[];
+    expect(scenarios[1]?.nodes?.[0]?.text).toBe("記錄 ");
+
+    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    const sdRow = within(panel)
+      .getAllByRole("listitem")
+      .find(
+        (row) =>
+          row.textContent?.includes("介面名稱") &&
+          row.textContent?.includes("未被引用"),
+      ) as HTMLElement;
+    expect(sdRow).toBeDefined();
+    expect(within(sdRow).getByText("未被引用")).toBeInTheDocument();
+  });
+
+  it("關閉面板後回到原本的檢測位置", async () => {
+    mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const stepNode = await waitFor(() => nodeOf("step-1"));
+    const textarea = within(stepNode).getAllByPlaceholderText("尚未填寫操作內容")[0] as HTMLTextAreaElement;
+    textarea.focus();
+    expect(document.activeElement).toBe(textarea);
+
+    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    await user.click(within(panel).getByRole("button", { name: "關閉" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "管理欄位" })).toBeNull());
+    expect(document.activeElement).toBe(textarea);
   });
 });

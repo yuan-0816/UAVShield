@@ -904,6 +904,7 @@ export const zhTW = {
         cancel: "取消",
         valueLabel: "欄位值：{{name}}",
         removeReference: "移除引用：{{name}}",
+        close: "關閉",
         commonSection: "測項共用欄位",
         scenarioSection: "{{name}} 情境專用欄位",
         unnamedScenario: "未命名情境",

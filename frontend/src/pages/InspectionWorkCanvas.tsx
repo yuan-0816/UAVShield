@@ -49,6 +49,7 @@ import {
   insertFieldSegment,
   MAX_FIELD_NAME_LENGTH,
   parseFieldText,
+  removeFieldSegment,
   serializeFieldSegments,
   type FieldOption,
   type FieldValueScope,
@@ -316,6 +317,23 @@ function NodeTextArea({
                 }}
                 onBlur={onFieldValueCommit}
               />
+              <Button
+                size="small"
+                type="text"
+                className="inspection-field-token__remove nodrag"
+                disabled={blocked}
+                aria-label={t("inspectionWork.fields.removeReference", { name })}
+                onClick={() => {
+                  const next = removeFieldSegment(segments, index);
+                  if (next === segments) {
+                    return;
+                  }
+                  onEdit(serializeFieldSegments(next));
+                  onCommit();
+                }}
+              >
+                ×
+              </Button>
             </span>
           );
         }
