@@ -32,6 +32,10 @@ from uavshield.inspection_work.material_storage import (
     scan_target_folder,
     trash_entry_name,
 )
+from uavshield.inspection_work.image_edit import (
+    normalize_figure_edits,
+    validate_image_edit,
+)
 from uavshield.inspection_work.models import (
     MAX_FIELD_NAME_LENGTH,
     MAX_MATERIAL_DESCRIPTION_LENGTH,
@@ -958,6 +962,8 @@ def validate_figure_groups(
                             "errors.inspectionWork.figureUsageMaterialUnknown",
                         )
                     )
+                if usage.edit is not None:
+                    issues.extend(validate_image_edit(usage.edit, f"{usage_field}.edit"))
 
     for index, step in enumerate(common_steps):
         check_node(f"common_steps.{index}", step)
@@ -1626,6 +1632,7 @@ class InspectionWorkService:
                     step.model_copy(update={"text": normalize_node_text(step.text)})
                     for step in common_steps
                 ]
+                common_steps = normalize_figure_edits(common_steps)
                 scenarios = request.scenarios if request.scenarios is not None else work.scenarios
                 normalized_scenarios: list[InspectionScenario] = []
                 field_issues: list[ProjectIssue] = []
@@ -1660,7 +1667,10 @@ class InspectionWorkService:
                             }
                         )
                     )
-                scenarios = normalized_scenarios
+                scenarios = [
+                    scenario.model_copy(update={"nodes": normalize_figure_edits(scenario.nodes)})
+                    for scenario in normalized_scenarios
+                ]
                 issues = validate_canvas(common_steps, scenarios)
                 issues.extend(field_issues)
                 issues.extend(

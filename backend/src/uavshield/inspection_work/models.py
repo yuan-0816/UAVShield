@@ -40,16 +40,82 @@ class InspectionDecisionOption(BaseModel):
     text: str = ""
 
 
+ImageLineWidth = Literal["thin", "medium", "thick"]
+
+
+class ImageEditPoint(BaseModel):
+    """One offset in original image pixel coordinates."""
+
+    x: float = 0.0
+    y: float = 0.0
+
+
+# A rectangle in original image pixel coordinates; annotation rects are
+# center-based while the crop is corner-based, matching how each is drawn.
+class ImageEditRect(BaseModel):
+    x: float
+    y: float
+    width: float = Field(gt=0)
+    height: float = Field(gt=0)
+
+
+class ImageEditAnnotation(BaseModel):
+    """One rectangular annotation box in original image content coordinates.
+
+    The box keeps its own center, size and rotation so it stays glued to the
+    evidence it marks while the image transform changes underneath it. Only
+    the outline is drawn; the interior stays fully transparent.
+    """
+
+    annotation_id: str
+    cx: float
+    cy: float
+    width: float = Field(gt=0)
+    height: float = Field(gt=0)
+    # Self rotation in degrees, independent of the image rotation.
+    rotation: float = 0.0
+    # Hex color such as #ff0000; the picker offers presets plus a custom hue.
+    color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+    line_width: ImageLineWidth = "medium"
+
+
+class ImageEditState(BaseModel):
+    """Non-destructive edit state of one figure usage (ticket 18).
+
+    Every value is kept in the original image pixel coordinate system of the
+    stored material, so the original file is never rewritten and each usage
+    of the same photo edits independently. The source dimensions record which
+    coordinate space the state refers to.
+    """
+
+    source_width: int = Field(gt=0)
+    source_height: int = Field(gt=0)
+    # Visible window of the original image; clamped into the source bounds.
+    crop: ImageEditRect
+    # Arbitrary image rotation in degrees, wrapped into (-180, 180].
+    rotation: float = 0.0
+    # Content scale; normalized up so the rotated image still covers the crop.
+    scale: float = Field(gt=0, default=1.0)
+    # Content translation in original image pixels.
+    translate: ImageEditPoint = Field(default_factory=ImageEditPoint)
+    annotations: list[ImageEditAnnotation] = Field(default_factory=list[ImageEditAnnotation])
+
+
 class InspectionFigureUsage(BaseModel):
     """One ordered image position inside a report figure group (ticket 17).
 
     The position keeps the stable material id it points at plus its own
     stable usage id, so one photo can back several independent positions
     and a material record can list every position that still uses it.
+    The optional edit state is per usage: the same photo edited in two
+    positions keeps two independent states (ticket 18).
     """
 
     usage_id: str
     material_id: str
+    # Omitted from responses while empty so plain figure usage payloads keep
+    # their ticket-17 shape.
+    edit: ImageEditState | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class InspectionFigureGroup(BaseModel):
