@@ -939,6 +939,42 @@ export interface paths {
         patch: operations["update_scenario_field_api_inspection_work_scenario_field_patch"];
         trace?: never;
     };
+    "/api/inspection-work/figure-group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Figure Group */
+        post: operations["create_figure_group_api_inspection_work_figure_group_post"];
+        /** Delete Figure Group */
+        delete: operations["delete_figure_group_api_inspection_work_figure_group_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/figure-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Figure Usage */
+        post: operations["create_figure_usage_api_inspection_work_figure_usage_post"];
+        /** Delete Figure Usage */
+        delete: operations["delete_figure_usage_api_inspection_work_figure_usage_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inspection-work/materials": {
         parameters: {
             query?: never;
@@ -1493,6 +1529,8 @@ export interface components {
             question?: string;
             /** Options */
             options?: components["schemas"]["InspectionDecisionOption"][];
+            /** Figure Groups */
+            figure_groups?: components["schemas"]["InspectionFigureGroup"][];
             position?: components["schemas"]["CanvasPosition"] | null;
         };
         /** InspectionChapterNav */
@@ -1693,6 +1731,132 @@ export interface components {
             common_fields?: components["schemas"]["InspectionFieldView"][];
             /** Scenario Fields */
             scenario_fields?: components["schemas"]["InspectionScenarioFieldView"][];
+        };
+        /**
+         * InspectionFigureGroup
+         * @description One report figure group held by an operation node.
+         *
+         *     The list order of a node's groups and of a group's usages is the saved
+         *     display order; the caption is shared by every image of the group.
+         */
+        InspectionFigureGroup: {
+            /** Group Id */
+            group_id: string;
+            /**
+             * Layout
+             * @default single
+             * @enum {string}
+             */
+            layout: "single" | "double";
+            /**
+             * Caption
+             * @default
+             */
+            caption: string;
+            /** Usages */
+            usages?: components["schemas"]["InspectionFigureUsage"][];
+        };
+        /**
+         * InspectionFigureGroupCreateRequest
+         * @description Append one empty report figure group to the addressed operation node.
+         */
+        InspectionFigureGroupCreateRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Scenario Id */
+            scenario_id?: string | null;
+            /** Node Id */
+            node_id: string;
+        };
+        /**
+         * InspectionFigureGroupDeleteRequest
+         * @description Delete one figure group; a group still referenced by text is refused.
+         */
+        InspectionFigureGroupDeleteRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Scenario Id */
+            scenario_id?: string | null;
+            /** Node Id */
+            node_id: string;
+            /** Group Id */
+            group_id: string;
+        };
+        /**
+         * InspectionFigureUsage
+         * @description One ordered image position inside a report figure group (ticket 17).
+         *
+         *     The position keeps the stable material id it points at plus its own
+         *     stable usage id, so one photo can back several independent positions
+         *     and a material record can list every position that still uses it.
+         */
+        InspectionFigureUsage: {
+            /** Usage Id */
+            usage_id: string;
+            /** Material Id */
+            material_id: string;
+        };
+        /**
+         * InspectionFigureUsageCreateRequest
+         * @description Link one photo of the target's photo area into the addressed group.
+         */
+        InspectionFigureUsageCreateRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Scenario Id */
+            scenario_id?: string | null;
+            /** Node Id */
+            node_id: string;
+            /** Group Id */
+            group_id: string;
+            /** Material Id */
+            material_id: string;
+        };
+        /**
+         * InspectionFigureUsageDeleteRequest
+         * @description Unlink one usage position; the original photo material stays untouched.
+         */
+        InspectionFigureUsageDeleteRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+            /** Usage Id */
+            usage_id: string;
         };
         /** InspectionMaterialConfirmMissingRequest */
         InspectionMaterialConfirmMissingRequest: {
@@ -2352,6 +2516,10 @@ export interface components {
             tool_ids?: string[];
             /** Common Field Values */
             common_field_values?: {
+                [key: string]: string;
+            };
+            /** Figure Numbers */
+            figure_numbers?: {
                 [key: string]: string;
             };
         };
@@ -7388,6 +7556,246 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["InspectionScenarioFieldUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_figure_group_api_inspection_work_figure_group_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionFigureGroupCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_figure_group_api_inspection_work_figure_group_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionFigureGroupDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_figure_usage_api_inspection_work_figure_usage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionFigureUsageCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_figure_usage_api_inspection_work_figure_usage_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionFigureUsageDeleteRequest"];
             };
         };
         responses: {
