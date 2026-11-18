@@ -7,10 +7,10 @@ may be rewritten lives here.
 
 from __future__ import annotations
 
-import threading
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from uavshield.inspection_work.material_storage import (
     MaterialPathInvalidError,
@@ -24,6 +24,8 @@ from uavshield.inspection_work.material_storage import (
 from uavshield.inspection_work.models import (
     MAX_MATERIAL_DESCRIPTION_LENGTH,
     MAX_NOTE_LENGTH,
+    InspectionCanvasCommandRequest,
+    InspectionCanvasNode,
     InspectionChapterNav,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialDescriptionRequest,
@@ -31,6 +33,7 @@ from uavshield.inspection_work.models import (
     InspectionMaterialRecord,
     InspectionMode,
     InspectionModeSwitchRequest,
+    InspectionScenario,
     InspectionTestItemNav,
     InspectionTestItemWork,
     InspectionWorkData,
@@ -44,7 +47,9 @@ from uavshield.inspection_work.models import (
     TargetMaterials,
     WorkStatus,
     WorkTarget,
+    WorkToolState,
 )
+from uavshield.project_locks import project_lock
 from uavshield.projects.models import ProjectDocument
 from uavshield.projects.service import (
     ProjectPathInvalidError,
@@ -144,31 +149,105 @@ def sorted_records(
     return [record_response(record, kind) for record in ordered]
 
 
-_PROJECT_LOCKS: dict[str, threading.Lock] = {}
-_PROJECT_LOCKS_GUARD = threading.Lock()
-
-
-def project_lock(resolved: Path) -> threading.Lock:
-    """One serialization lock per project: saves queue instead of racing."""
-    key = str(resolved)
-    with _PROJECT_LOCKS_GUARD:
-        lock = _PROJECT_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _PROJECT_LOCKS[key] = lock
-        return lock
-
-
 def default_mode(item: TestItem) -> InspectionMode | None:
     """Dual-target test items start with split inspection; single-target items have no mode."""
     return "separate" if len(item.targets) > 1 else None
 
 
-def next_status(status: WorkStatus, note: str) -> WorkStatus:
-    """Saving actual content starts a work; deleting content never resets it."""
-    if status == "not_started" and note:
+def next_status(
+    status: WorkStatus,
+    note: str,
+    structure_changed: bool = False,
+    tools_state: WorkToolState = "unconfirmed",
+) -> WorkStatus:
+    """Saving actual content, structure, or tool confirmation starts a work.
+
+    Deleting content never resets it. Confirming tool usage or N/A counts as
+    content as well; staying unconfirmed with a blank note and unchanged
+    structure never starts a work.
+    """
+    if status == "not_started" and (note or structure_changed or tools_state != "unconfirmed"):
         return "in_progress"
     return status
+
+
+def structure_signature(
+    common_steps: list[InspectionCanvasNode], scenarios: list[InspectionScenario]
+) -> tuple[Any, ...]:
+    """Layout-independent canvas content used to detect real structure edits."""
+    return (
+        tuple((node.node_id, node.kind, node.text) for node in common_steps),
+        tuple(
+            (
+                scenario.scenario_id,
+                scenario.name,
+                tuple((node.node_id, node.kind, node.text) for node in scenario.nodes),
+            )
+            for scenario in scenarios
+        ),
+    )
+
+
+def validate_canvas(
+    common_steps: list[InspectionCanvasNode], scenarios: list[InspectionScenario]
+) -> list[ProjectIssue]:
+    """Ticket-05 canvas rules: unique names, operation-only nodes, operation entry.
+
+    Scenario names are unique per work after normalization, ignoring case; blank
+    names are allowed while editing. Until later tickets land, every node must be
+    an operation node, and a scenario that already has nodes must begin with its
+    unique operation entry node.
+    """
+    issues: list[ProjectIssue] = []
+    element_ids: set[str] = set()
+
+    def claim_id(element_id: str, field_path: str) -> None:
+        if element_id in element_ids:
+            issues.append(ProjectIssue(field_path, "errors.inspectionWork.duplicateElementId"))
+        else:
+            element_ids.add(element_id)
+
+    for index, step in enumerate(common_steps):
+        claim_id(step.node_id, f"common_steps.{index}.node_id")
+        if step.kind != "operation":
+            issues.append(
+                ProjectIssue(
+                    f"common_steps.{index}.kind",
+                    "errors.inspectionWork.invalidNodeKind",
+                )
+            )
+    seen: set[str] = set()
+    for index, scenario in enumerate(scenarios):
+        claim_id(scenario.scenario_id, f"scenarios.{index}.scenario_id")
+        key = scenario.name.casefold()
+        if key and key in seen:
+            issues.append(
+                ProjectIssue(
+                    f"scenarios.{index}.name",
+                    "errors.inspectionWork.duplicateScenarioName",
+                )
+            )
+        if key:
+            seen.add(key)
+        if scenario.nodes and scenario.nodes[0].kind != "operation":
+            issues.append(
+                ProjectIssue(
+                    f"scenarios.{index}.nodes",
+                    "errors.inspectionWork.entryMustBeOperation",
+                )
+            )
+        for position, node in enumerate(scenario.nodes):
+            claim_id(node.node_id, f"scenarios.{index}.nodes.{position}.node_id")
+            if position == 0:
+                continue
+            if node.kind != "operation":
+                issues.append(
+                    ProjectIssue(
+                        f"scenarios.{index}.nodes.{position}.kind",
+                        "errors.inspectionWork.invalidNodeKind",
+                    )
+                )
+    return issues
 
 
 def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
@@ -227,14 +306,131 @@ class InspectionWorkService:
                 raise InspectionWorkInvalidError(
                     [ProjectIssue("note", "errors.inspectionWork.noteTooLong")]
                 )
+            tool_ids = list(dict.fromkeys(request.tool_ids))
+            self._validate_tools(document, request.test_item_id, request.tools_state, tool_ids)
             if request.expected_revision != work.revision:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
 
-            updated = work.model_copy(
+            update: dict[str, Any] = {
+                "note": note,
+                "revision": work.revision + 1,
+            }
+            structure_changed = False
+            if request.common_steps is not None or request.scenarios is not None:
+                common_steps = (
+                    request.common_steps if request.common_steps is not None else work.common_steps
+                )
+                scenarios = request.scenarios if request.scenarios is not None else work.scenarios
+                scenarios = [
+                    scenario.model_copy(update={"name": normalize_single_line(scenario.name)})
+                    for scenario in scenarios
+                ]
+                issues = validate_canvas(common_steps, scenarios)
+                if issues:
+                    raise InspectionWorkInvalidError(issues)
+                structure_changed = structure_signature(
+                    common_steps, scenarios
+                ) != structure_signature(work.common_steps, work.scenarios)
+                update["common_steps"] = common_steps
+                update["scenarios"] = scenarios
+            update["tools_state"] = request.tools_state
+            update["tool_ids"] = tool_ids
+            update["status"] = next_status(
+                work.status, note, structure_changed, request.tools_state
+            )
+            updated = work.model_copy(update=update)
+            document = self._replace_work(document, request.test_item_id, request.target, updated)
+            self._persist(resolved, document)
+            return self._work_response(document, chapter_id, request.test_item_id, updated)
+
+    def add_scenario(self, request: InspectionCanvasCommandRequest) -> InspectionWorkResponse:
+        """Append one blank scenario frame to the addressed work (ticket 05)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            return work.model_copy(
                 update={
-                    "note": note,
+                    "scenarios": [
+                        *work.scenarios,
+                        InspectionScenario(scenario_id=uuid.uuid4().hex, name="", nodes=[]),
+                    ]
+                }
+            )
+
+        return self._apply_structure_change(request, change)
+
+    def add_common_step(self, request: InspectionCanvasCommandRequest) -> InspectionWorkResponse:
+        """Append one linear operation node to the shared-step chain (ticket 05)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            return work.model_copy(
+                update={
+                    "common_steps": [
+                        *work.common_steps,
+                        InspectionCanvasNode(node_id=uuid.uuid4().hex, kind="operation"),
+                    ]
+                }
+            )
+
+        return self._apply_structure_change(request, change)
+
+    def add_scenario_step(self, request: InspectionCanvasCommandRequest) -> InspectionWorkResponse:
+        """Create the unique operation entry node of an empty scenario (ticket 05)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenario_id = request.scenario_id
+            if scenario_id is None:
+                raise InspectionWorkNotFoundError
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == scenario_id:
+                    if scenario.nodes:
+                        raise InspectionWorkInvalidError(
+                            [
+                                ProjectIssue(
+                                    "scenario_id",
+                                    "errors.inspectionWork.scenarioHasEntry",
+                                )
+                            ]
+                        )
+                    found = True
+                    scenario = scenario.model_copy(
+                        update={
+                            "nodes": [
+                                InspectionCanvasNode(
+                                    node_id=uuid.uuid4().hex,
+                                    kind="operation",
+                                )
+                            ]
+                        }
+                    )
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def _apply_structure_change(
+        self,
+        request: InspectionCanvasCommandRequest,
+        change: Callable[[InspectionWorkData], InspectionWorkData],
+    ) -> InspectionWorkResponse:
+        """Run one structure command under the project lock with revision protection."""
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, _ = self._ensure_works(document, standard)
+            chapter_id, work = self._locate(
+                document, standard, request.test_item_id, request.target
+            )
+            if request.expected_revision != work.revision:
+                raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
+            updated = change(work)
+            updated = updated.model_copy(
+                update={
                     "revision": work.revision + 1,
-                    "status": next_status(work.status, note),
+                    "status": next_status(work.status, "", structure_changed=True),
                 }
             )
             document = self._replace_work(document, request.test_item_id, request.target, updated)
@@ -560,6 +756,42 @@ class InspectionWorkService:
             raise ProjectPathInvalidError(path_issues)
         return resolved
 
+    @staticmethod
+    def _validate_tools(
+        document: ProjectDocument,
+        test_item_id: str,
+        tools_state: WorkToolState,
+        tool_ids: list[str],
+    ) -> None:
+        """Enforce the three mutually exclusive tool states of one work.
+
+        Unconfirmed keeps the selection empty, using needs at least one
+        project tool that joined this test item, and N/A forbids any tool.
+        """
+        if tools_state == "using" and not tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tools_state", "errors.inspectionWork.toolsRequired")]
+            )
+        if tools_state == "na" and tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tool_ids", "errors.inspectionWork.toolsNotApplicable")]
+            )
+        if tools_state == "unconfirmed" and tool_ids:
+            raise InspectionWorkInvalidError(
+                [ProjectIssue("tools_state", "errors.inspectionWork.toolsUnconfirmed")]
+            )
+        known = {tool.tool_id: tool for tool in document.tools}
+        for tool_id in tool_ids:
+            tool = known.get(tool_id)
+            if tool is None:
+                raise InspectionWorkInvalidError(
+                    [ProjectIssue("tool_ids", "errors.inspectionWork.toolUnknown")]
+                )
+            if test_item_id not in tool.test_item_ids:
+                raise InspectionWorkInvalidError(
+                    [ProjectIssue("tool_ids", "errors.inspectionWork.toolNotAvailable")]
+                )
+
     def _load(self, resolved: Path) -> tuple[ProjectDocument, StandardDocument]:
         document = load_project_document(resolved)
         return document, self._require_bound_standard(document)
@@ -738,6 +970,10 @@ class InspectionWorkService:
             status=work.status,
             revision=work.revision,
             note=work.note,
+            common_steps=work.common_steps,
+            scenarios=work.scenarios,
+            tools_state=work.tools_state,
+            tool_ids=list(work.tool_ids),
         )
 
     @staticmethod

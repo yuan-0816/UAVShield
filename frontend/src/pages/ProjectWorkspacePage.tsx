@@ -16,6 +16,7 @@ import { WorkspaceShell } from "../components/WorkspaceShell";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { formatTaipeiDateTime } from "../format";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
+import { ProjectToolsTab } from "./ProjectToolsTab";
 import { ProjectWorkspaceOverview } from "./ProjectWorkspaceOverview";
 import {
   ProjectWorkspaceDeclaration,
@@ -324,6 +325,7 @@ function ProjectForm({
   const [section, setSection] = useState<ProjectSection>("overview");
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [infoTab, setInfoTab] = useState("info");
+  const [currentTestItemId, setCurrentTestItemId] = useState<string | null>(null);
 
   function handleSectionChange(next: ProjectSection): void {
     setSection(next);
@@ -785,8 +787,15 @@ function ProjectForm({
         />
         <div className="project-section">
           {section === "overview" && <ProjectWorkspaceOverview onNavigate={handleSectionChange} />}
-          {section === "tools" && <p>{t("projectWorkspace.toolsPending")}</p>}
-          {section === "inspection" && <ProjectInspectionWorkTab projectPath={project.path} />}
+          {section === "tools" && (
+            <ProjectToolsTab projectPath={project.path} currentTestItemId={currentTestItemId} />
+          )}
+          {section === "inspection" && (
+            <ProjectInspectionWorkTab
+              projectPath={project.path}
+              onSelectionChange={setCurrentTestItemId}
+            />
+          )}
           {section === "info" && (
             <Tabs
               activeKey={infoTab}

@@ -9,9 +9,14 @@ export type InspectionWorkSummary = components["schemas"]["InspectionWorkSummary
 export type InspectionWorkResponse = components["schemas"]["InspectionWorkResponse"];
 export type InspectionWorkSaveRequest = components["schemas"]["InspectionWorkSaveRequest"];
 export type InspectionModeSwitchRequest = components["schemas"]["InspectionModeSwitchRequest"];
+export type InspectionCanvasNode = components["schemas"]["InspectionCanvasNode"];
+export type InspectionScenario = components["schemas"]["InspectionScenario"];
+export type InspectionCanvasCommandRequest =
+  components["schemas"]["InspectionCanvasCommandRequest"];
 export type InspectionMode = InspectionModeSwitchRequest["mode"];
 export type InspectionWorkTarget = InspectionWorkResponse["target"];
 export type InspectionWorkStatus = InspectionWorkResponse["status"];
+export type InspectionWorkToolState = InspectionWorkSaveRequest["tools_state"];
 export type InspectionMaterialRecord = components["schemas"]["InspectionMaterialRecord"];
 export type InspectionMaterialListResponse =
   components["schemas"]["InspectionMaterialListResponse"];
@@ -52,6 +57,35 @@ export function switchInspectionMode(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
+}
+
+function postCanvasCommand(
+  path: string,
+  request: InspectionCanvasCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return apiRequest<InspectionWorkResponse>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function createInspectionScenario(
+  request: InspectionCanvasCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario", request);
+}
+
+export function createInspectionCommonStep(
+  request: InspectionCanvasCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/common-step", request);
+}
+
+export function createInspectionScenarioStep(
+  request: InspectionCanvasCommandRequest,
+): Promise<InspectionWorkResponse> {
+  return postCanvasCommand("/api/inspection-work/scenario-step", request);
 }
 
 export function fetchInspectionMaterials(
