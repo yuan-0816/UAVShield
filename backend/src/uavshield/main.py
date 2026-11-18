@@ -46,6 +46,7 @@ from uavshield.upload_ingress import (
     UploadSessionRegistry,
     build_upload_ingress_app,
 )
+from uavshield.upload_ingress.events import UploadEventInbox
 
 GRACEFUL_SHUTDOWN_SECONDS = 5
 
@@ -74,6 +75,7 @@ def create_app(
 
     resolved_data_dir = Path(data_dir) if data_dir is not None else data_dir_from_environment()
     upload_sessions = UploadSessionRegistry()
+    upload_events = UploadEventInbox()
     standards_repository = StandardsRepository(resolved_data_dir)
     inspection_tools_service = InspectionToolsService(
         InspectionToolsRepository(resolved_data_dir), standards_repository
@@ -110,8 +112,9 @@ def create_app(
         ),
         prefix="/api",
     )
+    inspection_work_service = InspectionWorkService(standards_repository)
     app.include_router(
-        build_inspection_work_router(InspectionWorkService(standards_repository)),
+        build_inspection_work_router(inspection_work_service),
         prefix="/api",
     )
 
@@ -136,11 +139,12 @@ def create_app(
     )
     register_frontend(app, resolved_static_dir)
 
-    ingress_app = build_upload_ingress_app()
+    ingress_app = build_upload_ingress_app(upload_sessions, inspection_work_service, upload_events)
     if ingress_listener_factory is not None:
         upload_sessions.attach_listener(ingress_listener_factory(ingress_app))
     app.state.upload_ingress_app = ingress_app
     app.state.upload_sessions = upload_sessions
+    app.state.upload_events = upload_events
     return app
 
 

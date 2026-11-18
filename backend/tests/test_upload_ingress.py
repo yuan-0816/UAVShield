@@ -1,13 +1,18 @@
 """Restricted QR upload ingress (ticket 24)."""
 
+from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from test_inspection_work import create_project, seed_active_standard, seed_catalog
 from uavshield.main import create_app
+
+TOKEN_HEADER = "X-Upload-Token"
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"ticket24-fake-png-body"
 
 
 class RecordingListener:
@@ -31,105 +36,431 @@ class RecordingListener:
         return "http://192.168.50.9:8001" if self.running else None
 
 
-def make_client(tmp_path: Path) -> tuple[TestClient, Path, RecordingListener]:
+@dataclass
+class Harness:
+    app: FastAPI
+    client: TestClient
+    ingress: TestClient
+    ingress_app: FastAPI
+    project: Path
+    listener: RecordingListener
+    inbox: Any
+
+
+def make_harness(tmp_path: Path) -> Harness:
     listener = RecordingListener()
-    client = TestClient(
-        create_app(
-            data_dir=tmp_path / "shared-data",
-            ingress_listener_factory=lambda _app: listener,
-        )
+    app = create_app(
+        data_dir=tmp_path / "shared-data",
+        ingress_listener_factory=lambda _app: listener,
     )
+    client = TestClient(app)
     parent = tmp_path / "projects-parent"
     parent.mkdir(exist_ok=True)
     seed_catalog(client)
     standard = seed_active_standard(client)
     created = create_project(client, parent, standard["standard_version_id"], ["6", "8.1"])
-    return client, Path(created["path"]), listener
+    return Harness(
+        app=app,
+        client=client,
+        ingress=TestClient(app.state.upload_ingress_app),
+        ingress_app=app.state.upload_ingress_app,
+        project=Path(created["path"]),
+        listener=listener,
+        inbox=app.state.upload_events,
+    )
 
 
-def upload_session(client: TestClient, project: Path) -> Any:
-    return client.get("/api/projects/upload-session", params={"path": str(project)})
+def open_project(harness: Harness, path: Path | None = None) -> dict[str, Any]:
+    response = harness.client.post(
+        "/api/projects/open", json={"path": str(path or harness.project)}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def upload_session(harness: Harness, path: Path | None = None) -> Any:
+    return harness.client.get(
+        "/api/projects/upload-session", params={"path": str(path or harness.project)}
+    )
 
 
 def session_token(url: str) -> str:
     return parse_qs(urlparse(url).query)["token"][0]
 
 
+def active_token(harness: Harness) -> str:
+    open_project(harness)
+    return session_token(upload_session(harness).json()["url"])
+
+
+def token_header(token: str) -> dict[str, str]:
+    return {TOKEN_HEADER: token}
+
+
+def route_paths(app: FastAPI) -> set[str]:
+    """Every path an app serves, including include_in_schema=False routes."""
+    paths: set[str] = set()
+
+    def walk(routes: Any, prefix: str) -> None:
+        for route in routes:
+            inner = getattr(route, "original_router", None)
+            if inner is not None:
+                context_prefix = getattr(route.include_context, "prefix", "") or ""
+                walk(inner.routes, f"{prefix}{context_prefix}")
+                continue
+            path = getattr(route, "path", None)
+            if path is not None:
+                paths.add(f"{prefix}{path}")
+
+    walk(app.routes, "")
+    return paths
+
+
 def test_open_project_mints_upload_session_and_close_revokes_it(tmp_path: Path) -> None:
-    client, project, listener = make_client(tmp_path)
+    harness = make_harness(tmp_path)
 
-    opened = client.post("/api/projects/open", json={"path": str(project)})
-    assert opened.status_code == 200, opened.text
+    open_project(harness)
 
-    session = upload_session(client, project)
+    session = upload_session(harness)
     assert session.status_code == 200, session.text
     url = session.json()["url"]
     token = session_token(url)
     assert url.startswith("http://192.168.50.9:8001/upload?token=")
     assert len(token) == 64
-    assert listener.start_calls == 1
+    assert harness.listener.start_calls == 1
 
-    closed = client.post("/api/projects/close", json={"path": str(project)})
+    closed = harness.client.post(
+        "/api/projects/close", json={"path": str(harness.project)}
+    )
     assert closed.status_code == 200, closed.text
-    assert closed.json() == {"path": str(project), "upload_session_revoked": True}
-    assert listener.stop_calls == 1
+    assert closed.json() == {"path": str(harness.project), "upload_session_revoked": True}
+    assert harness.listener.stop_calls == 1
 
-    assert upload_session(client, project).status_code == 404
+    assert upload_session(harness).status_code == 404
 
     # Reopening the same project issues a brand new link.
-    client.post("/api/projects/open", json={"path": str(project)})
-    reopened = upload_session(client, project)
+    open_project(harness)
+    reopened = upload_session(harness)
     assert reopened.status_code == 200
     assert session_token(reopened.json()["url"]) != token
 
 
 def test_repeated_open_keeps_the_active_session_token(tmp_path: Path) -> None:
-    client, project, _listener = make_client(tmp_path)
+    harness = make_harness(tmp_path)
 
-    client.post("/api/projects/open", json={"path": str(project)})
-    first = session_token(upload_session(client, project).json()["url"])
+    open_project(harness)
+    first = session_token(upload_session(harness).json()["url"])
     # The workspace re-queries the open endpoint; the published QR must survive.
-    client.post("/api/projects/open", json={"path": str(project)})
-    second = session_token(upload_session(client, project).json()["url"])
+    open_project(harness)
+    second = session_token(upload_session(harness).json()["url"])
 
     assert second == first
 
 
 def test_opening_another_project_revokes_the_previous_session(tmp_path: Path) -> None:
-    client, project, _listener = make_client(tmp_path)
+    harness = make_harness(tmp_path)
 
-    first_open = client.post("/api/projects/open", json={"path": str(project)})
-    assert first_open.status_code == 200, first_open.text
-    stale_token = session_token(upload_session(client, project).json()["url"])
+    first_open = open_project(harness)
+    stale_token = session_token(upload_session(harness).json()["url"])
 
-    created = client.post(
+    created = harness.client.post(
         "/api/projects",
         json={
             "name": "另一專案",
-            "parent_path": str(project.parent),
-            "standard_version_id": first_open.json()["standard_version_id"],
+            "parent_path": str(harness.project.parent),
+            "standard_version_id": first_open["standard_version_id"],
             "chapter_ids": ["6"],
         },
     )
     assert created.status_code == 201, created.text
     other = Path(created.json()["path"])
 
-    client.post("/api/projects/open", json={"path": str(other)})
-    assert upload_session(client, project).status_code == 404
-    assert upload_session(client, other).status_code == 200
-    assert stale_token != session_token(upload_session(client, other).json()["url"])
+    open_project(harness, other)
+    assert upload_session(harness).status_code == 404
+    assert upload_session(harness, other).status_code == 200
+    assert stale_token != session_token(upload_session(harness, other).json()["url"])
 
 
 def test_upload_session_validates_the_requested_project_path(tmp_path: Path) -> None:
-    client, project, _listener = make_client(tmp_path)
-    client.post("/api/projects/open", json={"path": str(project)})
+    harness = make_harness(tmp_path)
+    open_project(harness)
 
-    missing = client.get(
+    missing = harness.client.get(
         "/api/projects/upload-session", params={"path": str(tmp_path / "不存在")}
     )
     assert missing.status_code == 422, missing.text
 
-    wrong = client.get(
+    wrong = harness.client.get(
         "/api/projects/upload-session", params={"path": str(tmp_path / "projects-parent")}
     )
     assert wrong.status_code == 404, wrong.text
+
+
+def test_destinations_list_only_in_scope_test_items_and_active_targets(
+    tmp_path: Path,
+) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+
+    response = harness.ingress.get("/upload/api/destinations", headers=token_header(token))
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"destinations"}
+    assert body["destinations"] == [
+        {"test_item_id": "6.1.1", "name": "機體盤查", "targets": ["UAV"]},
+        {"test_item_id": "6.1.2", "name": "地面站盤查", "targets": ["UAV", "GCS"]},
+        {"test_item_id": "8.1.1", "name": "通行防護", "targets": ["GCS"]},
+    ]
+
+    # Chapter 8.2 is outside the project scope and must not be offered.
+    listed = {item["test_item_id"] for item in body["destinations"]}
+    assert "8.2.1" not in listed
+
+
+def test_destinations_follow_the_enabled_inspection_mode(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+
+    switched = harness.client.post(
+        "/api/inspection-work/mode",
+        json={"path": str(harness.project), "test_item_id": "6.1.2", "mode": "joint"},
+    )
+    assert switched.status_code == 200, switched.text
+
+    response = harness.ingress.get("/upload/api/destinations", headers=token_header(token))
+    assert response.status_code == 200, response.text
+    by_id = {item["test_item_id"]: item for item in response.json()["destinations"]}
+    assert by_id["6.1.2"]["targets"] == ["UAV_GCS"]
+
+
+def test_destinations_reject_missing_and_foreign_tokens(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+
+    without_header = harness.ingress.get("/upload/api/destinations")
+    assert without_header.status_code == 401, without_header.text
+    assert without_header.json()["code"] == "upload_session_invalid"
+
+    wrong_token = harness.ingress.get(
+        "/upload/api/destinations", headers=token_header("f" * 64)
+    )
+    assert wrong_token.status_code == 401, wrong_token.text
+
+    # A revoked token stops working the moment the project is closed.
+    harness.client.post("/api/projects/close", json={"path": str(harness.project)})
+    after_close = harness.ingress.get("/upload/api/destinations", headers=token_header(token))
+    assert after_close.status_code == 401, after_close.text
+
+
+def material_list(harness: Harness, test_item_id: str = "6.1.1", target: str = "UAV") -> Any:
+    return harness.client.get(
+        "/api/inspection-work/materials",
+        params={"path": str(harness.project), "test_item_id": test_item_id, "target": target},
+    )
+
+
+def test_valid_token_streams_one_file_and_main_project_reads_it_back(
+    tmp_path: Path,
+) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+
+    response = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "6.1.1", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+
+    assert response.status_code == 201, response.text
+    record = response.json()
+    assert record["kind"] == "photo"
+    assert record["display_name"] == "照片_001"
+    assert record["original_filename"] == "截圖.png"
+    assert record["size_bytes"] == len(PNG_BYTES)
+
+    material_id = record["material_id"]
+    stored = (
+        harness.project
+        / "inspection-materials"
+        / "6.1.1"
+        / "UAV"
+        / "photos"
+        / f"{material_id}.png"
+    )
+    assert stored.read_bytes() == PNG_BYTES
+    pending = harness.project / "inspection-materials" / "6.1.1" / "UAV" / ".pending"
+    assert not pending.exists() or list(pending.iterdir()) == []
+
+    # Read back through the main loopback API of the formal project.
+    listed = material_list(harness)
+    assert listed.status_code == 200, listed.text
+    assert [photo["material_id"] for photo in listed.json()["photos"]] == [material_id]
+
+
+def test_upload_publishes_a_material_event_to_the_in_process_inbox(
+    tmp_path: Path,
+) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+    received: list[Any] = []
+    harness.inbox.subscribe(received.append)
+
+    response = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "8.1.1", "target": "GCS"},
+        files={"file": ("raw.bin", b"raw-bytes", "application/octet-stream")},
+    )
+
+    assert response.status_code == 201, response.text
+    assert len(received) == 1
+    event = received[0]
+    assert event.project_path == str(harness.project)
+    assert event.test_item_id == "8.1.1"
+    assert event.target == "GCS"
+    assert event.material_id == response.json()["material_id"]
+    assert event.kind == "file"
+
+
+def test_upload_rejects_missing_wrong_and_revoked_tokens(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+    payload = {
+        "data": {"test_item_id": "6.1.1", "target": "UAV"},
+        "files": {"file": ("截圖.png", PNG_BYTES, "image/png")},
+    }
+
+    without_token = harness.ingress.post("/upload/api/materials", **payload)
+    assert without_token.status_code == 401, without_token.text
+    assert without_token.json()["code"] == "upload_session_invalid"
+
+    wrong_token = harness.ingress.post(
+        "/upload/api/materials", headers=token_header("0" * 64), **payload
+    )
+    assert wrong_token.status_code == 401, wrong_token.text
+
+    harness.client.post("/api/projects/close", json={"path": str(harness.project)})
+    revoked = harness.ingress.post("/upload/api/materials", headers=token_header(token), **payload)
+    assert revoked.status_code == 401, revoked.text
+    assert material_list(harness).json()["photos"] == []
+
+
+def test_upload_rejects_destinations_outside_the_active_scope(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+
+    unknown_item = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "9.9.9", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+    assert unknown_item.status_code == 404, unknown_item.text
+
+    harness.client.post(
+        "/api/inspection-work/mode",
+        json={"path": str(harness.project), "test_item_id": "6.1.2", "mode": "joint"},
+    )
+    disabled_target = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "6.1.2", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+    assert disabled_target.status_code == 409, disabled_target.text
+
+    out_of_scope = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "8.2.1", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+    assert out_of_scope.status_code == 404, out_of_scope.text
+
+
+def test_upload_ignores_path_injection_in_identifiers_and_filenames(
+    tmp_path: Path,
+) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+
+    injected_item = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "../../..", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+    assert injected_item.status_code in (404, 422), injected_item.text
+
+    injected_target = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "6.1.1", "target": "../GCS"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+    assert injected_target.status_code == 422, injected_target.text
+
+    traversal_name = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "6.1.1", "target": "UAV"},
+        files={"file": ("../../../evil.png", PNG_BYTES, "image/png")},
+    )
+    assert traversal_name.status_code == 201, traversal_name.text
+    record = traversal_name.json()
+    assert record["original_filename"] == "evil.png"
+    assert not (harness.project.parent / "evil.png").exists()
+    assert not (harness.project / "evil.png").exists()
+
+    junk_token = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header("../../etc/passwd"),
+        data={"test_item_id": "6.1.1", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+    assert junk_token.status_code == 401, junk_token.text
+
+
+def test_ingress_offers_no_listing_or_download_of_existing_data(
+    tmp_path: Path,
+) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+    harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "6.1.1", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+
+    allowed_routes = {
+        "/upload/api/destinations",
+        "/upload/api/materials",
+        "/upload/api/{rest:path}",
+    }
+    assert route_paths(harness.ingress_app) <= allowed_routes
+
+    probes = [
+        "/upload/api/materials",
+        "/upload/api/materials/content",
+        "/upload/api/destinations/extra",
+        "/api/inspection-work/materials",
+        "/api/projects",
+        "/api/standards",
+        "/",
+    ]
+    for probe in probes:
+        get_status = harness.ingress.get(probe).status_code
+        head_status = harness.ingress.head(probe).status_code
+        assert get_status in (404, 405), probe
+        assert head_status in (404, 405), probe
+        assert "material_id" not in harness.ingress.get(probe).text, probe
+
+
+def test_main_api_does_not_serve_ingress_routes(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    assert not any(
+        path.startswith("/upload/api") for path in route_paths(harness.app)
+    )
