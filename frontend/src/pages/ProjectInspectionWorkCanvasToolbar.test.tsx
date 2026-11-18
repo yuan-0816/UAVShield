@@ -636,6 +636,34 @@ describe("畫布工具列", () => {
     expect(api.putBodies).toHaveLength(1);
   });
 
+  it("重新載入後畫布歷史清除，最後保存的內容保持不變", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    const view = renderTab();
+    await openWork(user);
+
+    await user.click(within(groupOf("情境定位與管理")).getByRole("button", { name: "新增情境" }));
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).not.toBeNull(),
+    );
+    const historyGroup = groupOf("復原與重做");
+    await waitFor(() =>
+      expect(within(historyGroup).getByRole("button", { name: "復原" })).toBeEnabled(),
+    );
+
+    // 離開頁面：歷史不持久化，重新進入時從乾淨狀態開始。
+    view.unmount();
+    renderTab();
+    await openWork(user);
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).not.toBeNull(),
+    );
+    const reloadedHistory = groupOf("復原與重做");
+    expect(within(reloadedHistory).getByRole("button", { name: "復原" })).toBeDisabled();
+    expect(within(reloadedHistory).getByRole("button", { name: "重做" })).toBeDisabled();
+    expect(api.putBodies).toHaveLength(0);
+  });
+
   it("完成檢測有流程問題時展開清單，沒有問題時顯示尚未啟用提示", async () => {
     mockInspectionApi({ scenarios: blankEntryScenario() });
     const user = userEvent.setup();
