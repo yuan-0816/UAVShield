@@ -4,13 +4,14 @@ import type {
   InspectionScenario,
 } from "../api/inspectionWork";
 
-/** Pure layout for the formal inspection work canvas (tickets 05 and 06).
+/** Pure layout for the formal inspection work canvas (tickets 05, 06 and 07).
 
   Positions are derived from the saved structure only: the system start point and
   final result sit at the edges, shared steps form one linear row, and scenario
   frames stack vertically between them with a uniform width. Scenario frames
   grow to contain their nodes; inner nodes use their saved position when present
-  and otherwise follow their order from left to right.
+  and otherwise follow their order from left to right. Decision nodes grow with
+  their option count so the frame never clips a branch row.
 */
 
 export type WorkStructure = {
@@ -18,12 +19,13 @@ export type WorkStructure = {
   scenarios: CanvasScenario[];
 };
 
-/** One scenario frame with its node list and connections always present. */
+/** One scenario frame with its node list, connections and answers always present. */
 export type CanvasScenario = {
   scenario_id: string;
   name: string;
   nodes: InspectionCanvasNode[];
   connections: InspectionConnection[];
+  answers: Record<string, string>;
 };
 
 /** Normalize an API payload into the fully-required canvas structure. */
@@ -38,6 +40,7 @@ export function normalizeWorkStructure(raw: {
       name: scenario.name,
       nodes: scenario.nodes ?? [],
       connections: scenario.connections ?? [],
+      answers: scenario.answers ?? {},
     })),
   };
 }
@@ -58,6 +61,9 @@ export const CANVAS_LAYOUT = {
   columnGap: 96,
   operation: { width: 200, height: 132 },
   result: { width: 200, height: 140 },
+  decision: { width: 260, height: 104 },
+  decisionOptionRow: 44,
+  decisionFooter: 64,
   nodeGap: 48,
   final: { width: 160, height: 72 },
 } as const;
@@ -67,8 +73,20 @@ export const SYSTEM_FINAL_ID = "system-final";
 export const ADD_COMMON_STEP_ID = "system-add-common-step";
 
 /** Fixed size used by layout math for one inner node of the given kind. */
-export function nodeSize(kind: InspectionCanvasNode["kind"]): CanvasSize {
-  return kind === "result" ? CANVAS_LAYOUT.result : CANVAS_LAYOUT.operation;
+export function nodeSize(kind: InspectionCanvasNode["kind"], optionCount = 0): CanvasSize {
+  if (kind === "result") {
+    return CANVAS_LAYOUT.result;
+  }
+  if (kind === "decision") {
+    return {
+      width: CANVAS_LAYOUT.decision.width,
+      height:
+        CANVAS_LAYOUT.decision.height +
+        optionCount * CANVAS_LAYOUT.decisionOptionRow +
+        CANVAS_LAYOUT.decisionFooter,
+    };
+  }
+  return CANVAS_LAYOUT.operation;
 }
 
 /** Default in-frame position for a node without a saved position. */
@@ -125,7 +143,7 @@ function placeScenario(scenario: CanvasScenario): ScenarioPlacement {
   for (const node of scenario.nodes) {
     const { point } = innerNodePosition(scenario.nodes, node.node_id);
     nodes[node.node_id] = point;
-    const size = nodeSize(node.kind);
+    const size = nodeSize(node.kind, node.options?.length ?? 0);
     contentRight = Math.max(contentRight, point.x + size.width);
     contentBottom = Math.max(contentBottom, point.y + size.height);
   }
@@ -252,17 +270,24 @@ export type CanvasInnerEdge = {
   id: string;
   source: string;
   target: string;
-  sourceHandle: InspectionConnection["source_handle"];
+  sourceHandle: string;
   targetHandle: InspectionConnection["target_handle"];
 };
 
-/** Editable decision tree connections of one scenario frame. */
+/** Editable decision tree connections of one scenario frame.
+
+  A connection owned by a decision option uses that option's handle id, so the
+  line is drawn from the exact option row it belongs to.
+*/
 export function buildInnerEdges(scenario: CanvasScenario): CanvasInnerEdge[] {
   return scenario.connections.map((connection) => ({
     id: connection.connection_id,
     source: connection.source_node_id,
     target: connection.target_node_id,
-    sourceHandle: connection.source_handle,
+    sourceHandle:
+      connection.source_option_id === null || connection.source_option_id === undefined
+        ? connection.source_handle
+        : `option:${connection.source_option_id}`,
     targetHandle: connection.target_handle,
   }));
 }

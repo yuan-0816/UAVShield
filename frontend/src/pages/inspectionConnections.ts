@@ -1,17 +1,21 @@
 import type { InspectionConnection } from "../api/inspectionWork";
 import type { WorkStructure } from "./inspectionCanvasLayout";
 
-/** Domain rules for manual in-scenario connections (ticket 06).
+/** Domain rules for manual in-scenario connections (tickets 06 and 07).
 
   Mirrors the backend validation so an illegal drag is rejected the moment it
   happens: both endpoints in one scenario, no self link, no result source, one
-  successor per node, no merging into an operation node, no cycle, and only the
-  four connection directions.
+  successor per node or per decision option, no merging into an operation or
+  decision node, no cycle, four connection directions, and decision branches
+  that must leave through the owning option's own handle.
 */
 
 export type HandleSide = InspectionConnection["source_handle"];
 
 const HANDLE_SIDES: readonly string[] = ["top", "bottom", "left", "right"];
+
+/** React Flow handle id used by each decision option's dedicated output. */
+export const OPTION_HANDLE_PREFIX = "option:";
 
 export type ConnectionCandidate = {
   source: string;
@@ -68,17 +72,43 @@ export function canConnect(
   if (source.kind === "result") {
     return false;
   }
-  if (!isHandleSide(candidate.sourceHandle) || !isHandleSide(candidate.targetHandle)) {
+  if (!isHandleSide(candidate.targetHandle)) {
     return false;
   }
+
+  let sourceOptionId: string | null = null;
+  if (source.kind === "decision") {
+    const handle = candidate.sourceHandle ?? "";
+    if (!handle.startsWith(OPTION_HANDLE_PREFIX)) {
+      return false;
+    }
+    const optionId = handle.slice(OPTION_HANDLE_PREFIX.length);
+    if (!source.options.some((option) => option.option_id === optionId)) {
+      return false;
+    }
+    sourceOptionId = optionId;
+  } else if (!isHandleSide(candidate.sourceHandle)) {
+    return false;
+  }
+
   const connections = scenario.connections.filter(
     (connection) => connection.connection_id !== options.ignoreConnectionId,
   );
-  if (connections.some((connection) => connection.source_node_id === source.node_id)) {
+  if (sourceOptionId === null) {
+    if (connections.some((connection) => connection.source_node_id === source.node_id)) {
+      return false;
+    }
+  } else if (
+    connections.some(
+      (connection) =>
+        connection.source_node_id === source.node_id &&
+        connection.source_option_id === sourceOptionId,
+    )
+  ) {
     return false;
   }
   if (
-    target.kind === "operation" &&
+    target.kind !== "result" &&
     connections.some((connection) => connection.target_node_id === target.node_id)
   ) {
     return false;
@@ -104,14 +134,27 @@ export type NormalizedConnection = {
   target: string;
   sourceHandle: HandleSide;
   targetHandle: HandleSide;
+  /** Owning option id when the line leaves a decision option handle. */
+  sourceOptionId: string | null;
 };
 
-/** Apply stored handle defaults to a candidate coming from React Flow. */
+/** Apply stored handle defaults to a candidate coming from React Flow.
+
+  Decision option handles carry the owning option id; they draw from the right
+  side of the option row, so the stored side stays "right" for those links.
+*/
 export function normalizeCandidate(candidate: ConnectionCandidate): NormalizedConnection {
+  const rawSource = candidate.sourceHandle;
+  const fromOption =
+    typeof rawSource === "string" && rawSource.startsWith(OPTION_HANDLE_PREFIX);
   return {
     source: candidate.source,
     target: candidate.target,
-    sourceHandle: toHandleSide(candidate.sourceHandle, "right"),
+    sourceHandle: fromOption ? "right" : toHandleSide(rawSource, "right"),
     targetHandle: toHandleSide(candidate.targetHandle, "left"),
+    sourceOptionId:
+      typeof rawSource === "string" && fromOption
+        ? rawSource.slice(OPTION_HANDLE_PREFIX.length)
+        : null,
   };
 }

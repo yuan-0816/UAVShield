@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { InspectionCanvasNode, InspectionScenario } from "../api/inspectionWork";
 import { normalizeWorkStructure, type WorkStructure } from "./inspectionCanvasLayout";
-import { canConnect } from "./inspectionConnections";
+import { canConnect, normalizeCandidate } from "./inspectionConnections";
 
 function operation(nodeId: string): InspectionCanvasNode {
   return { node_id: nodeId, kind: "operation", text: "" };
@@ -122,5 +122,95 @@ describe("情境內連線合法性", () => {
       false,
     );
     expect(canConnect(state, { source: "entry", target: "op1", targetHandle: null })).toBe(true);
+  });
+});
+
+function decisionNode(nodeId: string, optionIds: string[]): InspectionCanvasNode {
+  return {
+    node_id: nodeId,
+    kind: "decision",
+    text: "",
+    question: "問題",
+    options: optionIds.map((optionId) => ({ option_id: optionId, text: optionId })),
+  };
+}
+
+describe("判斷節點選項連線", () => {
+  it("判斷節點只能從專屬選項連接埠拉出分支", () => {
+    const state = structure(
+      scenario("s1", [operation("entry"), decisionNode("d1", ["opt-a", "opt-b"]), operation("op1")]),
+    );
+
+    expect(canConnect(state, { source: "d1", target: "op1", sourceHandle: "option:opt-a" })).toBe(
+      true,
+    );
+    expect(canConnect(state, { source: "d1", target: "op1", sourceHandle: "right" })).toBe(false);
+    expect(canConnect(state, { source: "d1", target: "op1", sourceHandle: "option:ghost" })).toBe(
+      false,
+    );
+  });
+
+  it("同一選項只有一條後續，不同選項各自可連", () => {
+    const state = structure(
+      scenario(
+        "s1",
+        [operation("entry"), decisionNode("d1", ["opt-a", "opt-b"]), operation("op1"), operation("op2")],
+        [connection("conn-1", "d1", "op1")],
+      ),
+    );
+    const withOption = {
+      ...state,
+      scenarios: state.scenarios.map((entry) => ({
+        ...entry,
+        connections: entry.connections.map((link) => ({ ...link, source_option_id: "opt-a" })),
+      })),
+    };
+
+    expect(
+      canConnect(withOption, { source: "d1", target: "op2", sourceHandle: "option:opt-a" }),
+    ).toBe(false);
+    expect(
+      canConnect(withOption, { source: "d1", target: "op2", sourceHandle: "option:opt-b" }),
+    ).toBe(true);
+  });
+
+  it("拒絕匯入判斷節點的第二條連線", () => {
+    const state = structure(
+      scenario(
+        "s1",
+        [operation("entry"), operation("op1"), decisionNode("d1", ["opt-a"])],
+        [connection("conn-1", "entry", "d1")],
+      ),
+    );
+
+    expect(canConnect(state, { source: "op1", target: "d1" })).toBe(false);
+  });
+
+  it("操作節點不能使用選項連接埠", () => {
+    const state = structure(scenario("s1", [operation("entry"), operation("op1")]));
+
+    expect(canConnect(state, { source: "entry", target: "op1", sourceHandle: "option:opt-a" })).toBe(
+      false,
+    );
+  });
+
+  it("候選連線解析選項連接埠為選項識別碼", () => {
+    const normalized = normalizeCandidate({
+      source: "d1",
+      target: "op1",
+      sourceHandle: "option:opt-a",
+      targetHandle: null,
+    });
+    expect(normalized).toEqual({
+      source: "d1",
+      target: "op1",
+      sourceHandle: "right",
+      targetHandle: "left",
+      sourceOptionId: "opt-a",
+    });
+
+    const plain = normalizeCandidate({ source: "entry", target: "op1" });
+    expect(plain.sourceOptionId).toBeNull();
+    expect(plain.sourceHandle).toBe("right");
   });
 });
