@@ -179,7 +179,7 @@ def test_default_period_allows_same_hour_cross_day_and_clearing(tmp_path: Path) 
 
 
 def test_work_period_inherits_default_until_overridden(tmp_path: Path) -> None:
-    client, target, _ = make_project(tmp_path)
+    client, target, data_dir = make_project(tmp_path)
     default_a = {"start": "2026-03-05T14:00:00+08:00", "end": "2026-03-05T18:00:00+08:00"}
     assert save_period(client, target, default_a).status_code == 200
 
@@ -193,6 +193,12 @@ def test_work_period_inherits_default_until_overridden(tmp_path: Path) -> None:
     assert overridden.json()["period"] == override_b
     assert overridden.json()["effective_period"] == override_b
     assert stored_work(target)["period"] == override_b
+
+    # 重新開啟專案後時區、整點精度、沿用狀態與覆寫值保持一致。
+    reopened = TestClient(create_app(data_dir=data_dir))
+    reopened_read = read_work(reopened, target).json()
+    assert reopened_read["period"] == override_b
+    assert reopened_read["effective_period"] == override_b
 
     # 專案預設期間變更只影響仍沿用預設的作業: 已有覆寫不受影響。
     default_c = {"start": "2026-03-08T08:00:00+08:00", "end": "2026-03-08T20:00:00+08:00"}
