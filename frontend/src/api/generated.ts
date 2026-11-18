@@ -624,6 +624,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inspection-work/materials/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Scan Materials */
+        post: operations["scan_materials_api_inspection_work_materials_scan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/materials/confirm-missing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Material Missing */
+        post: operations["confirm_material_missing_api_inspection_work_materials_confirm_missing_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inspection-work/materials/upload": {
         parameters: {
             query?: never;
@@ -925,6 +959,20 @@ export interface components {
             /** Test Items */
             test_items: components["schemas"]["InspectionTestItemNav"][];
         };
+        /** InspectionMaterialConfirmMissingRequest */
+        InspectionMaterialConfirmMissingRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Material Id */
+            material_id: string;
+        };
         /** InspectionMaterialDescriptionRequest */
         InspectionMaterialDescriptionRequest: {
             /** Path */
@@ -988,6 +1036,21 @@ export interface components {
             presence: "normal" | "missing" | "missing_confirmed";
             /** Used */
             used: boolean;
+        };
+        /**
+         * InspectionMaterialTargetRequest
+         * @description Address one target material area without naming a single material.
+         */
+        InspectionMaterialTargetRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
         };
         /**
          * InspectionModeSwitchRequest
@@ -4320,6 +4383,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InspectionMaterialListResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    scan_materials_api_inspection_work_materials_scan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionMaterialTargetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionMaterialListResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    confirm_material_missing_api_inspection_work_materials_confirm_missing_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionMaterialConfirmMissingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionMaterialRecord"];
                 };
             };
             /** @description Not Found */

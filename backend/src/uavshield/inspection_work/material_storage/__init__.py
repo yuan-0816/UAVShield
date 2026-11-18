@@ -6,6 +6,10 @@ from uavshield.inspection_work.material_storage.classification import (
     detect_image_media,
     media_extension,
 )
+from uavshield.inspection_work.material_storage.scan import (
+    DiscoveredMaterial,
+    scan_target_folder,
+)
 from uavshield.inspection_work.material_storage.storage import (
     MATERIALS_DIR_NAME,
     MaterialDestinationInvalidError,
@@ -18,6 +22,7 @@ from uavshield.inspection_work.material_storage.storage import (
 
 __all__ = [
     "MATERIALS_DIR_NAME",
+    "DiscoveredMaterial",
     "ImageContentInvalidError",
     "MaterialDestinationInvalidError",
     "MaterialPathInvalidError",
@@ -28,4 +33,5 @@ __all__ = [
     "detect_image_media",
     "media_extension",
     "safe_suffix",
+    "scan_target_folder",
 ]

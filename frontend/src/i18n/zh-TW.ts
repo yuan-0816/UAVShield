@@ -744,6 +744,7 @@ export const zhTW = {
         materialDestinationInvalid: "上傳目的地無效，請重新選擇測項與檢測對象",
         materialDescriptionInvalid: "素材描述最多 100 個字元",
         materialNotFound: "找不到指定的素材",
+        materialNotMissing: "此素材檔案仍存在，無法確認遺失",
         materialWriteFailed: "素材寫入失敗，請確認磁碟狀態後重試",
       },
       inspectionTools: {

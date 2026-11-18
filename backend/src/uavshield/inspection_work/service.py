@@ -19,11 +19,13 @@ from uavshield.inspection_work.material_storage import (
     classify_upload,
     media_extension,
     safe_suffix,
+    scan_target_folder,
 )
 from uavshield.inspection_work.models import (
     MAX_MATERIAL_DESCRIPTION_LENGTH,
     MAX_NOTE_LENGTH,
     InspectionChapterNav,
+    InspectionMaterialConfirmMissingRequest,
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
     InspectionMaterialRecord,
@@ -37,6 +39,7 @@ from uavshield.inspection_work.models import (
     InspectionWorkspaceResponse,
     InspectionWorkSummary,
     MaterialKind,
+    MaterialPresence,
     MaterialRecordData,
     TargetMaterials,
     WorkStatus,
@@ -95,6 +98,10 @@ class MaterialNotFoundError(Exception):
 
 class MaterialDescriptionInvalidError(Exception):
     """The edited material description does not satisfy the naming rules."""
+
+
+class MaterialNotMissingError(Exception):
+    """The addressed material still exists, so its loss cannot be confirmed."""
 
 
 def format_material_display_name(kind: MaterialKind, serial: int, description: str) -> str:
@@ -285,6 +292,91 @@ class InspectionWorkService:
                 files=sorted_records(materials.files, "file"),
             )
 
+    def scan_materials(
+        self, raw_path: str, test_item_id: str, target: WorkTarget
+    ) -> InspectionMaterialListResponse:
+        """Reconcile the material list with the physical target folder.
+
+        Files written directly by external tools become registered materials;
+        registered records whose physical file disappeared keep their metadata
+        and are marked missing instead of being removed.
+        """
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, test_item_id, target)
+            materials = self._target_materials(document, test_item_id, target)
+            photos = dict(materials.photos)
+            files = dict(materials.files)
+            storage = MaterialStorage(resolved)
+            try:
+                discovered = scan_target_folder(storage, test_item_id, target)
+            except OSError as error:
+                raise MaterialWriteError from error
+
+            known = {
+                record.relative_path for bucket in (photos, files) for record in bucket.values()
+            }
+            changed = False
+            for item in discovered:
+                if item.relative_path in known:
+                    continue
+                bucket = photos if item.kind == "photo" else files
+                serial = next_material_serial(bucket)
+                record = MaterialRecordData(
+                    material_id=uuid.uuid4().hex,
+                    serial=serial,
+                    display_name=format_material_display_name(item.kind, serial, ""),
+                    original_filename=item.stored_filename,
+                    stored_filename=item.stored_filename,
+                    relative_path=item.relative_path,
+                    size_bytes=item.size,
+                    content_type=item.content_type,
+                )
+                bucket[record.material_id] = record
+                changed = True
+
+            for bucket in (photos, files):
+                for material_id, record in bucket.items():
+                    exists = self._material_file_exists(storage, record)
+                    desired: MaterialPresence
+                    if exists:
+                        desired = "normal"
+                    elif record.presence == "missing_confirmed":
+                        desired = "missing_confirmed"
+                    else:
+                        desired = "missing"
+                    if record.presence != desired:
+                        bucket[material_id] = record.model_copy(update={"presence": desired})
+                        changed = True
+
+            if changed:
+                updated = self._replace_target_materials(
+                    document,
+                    test_item_id,
+                    target,
+                    TargetMaterials(photos=photos, files=files),
+                )
+                self._persist(resolved, updated)
+            return InspectionMaterialListResponse(
+                project_id=document.project_id,
+                test_item_id=test_item_id,
+                target=target,
+                photos=sorted_records(photos, "photo"),
+                files=sorted_records(files, "file"),
+            )
+
+    @staticmethod
+    def _material_file_exists(storage: MaterialStorage, record: MaterialRecordData) -> bool:
+        try:
+            path = storage.resolve(record.relative_path)
+        except MaterialPathInvalidError:
+            return False
+        return path.is_file()
+
     def upload_material(
         self,
         raw_path: str,
@@ -396,6 +488,43 @@ class InspectionWorkService:
             )
             self._persist(resolved, updated_document)
             return record_response(updated_record, kind)
+
+    def confirm_material_missing(
+        self, request: InspectionMaterialConfirmMissingRequest
+    ) -> InspectionMaterialRecord:
+        """Hide one lost record from the general list without deleting history."""
+        resolved = self._resolve(request.path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, request.test_item_id, request.target)
+            materials = self._target_materials(document, request.test_item_id, request.target)
+            photos = dict(materials.photos)
+            files = dict(materials.files)
+            if request.material_id in photos:
+                kind: MaterialKind = "photo"
+                bucket = photos
+            elif request.material_id in files:
+                kind = "file"
+                bucket = files
+            else:
+                raise MaterialNotFoundError
+            record = bucket[request.material_id]
+            if record.presence == "normal":
+                raise MaterialNotMissingError
+            if record.presence != "missing_confirmed":
+                record = record.model_copy(update={"presence": "missing_confirmed"})
+                bucket[request.material_id] = record
+                updated_document = self._replace_target_materials(
+                    document,
+                    request.test_item_id,
+                    request.target,
+                    TargetMaterials(photos=photos, files=files),
+                )
+                self._persist(resolved, updated_document)
+            return record_response(record, kind)
 
     def material_content(
         self, raw_path: str, test_item_id: str, target: WorkTarget, material_id: str

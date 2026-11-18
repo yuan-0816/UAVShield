@@ -149,3 +149,15 @@ class InspectionMaterialDescriptionRequest(BaseModel):
     target: WorkTarget
     material_id: str
     description: str
+
+
+class InspectionMaterialTargetRequest(BaseModel):
+    """Address one target material area without naming a single material."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+
+
+class InspectionMaterialConfirmMissingRequest(InspectionMaterialTargetRequest):
+    material_id: str
