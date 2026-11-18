@@ -730,4 +730,57 @@ describe("檢測對象素材區", () => {
     expect(restoreBodies[0]).toContain("UAV");
     expect(trashCalls).toBeGreaterThanOrEqual(2);
   });
+
+  it("永久刪除須再次確認且失敗原因顯示在確認對話框內", async () => {
+    const user = userEvent.setup();
+    const purgeBodies: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/purge")) {
+        purgeBodies.push(String(init?.body ?? ""));
+        return errorResponse(500, {
+          code: "material_write_failed",
+          message_key: "errors.inspectionWork.materialWriteFailed",
+          field_path: null,
+          params: {},
+          issues: [],
+        });
+      }
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([trashItem()]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        return jsonResponse(listBody([], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    await user.click(await screen.findByText("回收區"));
+    const item = (await screen.findByText("照片_001")).closest("li");
+    await user.click(within(item as HTMLElement).getByRole("button", { name: "永久刪除" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("永久刪除後無法還原，確定要刪除「照片_001」？"),
+    ).toBeInTheDocument();
+    expect(purgeBodies).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole("button", { name: "永久刪除" }));
+
+    await waitFor(() => expect(purgeBodies).toHaveLength(1));
+    expect(purgeBodies[0]).toContain("a".repeat(32));
+    expect(purgeBodies[0]).toContain('"confirm":true');
+    expect(
+      await within(dialog).findByText("素材寫入失敗，請確認磁碟狀態後重試"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /取\s*消/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("照片_001")).toBeInTheDocument();
+  });
 });

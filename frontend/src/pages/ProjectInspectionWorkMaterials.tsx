@@ -377,29 +377,32 @@ function TrashRow({
           showIcon
         />
       )}
-      <Modal
-        open={purgeOpen}
-        title={t("inspectionWork.materials.purgeTitle")}
-        okText={t("inspectionWork.materials.purgeConfirm")}
-        cancelText={t("inspectionWork.materials.purgeCancel")}
-        okButtonProps={{ danger: true }}
-        confirmLoading={purging}
-        onOk={() => void purge()}
-        onCancel={() => {
-          setPurgeOpen(false);
-          setPurgeFailure(null);
-        }}
-      >
-        <p>{t("inspectionWork.materials.purgeMessage", { name: record.display_name })}</p>
-        {purgeFailure !== null && (
-          <Alert
-            type="error"
-            message={t("inspectionWork.materials.purgeFailed")}
-            description={translateApiError(t, purgeFailure)}
-            showIcon
-          />
-        )}
-      </Modal>
+      {purgeOpen && (
+        <Modal
+          open
+          title={t("inspectionWork.materials.purgeTitle")}
+          okText={t("inspectionWork.materials.purgeConfirm")}
+          cancelText={t("inspectionWork.materials.purgeCancel")}
+          okButtonProps={{ danger: true, autoInsertSpace: false }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          confirmLoading={purging}
+          onOk={() => void purge()}
+          onCancel={() => {
+            setPurgeOpen(false);
+            setPurgeFailure(null);
+          }}
+        >
+          <p>{t("inspectionWork.materials.purgeMessage", { name: record.display_name })}</p>
+          {purgeFailure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.purgeFailed")}
+              description={translateApiError(t, purgeFailure)}
+              showIcon
+            />
+          )}
+        </Modal>
+      )}
     </li>
   );
 }
