@@ -11,7 +11,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Protocol
 
 from uavshield.inspection_work.material_storage import (
     MaterialPathInvalidError,
@@ -34,6 +34,9 @@ from uavshield.inspection_work.models import (
     InspectionMode,
     InspectionModeSwitchRequest,
     InspectionScenario,
+    InspectionScenarioConnectionDeleteRequest,
+    InspectionScenarioConnectionRequest,
+    InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
     InspectionTestItemNav,
     InspectionTestItemWork,
@@ -44,6 +47,7 @@ from uavshield.inspection_work.models import (
     InspectionWorkSummary,
     MaterialKind,
     MaterialRecordData,
+    ResultType,
     TargetMaterials,
     WorkStatus,
     WorkTarget,
@@ -93,6 +97,15 @@ class InspectionModeNotApplicableError(Exception):
 
 class InspectionWorkWriteError(Exception):
     pass
+
+
+class StructureCommandRequest(Protocol):
+    """Fields every canvas structure command shares for lock/revision handling."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
 
 
 class MaterialNotFoundError(Exception):
@@ -449,11 +462,7 @@ def wire_new_node(
                 [ProjectIssue("source_node_id", "errors.inspectionWork.resultHasSuccessor")]
             )
         existing = next(
-            (
-                node
-                for node in nodes
-                if node.kind == "result" and node.result_type == result_type
-            ),
+            (node for node in nodes if node.kind == "result" and node.result_type == result_type),
             None,
         )
         if existing is None:
@@ -475,6 +484,99 @@ def wire_new_node(
         )
     )
     return scenario.model_copy(update={"nodes": nodes, "connections": connections})
+
+
+def remove_scenario_node(scenario: InspectionScenario, node_id: str) -> InspectionScenario:
+    """Remove one node; a unique predecessor/successor pair is joined again."""
+    position = next(
+        (index for index, node in enumerate(scenario.nodes) if node.node_id == node_id),
+        None,
+    )
+    if position is None:
+        raise InspectionWorkNotFoundError
+    if position == 0:
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("node_id", "errors.inspectionWork.entryNotDeletable")]
+        )
+    node = scenario.nodes[position]
+    incoming = [
+        connection for connection in scenario.connections if connection.target_node_id == node_id
+    ]
+    outgoing = [
+        connection for connection in scenario.connections if connection.source_node_id == node_id
+    ]
+    if node.kind == "result" and incoming:
+        raise InspectionWorkInvalidError(
+            [ProjectIssue("node_id", "errors.inspectionWork.resultReferenced")]
+        )
+    remaining = [
+        connection
+        for connection in scenario.connections
+        if connection.source_node_id != node_id and connection.target_node_id != node_id
+    ]
+    if len(incoming) == 1 and len(outgoing) == 1:
+        predecessor = incoming[0].source_node_id
+        successor = outgoing[0].target_node_id
+        if predecessor != successor:
+            remaining.append(
+                InspectionConnection(
+                    connection_id=uuid.uuid4().hex,
+                    source_node_id=predecessor,
+                    target_node_id=successor,
+                    source_handle=incoming[0].source_handle,
+                    target_handle=outgoing[0].target_handle,
+                )
+            )
+    nodes = [entry for entry in scenario.nodes if entry.node_id != node_id]
+    return scenario.model_copy(update={"nodes": nodes, "connections": remaining})
+
+
+def apply_connection_change(
+    scenario: InspectionScenario, request: InspectionScenarioConnectionRequest
+) -> InspectionScenario:
+    """Append a new connection or replace the addressed one, keeping its id."""
+    connections = list(scenario.connections)
+    if request.connection_id is None:
+        connections.append(
+            InspectionConnection(
+                connection_id=uuid.uuid4().hex,
+                source_node_id=request.source_node_id,
+                target_node_id=request.target_node_id,
+                source_handle=request.source_handle,
+                target_handle=request.target_handle,
+            )
+        )
+    else:
+        position = next(
+            (
+                index
+                for index, connection in enumerate(connections)
+                if connection.connection_id == request.connection_id
+            ),
+            None,
+        )
+        if position is None:
+            raise InspectionWorkNotFoundError
+        connections[position] = connections[position].model_copy(
+            update={
+                "source_node_id": request.source_node_id,
+                "target_node_id": request.target_node_id,
+                "source_handle": request.source_handle,
+                "target_handle": request.target_handle,
+            }
+        )
+    return scenario.model_copy(update={"connections": connections})
+
+
+def drop_connection(scenario: InspectionScenario, connection_id: str) -> InspectionScenario:
+    connections = [
+        connection
+        for connection in scenario.connections
+        if connection.connection_id != connection_id
+    ]
+    if len(connections) == len(scenario.connections):
+        raise InspectionWorkNotFoundError
+    return scenario.model_copy(update={"connections": connections})
 
 
 def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
@@ -555,9 +657,7 @@ class InspectionWorkService:
                         update={
                             "name": normalize_single_line(scenario.name),
                             "nodes": [
-                                node.model_copy(
-                                    update={"text": normalize_node_text(node.text)}
-                                )
+                                node.model_copy(update={"text": normalize_node_text(node.text)})
                                 for node in scenario.nodes
                             ],
                         }
@@ -673,9 +773,66 @@ class InspectionWorkService:
 
         return self._apply_structure_change(request, change)
 
+    def delete_scenario_node(
+        self, request: InspectionScenarioNodeDeleteRequest
+    ) -> InspectionWorkResponse:
+        """Delete one scenario node; a middle operation rewires its chain (ticket 06)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    scenario = remove_scenario_node(scenario, request.node_id)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def save_scenario_connection(
+        self, request: InspectionScenarioConnectionRequest
+    ) -> InspectionWorkResponse:
+        """Create one connection, or reconnect the addressed one in place (ticket 06)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    scenario = apply_connection_change(scenario, request)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
+    def delete_scenario_connection(
+        self, request: InspectionScenarioConnectionDeleteRequest
+    ) -> InspectionWorkResponse:
+        """Drop one connection while keeping both endpoint nodes (ticket 06)."""
+
+        def change(work: InspectionWorkData) -> InspectionWorkData:
+            scenarios: list[InspectionScenario] = []
+            found = False
+            for scenario in work.scenarios:
+                if scenario.scenario_id == request.scenario_id:
+                    found = True
+                    scenario = drop_connection(scenario, request.connection_id)
+                scenarios.append(scenario)
+            if not found:
+                raise InspectionWorkNotFoundError
+            return work.model_copy(update={"scenarios": scenarios})
+
+        return self._apply_structure_change(request, change)
+
     def _apply_structure_change(
         self,
-        request: InspectionCanvasCommandRequest,
+        request: StructureCommandRequest,
         change: Callable[[InspectionWorkData], InspectionWorkData],
     ) -> InspectionWorkResponse:
         """Run one structure command under the project lock with revision protection."""

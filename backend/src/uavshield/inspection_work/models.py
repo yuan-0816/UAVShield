@@ -54,9 +54,7 @@ class InspectionScenario(BaseModel):
     scenario_id: str
     name: str = ""
     nodes: list[InspectionCanvasNode] = Field(default_factory=list[InspectionCanvasNode])
-    connections: list[InspectionConnection] = Field(
-        default_factory=list[InspectionConnection]
-    )
+    connections: list[InspectionConnection] = Field(default_factory=list[InspectionConnection])
 
 
 class InspectionWorkData(BaseModel):

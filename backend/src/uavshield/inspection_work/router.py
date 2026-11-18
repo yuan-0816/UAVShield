@@ -18,6 +18,9 @@ from uavshield.inspection_work.models import (
     InspectionMaterialListResponse,
     InspectionMaterialRecord,
     InspectionModeSwitchRequest,
+    InspectionScenarioConnectionDeleteRequest,
+    InspectionScenarioConnectionRequest,
+    InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
     InspectionTestItemNav,
     InspectionWorkResponse,
@@ -193,6 +196,24 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionScenarioNodeRequest,
     ) -> InspectionWorkResponse | JSONResponse:
         return _run(lambda: service.add_scenario_node(request))
+
+    @router.delete("/inspection-work/scenario-node", response_model=InspectionWorkResponse)
+    def delete_scenario_node(
+        request: InspectionScenarioNodeDeleteRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.delete_scenario_node(request))
+
+    @router.post("/inspection-work/scenario-connection", response_model=InspectionWorkResponse)
+    def save_scenario_connection(
+        request: InspectionScenarioConnectionRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.save_scenario_connection(request))
+
+    @router.delete("/inspection-work/scenario-connection", response_model=InspectionWorkResponse)
+    def delete_scenario_connection(
+        request: InspectionScenarioConnectionDeleteRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.delete_scenario_connection(request))
 
     @router.post("/inspection-work/mode", response_model=InspectionTestItemNav)
     def switch_mode(
