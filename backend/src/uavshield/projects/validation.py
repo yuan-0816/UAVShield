@@ -95,3 +95,39 @@ def normalize_name_list(items: list[Any]) -> list[str]:
         if cleaned != "":
             normalized.append(cleaned)
     return normalized
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodBounds:
+    """A validated inspection period: both ends present as whole Taipei hours."""
+
+    start: str
+    end: str
+
+
+def validate_period(
+    start: str | None, end: str | None, field_path: str
+) -> tuple[PeriodBounds | None, list[ProjectIssue]]:
+    """Normalize a period pair to whole-hour Asia/Taipei values.
+
+    Returns ``(None, [])`` when both ends are absent, which callers read as
+    "no period". A partial pair is rejected because a valid period needs both
+    ends, and an unparseable or end-before-start pair is rejected as invalid.
+    """
+    if start is None or start.strip() == "":
+        if end is None or end.strip() == "":
+            return None, []
+        return None, [ProjectIssue(field_path, "errors.inspectionPeriod.incomplete")]
+    if end is None or end.strip() == "":
+        return None, [ProjectIssue(field_path, "errors.inspectionPeriod.incomplete")]
+    # A date without a clock time is not a period; pickers always send both.
+    if ":" not in start or ":" not in end:
+        return None, [ProjectIssue(field_path, "errors.inspectionPeriod.invalid")]
+    try:
+        normalized_start = normalize_datetime_hour(start)
+        normalized_end = normalize_datetime_hour(end)
+    except ValueError:
+        return None, [ProjectIssue(field_path, "errors.inspectionPeriod.invalid")]
+    if datetime.fromisoformat(normalized_end) < datetime.fromisoformat(normalized_start):
+        return None, [ProjectIssue(field_path, "errors.inspectionPeriod.endBeforeStart")]
+    return PeriodBounds(start=normalized_start, end=normalized_end), []

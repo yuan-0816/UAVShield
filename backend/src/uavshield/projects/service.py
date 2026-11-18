@@ -21,6 +21,8 @@ from pydantic import ValidationError
 from uavshield.inspection_tools.models import ProjectTool
 from uavshield.inspection_tools.repository import ToolCorruptError
 from uavshield.inspection_tools.service import InspectionToolsService
+from uavshield.inspection_work.models import InspectionPeriod
+from uavshield.inspection_work.period import freeze_completed_works
 from uavshield.project_information.models import (
     ProjectInfoCatalog,
     ProjectInfoField,
@@ -97,6 +99,7 @@ from uavshield.projects.validation import (
     normalize_multi_line,
     normalize_name_list,
     normalize_single_line,
+    validate_period,
     validate_project_name,
 )
 from uavshield.standards.models import StandardDocument
@@ -581,6 +584,7 @@ class ProjectService:
                 confirmed_at=document.declaration.confirmed_at,
             ),
             tools=list(document.tools),
+            inspection_period=document.inspection_period,
         )
 
     def save_project(self, request: ProjectSaveRequest) -> ProjectOpenResponse:
@@ -612,6 +616,19 @@ class ProjectService:
         ordered_selection = [
             chapter_id for chapter_id in ordered_chapters if chapter_id in request.chapter_ids
         ]
+        requested_period = request.inspection_period
+        period_bounds, period_issues = validate_period(
+            requested_period.start if requested_period is not None else None,
+            requested_period.end if requested_period is not None else None,
+            "inspection_period",
+        )
+        if period_issues:
+            raise ProjectValidationError(period_issues)
+        inspection_period = (
+            InspectionPeriod(start=period_bounds.start, end=period_bounds.end)
+            if period_bounds is not None
+            else None
+        )
         updated_tools = self._tool_snapshot(standard, ordered_selection, document.tools)
 
         try:
@@ -660,8 +677,18 @@ class ProjectService:
                 "chapter_ids": ordered_selection,
                 "values": normalized_values,
                 "tools": updated_tools,
+                "inspection_period": inspection_period,
             }
         )
+        if inspection_period != document.inspection_period:
+            # Completed works keep the period they had before the default moved.
+            updated = updated.model_copy(
+                update={
+                    "inspection_work": freeze_completed_works(
+                        updated.inspection_work, document.inspection_period
+                    )
+                }
+            )
         # Validate declaration intent before touching any file so that a bad
         # staged reference never leaves photo trash or archive moves behind.
         declaration_plan = self._validate_declaration_intent(resolved, document, request)
@@ -737,6 +764,7 @@ class ProjectService:
                 confirmed_at=updated.declaration.confirmed_at,
             ),
             tools=list(updated.tools),
+            inspection_period=inspection_period,
         )
 
     def preview_declaration(
