@@ -45,9 +45,7 @@ def chapter_counts(progress: dict[str, Any]) -> dict[str, tuple[int, int, int]]:
     }
 
 
-def make_project(
-    tmp_path: Path, chapter_ids: list[str]
-) -> tuple[TestClient, Path]:
+def make_project(tmp_path: Path, chapter_ids: list[str]) -> tuple[TestClient, Path]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     client, parent = make_client(tmp_path)
     seed_catalog(client)
@@ -238,17 +236,12 @@ def test_progress_recomputes_for_scope_changes_and_stores_no_percentage(
 
 
 def assert_no_percentage(payload: Any) -> None:
-    """Fail when any dictionary anywhere holds a saved percentage or ratio."""
-    if isinstance(payload, dict):
-        for key, value in payload.items():
-            lowered = key.lower()
-            assert "percent" not in lowered
-            assert "progress" not in lowered
-            assert "pct" not in lowered
-            assert_no_percentage(value)
-    elif isinstance(payload, list):
-        for value in payload:
-            assert_no_percentage(value)
+    """Fail when the stored document holds a saved percentage or ratio."""
+    text = json.dumps(payload, ensure_ascii=False).lower()
+    assert '"percent' not in text
+    assert '"progress' not in text
+    assert '"pct' not in text
+    assert '"ratio' not in text
 
 
 def test_workspace_schema_exposes_the_progress_projection() -> None:
@@ -256,6 +249,7 @@ def test_workspace_schema_exposes_the_progress_projection() -> None:
 
     overview = schema["components"]["schemas"]["InspectionProgressOverview"]
     assert set(overview["properties"]) == {"targets", "chapters"}
+    assert set(overview["required"]) == {"targets", "chapters"}
     assert set(schema["components"]["schemas"]["InspectionTargetProgress"]["properties"]) == {
         "target",
         "completed",

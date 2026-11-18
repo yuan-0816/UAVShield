@@ -2289,9 +2289,9 @@ export interface components {
          */
         InspectionProgressOverview: {
             /** Targets */
-            targets?: components["schemas"]["InspectionTargetProgress"][];
+            targets: components["schemas"]["InspectionTargetProgress"][];
             /** Chapters */
-            chapters?: components["schemas"]["InspectionChapterProgress"][];
+            chapters: components["schemas"]["InspectionChapterProgress"][];
         };
         /**
          * InspectionScenario

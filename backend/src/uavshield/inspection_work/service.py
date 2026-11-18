@@ -1742,9 +1742,7 @@ def build_progress(
                 in_progress=in_progress,
             )
         )
-    targets = [
-        InspectionTargetProgress(target=key, **target_totals[key]) for key in ("UAV", "GCS")
-    ]
+    targets = [InspectionTargetProgress(target=key, **target_totals[key]) for key in ("UAV", "GCS")]
     return InspectionProgressOverview(targets=targets, chapters=chapters)
 
 

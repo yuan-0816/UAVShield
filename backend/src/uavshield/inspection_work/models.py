@@ -283,10 +283,8 @@ class InspectionChapterProgress(BaseModel):
 class InspectionProgressOverview(BaseModel):
     """Project overview projection: raw counts only, never a percentage."""
 
-    targets: list[InspectionTargetProgress] = Field(default_factory=list[InspectionTargetProgress])
-    chapters: list[InspectionChapterProgress] = Field(
-        default_factory=list[InspectionChapterProgress]
-    )
+    targets: list[InspectionTargetProgress]
+    chapters: list[InspectionChapterProgress]
 
 
 class InspectionWorkspaceResponse(BaseModel):
