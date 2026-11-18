@@ -172,7 +172,9 @@ def test_scenario_cannot_start_with_non_operation_node(tmp_path: Path) -> None:
     assert read_work(client, target).json()["scenarios"] == []
 
 
-def test_canvas_only_allows_operation_nodes_until_later_tickets(tmp_path: Path) -> None:
+def test_canvas_rejects_decision_nodes_and_non_operation_common_steps(
+    tmp_path: Path,
+) -> None:
     client, target = prepare(tmp_path)
 
     bad_common_step = save_work(
@@ -204,7 +206,7 @@ def test_canvas_only_allows_operation_nodes_until_later_tickets(tmp_path: Path) 
     )
     assert bad_inner_node.status_code == 422, bad_inner_node.text
     assert bad_inner_node.json()["issues"][0]["message_key"] == (
-        "errors.inspectionWork.invalidNodeKind"
+        "errors.inspectionWork.invalidScenarioNodeKind"
     )
     assert bad_inner_node.json()["field_path"] == "scenarios.0.nodes.1.kind"
     assert read_work(client, target).json()["scenarios"] == []

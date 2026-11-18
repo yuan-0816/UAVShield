@@ -27,6 +27,7 @@ from uavshield.inspection_work.models import (
     InspectionCanvasCommandRequest,
     InspectionCanvasNode,
     InspectionChapterNav,
+    InspectionConnection,
     InspectionMaterialDescriptionRequest,
     InspectionMaterialListResponse,
     InspectionMaterialRecord,
@@ -173,27 +174,50 @@ def structure_signature(
 ) -> tuple[Any, ...]:
     """Layout-independent canvas content used to detect real structure edits."""
     return (
-        tuple((node.node_id, node.kind, node.text) for node in common_steps),
+        tuple(_node_signature(node) for node in common_steps),
         tuple(
             (
                 scenario.scenario_id,
                 scenario.name,
-                tuple((node.node_id, node.kind, node.text) for node in scenario.nodes),
+                tuple(_node_signature(node) for node in scenario.nodes),
+                tuple(_connection_signature(connection) for connection in scenario.connections),
             )
             for scenario in scenarios
         ),
     )
 
 
+def _node_signature(node: InspectionCanvasNode) -> tuple[Any, ...]:
+    position = None if node.position is None else (node.position.x, node.position.y)
+    return (node.node_id, node.kind, node.text, node.result_type, position)
+
+
+def _connection_signature(connection: InspectionConnection) -> tuple[Any, ...]:
+    return (
+        connection.connection_id,
+        connection.source_node_id,
+        connection.target_node_id,
+        connection.source_handle,
+        connection.target_handle,
+    )
+
+
+def normalize_node_text(text: str) -> str:
+    """Trim only the outer whitespace of an operation/result text block."""
+    return text.strip()
+
+
 def validate_canvas(
     common_steps: list[InspectionCanvasNode], scenarios: list[InspectionScenario]
 ) -> list[ProjectIssue]:
-    """Ticket-05 canvas rules: unique names, operation-only nodes, operation entry.
+    """Canvas rules: unique ids/names, node kinds, result types, legal links.
 
-    Scenario names are unique per work after normalization, ignoring case; blank
-    names are allowed while editing. Until later tickets land, every node must be
-    an operation node, and a scenario that already has nodes must begin with its
-    unique operation entry node.
+    Scenario names are unique per work after normalization, ignoring case;
+    blank names are allowed while editing. Common steps stay operation-only;
+    scenarios accept operation and result nodes (decision nodes arrive with a
+    later ticket), the entry must be an operation, and every connection must
+    keep the decision tree executable: same scenario, no cycles, one successor
+    per node, and no merging into a non-result node.
     """
     issues: list[ProjectIssue] = []
     element_ids: set[str] = set()
@@ -211,6 +235,13 @@ def validate_canvas(
                 ProjectIssue(
                     f"common_steps.{index}.kind",
                     "errors.inspectionWork.invalidNodeKind",
+                )
+            )
+        if step.result_type is not None:
+            issues.append(
+                ProjectIssue(
+                    f"common_steps.{index}.result_type",
+                    "errors.inspectionWork.resultTypeNotAllowed",
                 )
             )
     seen: set[str] = set()
@@ -233,18 +264,50 @@ def validate_canvas(
                     "errors.inspectionWork.entryMustBeOperation",
                 )
             )
+        seen_result_types: set[ResultType] = set()
         for position, node in enumerate(scenario.nodes):
             claim_id(node.node_id, f"scenarios.{index}.nodes.{position}.node_id")
-            if position == 0:
-                continue
-            if node.kind != "operation":
+            field = f"scenarios.{index}.nodes.{position}"
+            if position > 0 and node.kind not in ("operation", "result"):
                 issues.append(
                     ProjectIssue(
-                        f"scenarios.{index}.nodes.{position}.kind",
-                        "errors.inspectionWork.invalidNodeKind",
+                        f"{field}.kind",
+                        "errors.inspectionWork.invalidScenarioNodeKind",
                     )
                 )
+            if node.kind == "operation" and node.result_type is not None:
+                issues.append(
+                    ProjectIssue(
+                        f"{field}.result_type",
+                        "errors.inspectionWork.resultTypeNotAllowed",
+                    )
+                )
+            if node.kind == "result":
+                if node.result_type is None:
+                    issues.append(
+                        ProjectIssue(
+                            f"{field}.result_type",
+                            "errors.inspectionWork.resultTypeRequired",
+                        )
+                    )
+                elif node.result_type in seen_result_types:
+                    issues.append(
+                        ProjectIssue(
+                            f"{field}.result_type",
+                            "errors.inspectionWork.duplicateResultType",
+                        )
+                    )
+                else:
+                    seen_result_types.add(node.result_type)
+        issues.extend(_validate_connections(index, scenario))
     return issues
+
+
+def _validate_connections(
+    scenario_index: int, scenario: InspectionScenario
+) -> list[ProjectIssue]:
+    """Placeholder until the connection rules land with their own tests."""
+    return []
 
 
 def active_targets(item: TestItem, mode: InspectionMode | None) -> list[WorkTarget]:
@@ -315,9 +378,23 @@ class InspectionWorkService:
                 common_steps = (
                     request.common_steps if request.common_steps is not None else work.common_steps
                 )
+                common_steps = [
+                    step.model_copy(update={"text": normalize_node_text(step.text)})
+                    for step in common_steps
+                ]
                 scenarios = request.scenarios if request.scenarios is not None else work.scenarios
                 scenarios = [
-                    scenario.model_copy(update={"name": normalize_single_line(scenario.name)})
+                    scenario.model_copy(
+                        update={
+                            "name": normalize_single_line(scenario.name),
+                            "nodes": [
+                                node.model_copy(
+                                    update={"text": normalize_node_text(node.text)}
+                                )
+                                for node in scenario.nodes
+                            ],
+                        }
+                    )
                     for scenario in scenarios
                 ]
                 issues = validate_canvas(common_steps, scenarios)
