@@ -7,6 +7,8 @@ export type InspectionTestItemNav = components["schemas"]["InspectionTestItemNav
 export type InspectionWorkSummary = components["schemas"]["InspectionWorkSummary"];
 export type InspectionWorkResponse = components["schemas"]["InspectionWorkResponse"];
 export type InspectionWorkSaveRequest = components["schemas"]["InspectionWorkSaveRequest"];
+export type InspectionModeSwitchRequest = components["schemas"]["InspectionModeSwitchRequest"];
+export type InspectionMode = InspectionModeSwitchRequest["mode"];
 export type InspectionWorkTarget = InspectionWorkResponse["target"];
 export type InspectionWorkStatus = InspectionWorkResponse["status"];
 
@@ -31,6 +33,16 @@ export function saveInspectionWork(
 ): Promise<InspectionWorkResponse> {
   return apiRequest<InspectionWorkResponse>("/api/inspection-work/work", {
     method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function switchInspectionMode(
+  request: InspectionModeSwitchRequest,
+): Promise<InspectionTestItemNav> {
+  return apiRequest<InspectionTestItemNav>("/api/inspection-work/mode", {
+    method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
