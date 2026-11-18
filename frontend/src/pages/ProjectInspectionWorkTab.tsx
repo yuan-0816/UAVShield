@@ -11,6 +11,7 @@ import {
   createInspectionScenarioStep,
   deleteInspectionScenarioConnection,
   deleteInspectionScenarioNode,
+  fetchInspectionFields,
   fetchInspectionWork,
   fetchInspectionWorkspace,
   saveInspectionScenarioConnection,
@@ -38,6 +39,7 @@ import {
   type WorkStructure,
 } from "./inspectionCanvasLayout";
 import type { NormalizedConnection } from "./inspectionConnections";
+import type { FieldValueScope } from "./inspectionFieldTokens";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
@@ -465,6 +467,7 @@ type WorkSnapshot = {
   scenarios: InspectionScenario[];
   toolsState: InspectionWorkToolState;
   toolIds: string[];
+  common_field_values: Record<string, string>;
 };
 
 function buildSnapshot(
@@ -472,6 +475,7 @@ function buildSnapshot(
   structure: WorkStructure,
   toolsState: InspectionWorkToolState,
   toolIds: string[],
+  commonFieldValues: Record<string, string>,
 ): WorkSnapshot {
   return {
     note,
@@ -479,6 +483,7 @@ function buildSnapshot(
     scenarios: structure.scenarios,
     toolsState,
     toolIds,
+    common_field_values: commonFieldValues,
   };
 }
 
@@ -486,6 +491,10 @@ function sameStructure(
   a: { common_steps: InspectionCanvasNode[]; scenarios: InspectionScenario[] },
   b: { common_steps: InspectionCanvasNode[]; scenarios: InspectionScenario[] },
 ): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameValues(a: Record<string, string>, b: Record<string, string>): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
@@ -511,15 +520,30 @@ function WorkEditor({
     work.tools_state ?? "unconfirmed",
   );
   const [toolIds, setToolIds] = useState<string[]>(work.tool_ids ?? []);
+  const [commonFieldValues, setCommonFieldValues] = useState<Record<string, string>>(
+    () => work.common_field_values ?? {},
+  );
   const [commandError, setCommandError] = useState<string | null>(null);
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
   const revisionRef = useRef(work.revision);
   const structureRef = useRef(structure);
+  const commonFieldValuesRef = useRef(commonFieldValues);
   const lastSentRef = useRef<WorkSnapshot | null>(null);
 
   useEffect(() => {
     structureRef.current = structure;
   }, [structure]);
+
+  useEffect(() => {
+    commonFieldValuesRef.current = commonFieldValues;
+  }, [commonFieldValues]);
+
+  const fieldsQueryKey = ["inspection-fields", projectPath, work.test_item_id, work.target];
+  const fieldsQuery = useQuery({
+    queryKey: fieldsQueryKey,
+    queryFn: () => fetchInspectionFields(projectPath, work.test_item_id, work.target),
+    retry: false,
+  });
 
   const workStructure = normalizeWorkStructure(work);
 
@@ -537,14 +561,20 @@ function WorkEditor({
         scenarios: body.scenarios,
         tools_state: body.toolsState,
         tool_ids: body.toolIds,
+        common_field_values: body.common_field_values,
       });
     },
     onSaved: (updated) => {
       revisionRef.current = updated.revision;
       onSaved(updated);
       const sent = lastSentRef.current;
-      if (sent !== null && sameStructure(structureRef.current, sent)) {
+      if (
+        sent !== null &&
+        sameStructure(structureRef.current, sent) &&
+        sameValues(commonFieldValuesRef.current, sent.common_field_values)
+      ) {
         setStructure(normalizeWorkStructure(updated));
+        applyCommonFieldValues(updated.common_field_values ?? {});
       }
       return updated.revision;
     },
@@ -560,6 +590,7 @@ function WorkEditor({
     !sameStructure(structure, workStructure) ||
     toolsState !== (work.tools_state ?? "unconfirmed") ||
     !sameToolSelection ||
+    !sameValues(commonFieldValues, work.common_field_values ?? {}) ||
     phase === "unsaved";
   const blocked = !toolsValid || dirty || phase === "saving" || phase === "failed";
   const displayState: SaveState =
@@ -588,7 +619,38 @@ function WorkEditor({
     if (!valid) {
       return;
     }
-    autosave.schedule(buildSnapshot(nextNote, nextStructure, nextState, nextIds));
+    autosave.schedule(
+      buildSnapshot(nextNote, nextStructure, nextState, nextIds, commonFieldValuesRef.current),
+    );
+  }
+
+  function applyCommonFieldValues(next: Record<string, string>): void {
+    commonFieldValuesRef.current = next;
+    setCommonFieldValues(next);
+  }
+
+  function fieldValueInput(scope: FieldValueScope, fieldId: string, value: string): void {
+    if (scope.kind === "common") {
+      applyCommonFieldValues({ ...commonFieldValuesRef.current, [fieldId]: value });
+      return;
+    }
+    setStructure((previous) => ({
+      ...previous,
+      scenarios: previous.scenarios.map((scenario) =>
+        scenario.scenario_id === scope.scenarioId
+          ? { ...scenario, field_values: { ...scenario.field_values, [fieldId]: value } }
+          : scenario,
+      ),
+    }));
+  }
+
+  function commitFieldValues(): void {
+    if (
+      !sameStructure(structure, workStructure) ||
+      !sameValues(commonFieldValuesRef.current, work.common_field_values ?? {})
+    ) {
+      scheduleSnapshot(note, structure, toolsState, toolIds);
+    }
   }
 
   function scheduleNote(): void {
@@ -980,7 +1042,11 @@ function WorkEditor({
         commandError={commandError}
         commandsBlocked={commandsBlocked}
         focusScenarioId={focusScenarioId}
+        commonFields={fieldsQuery.data?.common_fields ?? []}
+        commonFieldValues={commonFieldValues}
         onDismissCommandError={() => setCommandError(null)}
+        onFieldValueInput={fieldValueInput}
+        onFieldValueCommit={commitFieldValues}
         onAddScenario={addScenario}
         onRenameScenario={renameScenario}
         onCommitScenarioRename={commitScenarioRename}

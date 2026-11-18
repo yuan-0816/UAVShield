@@ -47,7 +47,7 @@ describe("欄位引用 token 解析", () => {
 
   it("在游標位置插入與移除欄位區段", () => {
     const segments = parseFieldText("查驗步驟");
-    const inserted = insertFieldSegment(segments, 0, 3, "abc123");
+    const inserted = insertFieldSegment(segments, 0, 2, "abc123");
     expect(inserted).toEqual([
       { type: "text", value: "查驗" },
       { type: "field", fieldId: "abc123" },

@@ -813,6 +813,44 @@ body {
   color: #8b949e;
 }
 
+/* Stacked text runs and inline field tokens inside one node's text editor. */
+.inspection-canvas-node__content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+
+.inspection-field-token {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid #1f6feb;
+  border-radius: 6px;
+  background: #ddf4ff;
+  font-size: 12px;
+}
+
+.inspection-field-token__name {
+  font-weight: 600;
+  color: #0969da;
+  word-break: break-word;
+}
+
+.inspection-field-token__value {
+  box-sizing: border-box;
+  min-width: 72px;
+  width: 100%;
+  padding: 1px 4px;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: #ffffff;
+  font-size: 12px;
+}
+
 .inspection-canvas-edge-label {
   position: absolute;
   pointer-events: all;

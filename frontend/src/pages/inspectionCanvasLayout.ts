@@ -1,6 +1,7 @@
 import type {
   InspectionCanvasNode,
   InspectionConnection,
+  InspectionFieldDefinition,
   InspectionScenario,
 } from "../api/inspectionWork";
 
@@ -22,6 +23,8 @@ export type WorkStructure = {
 export type CanvasScenario = {
   scenario_id: string;
   name: string;
+  fields: Record<string, InspectionFieldDefinition>;
+  field_values: Record<string, string>;
   nodes: InspectionCanvasNode[];
   connections: InspectionConnection[];
 };
@@ -36,6 +39,8 @@ export function normalizeWorkStructure(raw: {
     scenarios: (raw.scenarios ?? []).map((scenario) => ({
       scenario_id: scenario.scenario_id,
       name: scenario.name,
+      fields: scenario.fields ?? {},
+      field_values: scenario.field_values ?? {},
       nodes: scenario.nodes ?? [],
       connections: scenario.connections ?? [],
     })),
