@@ -379,11 +379,41 @@ def upload_photo(client: TestClient, target: Path) -> dict[str, Any]:
     return response.json()
 
 
-def set_usage_ids(target: Path, material_id: str, usage_ids: list[str]) -> None:
+def seed_figure_usages(target: Path, material_id: str) -> None:
+    """Attach real figure usages: one inside scenario-1, one on a shared step.
+
+    Written straight into project.json so the seeded revision stays untouched;
+    ticket 17 derives material usage links from these stored positions.
+    """
     stored = json.loads((target / "project.json").read_text(encoding="utf-8"))
-    stored["inspection_work"]["materials"]["6.1.1"]["UAV"]["photos"][material_id]["usage_ids"] = (
-        usage_ids
-    )
+    work = stored["inspection_work"]["test_items"]["6.1.1"]["works"]["UAV"]
+    work["common_steps"] = [
+        {
+            "node_id": "step-1",
+            "kind": "operation",
+            "text": "",
+            "figure_groups": [
+                {
+                    "group_id": "group-common",
+                    "layout": "single",
+                    "caption": "",
+                    "usages": [{"usage_id": "usage-common", "material_id": material_id}],
+                }
+            ],
+        }
+    ]
+    work["scenarios"][0]["nodes"][0]["figure_groups"] = [
+        {
+            "group_id": "group-inside",
+            "layout": "single",
+            "caption": "",
+            "usages": [{"usage_id": "usage-inside", "material_id": material_id}],
+        }
+    ]
+    stored["inspection_work"]["materials"]["6.1.1"]["UAV"]["photos"][material_id]["usage_ids"] = [
+        "usage-common",
+        "usage-inside",
+    ]
     (target / "project.json").write_text(
         json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -426,7 +456,7 @@ def test_delete_impact_lists_affected_data_and_material_references(tmp_path: Pat
     client, target = prepare(tmp_path)
     seed_two_scenarios(client, target)
     photo = upload_photo(client, target)
-    set_usage_ids(target, photo["material_id"], ["entry-1", "outside-usage"])
+    seed_figure_usages(target, photo["material_id"])
 
     impact = fetch_impact(client, target, "scenario-1")
     assert impact.status_code == 200, impact.text
@@ -438,7 +468,7 @@ def test_delete_impact_lists_affected_data_and_material_references(tmp_path: Pat
     assert body["connection_count"] == 1
     assert body["field_value_count"] == 0
     assert body["answer_count"] == 0
-    assert body["figure_group_count"] == 0
+    assert body["figure_group_count"] == 1
     assert body["material_usages"] == [
         {
             "material_id": photo["material_id"],
@@ -492,7 +522,7 @@ def test_permanent_delete_needs_confirmation_and_only_unlinks_usage_references(
     client, target = prepare(tmp_path)
     seed_two_scenarios(client, target)
     photo = upload_photo(client, target)
-    set_usage_ids(target, photo["material_id"], ["entry-1", "outside-usage"])
+    seed_figure_usages(target, photo["material_id"])
     physical = list((target / "inspection-materials" / "6.1.1" / "UAV" / "photos").iterdir())
     assert len(physical) == 1
 
@@ -512,7 +542,7 @@ def test_permanent_delete_needs_confirmation_and_only_unlinks_usage_references(
 
     materials = stored_materials(target)
     photo_record = materials["photos"][photo["material_id"]]
-    assert photo_record["usage_ids"] == ["outside-usage"]
+    assert photo_record["usage_ids"] == ["usage-common"]
     assert materials["trash"] == {}
     still_there = list((target / "inspection-materials" / "6.1.1" / "UAV" / "photos").iterdir())
     assert len(still_there) == 1

@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol, cast
 
-from uavshield.inspection_work.field_tokens import field_ids_in, normalize_node_text
+from uavshield.inspection_work.field_tokens import field_ids_in, figure_ids_in, normalize_node_text
 from uavshield.inspection_work.material_storage import (
     MaterialPathInvalidError,
     MaterialStorage,
@@ -44,6 +44,7 @@ from uavshield.inspection_work.models import (
     InspectionFieldsResponse,
     InspectionFieldUpdateRequest,
     InspectionFieldView,
+    InspectionFigureUsage,
     InspectionMaterialConfirmMissingRequest,
     InspectionMaterialCopyRequest,
     InspectionMaterialDeleteRequest,
@@ -869,6 +870,118 @@ def validate_field_references(
     return issues
 
 
+def validate_figure_groups(
+    common_steps: list[InspectionCanvasNode],
+    scenarios: list[InspectionScenario],
+    photo_material_ids: set[str],
+) -> list[ProjectIssue]:
+    """Figure group structure rules: operation nodes only, unique ids, live links.
+
+    Group ids and usage ids are unique across the whole work so a figure
+    reference and a material's usage list always address exactly one target.
+    Every usage must point at a photo that exists in this work's own photo
+    area; a usage of another target or a vanished record is rejected instead
+    of stored as a dangling link.
+    """
+    issues: list[ProjectIssue] = []
+    seen_groups: set[str] = set()
+    seen_usages: set[str] = set()
+
+    def check_node(field_base: str, node: InspectionCanvasNode) -> None:
+        if node.figure_groups and node.kind != "operation":
+            issues.append(
+                ProjectIssue(
+                    f"{field_base}.figure_groups",
+                    "errors.inspectionWork.figureGroupsOnlyOnOperation",
+                )
+            )
+            return
+        for group_index, group in enumerate(node.figure_groups):
+            group_field = f"{field_base}.figure_groups.{group_index}"
+            if group.group_id in seen_groups:
+                issues.append(
+                    ProjectIssue(
+                        f"{group_field}.group_id",
+                        "errors.inspectionWork.duplicateFigureGroupId",
+                    )
+                )
+            else:
+                seen_groups.add(group.group_id)
+            for usage_index, usage in enumerate(group.usages):
+                usage_field = f"{group_field}.usages.{usage_index}"
+                if usage.usage_id in seen_usages:
+                    issues.append(
+                        ProjectIssue(
+                            f"{usage_field}.usage_id",
+                            "errors.inspectionWork.duplicateFigureUsageId",
+                        )
+                    )
+                else:
+                    seen_usages.add(usage.usage_id)
+                if usage.material_id not in photo_material_ids:
+                    issues.append(
+                        ProjectIssue(
+                            f"{usage_field}.material_id",
+                            "errors.inspectionWork.figureUsageMaterialUnknown",
+                        )
+                    )
+
+    for index, step in enumerate(common_steps):
+        check_node(f"common_steps.{index}", step)
+    for scenario_index, scenario in enumerate(scenarios):
+        for node_index, node in enumerate(scenario.nodes):
+            check_node(f"scenarios.{scenario_index}.nodes.{node_index}", node)
+    return issues
+
+
+def validate_figure_references(
+    common_steps: list[InspectionCanvasNode],
+    scenarios: list[InspectionScenario],
+) -> list[ProjectIssue]:
+    """Every figure token must target a group stored inside this same work.
+
+    References never cross UAV, GCS or joint works: a token naming a group of
+    another work simply does not resolve here. Only operation text may carry
+    a figure reference; one issue is reported per text location.
+    """
+    issues: list[ProjectIssue] = []
+    seen: set[str] = set()
+
+    def claim(field_path: str, message_key: str) -> None:
+        if field_path not in seen:
+            seen.add(field_path)
+            issues.append(ProjectIssue(field_path, message_key))
+
+    group_ids: set[str] = set()
+    for step in common_steps:
+        group_ids.update(group.group_id for group in step.figure_groups)
+    for scenario in scenarios:
+        for node in scenario.nodes:
+            group_ids.update(group.group_id for group in node.figure_groups)
+
+    for index, step in enumerate(common_steps):
+        referenced = figure_ids_in(step.text)
+        if any(group_id not in group_ids for group_id in referenced):
+            claim(
+                f"common_steps.{index}.text",
+                "errors.inspectionWork.figureReferenceUnknown",
+            )
+    for scenario_index, scenario in enumerate(scenarios):
+        for node_index, node in enumerate(scenario.nodes):
+            referenced = figure_ids_in(node.text)
+            if not referenced:
+                continue
+            field_path = f"scenarios.{scenario_index}.nodes.{node_index}.text"
+            if node.kind != "operation":
+                claim(field_path, "errors.inspectionWork.figureReferenceNotAllowed")
+                continue
+            for group_id in referenced:
+                if group_id not in group_ids:
+                    claim(field_path, "errors.inspectionWork.figureReferenceUnknown")
+                    break
+    return issues
+
+
 def field_reference_locations(
     work: InspectionWorkData, field_id: str
 ) -> list[InspectionFieldReference]:
@@ -1051,6 +1164,94 @@ def legal_work_targets(item: TestItem) -> list[WorkTarget]:
     return ["UAV", "GCS", "UAV_GCS"]
 
 
+def effective_operation_ids(scenario: InspectionScenario) -> list[str]:
+    """Operation nodes on the scenario's effective path, in walk order.
+
+    The walk starts at the entry node and follows the saved single-choice
+    answers; it stops at the first unanswered decision, at a result node or
+    at a broken chain, so pending and inactive branches never contribute.
+    """
+    by_id = {node.node_id: node for node in scenario.nodes}
+    outgoing: dict[str, list[InspectionConnection]] = {}
+    for connection in scenario.connections:
+        outgoing.setdefault(connection.source_node_id, []).append(connection)
+    order: list[str] = []
+    if not scenario.nodes:
+        return order
+    visited: set[str] = set()
+    current_id = scenario.nodes[0].node_id
+    while current_id not in visited:
+        visited.add(current_id)
+        node = by_id.get(current_id)
+        if node is None:
+            break
+        if node.kind == "operation":
+            order.append(current_id)
+            links = outgoing.get(current_id, [])
+            if not links:
+                break
+            current_id = links[0].target_node_id
+            continue
+        if node.kind == "result":
+            break
+        answer = scenario.answers.get(node.node_id)
+        if answer is None:
+            break
+        chosen = next(
+            (link for link in outgoing.get(current_id, []) if link.source_option_id == answer),
+            None,
+        )
+        if chosen is None:
+            break
+        current_id = chosen.target_node_id
+    return order
+
+
+def figure_numbers(work: InspectionWorkData) -> dict[str, str]:
+    """Live figure number projection: group id -> sequential number (ticket 17).
+
+    Shared steps come first, then each participating scenario in stored
+    order along its effective path; only non-empty groups receive a number,
+    so an empty group never takes a slot and reordering renumbers live.
+    """
+    numbers: dict[str, str] = {}
+    counter = 0
+
+    def visit(node: InspectionCanvasNode) -> None:
+        nonlocal counter
+        if node.kind != "operation":
+            return
+        for group in node.figure_groups:
+            if group.usages:
+                counter += 1
+                numbers[group.group_id] = str(counter)
+
+    for step in work.common_steps:
+        visit(step)
+    for scenario in work.scenarios:
+        if scenario.excluded:
+            continue
+        by_id = {node.node_id: node for node in scenario.nodes}
+        for node_id in effective_operation_ids(scenario):
+            node = by_id.get(node_id)
+            if node is not None:
+                visit(node)
+    return numbers
+
+
+def work_figure_usages(work: InspectionWorkData) -> list[InspectionFigureUsage]:
+    """Every usage position stored anywhere inside one work, in reading order."""
+    usages: list[InspectionFigureUsage] = []
+    for step in work.common_steps:
+        for group in step.figure_groups:
+            usages.extend(group.usages)
+    for scenario in work.scenarios:
+        for node in scenario.nodes:
+            for group in node.figure_groups:
+                usages.extend(group.usages)
+    return usages
+
+
 def scenario_content_strings(scenario: InspectionScenario) -> set[str]:
     """Every string stored inside one scenario's content, dict keys included.
 
@@ -1097,12 +1298,11 @@ def build_scenario_impact(
                             usage_count=len(matched),
                         )
                     )
-    # Field values, decision answers and report figure groups get their
-    # storage from tickets 11, 07 and 17; their counts extend here while the
-    # deletion itself always removes the whole scenario regardless.
+    # Field values and decision answers keep their counts for their own
+    # tickets; deletion always removes the whole scenario regardless.
     field_value_count = 0
     answer_count = 0
-    figure_group_count = 0
+    figure_group_count = sum(len(node.figure_groups) for node in scenario.nodes)
     return ScenarioDeleteImpact(
         scenario_id=scenario.scenario_id,
         name=scenario.name,
@@ -1247,6 +1447,11 @@ class InspectionWorkService:
                 issues.extend(
                     validate_field_references(entry.common_fields, common_steps, scenarios)
                 )
+                materials = self._target_materials(document, request.test_item_id, request.target)
+                issues.extend(
+                    validate_figure_groups(common_steps, scenarios, set(materials.photos))
+                )
+                issues.extend(validate_figure_references(common_steps, scenarios))
                 if issues:
                     raise InspectionWorkInvalidError(issues)
                 structure_changed = structure_signature(
@@ -1658,6 +1863,13 @@ class InspectionWorkService:
                     entry.common_fields, updated.common_steps, updated.scenarios
                 )
             )
+            materials = self._target_materials(document, request.test_item_id, request.target)
+            issues.extend(
+                validate_figure_groups(
+                    updated.common_steps, updated.scenarios, set(materials.photos)
+                )
+            )
+            issues.extend(validate_figure_references(updated.common_steps, updated.scenarios))
             if issues:
                 raise InspectionWorkInvalidError(issues)
             updated = updated.model_copy(
@@ -2625,12 +2837,47 @@ class InspectionWorkService:
         works = dict(entry.works)
         works[target] = work
         entries[test_item_id] = entry.model_copy(update={"works": works})
-        return document.model_copy(
+        replaced = document.model_copy(
             update={
                 "inspection_work": document.inspection_work.model_copy(
                     update={"test_items": entries}
                 )
             }
+        )
+        # Every structure write re-derives the material usage links from the
+        # saved figure groups, so removing a usage position never strands a
+        # material record that points at nothing.
+        return self._reconcile_material_usages(replaced, test_item_id, target, work)
+
+    @staticmethod
+    def _reconcile_material_usages(
+        document: ProjectDocument,
+        test_item_id: str,
+        target: WorkTarget,
+        work: InspectionWorkData,
+    ) -> ProjectDocument:
+        materials = document.inspection_work.materials.get(test_item_id, {}).get(target)
+        if materials is None:
+            return document
+        usage_by_material: dict[str, list[str]] = {}
+        for usage in work_figure_usages(work):
+            usage_by_material.setdefault(usage.material_id, []).append(usage.usage_id)
+        photos = dict(materials.photos)
+        files = dict(materials.files)
+        changed = False
+        for bucket in (photos, files):
+            for material_id, record in bucket.items():
+                desired = usage_by_material.get(material_id, [])
+                if record.usage_ids != desired:
+                    bucket[material_id] = record.model_copy(update={"usage_ids": desired})
+                    changed = True
+        if not changed:
+            return document
+        return InspectionWorkService._replace_target_materials(
+            document,
+            test_item_id,
+            target,
+            materials.model_copy(update={"photos": photos, "files": files}),
         )
 
     @staticmethod
@@ -2792,6 +3039,7 @@ class InspectionWorkService:
             tools_state=work.tools_state,
             tool_ids=list(work.tool_ids),
             common_field_values=dict(work.common_field_values),
+            figure_numbers=figure_numbers(work),
         )
 
     @staticmethod

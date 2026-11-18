@@ -21,6 +21,8 @@ MAX_MATERIAL_DESCRIPTION_LENGTH = 100
 MAX_FIELD_NAME_LENGTH = 100
 HANDLE_SIDES: tuple[HandleSide, ...] = ("top", "bottom", "left", "right")
 
+FigureLayout = Literal["single", "double"]
+
 
 class CanvasPosition(BaseModel):
     """Saved canvas position; layout only, scenario-relative for inner nodes."""
@@ -36,6 +38,31 @@ class InspectionDecisionOption(BaseModel):
     text: str = ""
 
 
+class InspectionFigureUsage(BaseModel):
+    """One ordered image position inside a report figure group (ticket 17).
+
+    The position keeps the stable material id it points at plus its own
+    stable usage id, so one photo can back several independent positions
+    and a material record can list every position that still uses it.
+    """
+
+    usage_id: str
+    material_id: str
+
+
+class InspectionFigureGroup(BaseModel):
+    """One report figure group held by an operation node.
+
+    The list order of a node's groups and of a group's usages is the saved
+    display order; the caption is shared by every image of the group.
+    """
+
+    group_id: str
+    layout: FigureLayout = "single"
+    caption: str = ""
+    usages: list[InspectionFigureUsage] = Field(default_factory=list[InspectionFigureUsage])
+
+
 class InspectionCanvasNode(BaseModel):
     """One node inside the shared-step chain or a scenario decision tree."""
 
@@ -49,6 +76,8 @@ class InspectionCanvasNode(BaseModel):
     # uses default_factory so the OpenAPI field stays optional for clients.
     question: str = Field(default_factory=str)
     options: list[InspectionDecisionOption] = Field(default_factory=list[InspectionDecisionOption])
+    # Operation nodes only: zero or more report figure groups (ticket 17).
+    figure_groups: list[InspectionFigureGroup] = Field(default_factory=list[InspectionFigureGroup])
     position: CanvasPosition | None = None
 
 
@@ -235,6 +264,9 @@ class InspectionWorkResponse(BaseModel):
     tools_state: WorkToolState = "unconfirmed"
     tool_ids: list[str] = Field(default_factory=list[str])
     common_field_values: dict[str, str] = Field(default_factory=dict[str, str])
+    # Live projection: group id -> sequential figure number of non-empty
+    # groups along shared steps and each scenario's effective path.
+    figure_numbers: dict[str, str] = Field(default_factory=dict[str, str])
 
 
 class InspectionWorkSaveRequest(BaseModel):
@@ -613,3 +645,45 @@ class InspectionScenarioFieldDeleteRequest(BaseModel):
     scenario_id: str
     field_id: str
     confirm: bool = False
+
+
+class InspectionFigureNodeAddress(BaseModel):
+    """Address one operation node of one work for a figure command.
+
+    `scenario_id` absent addresses a shared step; set, it addresses a node
+    of that scenario. The backend mints every figure group and usage id.
+    """
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    scenario_id: str | None = None
+    node_id: str
+
+
+class InspectionFigureGroupCreateRequest(InspectionFigureNodeAddress):
+    """Append one empty report figure group to the addressed operation node."""
+
+
+class InspectionFigureGroupDeleteRequest(InspectionFigureNodeAddress):
+    """Delete one figure group; a group still referenced by text is refused."""
+
+    group_id: str
+
+
+class InspectionFigureUsageCreateRequest(InspectionFigureNodeAddress):
+    """Link one photo of the target's photo area into the addressed group."""
+
+    group_id: str
+    material_id: str
+
+
+class InspectionFigureUsageDeleteRequest(BaseModel):
+    """Unlink one usage position; the original photo material stays untouched."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+    usage_id: str
