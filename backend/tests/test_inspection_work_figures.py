@@ -871,11 +871,13 @@ def test_completion_issues_skip_inactive_branches_and_excluded_scenarios() -> No
 
     on_branch_a = figure_completion_issues(work_from(structure))
     paths_a = {issue.field_path for issue in on_branch_a}
-    # g4 is on the answered path and lacks a caption; g5 is not, so neither
-    # its blank caption nor the reference resolving to it blocks completion.
+    # g4 is on the answered path and lacks a caption. g5 is not on the
+    # effective path, so it receives no figure number (ticket 17): the token
+    # resolving to it is an unresolved reference that blocks completion
+    # (spec 116/117), while its blank caption alone still does not.
     assert "scenarios.0.nodes.2.figure_groups.0.caption" in paths_a
     assert not any(path.startswith("scenarios.0.nodes.3") for path in paths_a)
-    assert "scenarios.0.nodes.0.text" not in paths_a
+    assert "scenarios.0.nodes.0.text" in paths_a
     assert not any(path.startswith("scenarios.2") for path in paths_a)
 
     answered = work_from(
@@ -888,10 +890,45 @@ def test_completion_issues_skip_inactive_branches_and_excluded_scenarios() -> No
         }
     )
     paths_b = {issue.field_path for issue in figure_completion_issues(answered)}
-    # Switching the answer moves the caption gap to branch B and releases A.
+    # Switching the answer moves the caption gap to branch B, releases A and
+    # gives g5 a figure number, so the same token resolves again.
     assert "scenarios.0.nodes.3.figure_groups.0.caption" in paths_b
     assert not any(path.startswith("scenarios.0.nodes.2") for path in paths_b)
     assert "scenarios.0.nodes.0.text" not in paths_b
+
+
+def test_completion_issues_block_references_to_excluded_scenario_groups() -> None:
+    """A token may only point at a group that receives a live figure number.
+
+    Excluded scenarios never contribute numbers, so a report-content token
+    aimed at their group would dangle in the finished report.
+    """
+    structure = decision_work_structure("material-1")
+    token = serialize_figure_token("g7")
+    structure["scenarios"][0]["nodes"][0]["text"] = f"參照 {token}"
+
+    issues = figure_completion_issues(work_from(structure))
+    paths = {(issue.field_path, issue.message_key) for issue in issues}
+    assert (
+        "scenarios.0.nodes.0.text",
+        "errors.inspectionWork.figureReferenceUnresolved",
+    ) in paths
+
+    # Restoring the scenario gives g7 its number and the reference resolves.
+    restored = work_from(
+        {
+            **structure,
+            "scenarios": [
+                {**structure["scenarios"][0]},
+                structure["scenarios"][1],
+                {**structure["scenarios"][2], "excluded": False},
+            ],
+        }
+    )
+    assert not any(
+        issue.message_key == "errors.inspectionWork.figureReferenceUnresolved"
+        for issue in figure_completion_issues(restored)
+    )
 
 
 def test_scenario_and_node_delete_are_blocked_by_surviving_figure_references(

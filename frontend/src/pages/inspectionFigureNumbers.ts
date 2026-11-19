@@ -144,9 +144,18 @@ export function figureNumbers(structure: WorkStructure): Record<string, string> 
   return numbers;
 }
 
-/** Group ids referenced by tokens that point at nothing usable: a group that
-  no longer exists or one that holds no picture yet. */
+/** Group ids referenced by tokens that resolve to nothing usable.
+
+  Mirrors the backend completion rule: a token inside report content
+  (shared steps plus the effective path of every participating scenario)
+  resolves only when its group receives a live figure number, so a group in
+  an excluded scenario or off the effective path reports as unresolved and
+  blocks completion the same way. Text outside report content keeps the
+  plain existence check: a missing or still-empty group warns there too,
+  while a merely unnumbered group shows its unnumbered label instead.
+*/
 export function collectUnresolvedFigureIds(structure: WorkStructure): ReadonlySet<string> {
+  const numbers = figureNumbers(structure);
   const existing = new Map<string, number>();
   const consider = (node: InspectionCanvasNode): void => {
     for (const group of node.figure_groups ?? []) {
@@ -162,19 +171,28 @@ export function collectUnresolvedFigureIds(structure: WorkStructure): ReadonlySe
     }
   }
   const unresolved = new Set<string>();
-  const scan = (node: InspectionCanvasNode): void => {
+  const scan = (node: InspectionCanvasNode, inReport: boolean): void => {
     for (const groupId of figureIdsIn(node.text ?? "")) {
-      if ((existing.get(groupId) ?? 0) === 0) {
+      const missingOrEmpty = (existing.get(groupId) ?? 0) === 0;
+      const unnumbered = numbers[groupId] === undefined;
+      if (missingOrEmpty || (inReport && unnumbered)) {
         unresolved.add(groupId);
       }
     }
   };
   for (const step of structure.common_steps) {
-    scan(step);
+    scan(step, true);
   }
   for (const scenario of structure.scenarios) {
+    if (scenario.excluded) {
+      for (const node of scenario.nodes) {
+        scan(node, false);
+      }
+      continue;
+    }
+    const active = new Set(activeOperationIds(scenario));
     for (const node of scenario.nodes) {
-      scan(node);
+      scan(node, active.has(node.node_id));
     }
   }
   return unresolved;

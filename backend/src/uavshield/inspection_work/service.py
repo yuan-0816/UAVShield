@@ -1112,23 +1112,16 @@ def figure_completion_issues(work: InspectionWorkData) -> list[ProjectIssue]:
 
     Only content that participates in the report is checked: shared steps
     plus the effective path of every participating scenario. An empty group
-    on its own is never a gap, but a token pointing at an empty group is an
-    unresolved reference, and a non-empty group without a shared caption is
-    a completion gap. Ticket 22 folds these issues into the completion
+    on its own is never a gap, a non-empty group without a shared caption is
+    a completion gap, and a token resolves only when its group receives a
+    live figure number from `figure_numbers` — a group inside an excluded
+    scenario or off the effective path never gets one, so a reference aimed
+    at it would dangle in the finished report and must block completion
+    (spec 116/117). Ticket 22 folds these issues into the completion
     command's full problem list.
     """
     issues: list[ProjectIssue] = []
-    groups: dict[str, InspectionFigureGroup] = {}
-
-    def collect(node: InspectionCanvasNode) -> None:
-        for group in node.figure_groups:
-            groups[group.group_id] = group
-
-    for step in work.common_steps:
-        collect(step)
-    for scenario in work.scenarios:
-        for node in scenario.nodes:
-            collect(node)
+    numbered = set(figure_numbers(work))
 
     def check_node(field_base: str, node: InspectionCanvasNode, text_path: str) -> None:
         if node.kind == "operation":
@@ -1141,8 +1134,7 @@ def figure_completion_issues(work: InspectionWorkData) -> list[ProjectIssue]:
                         )
                     )
         for group_id in figure_ids_in(node.text):
-            group = groups.get(group_id)
-            if group is None or not group.usages:
+            if group_id not in numbered:
                 issues.append(
                     ProjectIssue(text_path, "errors.inspectionWork.figureReferenceUnresolved")
                 )

@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { InspectionCanvasNode } from "../api/inspectionWork";
 import type { CanvasScenario, WorkStructure } from "./inspectionCanvasLayout";
-import { activeOperationIds, figureNumbers } from "./inspectionFigureNumbers";
+import { serializeFieldSegments } from "./inspectionFieldTokens";
+import {
+  activeOperationIds,
+  collectUnresolvedFigureIds,
+  figureNumbers,
+} from "./inspectionFigureNumbers";
 
 function group(
   groupId: string,
@@ -178,5 +183,66 @@ describe("圖號即時投影", () => {
 
     const unanswered = { ...decisionScenario(), answers: {} };
     expect(activeOperationIds(unanswered)).toEqual(["entry-1"]);
+  });
+});
+
+function figureToken(groupId: string): string {
+  return serializeFieldSegments([{ type: "figure", groupId }]);
+}
+
+describe("未解決圖號引用", () => {
+  it("報告範圍內的引用只有指向會取得圖號的圖組才算已解決", () => {
+    const base = structure();
+    // 共用步驟文字同時指向未啟用分支的 g5 與已移出情境的 g7：兩者都沒有圖號。
+    const referenced: WorkStructure = {
+      common_steps: [
+        operation(
+          "step-1",
+          [group("g1"), group("g2", { used: false })],
+          `參照 ${figureToken("g5")} 與 ${figureToken("g7")}`,
+        ),
+      ],
+      scenarios: base.scenarios,
+    };
+    expect(collectUnresolvedFigureIds(referenced)).toEqual(new Set(["g5", "g7"]));
+  });
+
+  it("有效路徑上的非空圖組已解決，空圖組與不存在的圖組仍未解決", () => {
+    const base = structure();
+    const mixed: WorkStructure = {
+      common_steps: [
+        operation(
+          "step-1",
+          [group("g1"), group("g2", { used: false })],
+          `A ${figureToken("g6")} B ${figureToken("g2")} C ${figureToken("missing")}`,
+        ),
+      ],
+      scenarios: base.scenarios,
+    };
+    expect(collectUnresolvedFigureIds(mixed)).toEqual(new Set(["g2", "missing"]));
+  });
+
+  it("報告範圍外的文字只檢查圖組是否存在，不因尚未編號標示未解決", () => {
+    const base = structure();
+    // 已移出情境與未啟用分支自己的文字仍可指向自己的圖組：範圍外維持既有顯示。
+    const outside: WorkStructure = {
+      common_steps: base.common_steps,
+      scenarios: [
+        {
+          ...base.scenarios[0]!,
+          nodes: base.scenarios[0]!.nodes.map((node) =>
+            node.node_id === "op-b" ? { ...node, text: `參照 ${figureToken("g4")}` } : node,
+          ),
+        },
+        base.scenarios[1]!,
+        {
+          ...base.scenarios[2]!,
+          nodes: base.scenarios[2]!.nodes.map((node) =>
+            node.node_id === "entry-3" ? { ...node, text: `參照 ${figureToken("g7")}` } : node,
+          ),
+        },
+      ],
+    };
+    expect(collectUnresolvedFigureIds(outside)).toEqual(new Set());
   });
 });
