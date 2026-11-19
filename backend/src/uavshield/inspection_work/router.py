@@ -15,6 +15,7 @@ from uavshield.inspection_work.material_storage import (
 from uavshield.inspection_work.models import (
     InspectionAnswerRequest,
     InspectionCanvasCommandRequest,
+    InspectionCompletionBlocked,
     InspectionFieldCreateRequest,
     InspectionFieldDeleteRequest,
     InspectionFieldsResponse,
@@ -47,6 +48,9 @@ from uavshield.inspection_work.models import (
     InspectionScenarioOptionDeleteRequest,
     InspectionScenarioOptionRequest,
     InspectionScenarioOrderRequest,
+    InspectionStatusCommandRequest,
+    InspectionStructureCopyImpact,
+    InspectionStructureCopyRequest,
     InspectionTestItemNav,
     InspectionWorkResponse,
     InspectionWorkSaveRequest,
@@ -56,6 +60,8 @@ from uavshield.inspection_work.models import (
     WorkTarget,
 )
 from uavshield.inspection_work.service import (
+    InspectionCopyPairInvalidError,
+    InspectionCopyTargetOccupiedError,
     InspectionFieldConfirmRequiredError,
     InspectionFieldInUseError,
     InspectionFieldNotFoundError,
@@ -65,7 +71,9 @@ from uavshield.inspection_work.service import (
     InspectionModeNotApplicableError,
     InspectionWorkCompletedError,
     InspectionWorkInactiveError,
+    InspectionWorkIncompleteError,
     InspectionWorkInvalidError,
+    InspectionWorkNotCompletedError,
     InspectionWorkNotFoundError,
     InspectionWorkPeriodLockedError,
     InspectionWorkRevisionConflictError,
@@ -215,12 +223,39 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         return error_response(
             409, "inspection_work_completed", "errors.inspectionWork.workCompleted"
         )
+    except InspectionWorkIncompleteError as error:
+        return JSONResponse(
+            status_code=422,
+            content=InspectionCompletionBlocked(
+                code="inspection_work_incomplete",
+                message_key="errors.inspectionWork.incomplete",
+                problems=error.problems,
+            ).model_dump(),
+        )
+    except InspectionWorkNotCompletedError:
+        return error_response(
+            409, "inspection_work_not_completed", "errors.inspectionWork.notCompleted"
+        )
     except InspectionModeNotApplicableError:
         return error_response(
             422,
             "inspection_mode_not_applicable",
             "errors.inspectionWork.modeNotApplicable",
             field_path="mode",
+        )
+    except InspectionCopyPairInvalidError:
+        return error_response(
+            422,
+            "inspection_copy_pair_invalid",
+            "errors.inspectionWork.copyPairInvalid",
+            field_path="source_target",
+        )
+    except InspectionCopyTargetOccupiedError:
+        return error_response(
+            409,
+            "inspection_copy_target_occupied",
+            "errors.inspectionWork.copyTargetOccupied",
+            field_path="overwrite",
         )
     except InspectionWorkRevisionConflictError as error:
         return error_response(
@@ -345,6 +380,22 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
     ) -> InspectionFlowProblemsResponse | JSONResponse:
         return _run(lambda: service.flow_problems(path, test_item_id, target))
 
+    @router.post(
+        "/inspection-work/complete",
+        response_model=InspectionWorkResponse,
+        responses={422: {"model": InspectionCompletionBlocked}},
+    )
+    def complete_work(
+        request: InspectionStatusCommandRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.complete_work(request))
+
+    @router.post("/inspection-work/reopen", response_model=InspectionWorkResponse)
+    def reopen_work(
+        request: InspectionStatusCommandRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.reopen_work(request))
+
     @router.post("/inspection-work/scenario", response_model=InspectionWorkResponse)
     def add_scenario(
         request: InspectionCanvasCommandRequest,
@@ -443,6 +494,28 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionModeSwitchRequest,
     ) -> InspectionTestItemNav | JSONResponse:
         return _run(lambda: service.switch_mode(request))
+
+    @router.post("/inspection-work/structure-copy", response_model=InspectionWorkResponse)
+    def copy_structure(
+        request: InspectionStructureCopyRequest,
+    ) -> InspectionWorkResponse | JSONResponse:
+        return _run(lambda: service.structure_copy(request))
+
+    @router.get(
+        "/inspection-work/structure-copy-impact",
+        response_model=InspectionStructureCopyImpact,
+    )
+    def structure_copy_impact(
+        path: str,
+        test_item_id: str,
+        source_target: WorkTarget,
+        destination_target: WorkTarget,
+    ) -> InspectionStructureCopyImpact | JSONResponse:
+        return _run(
+            lambda: service.structure_copy_impact(
+                path, test_item_id, source_target, destination_target
+            )
+        )
 
     @router.get("/inspection-work/fields", response_model=InspectionFieldsResponse)
     def fields(

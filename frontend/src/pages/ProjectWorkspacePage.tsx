@@ -840,7 +840,9 @@ function ProjectForm({
           onCollapsedChange={setNavCollapsed}
         />
         <div className="project-section">
-          {section === "overview" && <ProjectWorkspaceOverview onNavigate={handleSectionChange} />}
+          {section === "overview" && (
+            <ProjectWorkspaceOverview projectPath={project.path} onNavigate={handleSectionChange} />
+          )}
           {section === "tools" && (
             <ProjectToolsTab projectPath={project.path} currentTestItemId={currentTestItemId} />
           )}

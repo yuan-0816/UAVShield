@@ -677,6 +677,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inspection-work/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete Work */
+        post: operations["complete_work_api_inspection_work_complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen Work */
+        post: operations["reopen_work_api_inspection_work_reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inspection-work/scenario": {
         parameters: {
             query?: never;
@@ -895,6 +929,40 @@ export interface paths {
         put?: never;
         /** Switch Mode */
         post: operations["switch_mode_api_inspection_work_mode_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/structure-copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy Structure */
+        post: operations["copy_structure_api_inspection_work_structure_copy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inspection-work/structure-copy-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Structure Copy Impact */
+        get: operations["structure_copy_impact_api_inspection_work_structure_copy_impact_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1288,6 +1356,39 @@ export interface components {
             /** Test Items */
             test_items: components["schemas"]["TestItem"][];
         };
+        /**
+         * CompletionProblem
+         * @description One completion gap with stable locating data (ticket 22).
+         *
+         *     Same shape as `FlowProblem` plus the wider element kinds the completion
+         *     rules need: `figure_group`, `field` and `work` sections. `message_key`
+         *     names an i18n resource, `scenario_id` is the owning participating
+         *     scenario (null for work-level or shared-step problems), and
+         *     `element_kind` plus `element_ids` locate the element without parsing
+         *     the message text.
+         */
+        CompletionProblem: {
+            /**
+             * Problem Type
+             * @enum {string}
+             */
+            problem_type: "scenario_entry_missing" | "operation_blank" | "result_missing" | "result_unreachable" | "connection_cycle" | "connection_cross_scenario" | "connection_endpoint_invalid" | "connection_duplicate_successor" | "decision_question_blank" | "decision_option_count" | "decision_option_blank" | "decision_option_duplicate" | "scenario_missing" | "scenario_name_blank" | "scenario_name_duplicate" | "active_path_incomplete" | "result_description_blank" | "field_value_missing" | "tools_unconfirmed" | "period_missing" | "period_invalid" | "figure_caption_required" | "figure_reference_unresolved" | "judgment_na_scenario_required" | "judgment_na_path_incomplete" | "judgment_na_result_pass" | "judgment_na_result_fail" | "judgment_na_result_blank" | "judgment_single_mismatch";
+            /** Message Key */
+            message_key: string;
+            /** Params */
+            params?: {
+                [key: string]: string;
+            };
+            /** Scenario Id */
+            scenario_id?: string | null;
+            /**
+             * Element Kind
+             * @enum {string}
+             */
+            element_kind: "scenario" | "node" | "connection" | "figure_group" | "field" | "work";
+            /** Element Ids */
+            element_ids?: string[];
+        };
         /** DeclarationDiscardRequest */
         DeclarationDiscardRequest: {
             /** Path */
@@ -1677,6 +1778,45 @@ export interface components {
             name: string;
             /** Test Items */
             test_items: components["schemas"]["InspectionTestItemNav"][];
+        };
+        /**
+         * InspectionChapterProgress
+         * @description Raw overview counts of one in-scope chapter, measured per test item.
+         *
+         *     A test item counts once no matter how many of its works are active;
+         *     its status is derived from the currently enabled works.
+         */
+        InspectionChapterProgress: {
+            /** Chapter Id */
+            chapter_id: string;
+            /** Name */
+            name: string;
+            /** Completed */
+            completed: number;
+            /** Total */
+            total: number;
+            /** In Progress */
+            in_progress: number;
+        };
+        /**
+         * InspectionCompletionBlocked
+         * @description 422 body of the completion command: the whole gap set at once.
+         */
+        InspectionCompletionBlocked: {
+            /** Code */
+            code: string;
+            /** Message Key */
+            message_key: string;
+            /** Field Path */
+            field_path?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: string;
+            };
+            /** Issues */
+            issues?: components["schemas"]["ApiIssue"][];
+            /** Problems */
+            problems?: components["schemas"]["CompletionProblem"][];
         };
         /**
          * InspectionConnection
@@ -2236,6 +2376,16 @@ export interface components {
             end?: string | null;
         };
         /**
+         * InspectionProgressOverview
+         * @description Project overview projection: raw counts only, never a percentage.
+         */
+        InspectionProgressOverview: {
+            /** Targets */
+            targets: components["schemas"]["InspectionTargetProgress"][];
+            /** Chapters */
+            chapters: components["schemas"]["InspectionChapterProgress"][];
+        };
+        /**
          * InspectionScenario
          * @description One scenario frame of an inspection target work.
          */
@@ -2594,6 +2744,124 @@ export interface components {
             /** Scenario Ids */
             scenario_ids: string[];
         };
+        /**
+         * InspectionStatusCommandRequest
+         * @description Address one work for the explicit complete or reopen command (ticket 22).
+         */
+        InspectionStatusCommandRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Expected Revision */
+            expected_revision: number;
+        };
+        /**
+         * InspectionStructureCopyImpact
+         * @description What a complete overwrite would clear on the destination (ticket 21).
+         *
+         *     The confirmation dialog lists these counts before a destination that
+         *     already holds content may be replaced. Physical materials are never
+         *     touched; only their usage links disappear with the old structure.
+         */
+        InspectionStructureCopyImpact: {
+            /**
+             * Source Target
+             * @enum {string}
+             */
+            source_target: "UAV" | "GCS" | "UAV_GCS";
+            /**
+             * Destination Target
+             * @enum {string}
+             */
+            destination_target: "UAV" | "GCS" | "UAV_GCS";
+            /**
+             * Destination Status
+             * @enum {string}
+             */
+            destination_status: "not_started" | "in_progress" | "completed";
+            /** Common Step Count */
+            common_step_count: number;
+            /** Scenario Count */
+            scenario_count: number;
+            /** Node Count */
+            node_count: number;
+            /** Connection Count */
+            connection_count: number;
+            /** Field Value Count */
+            field_value_count: number;
+            /** Tool Count */
+            tool_count: number;
+            /**
+             * Tools State
+             * @enum {string}
+             */
+            tools_state: "unconfirmed" | "using" | "na";
+            /** Answer Count */
+            answer_count: number;
+            /** Result Count */
+            result_count: number;
+            /** Condition Count */
+            condition_count: number;
+            /** Figure Usage Count */
+            figure_usage_count: number;
+            /** Empty */
+            empty: boolean;
+        };
+        /**
+         * InspectionStructureCopyRequest
+         * @description Dedicated command copying flow structure between two works (ticket 21).
+         *
+         *     Both ends are named explicitly, so the backend never guesses a source and
+         *     never merges the two split works: only joint to a single target or a
+         *     single target to joint is a legal direction.
+         */
+        InspectionStructureCopyRequest: {
+            /** Path */
+            path: string;
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Source Target
+             * @enum {string}
+             */
+            source_target: "UAV" | "GCS" | "UAV_GCS";
+            /**
+             * Destination Target
+             * @enum {string}
+             */
+            destination_target: "UAV" | "GCS" | "UAV_GCS";
+            /**
+             * Overwrite
+             * @default false
+             */
+            overwrite: boolean;
+        };
+        /**
+         * InspectionTargetProgress
+         * @description Raw overview counts of one inspection target (ticket 23).
+         *
+         *     A joint UAV_GCS work contributes to both UAV and GCS; no percentage
+         *     field exists, so nothing here can drift from the stored statuses.
+         */
+        InspectionTargetProgress: {
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Completed */
+            completed: number;
+            /** Total */
+            total: number;
+            /** In Progress */
+            in_progress: number;
+        };
         /** InspectionTestItemNav */
         InspectionTestItemNav: {
             /** Test Item Id */
@@ -2712,6 +2980,10 @@ export interface components {
              * @enum {string}
              */
             working_result: "pass" | "fail" | "not_applicable";
+            /** Formal Result */
+            formal_result?: ("pass" | "fail" | "not_applicable") | null;
+            /** Completed At */
+            completed_at?: string | null;
         };
         /**
          * InspectionWorkSaveRequest
@@ -2790,6 +3062,7 @@ export interface components {
             chapter_ids: string[];
             /** Chapters */
             chapters: components["schemas"]["InspectionChapterNav"][];
+            progress: components["schemas"]["InspectionProgressOverview"];
         };
         /**
          * MaterialTrashRecord
@@ -6484,6 +6757,126 @@ export interface operations {
             };
         };
     };
+    complete_work_api_inspection_work_complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionStatusCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionCompletionBlocked"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    reopen_work_api_inspection_work_reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionStatusCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     add_scenario_api_inspection_work_scenario_post: {
         parameters: {
             query?: never;
@@ -7405,6 +7798,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InspectionTestItemNav"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    copy_structure_api_inspection_work_structure_copy_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionStructureCopyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    structure_copy_impact_api_inspection_work_structure_copy_impact_get: {
+        parameters: {
+            query: {
+                path: string;
+                test_item_id: string;
+                source_target: "UAV" | "GCS" | "UAV_GCS";
+                destination_target: "UAV" | "GCS" | "UAV_GCS";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionStructureCopyImpact"];
                 };
             };
             /** @description Not Found */

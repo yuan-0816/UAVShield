@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from uavshield.errors import ApiError
 from uavshield.standards.models import CriterionLogic
 
 StandardTarget = Literal["UAV", "GCS"]
@@ -221,6 +222,11 @@ class InspectionWorkData(BaseModel):
     condition_values: dict[str, bool] = Field(default_factory=dict[str, bool])
     # Independent working-time choice, never derived from the conditions.
     not_applicable: bool = False
+    # Completion metadata (ticket 22): the formal judgment and the moment the
+    # completion command locked the work. Both are written only by that
+    # command and cleared again when the work is reopened.
+    formal_result: ResultType | None = None
+    completed_at: str | None = None
 
 
 class InspectionTestItemWork(BaseModel):
@@ -313,11 +319,47 @@ class InspectionChapterNav(BaseModel):
     test_items: list[InspectionTestItemNav]
 
 
+class InspectionTargetProgress(BaseModel):
+    """Raw overview counts of one inspection target (ticket 23).
+
+    A joint UAV_GCS work contributes to both UAV and GCS; no percentage
+    field exists, so nothing here can drift from the stored statuses.
+    """
+
+    target: WorkTarget
+    completed: int
+    total: int
+    in_progress: int
+
+
+class InspectionChapterProgress(BaseModel):
+    """Raw overview counts of one in-scope chapter, measured per test item.
+
+    A test item counts once no matter how many of its works are active;
+    its status is derived from the currently enabled works.
+    """
+
+    chapter_id: str
+    name: str
+    completed: int
+    total: int
+    in_progress: int
+
+
+class InspectionProgressOverview(BaseModel):
+    """Project overview projection: raw counts only, never a percentage."""
+
+    targets: list[InspectionTargetProgress]
+    chapters: list[InspectionChapterProgress]
+
+
 class InspectionWorkspaceResponse(BaseModel):
     project_id: str
     standard_version_id: str
     chapter_ids: list[str]
     chapters: list[InspectionChapterNav]
+    # Live overview projection (ticket 23): counts recomputed on every read.
+    progress: InspectionProgressOverview
 
 
 class InspectionWorkResponse(BaseModel):
@@ -349,6 +391,9 @@ class InspectionWorkResponse(BaseModel):
     not_applicable: bool = False
     # Live AND/OR working result; the formal result is saved on completion.
     working_result: ResultType = "fail"
+    # Formal judgment and completion time saved by the completion command.
+    formal_result: ResultType | None = None
+    completed_at: str | None = None
 
 
 class InspectionWorkSaveRequest(BaseModel):
@@ -379,6 +424,48 @@ class InspectionModeSwitchRequest(BaseModel):
     path: str
     test_item_id: str
     mode: InspectionMode
+
+
+class InspectionStructureCopyRequest(BaseModel):
+    """Dedicated command copying flow structure between two works (ticket 21).
+
+    Both ends are named explicitly, so the backend never guesses a source and
+    never merges the two split works: only joint to a single target or a
+    single target to joint is a legal direction.
+    """
+
+    path: str
+    test_item_id: str
+    source_target: WorkTarget
+    destination_target: WorkTarget
+    # A destination that already holds content is only replaced by an
+    # explicitly confirmed complete overwrite.
+    overwrite: bool = False
+
+
+class InspectionStructureCopyImpact(BaseModel):
+    """What a complete overwrite would clear on the destination (ticket 21).
+
+    The confirmation dialog lists these counts before a destination that
+    already holds content may be replaced. Physical materials are never
+    touched; only their usage links disappear with the old structure.
+    """
+
+    source_target: WorkTarget
+    destination_target: WorkTarget
+    destination_status: WorkStatus
+    common_step_count: int
+    scenario_count: int
+    node_count: int
+    connection_count: int
+    field_value_count: int
+    tool_count: int
+    tools_state: WorkToolState
+    answer_count: int
+    result_count: int
+    condition_count: int
+    figure_usage_count: int
+    empty: bool
 
 
 class InspectionCanvasCommandRequest(BaseModel):
@@ -677,6 +764,83 @@ class InspectionFlowProblemsResponse(BaseModel):
     revision: int
     problems: list[FlowProblem] = Field(default_factory=list[FlowProblem])
     count: int = 0
+
+
+CompletionProblemType = Literal[
+    # Structural flow problems are part of the completion set as well.
+    "scenario_entry_missing",
+    "operation_blank",
+    "result_missing",
+    "result_unreachable",
+    "connection_cycle",
+    "connection_cross_scenario",
+    "connection_endpoint_invalid",
+    "connection_duplicate_successor",
+    "decision_question_blank",
+    "decision_option_count",
+    "decision_option_blank",
+    "decision_option_duplicate",
+    # Completion-specific gaps (ticket 22).
+    "scenario_missing",
+    "scenario_name_blank",
+    "scenario_name_duplicate",
+    "active_path_incomplete",
+    "result_description_blank",
+    "field_value_missing",
+    "tools_unconfirmed",
+    "period_missing",
+    "period_invalid",
+    "figure_caption_required",
+    "figure_reference_unresolved",
+    "judgment_na_scenario_required",
+    "judgment_na_path_incomplete",
+    "judgment_na_result_pass",
+    "judgment_na_result_fail",
+    "judgment_na_result_blank",
+    "judgment_single_mismatch",
+]
+CompletionProblemElementKind = Literal[
+    "scenario",
+    "node",
+    "connection",
+    "figure_group",
+    "field",
+    "work",
+]
+
+
+class CompletionProblem(BaseModel):
+    """One completion gap with stable locating data (ticket 22).
+
+    Same shape as `FlowProblem` plus the wider element kinds the completion
+    rules need: `figure_group`, `field` and `work` sections. `message_key`
+    names an i18n resource, `scenario_id` is the owning participating
+    scenario (null for work-level or shared-step problems), and
+    `element_kind` plus `element_ids` locate the element without parsing
+    the message text.
+    """
+
+    problem_type: CompletionProblemType
+    message_key: str
+    params: dict[str, str] = Field(default_factory=dict[str, str])
+    scenario_id: str | None = None
+    element_kind: CompletionProblemElementKind
+    element_ids: list[str] = Field(default_factory=list[str])
+
+
+class InspectionStatusCommandRequest(BaseModel):
+    """Address one work for the explicit complete or reopen command (ticket 22)."""
+
+    path: str
+    test_item_id: str
+    target: WorkTarget
+    expected_revision: int
+
+
+class InspectionCompletionBlocked(ApiError):
+    """422 body of the completion command: the whole gap set at once."""
+
+    problems: list[CompletionProblem] = Field(default_factory=list[CompletionProblem])
 
 
 class InspectionFieldCreateRequest(BaseModel):

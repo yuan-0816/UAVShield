@@ -88,7 +88,9 @@ describe("專案總覽預設入口", () => {
     expect(screen.getByRole("button", { name: "前往專案資訊" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "前往檢測作業" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "前往檢測工具" })).not.toBeInTheDocument();
-    expect(urls.some((url) => url.includes("/api/inspection-work/workspace"))).toBe(false);
+    // 總覽只載入工作區進度投影（票 23），不載入任何測項作業內容。
+    expect(urls.some((url) => url.includes("/api/inspection-work/workspace"))).toBe(true);
+    expect(urls.some((url) => url.includes("/api/inspection-work/work?"))).toBe(false);
   });
 
   it("專案主導覽包含四個入口並維持專案識別資訊", async () => {

@@ -7,6 +7,7 @@ import { ApiRequestError } from "../api/client";
 import {
   addInspectionDecisionOption,
   answerInspectionDecision,
+  completeInspectionWork,
   createInspectionCommonField,
   createInspectionCommonStep,
   createInspectionFigureGroup,
@@ -31,6 +32,7 @@ import {
   fetchScenarioDeleteImpact,
   inspectionMaterialContentUrl,
   orderInspectionScenarios,
+  reopenInspectionWork,
   restoreInspectionScenario,
   saveInspectionScenarioConnection,
   saveInspectionWork,
@@ -38,6 +40,8 @@ import {
   updateInspectionCommonField,
   updateInspectionScenarioField,
   uploadInspectionMaterial,
+  CompletionBlockedError,
+  type CompletionProblem,
   type InspectionCanvasNode,
   type InspectionFigureGroup,
   type InspectionFigureUsage,
@@ -58,8 +62,10 @@ import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
 import { customPeriodIssue, formatPeriod, periodEquals, type PeriodIssue } from "../period";
 import { useAutosave } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
+import { ProjectInspectionWorkCopy } from "./ProjectInspectionWorkCopy";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
+import { InspectionCompletionProblemList } from "./InspectionCompletionProblemList";
 import { InspectionFlowProblemList } from "./InspectionFlowProblemList";
 import {
   InspectionWorkCanvas,
@@ -96,6 +102,11 @@ import {
   guardCompletionByFlowProblems,
   type FlowProblem,
 } from "./inspectionFlowProblems";
+import {
+  completionListProblems,
+  completionProblemsIn,
+  isFlowCompletionProblem,
+} from "./inspectionCompletion";
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
 import type { FigureActions, FigureTarget } from "./inspectionFigureNumbers";
@@ -454,6 +465,10 @@ function WorkPane({
     queryFn: () => fetchInspectionWork(projectPath, item.test_item_id, target),
     retry: false,
   });
+  // Copying replaces the whole work, so it waits for a clean editor and then
+  // remounts it to rebuild local state from the copied structure.
+  const [editorBlocked, setEditorBlocked] = useState(false);
+  const [copyEpoch, setCopyEpoch] = useState(0);
 
   const activeTargets = item.works.filter((work) => work.is_active);
 
@@ -487,6 +502,26 @@ function WorkPane({
         <p>{t(`inspectionWork.targets.${target}`)}</p>
       )}
 
+      <ProjectInspectionWorkCopy
+        projectPath={projectPath}
+        item={item}
+        destination={target}
+        disabled={editorBlocked}
+        onCopied={(updated) => {
+          queryClient.setQueryData(queryKey, updated);
+          setCopyEpoch((epoch) => epoch + 1);
+          void queryClient.invalidateQueries({
+            queryKey: ["inspection-workspace", projectPath],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["inspection-fields", projectPath, item.test_item_id, target],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["inspection-materials", projectPath, item.test_item_id, target],
+          });
+        }}
+      />
+
       {workQuery.isPending && <Spin tip={t("inspectionWork.loading")} />}
       {workQuery.isError && (
         <Alert
@@ -498,7 +533,7 @@ function WorkPane({
       )}
       {workQuery.isSuccess && (
         <WorkEditor
-          key={workQuery.data.work_id}
+          key={`${workQuery.data.work_id}-${copyEpoch}`}
           projectPath={projectPath}
           work={workQuery.data}
           projectTools={projectTools}
@@ -509,7 +544,10 @@ function WorkPane({
               queryKey: ["inspection-workspace", projectPath],
             });
           }}
-          onBlockedChange={onBlockedChange}
+          onBlockedChange={(blocked) => {
+            setEditorBlocked(blocked);
+            onBlockedChange(blocked);
+          }}
         />
       )}
       <ProjectInspectionWorkMaterials
@@ -684,6 +722,9 @@ function WorkEditor({
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
   const [flowProblemsExpanded, setFlowProblemsExpanded] = useState(false);
   const [locateRequest, setLocateRequest] = useState<FlowProblemLocateRequest | null>(null);
+  /** Every gap the last completion attempt reported (ticket 22). */
+  const [completionProblems, setCompletionProblems] = useState<CompletionProblem[]>([]);
+  const [completionBusy, setCompletionBusy] = useState(false);
   const locateTokenRef = useRef(0);
   const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
@@ -736,10 +777,14 @@ function WorkEditor({
   }, [fieldPanelOpen, projectPath, work.test_item_id, work.target, queryClient]);
 
   const workStructure = normalizeWorkStructure(work);
-  // Ticket 22 reuses this payload with guardCompletionByFlowProblems(
-  // flowProblems, () => setFlowProblemsExpanded(true)) to block completion
-  // and auto-expand the list while problems remain.
+  // Live flow problems drive the canvas marks and the toolbar count; the
+  // completion command validates saved data itself and returns its own
+  // full problem list (ticket 22).
   const flowProblems = collectFlowProblems(structure);
+  const completionCanvasProblems = completionListProblems(completionProblems);
+  const completionToolsProblems = completionProblemsIn(completionProblems, "tools");
+  const completionJudgmentProblems = completionProblemsIn(completionProblems, "judgment");
+  const completionPeriodProblems = completionProblemsIn(completionProblems, "period");
 
   const autosave = useAutosave<WorkSnapshot, InspectionWorkResponse>({
     revision: work.revision,
@@ -764,7 +809,7 @@ function WorkEditor({
     },
     onSaved: (updated) => {
       revisionRef.current = updated.revision;
-      onSaved(updated);
+      notifySaved(updated);
       const sent = lastSentRef.current;
       if (
         sent !== null &&
@@ -801,6 +846,9 @@ function WorkEditor({
     phase === "saving" ? "saving" : phase === "failed" ? "failed" : dirty ? "unsaved" : "saved";
   // Completed works lock scenario lifecycle and canvas edits until reopened.
   const commandsBlocked = phase !== "saved" || work.status === "completed";
+  // Completion waits for pending saves itself, so only a failed save, an
+  // unsavable draft or a busy request keeps the command unavailable.
+  const completionBlocked = phase === "failed" || completionBusy || !toolsValid || issue !== null;
   const failureIssues = translateApiIssues(t, error);
 
   const candidates = projectTools
@@ -932,12 +980,95 @@ function WorkEditor({
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
-  /** Flow problems gate completion; ticket 22 replaces this with the command. */
-  function completeInspection(): void {
-    if (guardCompletionByFlowProblems(flowProblems, () => setFlowProblemsExpanded(true))) {
+  /** One completion attempt (ticket 22): commit local edits first, then ask
+    the backend, which re-validates the saved work on its own and returns
+    every gap of one structured list. */
+  async function completeInspection(): Promise<void> {
+    if (completionBusy || locked) {
       return;
     }
-    setInfoMessage(t("inspectionWork.complete.pending"));
+    setCommandError(null);
+    // 1. The focused text control commits its content on blur.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      active.blur();
+    }
+    // 2. A failed save blocks completion until it succeeds again.
+    if (autosave.state.phase === "failed") {
+      setInfoMessage(t("inspectionWork.complete.saveBlocked"));
+      return;
+    }
+    // 3. Drafts that cannot be saved would make validation use older data.
+    if (!toolsValid || issue !== null) {
+      return;
+    }
+    setCompletionBusy(true);
+    try {
+      await autosave.waitUntilSaved();
+    } catch {
+      // The save-failure alert with its retry button explains itself.
+      setCompletionBusy(false);
+      return;
+    }
+    try {
+      const updated = await completeInspectionWork({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+      });
+      applyWorkUpdate(updated);
+      setInfoMessage(t("inspectionWork.complete.success"));
+    } catch (caught) {
+      if (caught instanceof CompletionBlockedError) {
+        setCompletionProblems(caught.problems);
+        // Flow gaps live in the flow list; expand it like the old gate did.
+        guardCompletionByFlowProblems(caught.problems.filter(isFlowCompletionProblem), () =>
+          setFlowProblemsExpanded(true),
+        );
+      } else {
+        setCommandError(translateApiError(t, caught));
+      }
+    } finally {
+      setCompletionBusy(false);
+    }
+  }
+
+  /** Reopening keeps every saved byte and only clears the completion lock. */
+  async function reopenInspection(): Promise<void> {
+    if (completionBusy) {
+      return;
+    }
+    setCommandError(null);
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      active.blur();
+    }
+    if (autosave.state.phase === "failed") {
+      setInfoMessage(t("inspectionWork.complete.saveBlocked"));
+      return;
+    }
+    setCompletionBusy(true);
+    try {
+      await autosave.waitUntilSaved();
+    } catch {
+      setCompletionBusy(false);
+      return;
+    }
+    try {
+      const updated = await reopenInspectionWork({
+        path: projectPath,
+        test_item_id: work.test_item_id,
+        target: work.target,
+        expected_revision: revisionRef.current,
+      });
+      applyWorkUpdate(updated);
+      setInfoMessage(t("inspectionWork.complete.reopenSuccess"));
+    } catch (caught) {
+      setCommandError(translateApiError(t, caught));
+    } finally {
+      setCompletionBusy(false);
+    }
   }
 
   function applyCommonFieldValues(next: Record<string, string>): void {
@@ -1007,7 +1138,7 @@ function WorkEditor({
     // Written synchronously: a token insert in the same tick must keep up.
     structureRef.current = next;
     setStructure(next);
-    onSaved(updated);
+    notifySaved(updated);
     return next;
   }
 
@@ -1099,6 +1230,15 @@ function WorkEditor({
     setLocateRequest({ problem: flowProblem, token: locateTokenRef.current });
   }
 
+  /** Same locate behaviour for the gaps the completion command returned. */
+  function locateCompletionProblem(problem: CompletionProblem): void {
+    if (problem.element_kind === "work") {
+      return;
+    }
+    locateTokenRef.current += 1;
+    setLocateRequest({ problem, token: locateTokenRef.current });
+  }
+
   function lifecycleCommand(
     endpoint: (request: {
       path: string;
@@ -1147,7 +1287,14 @@ function WorkEditor({
     recordCanvasCommand(structureRef.current, next);
     structureRef.current = next;
     setStructure(next);
+    notifySaved(updated);
+  }
+
+  /** One saved revision reaches the query cache; a saved edit also retires
+    the stale gaps of the last blocked completion attempt (ticket 22). */
+  function notifySaved(updated: InspectionWorkResponse): void {
     onSaved(updated);
+    setCompletionProblems([]);
   }
 
   function openScenarioDelete(scenarioId: string): void {
@@ -2191,6 +2338,7 @@ function WorkEditor({
           <Radio.Group
             name="work-tools-state"
             value={toolsState}
+            disabled={locked}
             onChange={(event) => handleStateChange(event.target.value as InspectionWorkToolState)}
             options={[
               { value: "unconfirmed", label: t("inspectionWork.tools.states.unconfirmed") },
@@ -2209,6 +2357,7 @@ function WorkEditor({
               <Checkbox.Group
                 aria-label={t("inspectionWork.tools.candidatesLabel")}
                 value={toolIds}
+                disabled={locked}
                 onChange={(checked) => handleToolToggle(checked as string[])}
                 options={candidates.map((tool) => ({
                   value: tool.tool_id,
@@ -2223,12 +2372,22 @@ function WorkEditor({
         )}
         {toolsState === "na" && <p>{t("inspectionWork.tools.naHint")}</p>}
         {toolsState === "unconfirmed" && <p>{t("inspectionWork.tools.unconfirmedHint")}</p>}
+        {completionToolsProblems.length > 0 && (
+          <ul>
+            {completionToolsProblems.map((problem, index) => (
+              <li key={`${problem.problem_type}-${index}`}>
+                {t(problem.message_key, problem.params ?? {})}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       <section aria-label={t("inspectionWork.judgment.areaLabel")}>
         <h4>{t("inspectionWork.judgment.title")}</h4>
         <div>
           <Checkbox
             checked={judgment.notApplicable}
+            disabled={locked}
             onChange={(event) => handleNotApplicableToggle(event.target.checked)}
           >
             {t("inspectionWork.judgment.notApplicable")}
@@ -2245,7 +2404,7 @@ function WorkEditor({
               onChange={(checked) =>
                 handleConditionToggle(checked as (string | number | boolean)[])
               }
-              disabled={judgment.notApplicable}
+              disabled={locked || judgment.notApplicable}
               options={criteria.map((criterion, index) => ({
                 value: String(index),
                 label: criterion,
@@ -2261,10 +2420,25 @@ function WorkEditor({
             ))}
           </ul>
         )}
+        {completionJudgmentProblems.length > 0 && (
+          <ul>
+            {completionJudgmentProblems.map((problem, index) => (
+              <li key={`${problem.problem_type}-${index}`}>
+                {t(problem.message_key, problem.params ?? {})}
+              </li>
+            ))}
+          </ul>
+        )}
         <p>
           {t("inspectionWork.judgment.resultLabel")}：
           {t(`inspectionWork.canvas.result.${workingResult}`)}
         </p>
+        {work.formal_result !== null && work.formal_result !== undefined && (
+          <p>
+            {t("inspectionWork.judgment.formalLabel")}：
+            {t(`inspectionWork.canvas.result.${work.formal_result}`)}
+          </p>
+        )}
         <p>{t("inspectionWork.judgment.workingHint")}</p>
       </section>
       <div data-field-path="note">
@@ -2323,6 +2497,15 @@ function WorkEditor({
           </div>
         )}
         {locked && <p>{t("inspectionPeriod.locked")}</p>}
+        {completionPeriodProblems.length > 0 && (
+          <ul>
+            {completionPeriodProblems.map((problem, index) => (
+              <li key={`${problem.problem_type}-${index}`}>
+                {t(problem.message_key, problem.params ?? {})}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       <Button
         onMouseDown={() => {
@@ -2404,6 +2587,9 @@ function WorkEditor({
         onRedo={redoCanvasCommand}
         onAutoLayout={(scope) => void applyAutoLayout(scope)}
         onCompleteInspection={completeInspection}
+        completionBlocked={completionBlocked}
+        locked={locked}
+        onReopenInspection={() => void reopenInspection()}
       />
       {imageEdit !== null && (
         <InspectionImageEditor
@@ -2486,6 +2672,12 @@ function WorkEditor({
         expanded={flowProblemsExpanded}
         onToggle={() => setFlowProblemsExpanded((open) => !open)}
         onLocate={locateFlowProblem}
+      />
+      <InspectionCompletionProblemList
+        structure={structure}
+        problems={completionCanvasProblems}
+        count={completionProblems.length}
+        onLocate={locateCompletionProblem}
       />
     </div>
   );
