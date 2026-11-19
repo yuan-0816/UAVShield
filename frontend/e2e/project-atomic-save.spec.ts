@@ -296,9 +296,14 @@ test("儲存失敗回滾並保留畫面編輯供重試", async ({ page, request 
   await seedCatalog(request);
   const standard = await seedActiveStandard(request, "rollback");
   const created = await createProject(request, standard.standard_version_id, "E2E 回滾專案");
-  const before = await fs.readFile(path.join(created.path, "project.json"), "utf-8");
 
+  // 首次載入總覽會讀取檢測工作區並持久化懶建立的作業骨架；等該回應完成，
+  // 下方的回滾基準才是穩定的正式資料。
+  const workspaceLoaded = page.waitForResponse((response) =>
+    response.url().includes("/api/inspection-work/workspace"),
+  );
   await page.goto(`/projects/workspace?path=${encodeURIComponent(created.path)}`);
+  await workspaceLoaded;
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
   await openProjectInformation(page);
 
@@ -316,6 +321,10 @@ test("儲存失敗回滾並保留畫面編輯供重試", async ({ page, request 
   const stagedFile = staged[0];
   expect(stagedFile).toBeDefined();
   await fs.unlink(path.join(stagedDir, stagedFile as string));
+
+  // 回滾基準取按下儲存前一刻的正式資料：首次開啟工作區會持久化懶建立的
+  // 檢測作業骨架（讀後寫入屬預期產品行為），那不屬於本次失敗交易。
+  const before = await fs.readFile(path.join(created.path, "project.json"), "utf-8");
 
   await page.getByRole("button", { name: "儲存專案" }).click();
   await expect(page.getByText("儲存失敗", { exact: true })).toBeVisible();
