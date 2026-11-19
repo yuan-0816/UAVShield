@@ -23,10 +23,13 @@ function setup(send: Send, recoverConflict: Recover) {
 
 describe("revision 衝突復原", () => {
   it("409 後重新取得版本並保留本機變更重送一次", async () => {
-    const send = vi.fn<Send>()
+    const send = vi
+      .fn<Send>()
       .mockRejectedValueOnce(conflict)
       .mockResolvedValueOnce({ revision: 7 });
-    const recoverConflict = vi.fn<Recover>().mockResolvedValue({ revision: 7, body: { note: "本機" } });
+    const recoverConflict = vi
+      .fn<Recover>()
+      .mockResolvedValue({ revision: 7, body: { note: "本機" } });
     const { result } = setup(send, recoverConflict);
 
     act(() => result.current.schedule({ note: "本機" }));
@@ -41,7 +44,9 @@ describe("revision 衝突復原", () => {
 
   it("重送仍衝突時進入失敗狀態且復原只做一次", async () => {
     const send = vi.fn<Send>().mockRejectedValue(conflict);
-    const recoverConflict = vi.fn<Recover>().mockResolvedValue({ revision: 7, body: { note: "本機" } });
+    const recoverConflict = vi
+      .fn<Recover>()
+      .mockResolvedValue({ revision: 7, body: { note: "本機" } });
     const { result } = setup(send, recoverConflict);
 
     act(() => result.current.schedule({ note: "本機" }));
@@ -53,12 +58,14 @@ describe("revision 衝突復原", () => {
   });
 
   it("手動重試取得新的復原機會並在成功後回到已儲存", async () => {
-    const send = vi.fn<Send>()
+    const send = vi
+      .fn<Send>()
       .mockRejectedValueOnce(conflict)
       .mockRejectedValueOnce(conflict)
       .mockRejectedValueOnce(conflict)
       .mockResolvedValueOnce({ revision: 9 });
-    const recoverConflict = vi.fn<Recover>()
+    const recoverConflict = vi
+      .fn<Recover>()
       .mockResolvedValueOnce({ revision: 7, body: { note: "本機" } })
       .mockResolvedValueOnce({ revision: 8, body: { note: "本機" } });
     const { result } = setup(send, recoverConflict);

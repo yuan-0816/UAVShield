@@ -27,11 +27,9 @@ describe("期間問題判定與後端驗證一致", () => {
   });
 
   it("結束不得早於開始", () => {
-    expect(
-      customPeriodIssue("2026-01-01T10:00:00+08:00", "2026-01-01T09:00:00+08:00"),
-    ).toBe("endBeforeStart");
-    expect(
-      customPeriodIssue("2026-01-01T09:00:00+08:00", "2026-01-01T10:00:00+08:00"),
-    ).toBeNull();
+    expect(customPeriodIssue("2026-01-01T10:00:00+08:00", "2026-01-01T09:00:00+08:00")).toBe(
+      "endBeforeStart",
+    );
+    expect(customPeriodIssue("2026-01-01T09:00:00+08:00", "2026-01-01T10:00:00+08:00")).toBeNull();
   });
 });

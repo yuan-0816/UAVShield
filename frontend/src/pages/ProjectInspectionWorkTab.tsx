@@ -653,18 +653,16 @@ function mergeSnapshotWithServer(
     fields: sameValues(pending.common_field_values, baseline.common_field_values ?? {}),
     judgment: sameJudgment(pending.judgment, baseline, criteria),
   };
-  const structure = adopted.structure
-    ? normalizeWorkStructure(fresh)
-    : pendingStructure;
+  const structure = adopted.structure ? normalizeWorkStructure(fresh) : pendingStructure;
   const body: WorkSnapshot = {
-    note: adopted.note ? fresh.note ?? "" : pending.note,
-    period: adopted.period ? fresh.period ?? null : pending.period,
+    note: adopted.note ? (fresh.note ?? "") : pending.note,
+    period: adopted.period ? (fresh.period ?? null) : pending.period,
     common_steps: structure.common_steps,
     scenarios: structure.scenarios,
-    toolsState: adopted.tools ? fresh.tools_state ?? "unconfirmed" : pending.toolsState,
-    toolIds: adopted.tools ? fresh.tool_ids ?? [] : pending.toolIds,
+    toolsState: adopted.tools ? (fresh.tools_state ?? "unconfirmed") : pending.toolsState,
+    toolIds: adopted.tools ? (fresh.tool_ids ?? []) : pending.toolIds,
     common_field_values: adopted.fields
-      ? fresh.common_field_values ?? {}
+      ? (fresh.common_field_values ?? {})
       : pending.common_field_values,
     judgment: adopted.judgment
       ? {

@@ -687,7 +687,12 @@ describe("檢測作業頁籤", () => {
         return workGets === 1
           ? jsonResponse(workBody({ note: "既有備註", revision: 3 }))
           : jsonResponse(
-              workBody({ note: "他人備註", revision: 4, tools_state: "using", tool_ids: ["tool-wireshark"] }),
+              workBody({
+                note: "他人備註",
+                revision: 4,
+                tools_state: "using",
+                tool_ids: ["tool-wireshark"],
+              }),
             );
       }
       throw new Error(`unexpected ${url}`);
