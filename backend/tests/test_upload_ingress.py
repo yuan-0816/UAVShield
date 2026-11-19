@@ -146,16 +146,24 @@ def test_open_project_mints_upload_session_and_close_revokes_it(tmp_path: Path) 
     assert session_token(reopened.json()["url"]) != token
 
 
-def test_repeated_open_keeps_the_active_session_token(tmp_path: Path) -> None:
+def test_repeated_open_rotates_the_active_session_token(tmp_path: Path) -> None:
+    """Spec: every successful open mints a new token, same project included."""
     harness = make_harness(tmp_path)
 
     open_project(harness)
     first = session_token(upload_session(harness).json()["url"])
-    # The workspace re-queries the open endpoint; the published QR must survive.
     open_project(harness)
     second = session_token(upload_session(harness).json()["url"])
+    open_project(harness)
+    third = session_token(upload_session(harness).json()["url"])
 
-    assert second == first
+    assert second != first
+    assert third != second
+    assert len({first, second, third}) == 3
+    # The old link dies immediately: only the newest token still resolves.
+    assert harness.app.state.upload_sessions.resolve(first) is None
+    assert harness.app.state.upload_sessions.resolve(second) is None
+    assert harness.app.state.upload_sessions.resolve(third) is not None
 
 
 def test_opening_another_project_revokes_the_previous_session(tmp_path: Path) -> None:

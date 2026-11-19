@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Input, Spin, Tabs, Tag } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -171,6 +171,7 @@ function WorkspaceLoader({
   fallback: ProjectCreateResponse | null;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const openQuery = useQuery({
     queryKey: ["project-open", path],
     queryFn: () => openProject({ path }),
@@ -191,6 +192,16 @@ function WorkspaceLoader({
         }
       : undefined,
   });
+
+  // Every successful open mints a new upload token (ADR-0035), so the QR
+  // query must refetch after each open or the displayed link would be stale.
+  const openDataUpdatedAt = openQuery.dataUpdatedAt;
+  useEffect(() => {
+    if (openDataUpdatedAt === 0) {
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: ["upload-session"] });
+  }, [openDataUpdatedAt, queryClient]);
 
   // Leaving the workspace closes the project, which revokes the external
   // upload session so an old QR link stops working immediately.
