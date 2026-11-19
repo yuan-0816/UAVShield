@@ -3,7 +3,7 @@ import dayjs, { type Dayjs } from "dayjs";
 import type { InspectionPeriod } from "./api/inspectionWork";
 import { formatTaipeiDateTime } from "./format";
 
-export type PeriodIssue = "incomplete" | "endBeforeStart";
+export type PeriodIssue = "incomplete" | "endBeforeStart" | "invalid";
 
 const minutesExceptZero = Array.from({ length: 59 }, (_, index) => index + 1);
 const secondsExceptZero = Array.from({ length: 59 }, (_, index) => index + 1);
@@ -55,20 +55,37 @@ export function periodEquals(
   return (a.start ?? null) === (b.start ?? null) && (a.end ?? null) === (b.end ?? null);
 }
 
+/** Treat null and blank like the backend's absent end. */
+function blankToNull(value: string | null): string | null {
+  return value === null || value.trim() === "" ? null : value;
+}
+
+/** Issue for a present pair, mirroring backend validate_period.
+
+  A date without a clock time or a value that cannot be parsed is invalid
+  (the pickers always send whole hours, so this only guards typed or
+  corrupted input); an end before the start is rejected the same way the
+  backend compares the normalized instants.
+*/
 function pairIssue(start: string | null, end: string | null): PeriodIssue | null {
   if (start === null || end === null) return "incomplete";
-  if (Date.parse(end) < Date.parse(start)) return "endBeforeStart";
+  if (!start.includes(":") || !end.includes(":")) return "invalid";
+  const startMs = Date.parse(start);
+  const endMs = Date.parse(end);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) return "invalid";
+  if (endMs < startMs) return "endBeforeStart";
   return null;
 }
 
 /** Issue for the project default draft; both ends may be cleared together. */
 export function defaultPeriodIssue(start: string | null, end: string | null): PeriodIssue | null {
-  if (start === null && end === null) return null;
-  return pairIssue(start, end);
+  const from = blankToNull(start);
+  const to = blankToNull(end);
+  if (from === null && to === null) return null;
+  return pairIssue(from, to);
 }
 
 /** Issue for a custom work period draft; both ends are required. */
 export function customPeriodIssue(start: string | null, end: string | null): PeriodIssue | null {
-  if (start === null && end === null) return "incomplete";
-  return pairIssue(start, end);
+  return pairIssue(blankToNull(start), blankToNull(end));
 }
