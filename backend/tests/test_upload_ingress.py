@@ -1,5 +1,6 @@
 """Restricted QR upload ingress (ticket 24)."""
 
+import os
 import socket
 from dataclasses import dataclass
 from pathlib import Path
@@ -631,6 +632,38 @@ def test_ingress_port_follows_the_main_port(monkeypatch: Any) -> None:
 
     monkeypatch.setenv("UAVSHIELD_INGRESS_PORT", "9123")
     assert ingress_port_from_environment() == 9123
+
+
+def test_serve_respects_an_explicit_ingress_port_override(monkeypatch: Any) -> None:
+    """ADR-0035: a set UAVSHIELD_INGRESS_PORT wins over main port + 1."""
+    from uavshield.main import serve
+    from uavshield.settings import Settings
+
+    monkeypatch.setenv("UAVSHIELD_INGRESS_PORT", "7777")
+    monkeypatch.setattr("uavshield.main.uvicorn.run", lambda *args, **kwargs: None)
+
+    serve(Settings(port=8123))
+
+    assert os.environ["UAVSHIELD_INGRESS_PORT"] == "7777"
+
+
+def test_serve_derives_the_ingress_port_one_above_a_custom_main_port(
+    monkeypatch: Any,
+) -> None:
+    """Without an override the ingress tracks the actual main port."""
+    from uavshield.main import serve
+    from uavshield.settings import Settings
+
+    monkeypatch.setattr("uavshield.main.uvicorn.run", lambda *args, **kwargs: None)
+    original = os.environ.pop("UAVSHIELD_INGRESS_PORT", None)
+    try:
+        serve(Settings(port=9000))
+        assert os.environ.get("UAVSHIELD_INGRESS_PORT") == "9001"
+    finally:
+        if original is None:
+            os.environ.pop("UAVSHIELD_INGRESS_PORT", None)
+        else:
+            os.environ["UAVSHIELD_INGRESS_PORT"] = original
 
 
 def test_lan_ip_detection_returns_an_ipv4_literal() -> None:

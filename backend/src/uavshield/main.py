@@ -169,7 +169,10 @@ def create_app_with_ingress() -> FastAPI:
 def serve(settings: Settings, *, reload: bool = False) -> None:
     # The reload child process re-imports this module, so the ingress port
     # travels through the environment instead of a function argument.
-    os.environ["UAVSHIELD_INGRESS_PORT"] = str(settings.port + 1)
+    # ADR-0035: an explicitly set UAVSHIELD_INGRESS_PORT overrides the
+    # derived default; only an absent variable is filled with main + 1.
+    if "UAVSHIELD_INGRESS_PORT" not in os.environ:
+        os.environ["UAVSHIELD_INGRESS_PORT"] = str(settings.port + 1)
     uvicorn.run(
         "uavshield.main:create_app_with_ingress",
         factory=True,

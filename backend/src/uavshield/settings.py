@@ -29,7 +29,13 @@ def data_dir_from_environment() -> Path:
 
 
 def ingress_port_from_environment() -> int:
-    """Ingress port: one above the main port unless explicitly overridden."""
+    """Ingress port for the second listener.
+
+    An explicitly set ``UAVSHIELD_INGRESS_PORT`` always wins (ADR-0035).
+    ``serve()`` fills the variable with the running main port + 1 before the
+    factory runs, so the fallback below only applies when the factory is
+    started without ``serve()``: one above the default main port.
+    """
     raw = os.environ.get("UAVSHIELD_INGRESS_PORT")
     if not raw:
         return DEFAULT_PORT + 1
