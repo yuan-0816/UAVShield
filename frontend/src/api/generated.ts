@@ -1507,6 +1507,95 @@ export interface components {
             version: string;
         };
         /**
+         * ImageEditAnnotation
+         * @description One rectangular annotation box in original image content coordinates.
+         *
+         *     The box keeps its own center, size and rotation so it stays glued to the
+         *     evidence it marks while the image transform changes underneath it. Only
+         *     the outline is drawn; the interior stays fully transparent.
+         */
+        ImageEditAnnotation: {
+            /** Annotation Id */
+            annotation_id: string;
+            /** Cx */
+            cx: number;
+            /** Cy */
+            cy: number;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /**
+             * Rotation
+             * @default 0
+             */
+            rotation: number;
+            /** Color */
+            color: string;
+            /**
+             * Line Width
+             * @default medium
+             * @enum {string}
+             */
+            line_width: "thin" | "medium" | "thick";
+        };
+        /**
+         * ImageEditPoint
+         * @description One offset in original image pixel coordinates.
+         */
+        ImageEditPoint: {
+            /**
+             * X
+             * @default 0
+             */
+            x: number;
+            /**
+             * Y
+             * @default 0
+             */
+            y: number;
+        };
+        /** ImageEditRect */
+        ImageEditRect: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+        };
+        /**
+         * ImageEditState
+         * @description Non-destructive edit state of one figure usage (ticket 18).
+         *
+         *     Every value is kept in the original image pixel coordinate system of the
+         *     stored material, so the original file is never rewritten and each usage
+         *     of the same photo edits independently. The source dimensions record which
+         *     coordinate space the state refers to.
+         */
+        ImageEditState: {
+            /** Source Width */
+            source_width: number;
+            /** Source Height */
+            source_height: number;
+            crop: components["schemas"]["ImageEditRect"];
+            /**
+             * Rotation
+             * @default 0
+             */
+            rotation: number;
+            /**
+             * Scale
+             * @default 1
+             */
+            scale: number;
+            translate?: components["schemas"]["ImageEditPoint"];
+            /** Annotations */
+            annotations?: components["schemas"]["ImageEditAnnotation"][];
+        };
+        /**
          * InspectionAnswerRequest
          * @description Persist one single-choice answer of a decision node (ticket 07).
          *
@@ -1854,12 +1943,15 @@ export interface components {
          *     The position keeps the stable material id it points at plus its own
          *     stable usage id, so one photo can back several independent positions
          *     and a material record can list every position that still uses it.
+         *     The optional edit state is per usage: the same photo edited in two
+         *     positions keeps two independent states (ticket 18).
          */
         InspectionFigureUsage: {
             /** Usage Id */
             usage_id: string;
             /** Material Id */
             material_id: string;
+            edit?: components["schemas"]["ImageEditState"] | null;
         };
         /**
          * InspectionFigureUsageCreateRequest

@@ -30,6 +30,9 @@ from uavshield.projects.validation import ProjectIssue
 # across round trips instead of carrying float noise.
 PRECISION = 4
 
+# Sizes are floored here so rounding can never store a non-positive size.
+MIN_SIZE = 0.0001
+
 
 def wrap_rotation(degrees: float) -> float:
     """Wrap an angle into (-180, 180]."""
@@ -130,13 +133,15 @@ def normalize_image_edit(edit: ImageEditState) -> ImageEditState:
     Normalization clamps the crop into the source bounds, wraps the rotation
     into (-180, 180], raises the scale to the minimum that still covers the
     crop after that rotation, and rounds geometry so round trips are stable.
+    Sizes are floored at a tiny epsilon so rounding can never store a
+    non-positive size that would fail to reload.
     """
 
     crop = edit.crop
     width = float(edit.source_width)
     height = float(edit.source_height)
-    crop_width = min(crop.width, width)
-    crop_height = min(crop.height, height)
+    crop_width = max(min(crop.width, width), MIN_SIZE)
+    crop_height = max(min(crop.height, height), MIN_SIZE)
     crop_x = min(max(crop.x, 0.0), width - crop_width)
     crop_y = min(max(crop.y, 0.0), height - crop_height)
     normalized = edit.model_copy(
@@ -145,8 +150,8 @@ def normalize_image_edit(edit: ImageEditState) -> ImageEditState:
                 update={
                     "x": round(crop_x, PRECISION),
                     "y": round(crop_y, PRECISION),
-                    "width": round(crop_width, PRECISION),
-                    "height": round(crop_height, PRECISION),
+                    "width": max(round(crop_width, PRECISION), MIN_SIZE),
+                    "height": max(round(crop_height, PRECISION), MIN_SIZE),
                 }
             ),
             "rotation": wrap_rotation(edit.rotation),
@@ -157,8 +162,8 @@ def normalize_image_edit(edit: ImageEditState) -> ImageEditState:
                     update={
                         "cx": round(annotation.cx, PRECISION),
                         "cy": round(annotation.cy, PRECISION),
-                        "width": round(annotation.width, PRECISION),
-                        "height": round(annotation.height, PRECISION),
+                        "width": max(round(annotation.width, PRECISION), MIN_SIZE),
+                        "height": max(round(annotation.height, PRECISION), MIN_SIZE),
                         "rotation": wrap_rotation(annotation.rotation),
                         "color": annotation.color.lower(),
                     }
@@ -167,12 +172,14 @@ def normalize_image_edit(edit: ImageEditState) -> ImageEditState:
             ],
         }
     )
-    normalized = normalized.model_copy(
-        update={"scale": round(max(normalized.scale, min_scale(normalized)), PRECISION)}
-    )
+    # Clamping first keeps the user's pan when the scale already covers the
+    # window; raising the scale afterwards only runs when it is too small.
     t_x, t_y = clamp_translation(normalized)
-    return normalized.model_copy(
+    normalized = normalized.model_copy(
         update={"translate": normalized.translate.model_copy(update={"x": t_x, "y": t_y})}
+    )
+    return normalized.model_copy(
+        update={"scale": round(max(normalized.scale, min_scale(normalized)), PRECISION)}
     )
 
 
