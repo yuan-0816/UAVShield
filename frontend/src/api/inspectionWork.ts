@@ -513,8 +513,8 @@ export function uploadInspectionMaterial(options: {
   const { path, testItemId, target, file, onProgress, signal } = options;
   return new Promise<InspectionMaterialRecord>((resolve, reject) => {
     const request = new XMLHttpRequest();
-    const params = new URLSearchParams({ path, test_item_id: testItemId, target });
-    request.open("POST", `/api/inspection-work/materials/upload?${params.toString()}`);
+    // 後端以 multipart form 接收目的地欄位與檔案，查詢字串不是契約的一部分。
+    request.open("POST", "/api/inspection-work/materials/upload");
     request.responseType = "json";
     request.upload.addEventListener("progress", (event) => {
       if (onProgress !== undefined && event.lengthComputable && event.total > 0) {
@@ -547,6 +547,9 @@ export function uploadInspectionMaterial(options: {
       signal.addEventListener("abort", onAbort);
     }
     const form = new FormData();
+    form.append("path", path);
+    form.append("test_item_id", testItemId);
+    form.append("target", target);
     form.append("file", file, file.name);
     request.send(form);
   });

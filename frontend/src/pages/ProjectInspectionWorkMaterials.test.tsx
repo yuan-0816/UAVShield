@@ -266,10 +266,12 @@ describe("檢測對象素材區", () => {
     const request = FakeUploadRequest.latest;
     expect(request).not.toBeNull();
     expect(request?.method).toBe("POST");
-    expect(request?.url).toContain("/api/inspection-work/materials/upload?");
-    expect(request?.url).toContain("test_item_id=6.1.1");
-    expect(request?.url).toContain("target=UAV");
-    expect((request?.body as FormData).get("file")).toBeInstanceOf(File);
+    expect(request?.url).toBe("/api/inspection-work/materials/upload");
+    const form = request?.body as FormData;
+    expect(form.get("path")).toBe("C:\\projects\\測試專案");
+    expect(form.get("test_item_id")).toBe("6.1.1");
+    expect(form.get("target")).toBe("UAV");
+    expect(form.get("file")).toBeInstanceOf(File);
 
     request?.progress(50, 100);
     expect(await screen.findByText("上傳中 50%")).toBeInTheDocument();
