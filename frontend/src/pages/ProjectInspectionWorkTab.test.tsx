@@ -651,6 +651,68 @@ describe("檢測作業頁籤", () => {
     expect(screen.getByText("儲存失敗")).toBeInTheDocument();
     expect(input).toHaveValue("衝突內容");
   });
+
+  it("保存衝突時重新取得作業並以新版本重送，本機編輯保留、未動欄位採伺服器值", async () => {
+    const putBodies: Record<string, unknown>[] = [];
+    let workGets = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putBodies.push(body);
+        if (putBodies.length === 1) {
+          return errorResponse(409, {
+            code: "inspection_work_revision_conflict",
+            message_key: "errors.inspectionWork.revisionConflict",
+            field_path: null,
+            params: { expected: "3", actual: "4" },
+            issues: [],
+          });
+        }
+        return jsonResponse(
+          workBody({
+            note: String(body["note"]),
+            tools_state: body["tools_state"],
+            tool_ids: body["tool_ids"],
+            revision: 5,
+          }),
+        );
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        workGets += 1;
+        // 第二次讀取是衝突後的重新載入：他人已推進版本並改了工具狀態。
+        return workGets === 1
+          ? jsonResponse(workBody({ note: "既有備註", revision: 3 }))
+          : jsonResponse(
+              workBody({ note: "他人備註", revision: 4, tools_state: "using", tool_ids: ["tool-wireshark"] }),
+            );
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    const input = await screen.findByPlaceholderText("輸入本作業的備註");
+    expect(input).toHaveValue("既有備註");
+    await user.clear(input);
+    await user.type(input, "本機變更");
+    await user.tab();
+
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[0]).toMatchObject({ expected_revision: 3, note: "本機變更" });
+    expect(putBodies[1]).toMatchObject({ expected_revision: 4, note: "本機變更" });
+    expect(await screen.findByText("作業版本 5")).toBeInTheDocument();
+    expect(input).toHaveValue("本機變更");
+    // 本機沒動過的工具狀態採用重新載入的伺服器值。
+    const stateGroup = await screen.findByRole("group", { name: "工具狀態" });
+    expect(within(stateGroup).getByRole("radio", { name: "使用工具" })).toBeChecked();
+  });
 });
 
 describe("作業工具選擇", () => {

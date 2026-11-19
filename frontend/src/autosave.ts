@@ -15,6 +15,13 @@ export type AutosaveState = {
   error: unknown;
 };
 
+/** Result of one conflict recovery: fresh revision plus the snapshot to
+  resend (local edits kept, untouched fields taken from the server). */
+export type AutosaveRecovery<TBody> = {
+  revision: number;
+  body: TBody;
+};
+
 export type AutosaveOptions<TBody, TResponse> = {
   /** Server revision the first request must expect. */
   revision: number;
@@ -22,6 +29,15 @@ export type AutosaveOptions<TBody, TResponse> = {
   send: (expectedRevision: number, body: TBody) => Promise<TResponse>;
   /** Persist the response (server truth) and return its revision. */
   onSaved: (response: TResponse) => number;
+  /** True when a save failed because the expected revision expired. */
+  isRevisionConflict?: (error: unknown) => boolean;
+  /** Recover once from an expired revision: re-fetch the saved work, keep
+    every local unsaved edit, and return the fresh revision plus the
+    snapshot to resend. Called at most once per failed save cycle; when it
+    resolves the pending snapshot is resent exactly once with the new
+    revision, and any failure (reload or resend) surfaces the failed state
+    while the local snapshot stays pending for a manual retry. */
+  recoverConflict?: (pendingBody: TBody) => Promise<AutosaveRecovery<TBody>>;
 };
 
 export type AutosaveController<TBody> = {
@@ -51,6 +67,7 @@ export function useAutosave<TBody, TResponse>(
     revision: number;
     editVersion: number;
     sentVersion: number;
+    recoveryUsed: boolean;
   } | null>(null);
   const waitersRef = useRef<{ resolve: () => void; reject: (error: unknown) => void }[]>([]);
   if (contextRef.current === null) {
@@ -60,6 +77,7 @@ export function useAutosave<TBody, TResponse>(
       revision: options.revision,
       editVersion: 0,
       sentVersion: 0,
+      recoveryUsed: false,
     };
   }
 
@@ -91,6 +109,7 @@ export function useAutosave<TBody, TResponse>(
     try {
       const response = await optionsRef.current.send(context.revision, body);
       context.revision = optionsRef.current.onSaved(response);
+      context.recoveryUsed = false;
       const hasNewerContent =
         context.pending !== null || context.editVersion !== context.sentVersion;
       context.inFlight = false;
@@ -102,6 +121,36 @@ export function useAutosave<TBody, TResponse>(
         settleWaiters(true);
       }
     } catch (error) {
+      const recover = optionsRef.current.recoverConflict;
+      const conflicted = optionsRef.current.isRevisionConflict?.(error) === true;
+      if (conflicted && recover !== undefined && !context.recoveryUsed) {
+        // One bounded recovery per failed cycle: keep the local changes
+        // pending, reload the saved work for a fresh revision, then resend
+        // the merged snapshot exactly once.
+        context.recoveryUsed = true;
+        if (context.pending === null) {
+          context.pending = body;
+        }
+        const latest = context.pending;
+        let reloaded: AutosaveRecovery<TBody>;
+        try {
+          reloaded = await recover(latest);
+        } catch (reloadError) {
+          context.inFlight = false;
+          setState({ phase: "failed", error: reloadError });
+          settleWaiters(false, reloadError);
+          return;
+        }
+        context.revision = reloaded.revision;
+        if (context.pending === latest) {
+          // Newer edits scheduled during the reload stay pending instead and
+          // follow with the fresh revision after this resend.
+          context.pending = reloaded.body;
+        }
+        context.inFlight = false;
+        void flush();
+        return;
+      }
       if (context.pending === null) {
         context.pending = body;
       }
@@ -129,6 +178,8 @@ export function useAutosave<TBody, TResponse>(
     if (context === null || context.inFlight || context.pending === null) {
       return;
     }
+    // A manual retry is a fresh intent: it earns one new recovery attempt.
+    context.recoveryUsed = false;
     void flush();
   }
 

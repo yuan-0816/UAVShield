@@ -60,7 +60,7 @@ import { PeriodFields } from "../components/PeriodFields";
 import { translateApiError, translateApiIssues } from "../api/messages";
 import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
 import { customPeriodIssue, formatPeriod, periodEquals, type PeriodIssue } from "../period";
-import { useAutosave } from "../autosave";
+import { useAutosave, type AutosaveRecovery } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { ProjectInspectionWorkCopy } from "./ProjectInspectionWorkCopy";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
@@ -95,6 +95,7 @@ import {
 import {
   normalizeWorkStructure,
   type CanvasPoint,
+  type CanvasScenario,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
 import {
@@ -567,7 +568,7 @@ type WorkSnapshot = {
   note: string;
   period: InspectionPeriod | null;
   common_steps: InspectionCanvasNode[];
-  scenarios: InspectionScenario[];
+  scenarios: CanvasScenario[];
   toolsState: InspectionWorkToolState;
   toolIds: string[];
   common_field_values: Record<string, string>;
@@ -604,6 +605,75 @@ function sameConditionValues(
   return criteria.every(
     (_, index) => (local[String(index)] === true) === (saved[String(index)] === true),
   );
+}
+
+/** Set equality for the selected tool ids. */
+function sameToolIds(a: string[], b: string[]): boolean {
+  const other = new Set(b);
+  return a.length === b.length && a.every((id) => other.has(id));
+}
+
+type SnapshotMerge = {
+  body: WorkSnapshot;
+  adopted: {
+    note: boolean;
+    period: boolean;
+    structure: boolean;
+    tools: boolean;
+    fields: boolean;
+    judgment: boolean;
+  };
+};
+
+/** Rebuild one save snapshot after a revision conflict (spec 250).
+
+  Local unsaved edits survive; every field the local copy never touched
+  takes the freshly reloaded server value, so resending the snapshot cannot
+  silently revert a change the local editor never made. Each flag reports
+  whether that field came from the server so the caller can adopt it in the
+  editor state as well.
+*/
+function mergeSnapshotWithServer(
+  pending: WorkSnapshot,
+  baseline: InspectionWorkResponse,
+  fresh: InspectionWorkResponse,
+  criteria: string[],
+): SnapshotMerge {
+  const pendingStructure = {
+    common_steps: pending.common_steps,
+    scenarios: pending.scenarios,
+  };
+  const adopted = {
+    note: pending.note === baseline.note,
+    period: periodEquals(pending.period, baseline.period ?? null),
+    structure: sameStructure(pendingStructure, normalizeWorkStructure(baseline)),
+    tools:
+      pending.toolsState === (baseline.tools_state ?? "unconfirmed") &&
+      sameToolIds(pending.toolIds, baseline.tool_ids ?? []),
+    fields: sameValues(pending.common_field_values, baseline.common_field_values ?? {}),
+    judgment: sameJudgment(pending.judgment, baseline, criteria),
+  };
+  const structure = adopted.structure
+    ? normalizeWorkStructure(fresh)
+    : pendingStructure;
+  const body: WorkSnapshot = {
+    note: adopted.note ? fresh.note ?? "" : pending.note,
+    period: adopted.period ? fresh.period ?? null : pending.period,
+    common_steps: structure.common_steps,
+    scenarios: structure.scenarios,
+    toolsState: adopted.tools ? fresh.tools_state ?? "unconfirmed" : pending.toolsState,
+    toolIds: adopted.tools ? fresh.tool_ids ?? [] : pending.toolIds,
+    common_field_values: adopted.fields
+      ? fresh.common_field_values ?? {}
+      : pending.common_field_values,
+    judgment: adopted.judgment
+      ? {
+          conditionValues: { ...(fresh.condition_values ?? {}) },
+          notApplicable: fresh.not_applicable ?? false,
+        }
+      : pending.judgment,
+  };
+  return { body, adopted };
 }
 
 function sameJudgment(
@@ -822,7 +892,53 @@ function WorkEditor({
       }
       return updated.revision;
     },
+    isRevisionConflict: (error) =>
+      error instanceof ApiRequestError && error.code === "inspection_work_revision_conflict",
+    recoverConflict: recoverFromConflict,
   });
+
+  /** Spec 250: on an expired revision keep the local changes, reload the
+    saved work, adopt the server value wherever the local copy had no
+    unsaved edits, and hand the coordinator the fresh revision plus the
+    merged snapshot to resend exactly once. */
+  async function recoverFromConflict(
+    pendingBody: WorkSnapshot,
+  ): Promise<AutosaveRecovery<WorkSnapshot>> {
+    const fresh = await fetchInspectionWork(projectPath, work.test_item_id, work.target);
+    const merge = mergeSnapshotWithServer(pendingBody, work, fresh, work.criteria ?? []);
+    if (merge.adopted.note) {
+      setNote(merge.body.note);
+    }
+    if (merge.adopted.period) {
+      setMode(fresh.period ? "custom" : "inherit");
+      setPeriodStart(fresh.period?.start ?? null);
+      setPeriodEnd(fresh.period?.end ?? null);
+    }
+    if (merge.adopted.structure) {
+      const next: WorkStructure = {
+        common_steps: merge.body.common_steps,
+        scenarios: merge.body.scenarios,
+      };
+      structureRef.current = next;
+      setStructure(next);
+    }
+    if (merge.adopted.tools) {
+      setToolsState(merge.body.toolsState);
+      setToolIds(merge.body.toolIds);
+    }
+    if (merge.adopted.fields) {
+      commonFieldValuesRef.current = merge.body.common_field_values;
+      setCommonFieldValues(merge.body.common_field_values);
+    }
+    if (merge.adopted.judgment) {
+      setJudgment(merge.body.judgment);
+    }
+    // Keep commands and the cached server baseline on the fresh revision
+    // even if the resend that follows fails again.
+    revisionRef.current = fresh.revision;
+    onSaved(fresh);
+    return { revision: fresh.revision, body: merge.body };
+  }
 
   const { phase, error } = autosave.state;
   const draftPeriod: InspectionPeriod | null =
