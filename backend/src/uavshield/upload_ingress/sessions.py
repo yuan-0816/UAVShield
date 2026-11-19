@@ -57,10 +57,10 @@ class UploadSessionRegistry:
         """Publish a session for an opened project.
 
         Every successful open mints a brand new high-entropy session id and
-        token (spec: 每次成功開啟專案建立新 token，重新開啟同一專案也是）, so
-        any previously displayed QR link dies the moment the project is
-        opened again. The listener keeps running across rotations; revocation
-        still happens on close, project switch and process exit.
+        token, so any previously displayed QR link dies the moment the
+        project is opened again, same project included. The listener keeps
+        running across rotations; revocation still happens on close,
+        project switch and process exit.
         """
         key = str(project_path)
         with self._lock:

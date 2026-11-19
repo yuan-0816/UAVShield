@@ -88,15 +88,11 @@ from uavshield.inspection_work.service import (
     MaterialPurgeConfirmRequiredError,
     ScenarioDeleteConfirmRequiredError,
 )
-from uavshield.projects.service import (
-    ProjectCorruptError,
-    ProjectIncompleteError,
-    ProjectNotFoundError,
-    ProjectPathInvalidError,
-    ProjectStandardCorruptError,
-    ProjectStandardMissingError,
+from uavshield.projects.error_translation import (
+    PROJECT_ERROR_TYPES,
+    project_error_response,
+    project_issues,
 )
-from uavshield.projects.validation import ProjectIssue
 
 T = TypeVar("T")
 
@@ -106,13 +102,6 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
     422: {"model": ApiError},
     500: {"model": ApiError},
 }
-
-
-def _issues(issues: list[ProjectIssue]) -> list[ApiIssue]:
-    return [
-        ApiIssue(field_path=issue.field_path, message_key=issue.message_key, params={})
-        for issue in issues
-    ]
 
 
 def _usage_issues(usages: list[str]) -> list[ApiIssue]:
@@ -130,29 +119,8 @@ def _usage_issues(usages: list[str]) -> list[ApiIssue]:
 def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
     try:
         return operation()
-    except ProjectPathInvalidError as error:
-        return error_response(
-            422,
-            "project_path_invalid",
-            "errors.projects.pathInvalid",
-            field_path=error.issues[0].field_path if error.issues else None,
-            issues=_issues(error.issues),
-        )
-    except ProjectNotFoundError:
-        return error_response(404, "project_not_found", "errors.projects.notFound")
-    except ProjectCorruptError:
-        return error_response(422, "project_corrupt", "errors.projects.corrupt")
-    except ProjectIncompleteError as error:
-        return error_response(
-            422,
-            "project_incomplete",
-            "errors.projects.incomplete",
-            params={"missing": error.missing},
-        )
-    except ProjectStandardMissingError:
-        return error_response(404, "standard_not_found", "errors.standards.notFound")
-    except ProjectStandardCorruptError:
-        return error_response(500, "standard_corrupt", "errors.standards.corrupt")
+    except PROJECT_ERROR_TYPES as error:
+        return project_error_response(error)
     except InspectionWorkNotFoundError:
         return error_response(404, "inspection_work_not_found", "errors.inspectionWork.notFound")
     except InspectionFieldNotFoundError:
@@ -270,7 +238,7 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             "inspection_work_invalid",
             "errors.inspectionWork.invalid",
             field_path=error.issues[0].field_path if error.issues else None,
-            issues=_issues(error.issues),
+            issues=project_issues(error.issues),
         )
     except InspectionWorkWriteError:
         return error_response(

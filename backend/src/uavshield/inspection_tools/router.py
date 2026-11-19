@@ -36,15 +36,11 @@ from uavshield.inspection_tools.repository import (
     ToolWriteError,
 )
 from uavshield.inspection_tools.service import InspectionToolsService, ToolInUseError
-from uavshield.projects.service import (
-    ProjectCorruptError,
-    ProjectIncompleteError,
-    ProjectNotFoundError,
-    ProjectPathInvalidError,
-    ProjectStandardCorruptError,
-    ProjectStandardMissingError,
+from uavshield.projects.error_translation import (
+    PROJECT_ERROR_TYPES,
+    project_error_response,
+    project_issues,
 )
-from uavshield.projects.validation import ProjectIssue
 
 T = TypeVar("T")
 
@@ -54,17 +50,6 @@ RESPONSES: dict[int | str, dict[str, Any]] = {
     422: {"model": ApiError},
     500: {"model": ApiError},
 }
-
-
-def _project_issues(issues: list[ProjectIssue]) -> list[ApiIssue]:
-    return [
-        ApiIssue(
-            field_path=issue.field_path,
-            message_key=issue.message_key,
-            params=issue.params or {},
-        )
-        for issue in issues
-    ]
 
 
 # Matches the user-facing target label used by the zh-TW interface.
@@ -136,36 +121,15 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             "errors.inspectionTools.inUse",
             issues=_reference_issues(error),
         )
-    except ProjectPathInvalidError as error:
-        return error_response(
-            422,
-            "project_path_invalid",
-            "errors.projects.pathInvalid",
-            field_path=error.issues[0].field_path if error.issues else None,
-            issues=_project_issues(error.issues),
-        )
-    except ProjectNotFoundError:
-        return error_response(404, "project_not_found", "errors.projects.notFound")
-    except ProjectCorruptError:
-        return error_response(422, "project_corrupt", "errors.projects.corrupt")
-    except ProjectIncompleteError as error:
-        return error_response(
-            422,
-            "project_incomplete",
-            "errors.projects.incomplete",
-            params={"missing": error.missing},
-        )
-    except ProjectStandardMissingError:
-        return error_response(404, "standard_not_found", "errors.standards.notFound")
-    except ProjectStandardCorruptError:
-        return error_response(500, "standard_corrupt", "errors.standards.corrupt")
+    except PROJECT_ERROR_TYPES as error:
+        return project_error_response(error)
     except ProjectToolInvalidError as error:
         return error_response(
             422,
             "inspection_project_tool_invalid",
             error.issues[0].message_key,
             field_path=error.issues[0].field_path,
-            issues=_project_issues(error.issues),
+            issues=project_issues(error.issues),
         )
     except ProjectToolVersionConflictError as error:
         return error_response(

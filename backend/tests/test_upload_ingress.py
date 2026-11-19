@@ -648,7 +648,11 @@ def test_serve_respects_an_explicit_ingress_port_override(monkeypatch: Any) -> N
     from uavshield.settings import Settings
 
     monkeypatch.setenv("UAVSHIELD_INGRESS_PORT", "7777")
-    monkeypatch.setattr("uavshield.main.uvicorn.run", lambda *args, **kwargs: None)
+
+    def fake_run(*run_args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr("uavshield.main.uvicorn.run", fake_run)
 
     serve(Settings(port=8123))
 
@@ -662,7 +666,10 @@ def test_serve_derives_the_ingress_port_one_above_a_custom_main_port(
     from uavshield.main import serve
     from uavshield.settings import Settings
 
-    monkeypatch.setattr("uavshield.main.uvicorn.run", lambda *args, **kwargs: None)
+    def fake_run(*run_args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr("uavshield.main.uvicorn.run", fake_run)
     original = os.environ.pop("UAVSHIELD_INGRESS_PORT", None)
     try:
         serve(Settings(port=9000))
