@@ -20,6 +20,7 @@ import { discardStagedDeclaration } from "../api/declarations";
 import { fetchStandard } from "../api/standards";
 import { ExternalUploadQr } from "../components/ExternalUploadQr";
 import { ProjectMainNav, type ProjectSection } from "../components/ProjectMainNav";
+import { UploadRealtime } from "../components/UploadRealtime";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { formatTaipeiDateTime } from "../format";
@@ -359,6 +360,7 @@ function ProjectForm({
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [infoTab, setInfoTab] = useState("info");
   const [currentTestItemId, setCurrentTestItemId] = useState<string | null>(null);
+  const [currentTarget, setCurrentTarget] = useState<string | null>(null);
 
   function handleSectionChange(next: ProjectSection): void {
     setSection(next);
@@ -816,6 +818,15 @@ function ProjectForm({
 
       <ExternalUploadQr projectPath={project.path} />
 
+      <UploadRealtime
+        projectPath={project.path}
+        view={
+          section === "inspection" && currentTestItemId !== null && currentTarget !== null
+            ? { testItemId: currentTestItemId, target: currentTarget }
+            : null
+        }
+      />
+
       {failureMessage !== null && <Alert type="error" message={failureMessage} showIcon />}
       {issues.length > 0 && (
         <Alert
@@ -849,7 +860,10 @@ function ProjectForm({
           {section === "inspection" && (
             <ProjectInspectionWorkTab
               projectPath={project.path}
-              onSelectionChange={setCurrentTestItemId}
+              onSelectionChange={(testItemId, target) => {
+                setCurrentTestItemId(testItemId);
+                setCurrentTarget(target);
+              }}
             />
           )}
           {section === "info" && (

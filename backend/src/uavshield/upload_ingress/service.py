@@ -37,6 +37,11 @@ class UploadIngressService:
             raise InvalidUploadSessionError
         return session
 
+    def _require_active(self, session: UploadSession) -> None:
+        """Commit gate: refuse success once the session was revoked."""
+        if not self._sessions.is_active(session):
+            raise InvalidUploadSessionError
+
     def destinations(self, token: str | None) -> UploadDestinationsResponse:
         """Project the open project's uploadable test items and active targets.
 
@@ -86,15 +91,26 @@ class UploadIngressService:
             filename,
             content_type,
             stream,
+            commit_gate=lambda: self._require_active(session),
         )
         self._events.publish(
             MaterialUploadedEvent(
                 project_path=session.project_path,
                 project_id=session.project_id,
                 test_item_id=test_item_id,
+                test_item_name=self._test_item_name(session.project_path, test_item_id),
                 target=target,
                 material_id=record.material_id,
                 kind=record.kind,
             )
         )
         return record
+
+    def _test_item_name(self, project_path: str, test_item_id: str) -> str:
+        """Display name of the destination, so the computer side can name it."""
+        workspace = self._inspection.workspace(project_path)
+        for chapter in workspace.chapters:
+            for item in chapter.test_items:
+                if item.test_item_id == test_item_id:
+                    return item.name
+        return test_item_id

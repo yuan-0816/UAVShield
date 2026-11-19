@@ -1,15 +1,31 @@
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Spin } from "antd";
-import { useState, type ReactNode } from "react";
+import { Alert, Button, Progress, Spin } from "antd";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
 import { translateApiError } from "../api/messages";
 import { fetchUploadDestinations, uploadIngressMaterial } from "../api/uploadIngress";
 
-type UploadOutcome =
-  | { kind: "success"; name: string; testItem: string; target: string }
-  | { kind: "failure"; message: string };
+type QueuePhase = "waiting" | "uploading" | "success" | "failed";
+
+type QueueItem = {
+  key: string;
+  file: File;
+  /** Destination snapshot: switching the selectors mid-batch never moves
+   * files that are already queued. */
+  testItemId: string;
+  target: string;
+  testItemLabel: string;
+  targetLabel: string;
+  phase: QueuePhase;
+  percent: number;
+  error: unknown;
+  displayName: string;
+};
+
+/** Controlled low concurrency: a large selection never floods the device. */
+const UPLOAD_CONCURRENCY = 2;
 
 export function ExternalUploadPage() {
   const { t } = useTranslation();
@@ -18,9 +34,12 @@ export function ExternalUploadPage() {
 
   const [testItemId, setTestItemId] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [outcome, setOutcome] = useState<UploadOutcome | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [validationMessage, setValidationMessage] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const startedRef = useRef<Set<string>>(new Set());
+  const counterRef = useRef(0);
 
   const destinationsQuery = useQuery({
     queryKey: ["upload-destinations", token],
@@ -33,32 +52,101 @@ export function ExternalUploadPage() {
   const selected = destinations.find((item) => item.test_item_id === testItemId) ?? null;
   const targetLabel = (value: string) => t(`inspectionWork.targets.${value}`);
 
-  async function handleUpload(): Promise<void> {
-    if (token === "" || testItemId === null || target === null || file === null) {
-      setOutcome({ kind: "failure", message: t("externalUpload.chooseFileFirst") });
+  function handleFilesChange(event: ChangeEvent<HTMLInputElement>): void {
+    setSelectedFiles(Array.from(event.target.files ?? []));
+    setValidationMessage(null);
+  }
+
+  function handleUpload(): void {
+    if (
+      token === "" ||
+      testItemId === null ||
+      target === null ||
+      selected === null ||
+      selectedFiles.length === 0
+    ) {
+      setValidationMessage(t("externalUpload.chooseFileFirst"));
       return;
     }
-    setUploading(true);
-    setOutcome(null);
+    const testItemLabel = `${selected.test_item_id} ${selected.name}`;
+    const targetText = targetLabel(target);
+    const items = selectedFiles.map<QueueItem>((file) => ({
+      key: `upload-${counterRef.current++}`,
+      file,
+      testItemId,
+      target,
+      testItemLabel,
+      targetLabel: targetText,
+      phase: "waiting",
+      percent: 0,
+      error: null,
+      displayName: "",
+    }));
+    setQueue((current) => [...current, ...items]);
+    setSelectedFiles([]);
+    if (inputRef.current !== null) {
+      inputRef.current.value = "";
+    }
+    setValidationMessage(null);
+  }
+
+  function updateItem(key: string, patch: Partial<QueueItem>): void {
+    setQueue((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+  }
+
+  async function runUpload(item: QueueItem): Promise<void> {
+    updateItem(item.key, { phase: "uploading", percent: 0, error: null });
     try {
-      const record = await uploadIngressMaterial(token, {
-        test_item_id: testItemId,
-        target,
-        file,
+      const record = await uploadIngressMaterial({
+        token,
+        testItemId: item.testItemId,
+        target: item.target,
+        file: item.file,
+        onProgress: (percent) => updateItem(item.key, { percent }),
       });
-      setOutcome({
-        kind: "success",
-        name: record.display_name,
-        testItem: selected ? `${selected.test_item_id} ${selected.name}` : testItemId,
-        target: targetLabel(target),
+      updateItem(item.key, {
+        phase: "success",
+        percent: 100,
+        error: null,
+        displayName: record.display_name,
       });
-      setFile(null);
     } catch (error) {
-      setOutcome({ kind: "failure", message: translateApiError(t, error) });
-    } finally {
-      setUploading(false);
+      updateItem(item.key, { phase: "failed", error });
     }
   }
+
+  /** Start waiting items while fewer than the concurrency limit are running. */
+  useEffect(() => {
+    const running = queue.filter((item) => item.phase === "uploading").length;
+    let slots = UPLOAD_CONCURRENCY - running;
+    if (slots <= 0) return;
+    for (const item of queue) {
+      if (slots <= 0) break;
+      if (item.phase !== "waiting" || startedRef.current.has(item.key)) continue;
+      startedRef.current.add(item.key);
+      slots -= 1;
+      void runUpload(item);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue]);
+
+  function retryItem(key: string): void {
+    startedRef.current.delete(key);
+    updateItem(key, { phase: "waiting", percent: 0, error: null });
+  }
+
+  function retryFailed(): void {
+    for (const item of queue) {
+      if (item.phase === "failed") {
+        retryItem(item.key);
+      }
+    }
+  }
+
+  const successCount = queue.filter((item) => item.phase === "success").length;
+  const failedCount = queue.filter((item) => item.phase === "failed").length;
+  const settled =
+    queue.length > 0 && queue.every((item) => item.phase === "success" || item.phase === "failed");
 
   const shell = (content: ReactNode) => (
     <section className="workspace">
@@ -100,7 +188,7 @@ export function ExternalUploadPage() {
             onChange={(event) => {
               setTestItemId(event.target.value || null);
               setTarget(null);
-              setOutcome(null);
+              setValidationMessage(null);
             }}
           >
             <option value="">{t("externalUpload.selectTestItem")}</option>
@@ -121,7 +209,7 @@ export function ExternalUploadPage() {
             disabled={selected === null}
             onChange={(event) => {
               setTarget(event.target.value || null);
-              setOutcome(null);
+              setValidationMessage(null);
             }}
           >
             <option value="">{t("externalUpload.selectTarget")}</option>
@@ -137,36 +225,66 @@ export function ExternalUploadPage() {
         <label>
           {t("externalUpload.fileLabel")}
           <input
+            ref={inputRef}
             type="file"
+            multiple
             aria-label={t("externalUpload.fileLabel")}
-            onChange={(event) => {
-              setFile(event.target.files?.[0] ?? null);
-              setOutcome(null);
-            }}
+            onChange={handleFilesChange}
           />
         </label>
       </div>
       <Button
         type="primary"
-        onClick={() => void handleUpload()}
-        loading={uploading}
         autoInsertSpace={false}
-        disabled={selected === null || target === null || file === null}
+        onClick={handleUpload}
+        disabled={selected === null || target === null || selectedFiles.length === 0}
       >
-        {uploading ? t("externalUpload.uploading") : t("externalUpload.upload")}
+        {t("externalUpload.upload")}
       </Button>
-      {outcome?.kind === "success" && (
-        <Alert
-          type="success"
-          message={t("externalUpload.success", {
-            name: outcome.name,
-            testItem: outcome.testItem,
-            target: outcome.target,
-          })}
-          showIcon
-        />
+      {validationMessage !== null && <Alert type="error" message={validationMessage} showIcon />}
+      {queue.length > 0 && (
+        <ul aria-label={t("externalUpload.queueLabel")}>
+          {queue.map((item) => (
+            <li key={item.key}>
+              <span>{item.file.name}</span>
+              {item.phase === "waiting" && <span>{t("externalUpload.queueWaiting")}</span>}
+              {item.phase === "uploading" && (
+                <span>
+                  {t("externalUpload.progress", { value: item.percent })}
+                  <Progress
+                    percent={item.percent}
+                    aria-label={t("externalUpload.progress", { value: item.percent })}
+                  />
+                </span>
+              )}
+              {item.phase === "success" && (
+                <span>
+                  {t("externalUpload.success", {
+                    name: item.displayName,
+                    testItem: item.testItemLabel,
+                    target: item.targetLabel,
+                  })}
+                </span>
+              )}
+              {item.phase === "failed" && (
+                <span>
+                  <Alert
+                    type="error"
+                    message={t("externalUpload.uploadFailed")}
+                    description={translateApiError(t, item.error)}
+                    showIcon
+                  />
+                  <Button onClick={() => retryItem(item.key)}>{t("externalUpload.retry")}</Button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
-      {outcome?.kind === "failure" && <Alert type="error" message={outcome.message} showIcon />}
+      {settled && (
+        <p>{t("externalUpload.summary", { success: successCount, failed: failedCount })}</p>
+      )}
+      {failedCount > 0 && <Button onClick={retryFailed}>{t("externalUpload.retryFailed")}</Button>}
     </div>,
   );
 }

@@ -489,6 +489,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/upload-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project Upload Events
+         * @description Cursor-based feed of external uploads seen by this process.
+         *
+         *     The main loopback API is the only channel through which the
+         *     browser learns about ingress uploads; without `after` the caller
+         *     only receives the current cursor as a baseline.
+         */
+        get: operations["project_upload_events_api_projects_upload_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/close": {
         parameters: {
             query?: never;
@@ -3508,6 +3532,34 @@ export interface components {
             /** Tools */
             tools?: components["schemas"]["ProjectTool"][];
         };
+        /**
+         * ProjectUploadEvent
+         * @description One external upload as the loopback API replays it to the browser.
+         */
+        ProjectUploadEvent: {
+            /** Seq */
+            seq: number;
+            /** Test Item Id */
+            test_item_id: string;
+            /** Test Item Name */
+            test_item_name: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Material Id */
+            material_id: string;
+            /** Kind */
+            kind: string;
+        };
+        /** ProjectUploadEventsResponse */
+        ProjectUploadEventsResponse: {
+            /** Cursor */
+            cursor: number;
+            /** Events */
+            events: components["schemas"]["ProjectUploadEvent"][];
+        };
         /** ProjectUploadSessionResponse */
         ProjectUploadSessionResponse: {
             /** Url */
@@ -6000,6 +6052,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectUploadSessionResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    project_upload_events_api_projects_upload_events_get: {
+        parameters: {
+            query: {
+                path: string;
+                after?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectUploadEventsResponse"];
                 };
             };
             /** @description Not Found */

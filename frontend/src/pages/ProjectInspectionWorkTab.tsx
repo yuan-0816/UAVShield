@@ -282,7 +282,7 @@ export function ProjectInspectionWorkTab({
   onSelectionChange,
 }: {
   projectPath: string;
-  onSelectionChange?: (testItemId: string | null) => void;
+  onSelectionChange?: (testItemId: string | null, target: InspectionWorkTarget | null) => void;
 }) {
   const { t } = useTranslation();
   const workspaceQuery = useQuery({
@@ -301,8 +301,9 @@ export function ProjectInspectionWorkTab({
   const [pendingSelection, setPendingSelection] = useState<Selection | null>(null);
 
   // 專案工具頁籤以目前測項作為新增工具的預設加入測項。
+  // 即時外部上傳提示也依此判斷目前是否停留在目的素材區。
   useEffect(() => {
-    onSelectionChange?.(selection?.testItemId ?? null);
+    onSelectionChange?.(selection?.testItemId ?? null, selection?.target ?? null);
   }, [selection, onSelectionChange]);
 
   function toggleChapter(chapterId: string): void {

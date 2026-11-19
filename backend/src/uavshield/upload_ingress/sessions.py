@@ -106,6 +106,16 @@ class UploadSessionRegistry:
             return None
         return current
 
+    def is_active(self, session: UploadSession) -> bool:
+        """Whether this exact session is still the active one.
+
+        An upload in flight re-checks its session before its result is
+        committed, so closing the project mid-transfer discards the
+        unfinished temp file instead of registering it as success.
+        """
+        with self._lock:
+            return self._session is session
+
     def url_for(self, project_path: Path) -> str | None:
         """QR/copy link for the active session, or None when not listening."""
         session = self.session_for(project_path)

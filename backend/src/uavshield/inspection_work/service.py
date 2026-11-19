@@ -3009,12 +3009,16 @@ class InspectionWorkService:
         filename: str,
         content_type: str,
         stream: BinaryIO,
+        commit_gate: Callable[[], None] | None = None,
     ) -> InspectionMaterialRecord:
         """Stream one upload into the target folder and register it atomically.
 
         The unfinished temp file never receives a material id: the id is only
         assigned after content classification, and a failed metadata commit
-        removes the promoted file again.
+        removes the promoted file again. An optional `commit_gate` runs after
+        the transfer and before any registration: the caller may refuse the
+        commit (for example because the upload session was revoked while the
+        file was in flight), which discards the temp file without side effects.
         """
         resolved = self._resolve(raw_path)
         with project_lock(resolved):
@@ -3031,6 +3035,8 @@ class InspectionWorkService:
             staged = storage.stage(test_item_id, target)
             try:
                 size, head = storage.write_stream(staged, stream)
+                if commit_gate is not None:
+                    commit_gate()
                 kind, media = classify_upload(head, filename, content_type)
                 material_id = uuid.uuid4().hex
                 original_filename = Path(filename.replace("\\", "/")).name
