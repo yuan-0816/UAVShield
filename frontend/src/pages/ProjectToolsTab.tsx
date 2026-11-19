@@ -245,9 +245,7 @@ export function ProjectToolsTab({
                 <Button
                   autoInsertSpace={false}
                   disabled={added || noTarget}
-                  loading={
-                    addTool.isPending && addTool.variables?.source_tool_id === tool.tool_id
-                  }
+                  loading={addTool.isPending && addTool.variables?.source_tool_id === tool.tool_id}
                   onClick={() => {
                     setAddError(null);
                     addTool.mutate({
@@ -362,7 +360,11 @@ export function ProjectToolsTab({
                 dataIndex: "source_tool_id",
                 width: 140,
                 render: (_, tool) => (
-                  <Tag>{tool.source_tool_id ? t("projectTools.source.global") : t("projectTools.source.local")}</Tag>
+                  <Tag>
+                    {tool.source_tool_id
+                      ? t("projectTools.source.global")
+                      : t("projectTools.source.local")}
+                  </Tag>
                 ),
               },
               {

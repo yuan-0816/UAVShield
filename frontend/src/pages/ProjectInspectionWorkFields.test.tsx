@@ -627,7 +627,9 @@ describe("插入欄位與就地新增", () => {
     await openWork(user);
 
     const stepNode = await waitFor(() => nodeOf("step-1"));
-    const textarea = within(stepNode).getAllByPlaceholderText("尚未填寫操作內容")[0] as HTMLTextAreaElement;
+    const textarea = within(stepNode).getAllByPlaceholderText(
+      "尚未填寫操作內容",
+    )[0] as HTMLTextAreaElement;
     textarea.focus();
     textarea.setSelectionRange(3, 3);
 
@@ -648,7 +650,9 @@ describe("插入欄位與就地新增", () => {
     await openWork(user);
 
     const entryNode = await waitFor(() => nodeOf("entry-1"));
-    const textarea = within(entryNode).getAllByPlaceholderText("尚未填寫操作內容")[0] as HTMLTextAreaElement;
+    const textarea = within(entryNode).getAllByPlaceholderText(
+      "尚未填寫操作內容",
+    )[0] as HTMLTextAreaElement;
     textarea.focus();
     textarea.setSelectionRange(0, 0);
 
@@ -674,7 +678,9 @@ describe("插入欄位與就地新增", () => {
       true,
     );
     await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
-    const scenarios = api.putBodies[api.putBodies.length - 1]?.["scenarios"] as InspectionScenario[];
+    const scenarios = api.putBodies[api.putBodies.length - 1]?.[
+      "scenarios"
+    ] as InspectionScenario[];
     const entry = scenarios[0]?.nodes?.find((node) => node.node_id === "entry-1");
     expect(entry?.text).toContain(token("sf-new-1"));
     const created = scenarios[0]?.fields?.["sf-new-1"];
@@ -689,7 +695,9 @@ describe("插入欄位與就地新增", () => {
     await openWork(user);
 
     const stepNode = await waitFor(() => nodeOf("step-1"));
-    const textarea = within(stepNode).getAllByPlaceholderText("尚未填寫操作內容")[0] as HTMLTextAreaElement;
+    const textarea = within(stepNode).getAllByPlaceholderText(
+      "尚未填寫操作內容",
+    )[0] as HTMLTextAreaElement;
     textarea.focus();
     textarea.setSelectionRange(0, 0);
 
@@ -705,12 +713,13 @@ describe("插入欄位與就地新增", () => {
     );
     expect(api.posts.some((post) => post.path.endsWith("/inspection-work/field"))).toBe(true);
     await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
-    const steps = api.putBodies[api.putBodies.length - 1]?.["common_steps"] as InspectionCanvasNode[];
+    const steps = api.putBodies[api.putBodies.length - 1]?.[
+      "common_steps"
+    ] as InspectionCanvasNode[];
     expect(steps[0]?.text).toContain(token("field-3"));
     expect(within(stepNode).getByLabelText("欄位值：測試環境")).toBeInTheDocument();
   });
 });
-
 
 describe("管理欄位面板", () => {
   it("列出測項共用欄位與各情境專用欄位並顯示值與引用位置", async () => {
@@ -853,7 +862,9 @@ describe("管理欄位面板", () => {
     await user.click(within(entryTwo).getByRole("button", { name: "移除引用：介面名稱" }));
     await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
     expect(api.putBodies[api.putBodies.length - 1]?.["scenarios"]).toBeDefined();
-    const scenarios = api.putBodies[api.putBodies.length - 1]?.["scenarios"] as InspectionScenario[];
+    const scenarios = api.putBodies[api.putBodies.length - 1]?.[
+      "scenarios"
+    ] as InspectionScenario[];
     expect(scenarios[1]?.nodes?.[0]?.text).toBe(`記錄 ${token("field-1")} 與 `);
 
     await user.click(await screen.findByRole("button", { name: "管理欄位" }));
@@ -861,9 +872,7 @@ describe("管理欄位面板", () => {
     const sdRow = within(panel)
       .getAllByRole("listitem")
       .find(
-        (row) =>
-          row.textContent?.includes("介面名稱") &&
-          row.textContent?.includes("未被引用"),
+        (row) => row.textContent?.includes("介面名稱") && row.textContent?.includes("未被引用"),
       ) as HTMLElement;
     expect(sdRow).toBeDefined();
     expect(within(sdRow).getByText("未被引用")).toBeInTheDocument();
@@ -876,7 +885,9 @@ describe("管理欄位面板", () => {
     await openWork(user);
 
     const stepNode = await waitFor(() => nodeOf("step-1"));
-    const textarea = within(stepNode).getAllByPlaceholderText("尚未填寫操作內容")[0] as HTMLTextAreaElement;
+    const textarea = within(stepNode).getAllByPlaceholderText(
+      "尚未填寫操作內容",
+    )[0] as HTMLTextAreaElement;
     textarea.focus();
     expect(document.activeElement).toBe(textarea);
 

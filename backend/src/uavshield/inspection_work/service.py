@@ -23,6 +23,10 @@ from uavshield.inspection_work.field_tokens import (
     remap_tokens,
 )
 from uavshield.inspection_work.flow_validation import collect_flow_problems
+from uavshield.inspection_work.image_edit import (
+    normalize_figure_edits,
+    validate_image_edit,
+)
 from uavshield.inspection_work.judgment import (
     compute_working_result,
     validate_condition_values,
@@ -37,10 +41,6 @@ from uavshield.inspection_work.material_storage import (
     safe_suffix,
     scan_target_folder,
     trash_entry_name,
-)
-from uavshield.inspection_work.image_edit import (
-    normalize_figure_edits,
-    validate_image_edit,
 )
 from uavshield.inspection_work.models import (
     MAX_FIELD_NAME_LENGTH,

@@ -186,7 +186,8 @@ export function RocDatePicker({
                   {days.slice(week * 7, week * 7 + 7).map((day) => {
                     const isCurrentMonth = day.month() === view.month();
                     const isSelected =
-                      selected !== null && day.format("YYYY-MM-DD") === selected.format("YYYY-MM-DD");
+                      selected !== null &&
+                      day.format("YYYY-MM-DD") === selected.format("YYYY-MM-DD");
                     return (
                       <button
                         key={day.format("YYYY-MM-DD")}

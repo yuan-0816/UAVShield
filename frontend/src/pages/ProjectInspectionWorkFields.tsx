@@ -34,10 +34,7 @@ export type ProjectInspectionWorkFieldsProps = {
   onDelete: (scope: FieldValueScope, fieldId: string) => Promise<void>;
 };
 
-function referenceLabel(
-  reference: InspectionFieldReference,
-  t: TFunction,
-): string {
+function referenceLabel(reference: InspectionFieldReference, t: TFunction): string {
   const target = t(`inspectionWork.targets.${reference.work_target}`);
   if (reference.node_kind === "common_step") {
     return t("inspectionWork.fields.refCommonStep", {
@@ -114,7 +111,9 @@ function FieldRow({
         </Button>
       </div>
       {referenced && (
-        <p className="inspection-field-panel__blocked">{t("inspectionWork.fields.deleteBlocked")}</p>
+        <p className="inspection-field-panel__blocked">
+          {t("inspectionWork.fields.deleteBlocked")}
+        </p>
       )}
     </li>
   );
@@ -249,7 +248,12 @@ export function ProjectInspectionWorkFields({
     }
   }
 
-  function requestDelete(scope: FieldValueScope, fieldId: string, fieldName: string, value: string): void {
+  function requestDelete(
+    scope: FieldValueScope,
+    fieldId: string,
+    fieldName: string,
+    value: string,
+  ): void {
     if (value !== "") {
       openDeleteValue(scope, fieldId, fieldName);
       return;
@@ -308,7 +312,9 @@ export function ProjectInspectionWorkFields({
           {t("inspectionWork.fields.close")}
         </Button>
       </div>
-      {loadFailed && <Alert type="error" message={t("inspectionWork.fields.loadFailed")} showIcon />}
+      {loadFailed && (
+        <Alert type="error" message={t("inspectionWork.fields.loadFailed")} showIcon />
+      )}
       {loading && fields === undefined && <Spin />}
       {panelError !== null && (
         <Alert

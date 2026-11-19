@@ -81,9 +81,7 @@ def test_image_edit_state_round_trips_and_survives_reopen(tmp_path: Path) -> Non
     )
 
     stored = stored_work(target)
-    assert stored["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"] == (
-        full_edit_state()
-    )
+    assert stored["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"] == (full_edit_state())
 
 
 def test_same_material_two_usages_keep_independent_edit_state(tmp_path: Path) -> None:
@@ -191,10 +189,7 @@ def test_edit_state_is_normalized_on_save(tmp_path: Path) -> None:
     assert edit["scale"] >= 1
 
     reopened = read_work(client, target)
-    assert (
-        reopened.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"]
-        == edit
-    )
+    assert reopened.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"] == edit
 
 
 def test_edit_state_rejects_duplicate_annotation_ids(tmp_path: Path) -> None:
@@ -269,20 +264,15 @@ def test_annotation_outside_crop_is_kept_verbatim(tmp_path: Path) -> None:
         "color": "#ffffff",
         "line_width": "medium",
     }
-    saved = save_single_edit(
-        client, target, normalized_state(annotations=[far_away])
-    )
+    saved = save_single_edit(client, target, normalized_state(annotations=[far_away]))
     assert saved.status_code == 200, saved.text
     edit = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"]
     assert edit["annotations"] == [far_away]
 
     reopened = read_work(client, target)
-    assert (
-        reopened.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"][
-            "annotations"
-        ]
-        == [far_away]
-    )
+    assert reopened.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"][
+        "annotations"
+    ] == [far_away]
 
 
 def test_reset_transform_and_clear_annotations_stay_separate(tmp_path: Path) -> None:

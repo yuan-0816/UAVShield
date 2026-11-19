@@ -45,9 +45,7 @@ function scenarioOf(
 ): CanvasScenario {
   const structure = normalizeWorkStructure({
     common_steps: [],
-    scenarios: [
-      { scenario_id: "s1", name: "情境", excluded: false, nodes, connections, answers },
-    ],
+    scenarios: [{ scenario_id: "s1", name: "情境", excluded: false, nodes, connections, answers }],
   });
   const first = structure.scenarios[0];
   if (first === undefined) {

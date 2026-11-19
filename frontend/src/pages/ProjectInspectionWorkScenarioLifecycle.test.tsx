@@ -4,10 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../i18n";
-import type {
-  InspectionCanvasNode,
-  InspectionScenario,
-} from "../api/inspectionWork";
+import type { InspectionCanvasNode, InspectionScenario } from "../api/inspectionWork";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 
 // React Flow rendering makes these interaction tests heavier than average, and
@@ -310,7 +307,8 @@ describe("情境生命週期", () => {
     await waitFor(() =>
       expect(
         api.calls.some(
-          (call) => call.path.includes("scenario-exclude") && call.body["scenario_id"] === "scenario-1",
+          (call) =>
+            call.path.includes("scenario-exclude") && call.body["scenario_id"] === "scenario-1",
         ),
       ).toBe(true),
     );
@@ -318,9 +316,7 @@ describe("情境生命週期", () => {
       expect(document.querySelector('.react-flow__node[data-id="scenario-1"]')).toBeNull(),
     );
     expect(api.server.scenarios[0]?.excluded).toBe(true);
-    expect(
-      document.querySelector('.react-flow__node[data-id="scenario-2"]'),
-    ).not.toBeNull();
+    expect(document.querySelector('.react-flow__node[data-id="scenario-2"]')).not.toBeNull();
   });
 
   it("已移出情境不上畫布，工具列入口可查看並恢復完整資料", async () => {
@@ -516,9 +512,9 @@ describe("情境生命週期", () => {
       ).toBe(true),
     );
     await waitFor(() => {
-      const order = (
-        (capturedFlow.current?.nodes ?? []) as { id: string }[]
-      ).map((entry) => entry.id);
+      const order = ((capturedFlow.current?.nodes ?? []) as { id: string }[]).map(
+        (entry) => entry.id,
+      );
       expect(order.indexOf("scenario-2")).toBeLessThan(order.indexOf("scenario-1"));
     });
   });
