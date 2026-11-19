@@ -1093,6 +1093,7 @@ export const zhTW = {
         title: "圖片編輯：{{name}}",
         loading: "載入原始圖片中",
         stage: "圖片編輯區",
+        editMode: "編輯模式",
         moveMode: "移動圖片",
         cropMode: "裁切",
         rotation: "旋轉角度",

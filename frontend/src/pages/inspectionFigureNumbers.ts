@@ -1,4 +1,4 @@
-import type { InspectionCanvasNode } from "../api/inspectionWork";
+import type { InspectionCanvasNode, InspectionFigureUsage } from "../api/inspectionWork";
 import type { CanvasScenario, WorkStructure } from "./inspectionCanvasLayout";
 import { figureIdsIn } from "./inspectionFieldTokens";
 
@@ -34,6 +34,8 @@ export type FigureActions = {
   ) => void;
   onMoveUsage: (usageId: string, destination: FigureTarget, groupId: string) => void;
   onPasteUsage: (target: FigureTarget, groupId: string, file: File) => void;
+  /** Open the non-destructive editor for one usage (ticket 18). */
+  onEditUsage: (target: FigureTarget, groupId: string, usage: InspectionFigureUsage) => void;
 };
 
 export type FigureContext = FigureActions & {

@@ -3,12 +3,19 @@ import type { MenuProps } from "antd";
 import type { ClipboardEvent, DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { InspectionFigureGroup } from "../api/inspectionWork";
+import type { InspectionFigureGroup, InspectionFigureUsage } from "../api/inspectionWork";
 import {
   FIGURE_MATERIAL_MIME,
   type FigureContext,
   type FigureTarget,
 } from "./inspectionFigureNumbers";
+import {
+  annotationStrokeWidth,
+  annotationSvgRect,
+  contentSvgTransform,
+  toEditState,
+  visibleAnnotations,
+} from "./imageEditState";
 
 /** Report figure groups of one operation node or shared step (ticket 17).
 
@@ -23,6 +30,71 @@ type NodeFiguresProps = {
   groups: InspectionFigureGroup[];
   context: FigureContext;
 };
+
+/** Thumbnail of one usage: the stored edit state projected onto the crop.
+
+  A usage without edit state keeps the plain img (the original file is
+  untouched by design), while an edited usage shows the crop window with the
+  transformed content and only the annotations that reach into the crop, the
+  same projection the report output uses.
+*/
+function UsageThumbnail({
+  usage,
+  contentUrl,
+  alt,
+  title,
+  onEdit,
+  blocked,
+}: {
+  usage: InspectionFigureUsage;
+  contentUrl: string;
+  alt: string;
+  title: string;
+  onEdit: () => void;
+  blocked: boolean;
+}) {
+  const { t } = useTranslation();
+  const edit = toEditState(usage.edit);
+
+  return (
+    <button
+      type="button"
+      className="inspection-figure__preview"
+      aria-label={t("inspectionWork.figures.editImage")}
+      title={title}
+      disabled={blocked}
+      onClick={onEdit}
+    >
+      {edit === null ? (
+        <img className="inspection-figure__image" src={contentUrl} alt={alt} />
+      ) : (
+        <svg
+          className="inspection-figure__image"
+          role="img"
+          aria-label={alt}
+          viewBox={`${edit.crop.x} ${edit.crop.y} ${edit.crop.width} ${edit.crop.height}`}
+          preserveAspectRatio="xMidYMid slice"
+        >
+          <image
+            href={contentUrl}
+            width={edit.source_width}
+            height={edit.source_height}
+            transform={contentSvgTransform(edit)}
+          />
+          {visibleAnnotations(edit).map((annotation) => (
+            <rect
+              key={annotation.annotation_id}
+              {...annotationSvgRect(edit, annotation)}
+              fill="none"
+              stroke={annotation.color}
+              strokeWidth={annotationStrokeWidth(edit, annotation.line_width)}
+            />
+          ))}
+        </svg>
+      )}
+    </button>
+  );
+}
 
 export function NodeFigures({ target, groups, context }: NodeFiguresProps) {
   const { t } = useTranslation();
@@ -154,11 +226,13 @@ export function NodeFigures({ target, groups, context }: NodeFiguresProps) {
                   <span className="inspection-figure__badge" aria-hidden="true">
                     {usageIndex + 1}
                   </span>
-                  <img
-                    className="inspection-figure__image"
-                    src={context.contentUrl(usage.material_id)}
+                  <UsageThumbnail
+                    usage={usage}
+                    contentUrl={context.contentUrl(usage.material_id)}
                     alt={t("inspectionWork.figures.thumbnailAlt", { index: usageIndex + 1 })}
                     title={context.materialName(usage.material_id)}
+                    blocked={blocked}
+                    onEdit={() => context.onEditUsage(target, group.group_id, usage)}
                   />
                   <span className="inspection-figure__thumb-actions">
                     <Button

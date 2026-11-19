@@ -36,6 +36,8 @@ export type InspectionFigureUsageDeleteRequest =
   components["schemas"]["InspectionFigureUsageDeleteRequest"];
 export type InspectionFigureGroup = components["schemas"]["InspectionFigureGroup"];
 export type InspectionFigureUsage = components["schemas"]["InspectionFigureUsage"];
+export type ImageEditState = components["schemas"]["ImageEditState"];
+export type ImageEditAnnotation = components["schemas"]["ImageEditAnnotation"];
 export type InspectionCanvasCommandRequest =
   components["schemas"]["InspectionCanvasCommandRequest"];
 export type InspectionScenarioNodeRequest = components["schemas"]["InspectionScenarioNodeRequest"];

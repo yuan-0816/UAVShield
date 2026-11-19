@@ -47,7 +47,7 @@ def usage_with(edit: dict[str, Any] | None, usage_id: str = "usage-1") -> dict[s
     return usage
 
 
-def structure_with(usages: list[dict[str, Any]]) -> dict[str, Any]:
+def structure_with(usages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
             "node_id": "step-1",

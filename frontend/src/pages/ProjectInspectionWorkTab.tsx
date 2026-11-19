@@ -99,6 +99,8 @@ import {
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
 import type { FigureActions, FigureTarget } from "./inspectionFigureNumbers";
+import { InspectionImageEditor } from "./InspectionImageEditor";
+import type { EditState } from "./imageEditState";
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
@@ -1960,6 +1962,64 @@ function WorkEditor({
       : translateApiError(t, caught);
   }
 
+  /** One usage opened in the non-destructive image editor (ticket 18).
+
+    The captured usage keeps only identity plus the edit state stored at open
+    time: the editor owns the working copy while it is open, and every commit
+    rewrites just this usage inside the structure before the snapshot is
+    scheduled, so the same photo in another usage keeps its own state.
+  */
+  const [imageEdit, setImageEdit] = useState<{
+    target: FigureTarget;
+    groupId: string;
+    usage: InspectionFigureUsage;
+  } | null>(null);
+
+  function editFigureUsage(
+    target: FigureTarget,
+    groupId: string,
+    usage: InspectionFigureUsage,
+  ): void {
+    setImageEdit({ target, groupId, usage });
+  }
+
+  /** Persist one committed edit state of the open usage through autosave. */
+  function commitImageEdit(edit: EditState): void {
+    if (imageEdit === null) {
+      return;
+    }
+    const { target, groupId, usage } = imageEdit;
+    const next = updateFigureGroups(target, (groups) =>
+      groups.map((group) =>
+        group.group_id === groupId
+          ? {
+              ...group,
+              usages: (group.usages ?? []).map((entry) =>
+                entry.usage_id === usage.usage_id ? { ...entry, edit } : entry,
+              ),
+            }
+          : group,
+      ),
+    );
+    scheduleFigureSnapshot(next);
+  }
+
+  /** Closing waits for the last scheduled save; a failure keeps the editor
+    open with its local state and the retry affordance instead of dropping
+    the unsaved edit. */
+  async function closeImageEditor(): Promise<boolean> {
+    if (autosave.state.phase === "failed") {
+      return false;
+    }
+    try {
+      await autosave.waitUntilSaved();
+    } catch {
+      return false;
+    }
+    setImageEdit(null);
+    return true;
+  }
+
   const figureActions: FigureActions = {
     contentUrl: (materialId) =>
       inspectionMaterialContentUrl(projectPath, work.test_item_id, work.target, materialId),
@@ -1981,6 +2041,7 @@ function WorkEditor({
     onReorderUsage: reorderFigureUsage,
     onMoveUsage: moveFigureUsage,
     onPasteUsage: pasteFigureUsage,
+    onEditUsage: editFigureUsage,
   };
 
   const fieldErrors: Record<string, string> = {};
@@ -2344,6 +2405,18 @@ function WorkEditor({
         onAutoLayout={(scope) => void applyAutoLayout(scope)}
         onCompleteInspection={completeInspection}
       />
+      {imageEdit !== null && (
+        <InspectionImageEditor
+          key={imageEdit.usage.usage_id}
+          name={figureActions.materialName(imageEdit.usage.material_id)}
+          contentUrl={figureActions.contentUrl(imageEdit.usage.material_id)}
+          initialEdit={imageEdit.usage.edit ?? null}
+          saveState={displayState}
+          onCommit={commitImageEdit}
+          onRetrySave={() => autosave.retry()}
+          onClose={closeImageEditor}
+        />
+      )}
       {deleteImpact !== null && (
         <Modal
           open

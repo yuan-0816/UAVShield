@@ -11,10 +11,11 @@ import {
   normalizeEditState,
   toEditState,
   wrapRotation,
+  type EditState,
 } from "./imageEditState";
 
-function state(overrides: Partial<ImageEditState>): ImageEditState {
-  return {
+function state(overrides: Partial<ImageEditState>): EditState {
+  const base: EditState = {
     source_width: 8,
     source_height: 4,
     crop: { x: 0, y: 0, width: 8, height: 4 },
@@ -22,8 +23,8 @@ function state(overrides: Partial<ImageEditState>): ImageEditState {
     scale: 1,
     translate: { x: 0, y: 0 },
     annotations: [],
-    ...overrides,
   };
+  return { ...base, ...overrides } as EditState;
 }
 
 describe("圖片編輯狀態幾何", () => {
@@ -161,10 +162,7 @@ describe("標註可見性與投影", () => {
     const plain = annotationPlaneRect(base, base.annotations[0]!);
     expect(plain).toMatchObject({ cx: 2, cy: 1, width: 2, height: 1, rotation: 0 });
 
-    const moved = annotationPlaneRect(
-      { ...base, translate: { x: 3, y: 1 } },
-      base.annotations[0]!,
-    );
+    const moved = annotationPlaneRect({ ...base, translate: { x: 3, y: 1 } }, base.annotations[0]!);
     expect(moved.cx).toBeCloseTo(5, 10);
     expect(moved.cy).toBeCloseTo(2, 10);
 
@@ -179,12 +177,10 @@ describe("標註可見性與投影", () => {
   });
 
   it("內容轉換字串以圖片中心為旋轉與縮放基準", () => {
-    expect(contentSvgTransform(state({}))).toBe(
-      "translate(0,0) rotate(0,4,2) scale(1,4,2)",
-    );
-    expect(contentSvgTransform(state({ translate: { x: 1, y: -2 }, rotation: 30, scale: 1.5 }))).toBe(
-      "translate(1,-2) rotate(30,4,2) scale(1.5,4,2)",
-    );
+    expect(contentSvgTransform(state({}))).toBe("translate(0,0) rotate(0,4,2) scale(1,4,2)");
+    expect(
+      contentSvgTransform(state({ translate: { x: 1, y: -2 }, rotation: 30, scale: 1.5 })),
+    ).toBe("translate(1,-2) rotate(30,4,2) scale(1.5,4,2)");
   });
 });
 
@@ -226,18 +222,22 @@ describe("重設操作互相獨立", () => {
 
   it("移除所有標註只清除標註並保留圖片變換", () => {
     const edited = normalizeEditState(
-      state({ rotation: 45, scale: 2, annotations: [
-        {
-          annotation_id: "ann",
-          cx: 2,
-          cy: 2,
-          width: 1,
-          height: 1,
-          rotation: 0,
-          color: "#123456",
-          line_width: "medium",
-        },
-      ] }),
+      state({
+        rotation: 45,
+        scale: 2,
+        annotations: [
+          {
+            annotation_id: "ann",
+            cx: 2,
+            cy: 2,
+            width: 1,
+            height: 1,
+            rotation: 0,
+            color: "#123456",
+            line_width: "medium",
+          },
+        ],
+      }),
     );
     const cleared = { ...edited, annotations: [] };
     expect(cleared.annotations).toEqual([]);

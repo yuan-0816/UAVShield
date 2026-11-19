@@ -154,8 +154,10 @@ export function clampTranslation(state: EditState): EditPoint {
 export function normalizeEditState(state: EditState): EditState {
   const width = state.source_width;
   const height = state.source_height;
-  const cropWidth = Math.min(state.crop.width, width);
-  const cropHeight = Math.min(state.crop.height, height);
+  // Floor the size first (as the backend does), so clamping the origin can
+  // never push a collapsed crop outside the image.
+  const cropWidth = Math.max(Math.min(state.crop.width, width), MIN_SIZE);
+  const cropHeight = Math.max(Math.min(state.crop.height, height), MIN_SIZE);
   const cropX = Math.min(Math.max(state.crop.x, 0), width - cropWidth);
   const cropY = Math.min(Math.max(state.crop.y, 0), height - cropHeight);
 
@@ -244,14 +246,29 @@ export function annotationPlaneRect(
   const theta = (state.rotation * Math.PI) / 180;
   const dx = annotation.cx - centerX;
   const dy = annotation.cy - centerY;
-  const cx = centerX + state.translate.x + state.scale * (dx * Math.cos(theta) - dy * Math.sin(theta));
-  const cy = centerY + state.translate.y + state.scale * (dx * Math.sin(theta) + dy * Math.cos(theta));
+  const cx =
+    centerX + state.translate.x + state.scale * (dx * Math.cos(theta) - dy * Math.sin(theta));
+  const cy =
+    centerY + state.translate.y + state.scale * (dx * Math.sin(theta) + dy * Math.cos(theta));
   return {
     cx,
     cy,
     width: state.scale * annotation.width,
     height: state.scale * annotation.height,
     rotation: state.rotation + annotation.rotation,
+  };
+}
+
+/** Inverse of the content transform: plane point -> original image point. */
+export function planeToContent(state: EditState, point: EditPoint): EditPoint {
+  const centerX = state.source_width / 2;
+  const centerY = state.source_height / 2;
+  const theta = (state.rotation * Math.PI) / 180;
+  const dx = (point.x - centerX - state.translate.x) / state.scale;
+  const dy = (point.y - centerY - state.translate.y) / state.scale;
+  return {
+    x: centerX + dx * Math.cos(theta) + dy * Math.sin(theta),
+    y: centerY - dx * Math.sin(theta) + dy * Math.cos(theta),
   };
 }
 
@@ -309,6 +326,28 @@ export function annotationVisible(state: EditState, annotation: ImageEditAnnotat
 /** Annotations that reach into the crop window; the rest are kept but hidden. */
 export function visibleAnnotations(state: EditState): ImageEditAnnotation[] {
   return state.annotations.filter((annotation) => annotationVisible(state, annotation));
+}
+
+/** Mirrors the backend cap so the editor never sends a state it would reject. */
+export const MAX_ANNOTATIONS = 200;
+
+/** SVG rect attributes placing one annotation in plane coordinates.
+
+  Both the editor stage and the thumbnail projection draw from this, so a
+  selected annotation and its saved projection occupy the same geometry.
+*/
+export function annotationSvgRect(
+  state: EditState,
+  annotation: ImageEditAnnotation,
+): { x: number; y: number; width: number; height: number; transform: string } {
+  const rect = annotationPlaneRect(state, annotation);
+  return {
+    x: rect.cx - rect.width / 2,
+    y: rect.cy - rect.height / 2,
+    width: rect.width,
+    height: rect.height,
+    transform: `rotate(${round(rect.rotation)} ${round(rect.cx)} ${round(rect.cy)})`,
+  };
 }
 
 /** SVG transform mapping the source image onto the plane. */
@@ -453,7 +492,8 @@ export function dragAnnotationMove(
   dx: number,
   dy: number,
 ): EditState {
-  const annotation = findAnnotation(state, annotationId);
+  // Throws for an unknown id, so a stray handle drag can never shift others.
+  findAnnotation(state, annotationId);
   const delta = planeToContentDelta(state, dx, dy);
   return {
     ...state,
