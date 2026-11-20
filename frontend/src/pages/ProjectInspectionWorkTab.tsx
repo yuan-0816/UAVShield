@@ -111,9 +111,19 @@ import {
 } from "./inspectionCompletion";
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
+import { draftInputProps, useNodeTextDraft } from "./inspectionTextDraft";
 import type { FigureActions, FigureTarget } from "./inspectionFigureNumbers";
 import { InspectionImageEditor } from "./InspectionImageEditor";
 import type { EditState } from "./imageEditState";
+
+/** 規範資料的測項名稱自帶編號（例如「6.2.1 身分鑑別」），而測項列另有編號 span。
+  顯示名稱去掉前導編號，同一個編號不會在列上出現兩次；章節標題不受影響。 */
+function stripLeadingTestId(testItemId: string, name: string): string {
+  if (name === testItemId) {
+    return "";
+  }
+  return name.startsWith(`${testItemId} `) ? name.slice(testItemId.length + 1) : name;
+}
 
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
@@ -412,11 +422,14 @@ export function ProjectInspectionWorkTab({
                           `inspectionWork.status.${work.status}`,
                         )}`,
                       }));
+                    const displayName = stripLeadingTestId(item.test_item_id, item.name);
                     const rowLabel = [
                       item.test_item_id,
-                      item.name,
+                      displayName,
                       ...statuses.map((entry) => entry.label),
-                    ].join(" ");
+                    ]
+                      .filter((part) => part !== "")
+                      .join(" ");
                     return (
                       <li key={item.test_item_id}>
                         <button
@@ -427,7 +440,7 @@ export function ProjectInspectionWorkTab({
                           onClick={() => selectItem(chapter.chapter_id, item)}
                         >
                           <span className="inspection-test-item__id">{item.test_item_id}</span>
-                          <span className="inspection-test-item__name">{item.name}</span>
+                          <span className="inspection-test-item__name">{displayName}</span>
                           <span className="inspection-test-item__statuses">
                             {statuses.map((entry) => (
                               <span
@@ -534,6 +547,19 @@ function WorkPane({
 
   const activeTargets = item.works.filter((work) => work.is_active);
 
+  // 作業查詢完成前右欄不能空白：載入與失敗狀態 portal 進 sideHost，作業編輯器
+  // 掛上後由它的面板接管同一個容器（code review 2 第 3 項）。
+  const sideStatus = workQuery.isPending ? (
+    <Spin tip={t("inspectionWork.loading")} />
+  ) : workQuery.isError ? (
+    <Alert
+      type="error"
+      message={t("inspectionWork.loadFailed")}
+      description={translateApiError(t, workQuery.error)}
+      showIcon
+    />
+  ) : null;
+
   return (
     <section aria-label={t("inspectionWork.workLabel")}>
       <h3>
@@ -584,15 +610,8 @@ function WorkPane({
         }}
       />
 
-      {workQuery.isPending && <Spin tip={t("inspectionWork.loading")} />}
-      {workQuery.isError && (
-        <Alert
-          type="error"
-          message={t("inspectionWork.loadFailed")}
-          description={translateApiError(t, workQuery.error)}
-          showIcon
-        />
-      )}
+      {sideStatus !== null &&
+        (sideHost !== null ? createPortal(sideStatus, sideHost) : sideStatus)}
       {workQuery.isSuccess && (
         <WorkEditor
           key={`${workQuery.data.work_id}-${copyEpoch}`}
@@ -809,6 +828,31 @@ async function convertClipboardToPng(file: File): Promise<File> {
   return new File([blob], "clipboard.png", { type: "image/png" });
 }
 
+/** The work note: keystrokes stay in this control, blur commits the note and
+  schedules one snapshot; an open IME composition defers that commit until
+  compositionend (code review 2, finding one). */
+function NoteInput({
+  value,
+  status,
+  onEdit,
+  onCommit,
+}: {
+  value: string;
+  status?: "error" | undefined;
+  onEdit: (next: string) => void;
+  onCommit: (committed: string) => void;
+}) {
+  const { t } = useTranslation();
+  const draft = useNodeTextDraft(value, onEdit, onCommit);
+  return (
+    <Input
+      {...draftInputProps(draft)}
+      placeholder={t("inspectionWork.notePlaceholder")}
+      status={status}
+    />
+  );
+}
+
 function WorkEditor({
   projectPath,
   work,
@@ -945,7 +989,7 @@ function WorkEditor({
         sameStructure(structureRef.current, sent) &&
         sameValues(commonFieldValuesRef.current, sent.common_field_values)
       ) {
-        setStructure(normalizeWorkStructure(updated));
+        updateStructure(normalizeWorkStructure(updated));
         applyCommonFieldValues(updated.common_field_values ?? {});
       }
       return updated.revision;
@@ -977,8 +1021,7 @@ function WorkEditor({
         common_steps: merge.body.common_steps,
         scenarios: merge.body.scenarios,
       };
-      structureRef.current = next;
-      setStructure(next);
+      updateStructure(next);
     }
     if (merge.adopted.tools) {
       setToolsState(merge.body.toolsState);
@@ -1093,8 +1136,7 @@ function WorkEditor({
 
   /** Restore one snapshot and save it; restoring never records a new entry. */
   function restoreFromHistory(next: WorkStructure): void {
-    structureRef.current = next;
-    setStructure(next);
+    updateStructure(next);
     setHistoryTick((tick) => tick + 1);
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
@@ -1138,6 +1180,20 @@ function WorkEditor({
     }
   }
 
+  /** The one structure write path: `structureRef` is updated in the same tick,
+    so a commit that edits and saves together (a draft blur) never reads the
+    structure of the previous render. Pass either the new structure or a
+    mutator derived from the current one; the returned value is the structure
+    that was written. */
+  function updateStructure(
+    next: WorkStructure | ((current: WorkStructure) => WorkStructure),
+  ): WorkStructure {
+    const written = typeof next === "function" ? next(structureRef.current) : next;
+    structureRef.current = written;
+    setStructure(written);
+    return written;
+  }
+
   /** One auto-layout run: positions applied once, saved once, one undo entry. */
   async function applyAutoLayout(scope: AutoLayoutScope): Promise<void> {
     if (commandsBlocked) {
@@ -1149,8 +1205,7 @@ function WorkEditor({
     if (next === before) {
       return;
     }
-    structureRef.current = next;
-    setStructure(next);
+    updateStructure(next);
     recordCanvasCommand(before, next);
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
@@ -1257,9 +1312,9 @@ function WorkEditor({
       return;
     }
     markTextEdit();
-    setStructure((previous) => ({
-      ...previous,
-      scenarios: previous.scenarios.map((scenario) =>
+    updateStructure((current) => ({
+      ...current,
+      scenarios: current.scenarios.map((scenario) =>
         scenario.scenario_id === scope.scenarioId
           ? { ...scenario, field_values: { ...scenario.field_values, [fieldId]: value } }
           : scenario,
@@ -1269,11 +1324,12 @@ function WorkEditor({
 
   function commitFieldValues(): void {
     commitTextEdit();
+    const current = structureRef.current;
     if (
-      !sameStructure(structure, workStructure) ||
+      !sameStructure(current, workStructure) ||
       !sameValues(commonFieldValuesRef.current, work.common_field_values ?? {})
     ) {
-      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
+      scheduleSnapshot(note, current, toolsState, toolIds, draftPeriod, judgment);
     }
   }
 
@@ -1311,8 +1367,7 @@ function WorkEditor({
     const next = normalizeWorkStructure(updated);
     recordCanvasCommand(structureRef.current, next);
     // Written synchronously: a token insert in the same tick must keep up.
-    structureRef.current = next;
-    setStructure(next);
+    updateStructure(next);
     notifySaved(updated);
     return next;
   }
@@ -1376,17 +1431,27 @@ function WorkEditor({
     void queryClient.invalidateQueries({ queryKey: fieldsQueryKey });
   }
 
-  function scheduleNote(): void {
-    if (note !== work.note) {
-      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
+  /** The note keeps its keystrokes local and commits on blur (code review 2):
+    a page-level state change per keystroke rebuilds the whole canvas, and a
+    blur inside an open IME composition has to wait for compositionend. */
+  function scheduleNoteValue(committed: string): void {
+    if (committed !== work.note) {
+      scheduleSnapshot(
+        committed,
+        structureRef.current,
+        toolsState,
+        toolIds,
+        draftPeriod,
+        judgment,
+      );
     }
   }
 
   function renameScenario(scenarioId: string, name: string): void {
     markTextEdit();
-    setStructure((previous) => ({
-      ...previous,
-      scenarios: previous.scenarios.map((scenario) =>
+    updateStructure((current) => ({
+      ...current,
+      scenarios: current.scenarios.map((scenario) =>
         scenario.scenario_id === scenarioId ? { ...scenario, name } : scenario,
       ),
     }));
@@ -1394,8 +1459,9 @@ function WorkEditor({
 
   function commitScenarioRename(): void {
     commitTextEdit();
-    if (!sameStructure(structure, workStructure)) {
-      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
+    const current = structureRef.current;
+    if (!sameStructure(current, workStructure)) {
+      scheduleSnapshot(note, current, toolsState, toolIds, draftPeriod, judgment);
     }
   }
 
@@ -1460,8 +1526,7 @@ function WorkEditor({
     autosave.sync(updated.revision);
     const next = normalizeWorkStructure(updated);
     recordCanvasCommand(structureRef.current, next);
-    structureRef.current = next;
-    setStructure(next);
+    updateStructure(next);
     notifySaved(updated);
   }
 
@@ -1533,12 +1598,12 @@ function WorkEditor({
   }
 
   function deleteCommonStep(nodeId: string): void {
-    const next: WorkStructure = {
-      ...structure,
-      common_steps: structure.common_steps.filter((step) => step.node_id !== nodeId),
-    };
-    recordCanvasCommand(structure, next);
-    setStructure(next);
+    const before = structureRef.current;
+    const next = updateStructure((current) => ({
+      ...current,
+      common_steps: current.common_steps.filter((step) => step.node_id !== nodeId),
+    }));
+    recordCanvasCommand(before, next);
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
@@ -1600,19 +1665,17 @@ function WorkEditor({
 
   function editNodeText(nodeId: string, text: string): void {
     markTextEdit();
-    // The ref is written synchronously so an insert can edit and commit in one
-    // tick without the commit seeing the pre-edit structure.
-    const next: WorkStructure = {
-      common_steps: structureRef.current.common_steps.map((step) =>
+    // updateStructure writes the ref synchronously so an insert can edit and
+    // commit in one tick without the commit seeing the pre-edit structure.
+    updateStructure((current) => ({
+      common_steps: current.common_steps.map((step) =>
         step.node_id === nodeId ? { ...step, text } : step,
       ),
-      scenarios: structureRef.current.scenarios.map((scenario) => ({
+      scenarios: current.scenarios.map((scenario) => ({
         ...scenario,
         nodes: scenario.nodes.map((node) => (node.node_id === nodeId ? { ...node, text } : node)),
       })),
-    };
-    structureRef.current = next;
-    setStructure(next);
+    }));
   }
 
   function commitNodeText(): void {
@@ -1748,27 +1811,24 @@ function WorkEditor({
 
   function editQuestion(nodeId: string, question: string): void {
     markTextEdit();
-    // The ref is written synchronously so a blur can edit and commit in one
-    // tick without the commit seeing the pre-edit structure (ticket 28).
-    const next: WorkStructure = {
-      common_steps: structureRef.current.common_steps,
-      scenarios: structureRef.current.scenarios.map((scenario) => ({
+    // Same synchronous ref write as editNodeText: blur commits in one tick.
+    updateStructure((current) => ({
+      common_steps: current.common_steps,
+      scenarios: current.scenarios.map((scenario) => ({
         ...scenario,
         nodes: scenario.nodes.map((node) =>
           node.node_id === nodeId ? { ...node, question } : node,
         ),
       })),
-    };
-    structureRef.current = next;
-    setStructure(next);
+    }));
   }
 
   function editOptionText(nodeId: string, optionId: string, text: string): void {
     markTextEdit();
     // Same synchronous ref write as editQuestion: blur commits in one tick.
-    const next: WorkStructure = {
-      common_steps: structureRef.current.common_steps,
-      scenarios: structureRef.current.scenarios.map((scenario) => ({
+    updateStructure((current) => ({
+      common_steps: current.common_steps,
+      scenarios: current.scenarios.map((scenario) => ({
         ...scenario,
         nodes: scenario.nodes.map((node) =>
           node.node_id === nodeId
@@ -1781,9 +1841,7 @@ function WorkEditor({
             : node,
         ),
       })),
-    };
-    structureRef.current = next;
-    setStructure(next);
+    }));
   }
 
   function addOption(scenarioId: string, nodeId: string): void {
@@ -1851,9 +1909,10 @@ function WorkEditor({
     fromIndex: number,
     toIndex: number,
   ): void {
-    const next: WorkStructure = {
-      common_steps: structure.common_steps,
-      scenarios: structure.scenarios.map((scenario) =>
+    const before = structureRef.current;
+    const next = updateStructure((current) => ({
+      common_steps: current.common_steps,
+      scenarios: current.scenarios.map((scenario) =>
         scenario.scenario_id === scenarioId
           ? {
               ...scenario,
@@ -1865,9 +1924,8 @@ function WorkEditor({
             }
           : scenario,
       ),
-    };
-    recordCanvasCommand(structure, next);
-    setStructure(next);
+    }));
+    recordCanvasCommand(before, next);
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
@@ -1912,13 +1970,11 @@ function WorkEditor({
       const serverStructure = normalizeWorkStructure(updated);
       if (sameStructure(structureRef.current, before)) {
         recordCanvasCommand(before, serverStructure);
-        structureRef.current = serverStructure;
-        setStructure(serverStructure);
+        updateStructure(serverStructure);
       } else {
         const merged = mergeScenarioAnswers(structureRef.current, serverStructure, scenarioId);
         recordCanvasCommand(before, merged);
-        structureRef.current = merged;
-        setStructure(merged);
+        updateStructure(merged);
       }
       if (previous !== null) {
         setInfoMessage(t("inspectionWork.canvas.pathSwitchHint"));
@@ -1990,8 +2046,7 @@ function WorkEditor({
       return;
     }
     recordCanvasCommand(before, next);
-    structureRef.current = next;
-    setStructure(next);
+    updateStructure(next);
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
@@ -2017,9 +2072,7 @@ function WorkEditor({
                 : scenario,
             ),
     };
-    structureRef.current = next;
-    setStructure(next);
-    return next;
+    return updateStructure(next);
   }
 
   function scheduleFigureSnapshot(next: WorkStructure): void {
@@ -2231,8 +2284,7 @@ function WorkEditor({
     if (!inserted) {
       return;
     }
-    structureRef.current = next;
-    setStructure(next);
+    updateStructure(next);
     scheduleFigureSnapshot(next);
   }
 
@@ -2797,12 +2849,11 @@ function WorkEditor({
             <div data-field-path="note">
               <label>
                 <span>{t("inspectionWork.note")}</span>
-                <Input
+                <NoteInput
                   value={note}
-                  placeholder={t("inspectionWork.notePlaceholder")}
-                  onChange={(event) => setNote(event.target.value)}
-                  onBlur={scheduleNote}
                   status={displayState === "failed" ? "error" : undefined}
+                  onEdit={setNote}
+                  onCommit={scheduleNoteValue}
                 />
               </label>
             </div>

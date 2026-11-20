@@ -10,6 +10,7 @@ import type {
   InspectionFieldsResponse,
 } from "../api/inspectionWork";
 import { MAX_FIELD_NAME_LENGTH, type FieldValueScope } from "./inspectionFieldTokens";
+import { draftInputProps, useNodeTextDraft } from "./inspectionTextDraft";
 
 /** One open dialog inside the panel: create, rename, or confirm a valued delete. */
 type PanelMode =
@@ -74,15 +75,16 @@ function FieldRow({
   const { t } = useTranslation();
   const references = view.references ?? [];
   const referenced = references.length > 0;
+  // 欄位值以本地草稿輸入：逐鍵提交會重建整張畫布，組字中的失焦也要等
+  // compositionend 才提交（code review 2 第 1 項）。
+  const draft = useNodeTextDraft(value, onValueInput, onValueCommit);
   return (
     <li className="inspection-field-panel__row">
       <span className="inspection-field-panel__name">{view.name}</span>
       <Input
         size="small"
         aria-label={t("inspectionWork.fields.valueLabel", { name: view.name })}
-        value={value}
-        onChange={(event) => onValueInput(event.target.value)}
-        onBlur={onValueCommit}
+        {...draftInputProps(draft)}
       />
       <p className="inspection-field-panel__status">
         {referenced

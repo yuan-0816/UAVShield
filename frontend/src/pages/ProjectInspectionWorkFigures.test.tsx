@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -374,6 +374,13 @@ async function openWork(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
 }
 
+/** Let queued timers and microtasks run so "nothing happened" is meaningful. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
 function nodeOf(nodeId: string): HTMLElement {
   const node = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
   if (!(node instanceof HTMLElement)) {
@@ -406,6 +413,33 @@ afterEach(() => {
 });
 
 describe("報告圖組", () => {
+  it("圖說注音組字期間失焦不觸發儲存，組字結束後才保存", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await user.click(await within(nodeOf("step-1")).findByRole("button", { name: "新增圖組" }));
+    const captionInput = (await within(nodeOf("step-1")).findByLabelText(
+      "圖說",
+    )) as HTMLInputElement;
+    const saved = api.putBodies.length;
+
+    captionInput.focus();
+    fireEvent.compositionStart(captionInput);
+    fireEvent.change(captionInput, { target: { value: "中" } });
+    fireEvent.blur(captionInput);
+
+    await settle();
+    expect(api.putBodies).toHaveLength(saved);
+    expect(captionInput).toHaveValue("中");
+
+    fireEvent.compositionEnd(captionInput);
+    await waitFor(() => expect(api.putBodies).toHaveLength(saved + 1));
+    const steps = api.putBodies[api.putBodies.length - 1]?.["common_steps"] as InspectionCanvasNode[];
+    expect(steps[0]?.figure_groups?.[0]?.caption).toBe("中");
+  });
+
   it("新增圖組、設定排列與圖說，並插入指向空圖組的未解決圖號引用", async () => {
     const api = mockInspectionApi();
     const user = userEvent.setup();

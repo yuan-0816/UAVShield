@@ -6,6 +6,7 @@ import {
   buildCanvasLayout,
   buildInnerEdges,
   CANVAS_LAYOUT,
+  growFrameSize,
   normalizeWorkStructure,
   retainFrameSizes,
   type CanvasScenario,
@@ -438,6 +439,45 @@ describe("檢測作業畫布情境框只擴張不縮小（票 32）", () => {
       width: 500,
       height: 260,
     });
+  });
+
+  it("growFrameSize 只擴張不縮小，未成長時回傳原物件", () => {
+    expect(growFrameSize(undefined, { width: 480, height: 240 })).toEqual({
+      width: 480,
+      height: 240,
+    });
+
+    const reached = { width: 480, height: 240 };
+    // 兩維都未成長：連物件都不換，呼叫端可以用同一性比較。
+    expect(growFrameSize(reached, { width: 480, height: 240 })).toBe(reached);
+    expect(growFrameSize(reached, { width: 400, height: 200 })).toBe(reached);
+    // 只有單維成長：另一維維持已達尺寸。
+    expect(growFrameSize(reached, { width: 520, height: 200 })).toEqual({
+      width: 520,
+      height: 240,
+    });
+  });
+
+  it("版面輸出不低於已達尺寸，且與保留合併使用同一條成長規則", () => {
+    const far: InspectionCanvasNode[] = [
+      { node_id: "entry-1", kind: "operation", text: "", position: { x: 700, y: 400 } },
+    ];
+    const retained = buildCanvasLayout(twoScenarios(far)).scenarioSizes;
+
+    const near: InspectionCanvasNode[] = [
+      { node_id: "entry-1", kind: "operation", text: "", position: { x: 16, y: 64 } },
+    ];
+    const layout = buildCanvasLayout(twoScenarios(near), { frameSizes: retained });
+
+    // 版面輸出的每一維都不低於該框已達尺寸（與 retainFrameSizes 的判斷同源）。
+    for (const [id, size] of Object.entries(layout.scenarioSizes)) {
+      const known = retained[id];
+      expect(known, id).toBeDefined();
+      expect(size.width).toBeGreaterThanOrEqual(known?.width ?? 0);
+      expect(size.height).toBeGreaterThanOrEqual(known?.height ?? 0);
+    }
+    // 內容縮回後把輸出併回保留尺寸，結果仍是原物件（不觸發重繪迴圈）。
+    expect(retainFrameSizes(retained, layout.scenarioSizes)).toBe(retained);
   });
 
   it("拖曳節點向右擴張時全部情境同步同寬", () => {    const structure = normalizeWorkStructure({

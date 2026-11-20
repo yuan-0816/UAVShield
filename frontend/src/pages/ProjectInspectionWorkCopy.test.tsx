@@ -130,6 +130,8 @@ type MockOptions = {
   workspace?: unknown;
   impact?: unknown;
   copyError?: { status: number; body: unknown };
+  /** Keep the work PUT in flight so a dirty state stays observable. */
+  holdWorkPut?: boolean;
 };
 
 function mockFetch(options: MockOptions = {}) {
@@ -151,6 +153,12 @@ function mockFetch(options: MockOptions = {}) {
         return errorResponse(options.copyError.status, options.copyError.body);
       }
       return jsonResponse(workBody({ revision: 1 }));
+    }
+    if (url.includes("/api/inspection-work/work") && init?.method === "PUT") {
+      if (options.holdWorkPut) {
+        return await new Promise<Response>(() => {});
+      }
+      return jsonResponse(workBody());
     }
     if (url.includes("/api/inspection-work/work")) {
       return jsonResponse(workBody());
@@ -292,13 +300,15 @@ describe("流程結構複製", () => {
   });
 
   it("作業有未儲存變更時停用複製並提示先儲存", async () => {
-    mockFetch();
+    mockFetch({ holdWorkPut: true });
     const user = userEvent.setup();
     renderTab();
     await openDualItem(user);
 
     await screen.findByRole("button", { name: "複製流程結構" });
     await user.type(screen.getByPlaceholderText("輸入本作業的備註"), "尚未儲存的備註");
+    // 備註是本地草稿，失焦才提交並排程保存，保存完成前複製保持停用。
+    await user.tab();
 
     const button = screen.getByRole("button", { name: "複製流程結構" });
     expect(button).toBeDisabled();
