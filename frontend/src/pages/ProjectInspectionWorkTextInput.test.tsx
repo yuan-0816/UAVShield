@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -167,6 +167,38 @@ function entryScenario(text = ""): InspectionScenario {
   };
 }
 
+/** Entry operation wired into a two-option decision node. */
+function decisionScenario(): InspectionScenario {
+  return {
+    scenario_id: "scenario-1",
+    name: "USB 傳輸情境",
+    excluded: false,
+    nodes: [
+      { node_id: "entry-1", kind: "operation", text: "查驗裝置" },
+      {
+        node_id: "decision-1",
+        kind: "decision",
+        text: "",
+        question: "裝置處於哪種模式？",
+        options: [
+          { option_id: "opt-a", text: "ADB 除錯模式" },
+          { option_id: "opt-b", text: "一般資料傳輸模式" },
+        ],
+      },
+    ],
+    connections: [
+      {
+        connection_id: "conn-1",
+        source_node_id: "entry-1",
+        target_node_id: "decision-1",
+        source_handle: "right",
+        target_handle: "left",
+      },
+    ],
+    answers: {},
+  };
+}
+
 function renderTab() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -179,6 +211,21 @@ function renderTab() {
 async function openWork(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
   await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+}
+
+/** Let queued timers and microtasks run so "nothing happened" is meaningful. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
+function nodeOf(nodeId: string): HTMLElement {
+  const node = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
+  if (!(node instanceof HTMLElement)) {
+    throw new Error(`node ${nodeId} not found`);
+  }
+  return node;
 }
 
 afterEach(() => {
@@ -212,5 +259,82 @@ describe("節點文字輸入體驗", () => {
     expect(scenarios[0]?.nodes?.[0]?.text).toBe("查驗步驟");
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
     expect(textarea).toHaveValue("查驗步驟");
+  });
+
+  it("注音組字期間失焦不觸發儲存，組字結束後才提交保存", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [entryScenario()];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const textarea = await screen.findByPlaceholderText("尚未填寫操作內容");
+    textarea.focus();
+    fireEvent.compositionStart(textarea);
+    fireEvent.change(textarea, { target: { value: "ㄓㄨ" } });
+    fireEvent.change(textarea, { target: { value: "中" } });
+    fireEvent.blur(textarea);
+
+    // The composition is still open: no snapshot commit, no save request
+    // (root cause three: composition is never interrupted by a save).
+    await settle();
+    expect(api.putBodies).toHaveLength(0);
+    expect(screen.getByText("已儲存")).toBeInTheDocument();
+
+    fireEvent.compositionEnd(textarea);
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    expect(scenarios[0]?.nodes?.[0]?.text).toBe("中");
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+  });
+
+  it("組字結束但未失焦時不排程保存，失焦後才保存一次", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [entryScenario()];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const textarea = await screen.findByPlaceholderText("尚未填寫操作內容");
+    textarea.focus();
+    fireEvent.compositionStart(textarea);
+    fireEvent.change(textarea, { target: { value: "中" } });
+    fireEvent.compositionEnd(textarea);
+
+    await settle();
+    expect(api.putBodies).toHaveLength(0);
+    expect(screen.getByText("已儲存")).toBeInTheDocument();
+    expect(textarea).toHaveValue("中");
+
+    fireEvent.blur(textarea);
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    expect(scenarios[0]?.nodes?.[0]?.text).toBe("中");
+  });
+
+  it("判斷問題以本地狀態組字輸入，組字期間不保存、失焦後保存", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [decisionScenario()];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const question = within(nodeOf("decision-1")).getByLabelText("判斷問題");
+    question.focus();
+    fireEvent.compositionStart(question);
+    fireEvent.change(question, { target: { value: "裝置處於哪種模式" } });
+    fireEvent.compositionEnd(question);
+
+    await settle();
+    expect(api.putBodies).toHaveLength(0);
+    expect(question).toHaveValue("裝置處於哪種模式");
+
+    fireEvent.blur(question);
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    expect(
+      scenarios[0]?.nodes?.find((node) => node.node_id === "decision-1")?.question,
+    ).toBe("裝置處於哪種模式");
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
   });
 });

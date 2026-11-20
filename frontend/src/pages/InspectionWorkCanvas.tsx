@@ -310,7 +310,10 @@ function NodeErrorList({ errors }: { errors: string[] }) {
 
 /** Node-local text editing (ticket 28): keystrokes stay in this component, so
   typing never re-renders the canvas; blur commits the burst into the
-  structure and the unified autosave coordinator schedules the save. */
+  structure and the unified autosave coordinator schedules the save. IME
+  composition is protected: while a composition is open nothing commits, no
+  cursor tracking runs, and a blur that arrives mid-composition waits for
+  compositionend instead of interrupting the candidate window. */
 function useNodeTextDraft(
   value: string,
   onEdit: (next: string) => void,
@@ -323,8 +326,14 @@ function useNodeTextDraft(
   blur: () => void;
   /** A discrete command (field insert/remove) replaces the text outright. */
   applyExternal: (next: string) => void;
+  compositionStart: () => void;
+  compositionEnd: () => void;
+  /** True while an IME composition is open; guards cursor tracking. */
+  isComposing: () => boolean;
 } {
   const [draft, setDraft] = useState<string | null>(null);
+  const composingRef = useRef(false);
+  const blurPendingRef = useRef(false);
 
   function commit(): void {
     if (draft !== null && draft !== value) {
@@ -337,17 +346,34 @@ function useNodeTextDraft(
   return {
     displayed: draft ?? value,
     change: (next: string) => setDraft(next),
-    blur: commit,
+    blur: () => {
+      if (composingRef.current) {
+        blurPendingRef.current = true;
+        return;
+      }
+      commit();
+    },
     applyExternal: (next: string) => {
       setDraft(null);
       onEdit(next);
       onCommit();
     },
+    compositionStart: () => {
+      composingRef.current = true;
+    },
+    compositionEnd: () => {
+      composingRef.current = false;
+      if (blurPendingRef.current) {
+        blurPendingRef.current = false;
+        commit();
+      }
+    },
+    isComposing: () => composingRef.current,
   };
 }
 
 /** Single-line node text (decision question and options) with the same local
-  editing state as the node textareas. */
+  editing state and composition guards as the node textareas. */
 function NodeTextInput({
   value,
   onEdit,
@@ -365,6 +391,8 @@ function NodeTextInput({
       value={draft.displayed}
       onChange={(event) => draft.change(event.target.value)}
       onBlur={draft.blur}
+      onCompositionStart={draft.compositionStart}
+      onCompositionEnd={draft.compositionEnd}
     />
   );
 }
@@ -605,9 +633,20 @@ function NodeTextArea({
               next[index] = { type: "text", value: event.target.value };
               draft.change(serializeFieldSegments(next));
             }}
-            onSelect={(event) => trackCursor(event, index)}
-            onBlur={(event) => {
+            onCompositionStart={draft.compositionStart}
+            onCompositionEnd={draft.compositionEnd}
+            onSelect={(event) => {
+              // Reading the selection mid-composition is noise at best; the
+              // tracked cursor only matters for discrete field inserts.
+              if (draft.isComposing()) {
+                return;
+              }
               trackCursor(event, index);
+            }}
+            onBlur={(event) => {
+              if (!draft.isComposing()) {
+                trackCursor(event, index);
+              }
               draft.blur();
             }}
           />
