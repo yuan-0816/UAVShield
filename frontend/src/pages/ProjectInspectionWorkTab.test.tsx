@@ -204,7 +204,9 @@ describe("檢測作業頁籤", () => {
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     expect(input).toHaveValue("既有備註");
-    expect(screen.getByText("作業版本 3")).toBeInTheDocument();
+    // revision 收斂為儲存狀態標籤的輔助說明，不在作業區頂端顯示技術文字。
+    expect(screen.queryByText(/作業版本/)).not.toBeInTheDocument();
+    expect(screen.getByTitle("作業版本 3，每次成功保存後自動更新")).toBeInTheDocument();
 
     await user.clear(input);
     await user.type(input, "新的紀錄");
@@ -220,7 +222,7 @@ describe("檢測作業頁籤", () => {
       expected_revision: 3,
       note: "新的紀錄",
     });
-    expect(await screen.findByText("作業版本 4")).toBeInTheDocument();
+    expect(await screen.findByTitle("作業版本 4，每次成功保存後自動更新")).toBeInTheDocument();
     expect(input).toHaveValue("新的紀錄");
   });
 
@@ -276,7 +278,7 @@ describe("檢測作業頁籤", () => {
 
     resolvers[1]?.(jsonResponse(workBody({ note: "甲乙", revision: 5 })));
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
-    expect(await screen.findByText("作業版本 5")).toBeInTheDocument();
+    expect(await screen.findByTitle("作業版本 5，每次成功保存後自動更新")).toBeInTheDocument();
     expect(input).toHaveValue("甲乙");
   });
 
@@ -712,7 +714,7 @@ describe("檢測作業頁籤", () => {
     expect(putBodies).toHaveLength(2);
     expect(putBodies[0]).toMatchObject({ expected_revision: 3, note: "本機變更" });
     expect(putBodies[1]).toMatchObject({ expected_revision: 4, note: "本機變更" });
-    expect(await screen.findByText("作業版本 5")).toBeInTheDocument();
+    expect(await screen.findByTitle("作業版本 5，每次成功保存後自動更新")).toBeInTheDocument();
     expect(input).toHaveValue("本機變更");
     // 本機沒動過的工具狀態採用重新載入的伺服器值。
     const stateGroup = await screen.findByRole("group", { name: "工具狀態" });
