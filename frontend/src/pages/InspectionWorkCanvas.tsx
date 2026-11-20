@@ -23,7 +23,7 @@ import type {
 import "@xyflow/react/dist/style.css";
 import { Alert, Button, Dropdown, Input, Modal, Radio } from "antd";
 import type { MenuProps } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
 import { useTranslation } from "react-i18next";
 
 import { translateApiError, translateApiIssues } from "../api/messages";
@@ -308,6 +308,67 @@ function NodeErrorList({ errors }: { errors: string[] }) {
   );
 }
 
+/** Node-local text editing (ticket 28): keystrokes stay in this component, so
+  typing never re-renders the canvas; blur commits the burst into the
+  structure and the unified autosave coordinator schedules the save. */
+function useNodeTextDraft(
+  value: string,
+  onEdit: (next: string) => void,
+  onCommit: () => void,
+): {
+  /** The local draft while editing, the structure text otherwise. */
+  displayed: string;
+  change: (next: string) => void;
+  /** Commit the burst: structure edit first, then the autosave schedule. */
+  blur: () => void;
+  /** A discrete command (field insert/remove) replaces the text outright. */
+  applyExternal: (next: string) => void;
+} {
+  const [draft, setDraft] = useState<string | null>(null);
+
+  function commit(): void {
+    if (draft !== null && draft !== value) {
+      onEdit(draft);
+    }
+    setDraft(null);
+    onCommit();
+  }
+
+  return {
+    displayed: draft ?? value,
+    change: (next: string) => setDraft(next),
+    blur: commit,
+    applyExternal: (next: string) => {
+      setDraft(null);
+      onEdit(next);
+      onCommit();
+    },
+  };
+}
+
+/** Single-line node text (decision question and options) with the same local
+  editing state as the node textareas. */
+function NodeTextInput({
+  value,
+  onEdit,
+  onCommit,
+  ...rest
+}: InputHTMLAttributes<HTMLInputElement> & {
+  value: string;
+  onEdit: (next: string) => void;
+  onCommit: () => void;
+}) {
+  const draft = useNodeTextDraft(value, onEdit, onCommit);
+  return (
+    <input
+      {...rest}
+      value={draft.displayed}
+      onChange={(event) => draft.change(event.target.value)}
+      onBlur={draft.blur}
+    />
+  );
+}
+
 function NodeTextArea({
   text,
   blocked,
@@ -322,7 +383,8 @@ function NodeTextArea({
   onCreateField,
 }: TextEditData & { label: string; placeholder: string }) {
   const { t } = useTranslation();
-  const segments = parseFieldText(text);
+  const draft = useNodeTextDraft(text, onEdit, onCommit);
+  const segments = parseFieldText(draft.displayed);
   const cursorRef = useRef({ segmentIndex: 0, offset: 0 });
   const [createScope, setCreateScope] = useState<FieldValueScope | null>(null);
   const [createName, setCreateName] = useState("");
@@ -344,18 +406,11 @@ function NodeTextArea({
   );
   const singleRun = textRunIndexes.length === 1;
 
-  function trackCursor(
-    event: { currentTarget: HTMLTextAreaElement },
-    segmentIndex: number,
-    commit: boolean,
-  ): void {
+  function trackCursor(event: { currentTarget: HTMLTextAreaElement }, segmentIndex: number): void {
     cursorRef.current = {
       segmentIndex,
       offset: event.currentTarget.selectionStart ?? 0,
     };
-    if (commit) {
-      onCommit();
-    }
   }
 
   function insertField(fieldId: string): void {
@@ -364,8 +419,7 @@ function NodeTextArea({
     if (next === segments) {
       return;
     }
-    onEdit(serializeFieldSegments(next));
-    onCommit();
+    draft.applyExternal(serializeFieldSegments(next));
     cursorRef.current = { segmentIndex: cursor.segmentIndex + 2, offset: 0 };
   }
 
@@ -375,8 +429,7 @@ function NodeTextArea({
     if (next === segments) {
       return;
     }
-    onEdit(serializeFieldSegments(next));
-    onCommit();
+    draft.applyExternal(serializeFieldSegments(next));
     cursorRef.current = { segmentIndex: cursor.segmentIndex + 2, offset: 0 };
   }
 
@@ -490,8 +543,7 @@ function NodeTextArea({
                   if (next === segments) {
                     return;
                   }
-                  onEdit(serializeFieldSegments(next));
-                  onCommit();
+                  draft.applyExternal(serializeFieldSegments(next));
                 }}
               >
                 ×
@@ -527,8 +579,7 @@ function NodeTextArea({
                   if (next === segments) {
                     return;
                   }
-                  onEdit(serializeFieldSegments(next));
-                  onCommit();
+                  draft.applyExternal(serializeFieldSegments(next));
                 }}
               >
                 ×
@@ -552,10 +603,13 @@ function NodeTextArea({
             onChange={(event) => {
               const next = [...segments];
               next[index] = { type: "text", value: event.target.value };
-              onEdit(serializeFieldSegments(next));
+              draft.change(serializeFieldSegments(next));
             }}
-            onSelect={(event) => trackCursor(event, index, false)}
-            onBlur={(event) => trackCursor(event, index, true)}
+            onSelect={(event) => trackCursor(event, index)}
+            onBlur={(event) => {
+              trackCursor(event, index);
+              draft.blur();
+            }}
           />
         );
       })}
@@ -879,14 +933,14 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
       <span className="inspection-canvas-node__label">
         {t("inspectionWork.canvas.decisionQuestionLabel")}
       </span>
-      <input
+      <NodeTextInput
         className="inspection-canvas-node__question nodrag"
         value={data.question}
         aria-label={t("inspectionWork.canvas.decisionQuestionLabel")}
         placeholder={t("inspectionWork.canvas.decisionQuestionPlaceholder")}
         disabled={data.blocked}
-        onChange={(event) => data.onEditQuestion(event.target.value)}
-        onBlur={data.onCommit}
+        onEdit={data.onEditQuestion}
+        onCommit={data.onCommit}
       />
       <div
         className="inspection-canvas-node__options"
@@ -931,14 +985,14 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
                 dragFromRef.current = null;
               }}
             />
-            <input
+            <NodeTextInput
               className="inspection-canvas-option__text nodrag"
               value={option.text}
               aria-label={t("inspectionWork.canvas.optionLabel", { index: index + 1 })}
               placeholder={t("inspectionWork.canvas.optionPlaceholder")}
               disabled={data.blocked}
-              onBlur={data.onCommit}
-              onChange={(event) => data.onEditOption(option.option_id, event.target.value)}
+              onEdit={(next) => data.onEditOption(option.option_id, next)}
+              onCommit={data.onCommit}
             />
             <Dropdown
               trigger={["click"]}

@@ -312,7 +312,7 @@ afterEach(() => {
 });
 
 describe("流程問題數量與清單", () => {
-  it("工具列持續顯示問題數量，修改時即時更新但不自動展開清單", async () => {
+  it("工具列持續顯示問題數量，修改失焦後更新但不自動展開清單", async () => {
     const api = mockInspectionApi();
     api.server.scenarios = blankEntryScenarios();
     const user = userEvent.setup();
@@ -324,9 +324,11 @@ describe("流程問題數量與清單", () => {
     // The list stays collapsed; the problem is only marked on the node itself.
     expect(screen.queryByRole("region", { name: "流程問題" })).not.toBeInTheDocument();
 
-    // Fixing the blank entry updates the count without opening the list.
+    // Node text stays local while typing (ticket 28); the blur commit is what
+    // updates the count, and still without opening the list.
     const entry = within(nodeOf("entry-1")).getByLabelText("操作內容");
     await user.type(entry, "查驗文件");
+    await user.tab();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "流程問題 0" })).toBeInTheDocument(),
     );
@@ -354,9 +356,11 @@ describe("流程問題數量與清單", () => {
     const materials = screen.getByRole("region", { name: "素材區" });
     expect(list.compareDocumentPosition(materials) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // Fixing the problem updates the open list immediately.
+    // The blur commit updates the open list (node text stays local while
+    // typing, ticket 28).
     const entry = within(nodeOf("entry-1")).getByLabelText("操作內容");
     await user.type(entry, "查驗文件");
+    await user.tab();
     await waitFor(() => expect(within(list).getByText("目前沒有流程問題")).toBeInTheDocument());
   });
 
