@@ -17,4 +17,4 @@
 
 **Blocked by:** 27 — 修復畫布視覺缺陷（實際量測機制）
 
-**Status:** ready-for-agent
+**Status:** claimed
