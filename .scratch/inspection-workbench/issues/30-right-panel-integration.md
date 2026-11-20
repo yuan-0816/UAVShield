@@ -9,12 +9,22 @@
 
 **驗收標準:**
 
-- [ ] 右欄固定顯示：流程問題、工具、判定、照片區、檔案室
-- [ ] 畫布上方不再有工具/判定/備註/期間區塊；素材區不在畫布下方
-- [ ] 工具區固定展開、判定條件核取方塊正確顯示、流程問題可定位
-- [ ] 切換檢測對象時右欄整體切換
-- [ ] 受影響 Vitest 逐檔通過、`pnpm typecheck` 通過
+- [x] 右欄固定顯示：流程問題、工具、判定、照片區、檔案室
+- [x] 畫布上方不再有工具/判定/備註/期間區塊；素材區不在畫布下方
+- [x] 工具區固定展開、判定條件核取方塊正確顯示、流程問題可定位
+- [x] 切換檢測對象時右欄整體切換
+- [x] 受影響 Vitest 逐檔通過、`pnpm typecheck` 通過
 
 **Blocked by:** 29 — 建立三欄工作台骨架與測項導覽清單
 
-**Status:** ready-for-agent
+**Status:** resolved
+
+## Answer
+
+- **右欄整合**：`ProjectInspectionWorkTab` 固定渲染右欄 `aside`（`ref={setSideHost}`），未選測項時保留 `sidePanelLabel`／`sidePanelHint` 佔位；選定測項後由 `WorkEditor` 以 `react-dom` 的 `createPortal` 把面板依序寫入同一個 `aside`：流程問題清單、本作業使用工具、本作業判定、作業備註、作業期間、素材區（照片區與檔案室）。`WorkPane` 不再在畫布下方渲染素材區，改把 `sideHost` 與 `copyTargets` 傳給編輯器；面板 JSX 是整段搬移，未重寫任何工具、判定、備註、期間與素材邏輯。
+- **主欄保留**：儲存狀態 Tag 與失敗提示、測項標題與對象切換、複製作業、欄位管理按鈕與面板、畫布、圖片編輯與刪除情境 Modal、完成檢測缺漏清單；`InspectionCompletionProblemList` 留在主欄，右欄只放規格列出的五組面板。
+- **行為保留**：工具三態與候選工具勾選（US164 固定展開）、判定 NA 與規範條件核取（US165）、備註與期間 autosave、素材上傳／回收區／跨對象複製、流程問題由畫布工具列按鈕展開並定位節點（US93-95）。切換測項或對象時 `WorkEditor` 以 `work_id` 為 key 重掛，右欄整體隨之換成新對象的工具狀態、判定與素材清單。
+- **樣式**：`styles.css` 只新增 `.inspection-workbench__side > * + *:not(p)` 面板間距（佔位說明不套用），三欄 grid 與窄畫面降欄規則沿用票 29。
+- **測試**：新增 `ProjectInspectionWorkSidePanel.test.tsx`（右欄 landmark 內五組面板順序、照片區先於檔案室、主欄不再容納工具／判定／備註／期間與素材區、工具固定展開與判定條件核取、展開流程問題後位於素材區之上、UAV→GCS 切換時右欄工具狀態／判定 NA／素材清單整體切換）。受影響 Vitest 小批逐檔執行：SidePanel 2；TabNavigation+Tab+FlowProblems+Judgment 33；Period+Copy+Mode+Materials 31（Copy 一例同批 5s 逾時，單獨重跑 5/5 全綠）；Completion+Canvas 22（Canvas 一例同批 15s 逾時，單獨重跑 18/18 全綠）；CanvasToolbar+Decision 18；Fields+Figures 17；ImageEditor+ScenarioLifecycle 15；TextInput 6；styles 4。兩次逾時均屬已知負載浮動，重跑全綠。`pnpm typecheck`（pyright + tsc）0 errors，`eslint .` 通過；`prettier --check .` 在基準樹即因 CRLF/LF 全庫失敗（非本票範圍），本票改動檔案已用 `prettier --write` 格式化。
+- **E2E**：未調整任何 e2e selector（全部以 role／區域名稱定位，搬移不影響）。單檔執行：`formal-inspection-tracer` 2/2、`external-batch-upload` 1/1、`unsaved-navigation-guard` 2/2、`upload-ingress` 1/1 全綠；未跑完整 `pnpm test:e2e`。
+- **合併**：merge `integration/inspection-workbench`（tip 71c275b，票 32）無衝突；合併後複驗 SidePanel+TabNavigation+FlowProblems 16、Tab+Judgment+Period 23、Canvas+inspectionCanvasLayout 39 與 `pnpm typecheck` 全綠。
