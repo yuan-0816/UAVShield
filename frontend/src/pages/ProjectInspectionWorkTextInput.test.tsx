@@ -337,4 +337,71 @@ describe("節點文字輸入體驗", () => {
     ).toBe("裝置處於哪種模式");
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
   });
+
+  it("自動儲存進行中節點文字框保持可用並可繼續輸入", async () => {
+    let releasePut = (): void => {};
+    const gate = new Promise<void>((resolve) => {
+      releasePut = resolve;
+    });
+    const api = mockInspectionApi({
+      onPut: async () => {
+        await gate;
+        return null;
+      },
+    });
+    api.server.scenarios = [entryScenario()];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const textarea = await screen.findByPlaceholderText("尚未填寫操作內容");
+    await user.type(textarea, "查驗");
+    await user.tab();
+
+    await waitFor(() => expect(screen.getByText("儲存中")).toBeInTheDocument());
+    // Root cause two: the control being edited must never be disabled by an
+    // in-flight save, or a quick re-click cannot type.
+    expect(textarea).not.toBeDisabled();
+    await user.click(textarea);
+    await user.type(textarea, "步驟");
+    expect(textarea).toHaveValue("查驗步驟");
+    await user.tab();
+
+    act(() => {
+      releasePut();
+    });
+    await waitFor(() => expect(screen.getByText("已儲存")).toBeInTheDocument());
+    expect(api.putBodies.length).toBeGreaterThan(1);
+    const last = api.putBodies[api.putBodies.length - 1] as Record<string, unknown>;
+    const scenarios = last["scenarios"] as InspectionScenario[];
+    expect(scenarios[0]?.nodes?.[0]?.text).toBe("查驗步驟");
+  });
+
+  it("儲存失敗後節點文字框仍可輸入且保留本機內容", async () => {
+    const api = mockInspectionApi({
+      onPut: () =>
+        errorResponse(500, {
+          code: "inspection_work_write_failed",
+          message_key: "errors.inspectionWork.writeFailed",
+          field_path: null,
+          params: {},
+          issues: [],
+        }),
+    });
+    api.server.scenarios = [entryScenario()];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const textarea = await screen.findByPlaceholderText("尚未填寫操作內容");
+    await user.type(textarea, "查驗");
+    await user.tab();
+
+    expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
+    expect(textarea).not.toBeDisabled();
+    await user.click(textarea);
+    await user.type(textarea, "步驟");
+    expect(textarea).toHaveValue("查驗步驟");
+    expect(screen.getByText("儲存失敗")).toBeInTheDocument();
+  });
 });

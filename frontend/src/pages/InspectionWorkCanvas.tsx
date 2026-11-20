@@ -107,6 +107,9 @@ type FieldRenderContext = {
 type TextEditData = {
   text: string;
   blocked: boolean;
+  /** Text inputs stay typeable through every save phase; only a completed
+    work locks them (ticket 28: never disable the control being edited). */
+  textBlocked: boolean;
   onEdit: (text: string) => void;
   onCommit: () => void;
   fieldContext: FieldRenderContext;
@@ -134,6 +137,8 @@ type ScenarioData = {
   name: string;
   hasNodes: boolean;
   blocked: boolean;
+  /** The rename input stays typeable through every save phase (ticket 28). */
+  textBlocked: boolean;
   fieldError: string | null;
   /** Flow problems drawn on this frame while editing (ticket 08). */
   errors: string[];
@@ -175,6 +180,9 @@ type DecisionData = {
   /** Structure errors marked directly on the node while editing. */
   errors: string[];
   blocked: boolean;
+  /** Question and option inputs stay typeable through every save phase
+    (ticket 28). */
+  textBlocked: boolean;
   onEditQuestion: (question: string) => void;
   onEditOption: (optionId: string, text: string) => void;
   onCommit: () => void;
@@ -400,6 +408,7 @@ function NodeTextInput({
 function NodeTextArea({
   text,
   blocked,
+  textBlocked,
   label,
   placeholder,
   onEdit,
@@ -552,7 +561,7 @@ function NodeTextArea({
                 className="inspection-field-token__value nodrag"
                 aria-label={t("inspectionWork.fields.valueLabel", { name })}
                 value={fieldContext.values[segment.fieldId] ?? ""}
-                disabled={blocked}
+                disabled={textBlocked}
                 onChange={(event) => {
                   if (scope !== undefined) {
                     onFieldValueInput(scope, segment.fieldId, event.target.value);
@@ -627,7 +636,7 @@ function NodeTextArea({
             rows={singleRun ? 3 : Math.max(1, Math.min(6, lines))}
             aria-label={label}
             placeholder={placeholder}
-            disabled={blocked}
+            disabled={textBlocked}
             onChange={(event) => {
               const next = [...segments];
               next[index] = { type: "text", value: event.target.value };
@@ -768,6 +777,7 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
       <NodeTextArea
         text={data.text}
         blocked={data.blocked}
+        textBlocked={data.textBlocked}
         label={t("inspectionWork.canvas.operationLabel")}
         placeholder={t("inspectionWork.canvas.operationPlaceholder")}
         onEdit={data.onEdit}
@@ -815,7 +825,7 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
             value={data.name}
             placeholder={t("inspectionWork.canvas.scenarioPlaceholder")}
             aria-label={t("inspectionWork.canvas.scenarioNameLabel")}
-            disabled={data.blocked}
+            disabled={data.textBlocked}
             status={data.fieldError === null ? undefined : "error"}
             onChange={(event) => data.onRename(event.target.value)}
             onBlur={data.onCommitRename}
@@ -878,6 +888,7 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
       <NodeTextArea
         text={data.text}
         blocked={data.blocked}
+        textBlocked={data.textBlocked}
         label={t("inspectionWork.canvas.operationLabel")}
         placeholder={t("inspectionWork.canvas.operationPlaceholder")}
         onEdit={data.onEdit}
@@ -935,6 +946,7 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
       <NodeTextArea
         text={data.text}
         blocked={data.blocked}
+        textBlocked={data.textBlocked}
         label={t("inspectionWork.canvas.resultLabel")}
         placeholder={t("inspectionWork.canvas.resultPlaceholder")}
         onEdit={data.onEdit}
@@ -977,7 +989,7 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
         value={data.question}
         aria-label={t("inspectionWork.canvas.decisionQuestionLabel")}
         placeholder={t("inspectionWork.canvas.decisionQuestionPlaceholder")}
-        disabled={data.blocked}
+        disabled={data.textBlocked}
         onEdit={data.onEditQuestion}
         onCommit={data.onCommit}
       />
@@ -1029,7 +1041,7 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
               value={option.text}
               aria-label={t("inspectionWork.canvas.optionLabel", { index: index + 1 })}
               placeholder={t("inspectionWork.canvas.optionPlaceholder")}
-              disabled={data.blocked}
+              disabled={data.textBlocked}
               onEdit={(next) => data.onEditOption(option.option_id, next)}
               onCommit={data.onCommit}
             />
@@ -1741,6 +1753,7 @@ function CanvasFlow({
         index,
         text: step.text,
         blocked: commandsBlocked,
+        textBlocked: locked,
         errors: nodeProblems.get(id) ?? [],
         onEdit: (text: string) => onEditText(id, text),
         onCommit: onCommitText,
@@ -1794,6 +1807,7 @@ function CanvasFlow({
         name: scenario.name,
         hasNodes: scenario.nodes.length > 0,
         blocked: commandsBlocked,
+        textBlocked: locked,
         fieldError: fieldErrors[`scenarios.${index}.name`] ?? null,
         errors: scenarioProblems.get(scenarioId) ?? [],
         onRename: (name: string) => onRenameScenario(scenarioId, name),
@@ -1889,6 +1903,7 @@ function CanvasFlow({
           data: {
             text: node.text,
             blocked: commandsBlocked,
+            textBlocked: locked,
             resultType: node.result_type ?? null,
             referenced: (incomingCounts.get(id) ?? 0) > 0,
             pathState,
@@ -1916,6 +1931,7 @@ function CanvasFlow({
             pathState,
             errors: nodeProblems.get(id) ?? [],
             blocked: commandsBlocked,
+            textBlocked: locked,
             onEditQuestion: (value: string) => onEditQuestion(id, value),
             onEditOption: (optionId: string, value: string) => onEditOption(id, optionId, value),
             onCommit: onCommitText,
@@ -1936,6 +1952,7 @@ function CanvasFlow({
           data: {
             text: node.text,
             blocked: commandsBlocked,
+            textBlocked: locked,
             isEntry,
             pathState,
             errors: nodeProblems.get(id) ?? [],
