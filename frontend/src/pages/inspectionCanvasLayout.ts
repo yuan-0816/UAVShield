@@ -13,6 +13,11 @@ import type {
   grow to contain their nodes; inner nodes use their saved position when present
   and otherwise follow their order from left to right. Decision nodes grow with
   their option count so the frame never clips a branch row.
+
+  Frame bounds prefer real measurements over the estimated constants: the caller
+  passes React Flow's measured node sizes (`nodeSizes`) and the absolute
+  positions of an in-progress drag (`dragPositions`), so a frame always covers
+  its content while it is being dragged instead of snapping only after drop.
 */
 
 export type WorkStructure = {
@@ -99,6 +104,18 @@ export function scenarioOrderAfterDrag(
 export type CanvasPoint = { x: number; y: number };
 
 export type CanvasSize = { width: number; height: number };
+
+/** Inputs beyond the saved structure that refine frame bounds (ticket 27).
+
+  `nodeSizes` carries React Flow's measured node sizes so frames size themselves
+  from real content instead of the estimated constants; `dragPositions` carries
+  the absolute positions of an in-progress drag so a frame already covers its
+  content while it is being dragged, not only after the drop.
+  */
+export type CanvasLayoutOptions = {
+  nodeSizes?: Record<string, CanvasSize>;
+  dragPositions?: Record<string, CanvasPoint>;
+};
 
 export const CANVAS_LAYOUT = {
   start: { width: 140, height: 56 },
@@ -223,15 +240,37 @@ type ScenarioPlacement = {
   nodes: Record<string, CanvasPoint>;
 };
 
-/** Size one frame needs to contain its nodes, never smaller than the minimum. */
-function placeScenario(scenario: CanvasScenario): ScenarioPlacement {
+/** Size one frame needs to contain its nodes, never smaller than the minimum.
+
+  `origin` is the frame's slot position on the canvas. A node dragged inside
+  this frame arrives as an absolute drag coordinate, so it is converted back to
+  frame-relative coordinates against the frame it belongs to; a frame that is
+  itself being dragged is referenced to its dragged position, which keeps its
+  inner relative positions — and therefore its size — unchanged while moving.
+  Node sizes come from the caller's measurements when available and fall back
+  to the estimated constants only before React Flow has measured them.
+  */
+function placeScenario(
+  scenario: CanvasScenario,
+  origin: CanvasPoint,
+  options: CanvasLayoutOptions,
+): ScenarioPlacement {
   const nodes: Record<string, CanvasPoint> = {};
+  const drag = options.dragPositions ?? {};
+  const draggedFrame = drag[scenario.scenario_id];
+  const reference = draggedFrame ?? origin;
   let contentRight = 0;
   let contentBottom = 0;
   for (const node of scenario.nodes) {
-    const { point } = innerNodePosition(scenario.nodes, node.node_id);
+    const dragged = drag[node.node_id];
+    const point =
+      dragged !== undefined
+        ? { x: dragged.x - reference.x, y: dragged.y - reference.y }
+        : innerNodePosition(scenario.nodes, node.node_id).point;
     nodes[node.node_id] = point;
-    const size = nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node));
+    const size =
+      options.nodeSizes?.[node.node_id] ??
+      nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node));
     contentRight = Math.max(contentRight, point.x + size.width);
     contentBottom = Math.max(contentBottom, point.y + size.height);
   }
@@ -243,10 +282,13 @@ function placeScenario(scenario: CanvasScenario): ScenarioPlacement {
     CANVAS_LAYOUT.scenario.height,
     contentBottom + CANVAS_LAYOUT.scenarioPadding,
   );
-  return { origin: { x: 0, y: 0 }, size: { width, height }, nodes };
+  return { origin, size: { width, height }, nodes };
 }
 
-export function buildCanvasLayout(structure: WorkStructure): CanvasLayout {
+export function buildCanvasLayout(
+  structure: WorkStructure,
+  options: CanvasLayoutOptions = {},
+): CanvasLayout {
   const { common_steps: steps } = structure;
   const scenarios = participatingScenarios(structure.scenarios);
   const stepX = (index: number): number =>
@@ -262,22 +304,31 @@ export function buildCanvasLayout(structure: WorkStructure): CanvasLayout {
       ? flowEndX + CANVAS_LAYOUT.columnGap + CANVAS_LAYOUT.addEntry.width + CANVAS_LAYOUT.columnGap
       : flowEndX + CANVAS_LAYOUT.columnGap;
 
-  const placements = scenarios.map(placeScenario);
+  // Origins are needed while sizing (a dragged node is measured against its
+  // frame's origin) and they stack top-down as frames grow, so the frames are
+  // placed in one ordered pass with a running stack offset.
+  const placements: { origin: CanvasPoint; placement: ScenarioPlacement }[] = [];
+  let stackY = 0;
+  for (const scenario of scenarios) {
+    const origin = { x: scenarioX, y: stackY };
+    const placement = placeScenario(scenario, origin, options);
+    placements.push({ origin, placement });
+    stackY += placement.size.height + CANVAS_LAYOUT.scenarioGap;
+  }
+
   let uniformWidth: number = CANVAS_LAYOUT.scenario.width;
-  for (const placement of placements) {
+  for (const { placement } of placements) {
     uniformWidth = Math.max(uniformWidth, placement.size.width);
   }
 
   const scenarioPositions: Record<string, CanvasPoint> = {};
   const scenarioSizes: Record<string, CanvasSize> = {};
   const operationPositions: Record<string, CanvasPoint> = {};
-  let stackY = 0;
-  scenarios.forEach((scenario, index) => {
-    const placement = placements[index];
-    if (placement === undefined) {
+  placements.forEach(({ origin, placement }, index) => {
+    const scenario = scenarios[index];
+    if (scenario === undefined) {
       return;
     }
-    const origin = { x: scenarioX, y: stackY };
     scenarioPositions[scenario.scenario_id] = origin;
     scenarioSizes[scenario.scenario_id] = { width: uniformWidth, height: placement.size.height };
     for (const node of scenario.nodes) {
@@ -287,7 +338,6 @@ export function buildCanvasLayout(structure: WorkStructure): CanvasLayout {
         y: origin.y + relative.y,
       };
     }
-    stackY += placement.size.height + CANVAS_LAYOUT.scenarioGap;
   });
 
   const finalX =

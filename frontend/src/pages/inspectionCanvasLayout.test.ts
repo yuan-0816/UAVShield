@@ -251,3 +251,67 @@ describe("檢測作業畫布情境內版面", () => {
     ]);
   });
 });
+
+describe("檢測作業畫布實際量測與拖曳位置", () => {
+  const singleEntry = normalizeWorkStructure({
+    common_steps: [],
+    scenarios: [scenario("s1", "", [{ node_id: "entry-1", kind: "operation", text: "" }])],
+  });
+
+  it("情境框依節點實際量測擴張而非估算常數", () => {
+    const layout = buildCanvasLayout(singleEntry, {
+      nodeSizes: { "entry-1": { width: 700, height: 420 } },
+    });
+
+    const size = layout.scenarioSizes["s1"];
+    expect(size).toBeDefined();
+    // 預設位置 y = 標題列 48 + 內距 16 = 64；框底需再留一份內距。
+    const minY = CANVAS_LAYOUT.scenarioHeader + CANVAS_LAYOUT.scenarioPadding;
+    expect(size!.height).toBeGreaterThanOrEqual(minY + 420 + CANVAS_LAYOUT.scenarioPadding);
+    expect(size!.width).toBeGreaterThanOrEqual(
+      CANVAS_LAYOUT.scenarioPadding + 700 + CANVAS_LAYOUT.scenarioPadding,
+    );
+  });
+
+  it("拖曳中的節點位置納入情境框尺寸", () => {
+    const base = buildCanvasLayout(singleEntry);
+    const origin = base.scenarios["s1"];
+    expect(origin).toBeDefined();
+
+    const layout = buildCanvasLayout(singleEntry, {
+      dragPositions: { "entry-1": { x: origin!.x + 700, y: origin!.y + 400 } },
+    });
+
+    const size = layout.scenarioSizes["s1"];
+    expect(size).toBeDefined();
+    expect(size!.width).toBeGreaterThanOrEqual(
+      700 + CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.scenarioPadding,
+    );
+    expect(size!.height).toBeGreaterThanOrEqual(
+      400 + CANVAS_LAYOUT.operation.height + CANVAS_LAYOUT.scenarioPadding,
+    );
+  });
+
+  it("拖曳整個情境框時內部相對位置不變，框尺寸不跟著位移放大", () => {
+    const base = buildCanvasLayout(singleEntry);
+    const origin = base.scenarios["s1"];
+    expect(origin).toBeDefined();
+    const saved = { x: CANVAS_LAYOUT.scenarioPadding, y: 64 };
+    const delta = { x: 40, y: 60 };
+
+    const layout = buildCanvasLayout(singleEntry, {
+      dragPositions: {
+        s1: { x: origin!.x + delta.x, y: origin!.y + delta.y },
+        "entry-1": { x: origin!.x + saved.x + delta.x, y: origin!.y + saved.y + delta.y },
+      },
+    });
+
+    expect(layout.scenarioSizes["s1"]).toEqual(base.scenarioSizes["s1"]);
+  });
+
+  it("量測缺漏時退回既有估算，行為與未提供選項一致", () => {
+    expect(buildCanvasLayout(singleEntry, { nodeSizes: {}, dragPositions: {} })).toEqual(
+      buildCanvasLayout(singleEntry),
+    );
+  });
+});
