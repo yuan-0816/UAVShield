@@ -110,11 +110,14 @@ export type CanvasSize = { width: number; height: number };
   `nodeSizes` carries React Flow's measured node sizes so frames size themselves
   from real content instead of the estimated constants; `dragPositions` carries
   the absolute positions of an in-progress drag so a frame already covers its
-  content while it is being dragged, not only after the drop.
+  content while it is being dragged, not only after the drop; `frameSizes`
+  carries the sizes each frame has already reached so a frame only ever grows
+  and never shrinks back when content moves away from an edge (ticket 32).
   */
 export type CanvasLayoutOptions = {
   nodeSizes?: Record<string, CanvasSize>;
   dragPositions?: Record<string, CanvasPoint>;
+  frameSizes?: Record<string, CanvasSize>;
 };
 
 export const CANVAS_LAYOUT = {
@@ -249,6 +252,9 @@ type ScenarioPlacement = {
   inner relative positions — and therefore its size — unchanged while moving.
   Node sizes come from the caller's measurements when available and fall back
   to the estimated constants only before React Flow has measured them.
+  The frame never shrinks below a size it has already reached: the caller
+  passes those retained sizes in `frameSizes`, so content moving away from an
+  edge (or a node being deleted) leaves the frame at its grown size.
   */
 function placeScenario(
   scenario: CanvasScenario,
@@ -274,15 +280,43 @@ function placeScenario(
     contentRight = Math.max(contentRight, point.x + size.width);
     contentBottom = Math.max(contentBottom, point.y + size.height);
   }
+  const retained = options.frameSizes?.[scenario.scenario_id];
   const width = Math.max(
     CANVAS_LAYOUT.scenario.width,
     contentRight + CANVAS_LAYOUT.scenarioPadding,
+    retained?.width ?? 0,
   );
   const height = Math.max(
     CANVAS_LAYOUT.scenario.height,
     contentBottom + CANVAS_LAYOUT.scenarioPadding,
+    retained?.height ?? 0,
   );
   return { origin, size: { width, height }, nodes };
+}
+
+/** Merge the sizes a layout just produced into the sizes already reached.
+
+  Frames only ever grow: the returned record is `previous` itself when nothing
+  grew, so callers can compare by identity to detect a change; otherwise it is
+  a new record holding the per-frame maximum of both inputs.
+  */
+export function retainFrameSizes(
+  previous: Record<string, CanvasSize>,
+  current: Record<string, CanvasSize>,
+): Record<string, CanvasSize> {
+  let changed = false;
+  const next = { ...previous };
+  for (const [id, size] of Object.entries(current)) {
+    const known = previous[id];
+    if (known === undefined || size.width > known.width || size.height > known.height) {
+      next[id] = {
+        width: Math.max(known?.width ?? 0, size.width),
+        height: Math.max(known?.height ?? 0, size.height),
+      };
+      changed = true;
+    }
+  }
+  return changed ? next : previous;
 }
 
 export function buildCanvasLayout(

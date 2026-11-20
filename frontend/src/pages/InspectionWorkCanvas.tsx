@@ -42,6 +42,7 @@ import {
   figureBlockHeight,
   nodeSize,
   participatingScenarios,
+  retainFrameSizes,
   scenarioOrderAfterDrag,
   SYSTEM_FINAL_ID,
   SYSTEM_START_ID,
@@ -1318,10 +1319,20 @@ function CanvasFlow({
   // React Flow reports real node sizes through dimension changes; frames are
   // sized from these instead of the estimated constants (ticket 27).
   const [measuredSizes, setMeasuredSizes] = useState<Record<string, CanvasSize>>({});
+  // Sizes each frame has already reached: content moving away from an edge
+  // must never shrink a frame back, so these act as lower bounds for the
+  // layout (ticket 32). The layout already floors at them, so this adjustment
+  // only fires when a frame actually grew and settles on the next render.
+  const [frameSizes, setFrameSizes] = useState<Record<string, CanvasSize>>({});
   const layout = buildCanvasLayout(structure, {
     nodeSizes: measuredSizes,
     dragPositions,
+    frameSizes,
   });
+  const retainedFrameSizes = retainFrameSizes(frameSizes, layout.scenarioSizes);
+  if (retainedFrameSizes !== frameSizes) {
+    setFrameSizes(retainedFrameSizes);
+  }
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [reconnectId, setReconnectId] = useState<string | null>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
