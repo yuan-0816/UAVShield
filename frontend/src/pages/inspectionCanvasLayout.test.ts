@@ -7,6 +7,7 @@ import {
   buildInnerEdges,
   CANVAS_LAYOUT,
   normalizeWorkStructure,
+  retainFrameSizes,
   type CanvasScenario,
 } from "./inspectionCanvasLayout";
 
@@ -363,5 +364,102 @@ describe("檢測作業畫布實際量測與拖曳位置", () => {
     expect(buildCanvasLayout(singleEntry, { nodeSizes: {}, dragPositions: {} })).toEqual(
       buildCanvasLayout(singleEntry),
     );
+  });
+});
+
+describe("檢測作業畫布情境框只擴張不縮小（票 32）", () => {
+  function twoScenarios(nodes: InspectionCanvasNode[]) {
+    return normalizeWorkStructure({
+      common_steps: [],
+      scenarios: [scenario("s1", "", nodes), scenario("s2")],
+    });
+  }
+
+  it("內容縮回後情境框維持已達尺寸，並以固定間距推開下方情境", () => {
+    const far: InspectionCanvasNode[] = [
+      { node_id: "entry-1", kind: "operation", text: "", position: { x: 700, y: 400 } },
+    ];
+    const grown = buildCanvasLayout(twoScenarios(far));
+    const retained = grown.scenarioSizes;
+    expect(retained["s1"]?.width).toBeGreaterThan(CANVAS_LAYOUT.scenario.width);
+
+    const near: InspectionCanvasNode[] = [
+      { node_id: "entry-1", kind: "operation", text: "", position: { x: 16, y: 64 } },
+    ];
+    const layout = buildCanvasLayout(twoScenarios(near), { frameSizes: retained });
+
+    expect(layout.scenarioSizes["s1"]).toEqual(retained["s1"]);
+    expect(layout.scenarioSizes["s2"]?.width).toBe(retained["s1"]?.width);
+    expect(layout.scenarios["s2"]?.y).toBe(
+      (layout.scenarios["s1"]?.y ?? 0) + (retained["s1"]?.height ?? 0) + CANVAS_LAYOUT.scenarioGap,
+    );
+  });
+
+  it("拖曳節點使上方情境框向下擴張時，下方情境以固定間距被推開且框內節點相對位置不變", () => {
+    const structure = twoScenarios([{ node_id: "entry-1", kind: "operation", text: "" }]);
+    const withNode = normalizeWorkStructure({
+      common_steps: [],
+      scenarios: [
+        scenario("s1", "", [{ node_id: "entry-1", kind: "operation", text: "" }]),
+        scenario("s2", "", [{ node_id: "entry-2", kind: "operation", text: "" }]),
+      ],
+    });
+    const base = buildCanvasLayout(withNode);
+    const origin = base.scenarios["s1"];
+    expect(origin).toBeDefined();
+
+    const layout = buildCanvasLayout(withNode, {
+      dragPositions: { "entry-1": { x: (origin?.x ?? 0) + 16, y: (origin?.y ?? 0) + 600 } },
+    });
+
+    const first = layout.scenarioSizes["s1"];
+    expect(first).toBeDefined();
+    expect(layout.scenarios["s2"]?.y).toBe(
+      (layout.scenarios["s1"]?.y ?? 0) + (first?.height ?? 0) + CANVAS_LAYOUT.scenarioGap,
+    );
+    const relativeBefore =
+      (base.operations["entry-2"]?.y ?? 0) - (base.scenarios["s2"]?.y ?? 0);
+    const relativeAfter =
+      (layout.operations["entry-2"]?.y ?? 0) - (layout.scenarios["s2"]?.y ?? 0);
+    expect(relativeAfter).toBe(relativeBefore);
+    expect(structure.scenarios).toHaveLength(2);
+  });
+
+  it("retainFrameSizes 未成長時回傳原物件，避免渲染迴圈", () => {
+    const previous = { s1: { width: 480, height: 220 } };
+    const same = { s1: { width: 480, height: 220 } };
+    expect(retainFrameSizes(previous, same)).toBe(previous);
+    expect(retainFrameSizes(previous, { s1: { width: 400, height: 200 } })).toBe(previous);
+
+    const grown = retainFrameSizes(previous, { s1: { width: 480, height: 300 } });
+    expect(grown).not.toBe(previous);
+    expect(grown["s1"]).toEqual({ width: 480, height: 300 });
+    expect(retainFrameSizes(previous, { s2: { width: 500, height: 260 } })["s2"]).toEqual({
+      width: 500,
+      height: 260,
+    });
+  });
+
+  it("拖曳節點向右擴張時全部情境同步同寬", () => {    const structure = normalizeWorkStructure({
+      common_steps: [],
+      scenarios: [
+        scenario("s1", "", [{ node_id: "entry-1", kind: "operation", text: "" }]),
+        scenario("s2"),
+      ],
+    });
+    const base = buildCanvasLayout(structure);
+    const origin = base.scenarios["s1"];
+    expect(origin).toBeDefined();
+
+    const layout = buildCanvasLayout(structure, {
+      dragPositions: { "entry-1": { x: (origin?.x ?? 0) + 900, y: (origin?.y ?? 0) + 64 } },
+    });
+
+    const first = layout.scenarioSizes["s1"];
+    const second = layout.scenarioSizes["s2"];
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    expect(first?.width).toBeGreaterThan(CANVAS_LAYOUT.scenario.width);
+    expect(second?.width).toBe(first?.width);
   });
 });
