@@ -785,6 +785,9 @@ body {
   border-radius: 6px;
   background: #ffffff;
   font-size: 13px;
+  /* 寬度由 React Flow 固定（US78），高度依內容增高；長字串可斷行，
+     不會橫向溢出節點盒外壓過情境框線。 */
+  overflow-wrap: anywhere;
 }
 
 .inspection-canvas-node--start,
@@ -839,7 +842,9 @@ body {
   padding: 8px;
   border: 2px solid #1f6feb;
   border-radius: 8px;
-  background: #ffffff;
+  /* 半透明框底：React Flow 的邊線 svg 繪在節點圖層之前，不透明白底會把
+     框內連線與箭頭整個蓋住（偏離報告根因四）。只保留框線與標題列。 */
+  background: rgb(233 241 243 / 56%);
 }
 
 .inspection-canvas-scenario__bar {

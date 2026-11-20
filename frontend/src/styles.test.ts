@@ -1,0 +1,38 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+/** 畫布樣式的回歸防護：jsdom 無法呈現真實幾何，這裡直接驗證樣式來源。
+
+  根因四（ui-review-vs-prototype.md 第二節）：情境框不透明白底蓋住 React Flow
+  的邊線圖層，框內箭頭全部看不見。框底必須半透明，只保留框線。 */
+const styles = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+
+/** 取出某個選擇器的規則內容；找不到時 fail，避免斷言空字串通過。 */
+function ruleBody(selector: string): string {
+  const index = styles.indexOf(`${selector} {`);
+  if (index < 0) {
+    throw new Error(`styles.css 找不到選擇器 ${selector}`);
+  }
+  const end = styles.indexOf("}", index);
+  return styles.slice(index, end);
+}
+
+describe("檢測作業畫布樣式", () => {
+  it("情境框背景為半透明，框內邊線與箭頭不被蓋住", () => {
+    const body = ruleBody(".inspection-canvas-scenario");
+    const background = /background:\s*([^;]+);/.exec(body)?.[1] ?? "";
+
+    // 半透明底：rgb/rgba 語法必須帶斜線 alpha（prototype 參考值 56%）。
+    expect(background).toMatch(/rgb\([^)]*\/\s*[\d.]+%\s*\)/);
+    expect(background).not.toBe("#ffffff");
+  });
+
+  it("節點內容固定寬度下以換行避免溢出盒外", () => {
+    const body = ruleBody(".inspection-canvas-node");
+
+    // US78：寬度固定、內容自動增高；長字串必须可斷行才不會壓過框線。
+    expect(body).toContain("overflow-wrap: anywhere");
+  });
+});
