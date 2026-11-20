@@ -228,7 +228,7 @@ def test_canvas_element_ids_are_unique_within_work(tmp_path: Path) -> None:
 
 
 def test_manual_common_step_outer_edge_connection_is_rejected(tmp_path: Path) -> None:
-    """共用步驟與情境間的外層線由系統產生，手動連線必須被拒絕（spec.md:286）。"""
+    """共用步驟與情境間的外層線由系統產生, 手動連線必須被拒絕(spec.md:286)。"""
 
     client, target = prepare(tmp_path)
     seeded = save_work(
@@ -246,7 +246,7 @@ def test_manual_common_step_outer_edge_connection_is_rejected(tmp_path: Path) ->
     )
     assert seeded.status_code == 200, seeded.text
 
-    # 共用步驟 → 情境第一節點：來源不是情境內節點
+    # 共用步驟 → 情境第一節點: 來源不是情境內節點
     from_step = client.post(
         "/api/inspection-work/scenario-connection",
         json={
@@ -268,7 +268,7 @@ def test_manual_common_step_outer_edge_connection_is_rejected(tmp_path: Path) ->
         "errors.inspectionWork.connectionEndpointInvalid"
     )
 
-    # 情境第一節點 → 情境框識別碼：目標不是情境內節點
+    # 情境第一節點 → 情境框識別碼: 目標不是情境內節點
     to_frame = client.post(
         "/api/inspection-work/scenario-connection",
         json={
