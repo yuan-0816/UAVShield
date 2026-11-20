@@ -1688,22 +1688,27 @@ function WorkEditor({
 
   function editQuestion(nodeId: string, question: string): void {
     markTextEdit();
-    setStructure((previous) => ({
-      common_steps: previous.common_steps,
-      scenarios: previous.scenarios.map((scenario) => ({
+    // The ref is written synchronously so a blur can edit and commit in one
+    // tick without the commit seeing the pre-edit structure (ticket 28).
+    const next: WorkStructure = {
+      common_steps: structureRef.current.common_steps,
+      scenarios: structureRef.current.scenarios.map((scenario) => ({
         ...scenario,
         nodes: scenario.nodes.map((node) =>
           node.node_id === nodeId ? { ...node, question } : node,
         ),
       })),
-    }));
+    };
+    structureRef.current = next;
+    setStructure(next);
   }
 
   function editOptionText(nodeId: string, optionId: string, text: string): void {
     markTextEdit();
-    setStructure((previous) => ({
-      common_steps: previous.common_steps,
-      scenarios: previous.scenarios.map((scenario) => ({
+    // Same synchronous ref write as editQuestion: blur commits in one tick.
+    const next: WorkStructure = {
+      common_steps: structureRef.current.common_steps,
+      scenarios: structureRef.current.scenarios.map((scenario) => ({
         ...scenario,
         nodes: scenario.nodes.map((node) =>
           node.node_id === nodeId
@@ -1716,7 +1721,9 @@ function WorkEditor({
             : node,
         ),
       })),
-    }));
+    };
+    structureRef.current = next;
+    setStructure(next);
   }
 
   function addOption(scenarioId: string, nodeId: string): void {
@@ -2422,10 +2429,10 @@ function WorkEditor({
                 ? "processing"
                 : "warning"
         }
+        title={t("inspectionWork.revisionHint", { revision: work.revision })}
       >
         {t(`inspectionWork.saveState.${displayState}`)}
       </Tag>
-      <p>{t("inspectionWork.revision", { revision: work.revision })}</p>
       {phase === "failed" && error !== null && (
         <Alert
           type="error"

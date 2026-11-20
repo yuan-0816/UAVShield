@@ -87,6 +87,22 @@ describe("情境內連線合法性", () => {
     expect(canConnect(state, { source: "entry", target: "ghost" })).toBe(false);
   });
 
+  it("拒絕手動建立共用步驟與情境間的外層線（外層線只由系統產生）", () => {
+    const state = normalizeWorkStructure({
+      common_steps: [{ node_id: "step-1", kind: "operation", text: "" }],
+      scenarios: [scenario("s1", [operation("entry")]), scenario("s2", [operation("other")])],
+    });
+
+    // 共用步驟 → 情境第一節點
+    expect(canConnect(state, { source: "step-1", target: "entry" })).toBe(false);
+    // 共用步驟 → 情境框識別碼（外層線實際的目標不是情境內節點）
+    expect(canConnect(state, { source: "step-1", target: "s1" })).toBe(false);
+    // 情境內節點 → 情境框識別碼
+    expect(canConnect(state, { source: "entry", target: "s1" })).toBe(false);
+    // 情境框 → 最終作業結果（同為系統管理的外層線）
+    expect(canConnect(state, { source: "s1", target: "system-final" })).toBe(false);
+  });
+
   it("拒絕自我連線與會形成循環的連線", () => {
     const cycle = structure(
       scenario(

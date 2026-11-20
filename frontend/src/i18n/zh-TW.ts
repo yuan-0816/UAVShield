@@ -429,6 +429,7 @@ export const zhTW = {
     },
     projectWorkspace: {
       title: "專案工作區",
+      headerLabel: "專案工作區頁首",
       projectId: "專案識別碼",
       path: "目前路徑",
       standard: "綁定規範",
@@ -894,7 +895,7 @@ export const zhTW = {
       selectHint: "請選擇一個測項以載入檢測作業",
       targetLabel: "檢測對象",
       workTitle: "測項 {{testItemId}}・{{target}}",
-      revision: "作業版本 {{revision}}",
+      revisionHint: "作業版本 {{revision}}，每次成功保存後自動更新",
       note: "作業備註",
       notePlaceholder: "輸入本作業的備註",
       retrySave: "重新儲存",
