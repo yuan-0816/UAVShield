@@ -213,6 +213,9 @@ describe("測項列結構", () => {
     // 各對象狀態集中在獨立狀態區，不與編號、名稱裸文字相連。
     expect(uav.parentElement).toBe(gcs.parentElement);
     expect(uav.parentElement).not.toBe(row);
+    // 三態狀態標籤各自帶狀態類別，交由 CSS 呈現不同標籤視覺（票 34）。
+    expect(uav).toHaveClass("inspection-test-item__status--completed");
+    expect(gcs).toHaveClass("inspection-test-item__status--in_progress");
     // 可及名稱分段可讀，不再是重複編號的相連文字。
     expect(row).toHaveAccessibleName("6.1.2 地面站盤查 UAV 已完成 GCS 進行中");
   });
@@ -226,7 +229,8 @@ describe("測項狀態呈現與預設選擇", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     const row = screen.getByRole("button", { name: /機體盤查/ });
-    expect(within(row).getByText("UAV 未開始")).toBeInTheDocument();
+    const status = within(row).getByText("UAV 未開始");
+    expect(status).toHaveClass("inspection-test-item__status--not_started");
 
     await user.click(row);
     expect(await screen.findByRole("heading", { name: "測項 6.1.1・UAV" })).toBeInTheDocument();

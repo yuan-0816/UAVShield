@@ -73,3 +73,20 @@ describe("檢測方式二態滑桿樣式（票 34）", () => {
     expect(jointRule).toContain("translateX");
   });
 });
+
+describe("測項列三態狀態標籤樣式（票 34）", () => {
+  it("未開始、進行中、已完成各有獨立配色與邊框的標籤視覺", () => {
+    const tones = ["not_started", "in_progress", "completed"].map((tone) =>
+      ruleBody(`.inspection-test-item__status--${tone}`),
+    );
+
+    // 三態底色兩兩相異，不靠同一顆圓點代表全部狀態。
+    const backgrounds = tones.map((body) => /background:\s*([^;]+);/.exec(body)?.[1] ?? "");
+    expect(new Set(backgrounds).size).toBe(3);
+
+    // 標籤視覺：每態都有自己的邊框，不是裸文字。
+    for (const body of tones) {
+      expect(body).toContain("border:");
+    }
+  });
+});
