@@ -107,6 +107,21 @@ describe("專案總覽預設入口", () => {
     expect(screen.getByText("無人機資安規範 1.0")).toBeInTheDocument();
   });
 
+  it("專案識別碼、路徑與綁定規範固定顯示於工作區頁首", async () => {
+    trackFetch();
+    renderWorkspace();
+
+    const header = await screen.findByLabelText("專案工作區頁首");
+    expect(within(header).getByText(project.project_id)).toBeInTheDocument();
+    expect(within(header).getByText(projectPath)).toBeInTheDocument();
+    expect(within(header).getByText("無人機資安規範 1.0")).toBeInTheDocument();
+    // 儲存狀態與外部上傳入口固定在頁首狀態區，且不混入識別資訊清單。
+    expect(within(header).getByRole("button", { name: "外部上傳" })).toBeInTheDocument();
+    const saveTag = within(header).getByText("已儲存");
+    expect(saveTag).toBeInTheDocument();
+    expect(saveTag.closest("dl")).toBeNull();
+  });
+
   it("由總覽入口分別進入專案資訊與檢測作業", async () => {
     trackFetch();
     const user = userEvent.setup();
@@ -143,6 +158,23 @@ describe("專案總覽預設入口", () => {
 });
 
 describe("專案主導覽收合", () => {
+  it("收合切換以圖示按鈕呈現且保留完整名稱", async () => {
+    trackFetch();
+    const user = userEvent.setup();
+    renderWorkspace();
+
+    const collapseToggle = await screen.findByRole("button", { name: "收合主導覽" });
+    expect(collapseToggle.querySelector("svg")).not.toBeNull();
+    expect(collapseToggle.textContent).toBe("");
+    expect(collapseToggle).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(collapseToggle);
+    const expandToggle = await screen.findByRole("button", { name: "展開主導覽" });
+    expect(expandToggle.querySelector("svg")).not.toBeNull();
+    expect(expandToggle.textContent).toBe("");
+    expect(expandToggle).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("進入檢測作業預設收合、離開後恢復展開且可手動控制", async () => {
     trackFetch();
     const user = userEvent.setup();

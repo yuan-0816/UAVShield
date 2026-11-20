@@ -227,6 +227,103 @@ def test_canvas_element_ids_are_unique_within_work(tmp_path: Path) -> None:
     assert read_work(client, target).json()["scenarios"] == []
 
 
+def test_manual_common_step_outer_edge_connection_is_rejected(tmp_path: Path) -> None:
+    """共用步驟與情境間的外層線由系統產生，手動連線必須被拒絕（spec.md:286）。"""
+
+    client, target = prepare(tmp_path)
+    seeded = save_work(
+        client,
+        target,
+        0,
+        common_steps=[{"node_id": "step-1", "kind": "operation", "text": ""}],
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "情境一",
+                "nodes": [{"node_id": "entry-1", "kind": "operation", "text": ""}],
+            }
+        ],
+    )
+    assert seeded.status_code == 200, seeded.text
+
+    # 共用步驟 → 情境第一節點：來源不是情境內節點
+    from_step = client.post(
+        "/api/inspection-work/scenario-connection",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "scenario_id": "scenario-1",
+            "expected_revision": 1,
+            "source_node_id": "step-1",
+            "target_node_id": "entry-1",
+            "source_handle": "right",
+            "target_handle": "left",
+        },
+    )
+    assert from_step.status_code == 422, from_step.text
+    payload = from_step.json()
+    assert payload["field_path"] == "scenarios.0.connections.0.source_node_id"
+    assert payload["issues"][0]["message_key"] == (
+        "errors.inspectionWork.connectionEndpointInvalid"
+    )
+
+    # 情境第一節點 → 情境框識別碼：目標不是情境內節點
+    to_frame = client.post(
+        "/api/inspection-work/scenario-connection",
+        json={
+            "path": str(target),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "scenario_id": "scenario-1",
+            "expected_revision": 1,
+            "source_node_id": "entry-1",
+            "target_node_id": "scenario-1",
+            "source_handle": "right",
+            "target_handle": "left",
+        },
+    )
+    assert to_frame.status_code == 422, to_frame.text
+    payload = to_frame.json()
+    assert payload["field_path"] == "scenarios.0.connections.0.target_node_id"
+    assert payload["issues"][0]["message_key"] == (
+        "errors.inspectionWork.connectionEndpointInvalid"
+    )
+
+    # 整份儲存同樣不得寫入這類外層線
+    full_save = save_work(
+        client,
+        target,
+        1,
+        common_steps=[{"node_id": "step-1", "kind": "operation", "text": ""}],
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "情境一",
+                "nodes": [{"node_id": "entry-1", "kind": "operation", "text": ""}],
+                "connections": [
+                    {
+                        "connection_id": "conn-1",
+                        "source_node_id": "step-1",
+                        "target_node_id": "entry-1",
+                        "source_handle": "right",
+                        "target_handle": "left",
+                    }
+                ],
+            }
+        ],
+    )
+    assert full_save.status_code == 422, full_save.text
+    assert full_save.json()["issues"][0]["message_key"] == (
+        "errors.inspectionWork.connectionEndpointInvalid"
+    )
+
+    # 兩次拒絕都沒有寫入任何連線
+    stored = read_work(client, target).json()
+    assert stored["revision"] == 1
+    assert stored["scenarios"][0]["connections"] == []
+
+
 def test_add_scenario_command_appends_blank_frame_with_backend_id(tmp_path: Path) -> None:
     client, target = prepare(tmp_path)
 

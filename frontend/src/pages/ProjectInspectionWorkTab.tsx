@@ -2429,10 +2429,10 @@ function WorkEditor({
                 ? "processing"
                 : "warning"
         }
+        title={t("inspectionWork.revisionHint", { revision: work.revision })}
       >
         {t(`inspectionWork.saveState.${displayState}`)}
       </Tag>
-      <p>{t("inspectionWork.revision", { revision: work.revision })}</p>
       {phase === "failed" && error !== null && (
         <Alert
           type="error"

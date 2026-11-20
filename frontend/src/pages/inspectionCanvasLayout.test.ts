@@ -89,6 +89,56 @@ describe("檢測作業畫布外層連線", () => {
       "outer:system-start->system-final",
     ]);
   });
+
+  it("情境重排、新增與刪除時外層線依目前情境順序重算", () => {
+    const before = normalizeWorkStructure({
+      common_steps: [step("step-1")],
+      scenarios: [scenario("s1"), scenario("s2")],
+    });
+    expect(buildCanvasEdges(before).map((edge) => edge.id)).toEqual([
+      "outer:system-start->step-1",
+      "outer:step-1->s1",
+      "outer:step-1->s2",
+      "outer:s1->system-final",
+      "outer:s2->system-final",
+    ]);
+
+    const reordered = normalizeWorkStructure({
+      common_steps: [step("step-1")],
+      scenarios: [scenario("s2"), scenario("s1")],
+    });
+    expect(buildCanvasEdges(reordered).map((edge) => edge.id)).toEqual([
+      "outer:system-start->step-1",
+      "outer:step-1->s2",
+      "outer:step-1->s1",
+      "outer:s2->system-final",
+      "outer:s1->system-final",
+    ]);
+
+    const added = normalizeWorkStructure({
+      common_steps: [step("step-1")],
+      scenarios: [scenario("s2"), scenario("s3"), scenario("s1")],
+    });
+    expect(buildCanvasEdges(added).map((edge) => edge.id)).toEqual([
+      "outer:system-start->step-1",
+      "outer:step-1->s2",
+      "outer:step-1->s3",
+      "outer:step-1->s1",
+      "outer:s2->system-final",
+      "outer:s3->system-final",
+      "outer:s1->system-final",
+    ]);
+
+    const removed = normalizeWorkStructure({
+      common_steps: [step("step-1")],
+      scenarios: [scenario("s2")],
+    });
+    expect(buildCanvasEdges(removed).map((edge) => edge.id)).toEqual([
+      "outer:system-start->step-1",
+      "outer:step-1->s2",
+      "outer:s2->system-final",
+    ]);
+  });
 });
 
 describe("檢測作業畫布版面", () => {
