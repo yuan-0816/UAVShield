@@ -16,6 +16,7 @@ import {
   toEditState,
   visibleAnnotations,
 } from "./imageEditState";
+import { draftInputProps, useNodeTextDraft } from "./inspectionTextDraft";
 
 /** Report figure groups of one operation node or shared step (ticket 17).
 
@@ -30,6 +31,36 @@ type NodeFiguresProps = {
   groups: InspectionFigureGroup[];
   context: FigureContext;
 };
+
+/** One group's caption box: local draft plus composition guards, so typing the
+  caption neither rebuilds the canvas per keystroke nor commits a half-finished
+  IME composition when the focus leaves (code review 2, finding one). */
+function FigureCaptionInput({
+  value,
+  blocked,
+  missing,
+  onInput,
+  onCommit,
+}: {
+  value: string;
+  blocked: boolean;
+  missing: boolean;
+  onInput: (next: string) => void;
+  onCommit: () => void;
+}) {
+  const { t } = useTranslation();
+  const draft = useNodeTextDraft(value, onInput, onCommit);
+  return (
+    <Input
+      size="small"
+      {...draftInputProps(draft)}
+      disabled={blocked}
+      status={missing ? "error" : undefined}
+      aria-label={t("inspectionWork.figures.captionLabel")}
+      placeholder={t("inspectionWork.figures.captionPlaceholder")}
+    />
+  );
+}
 
 /** Thumbnail of one usage: the stored edit state projected onto the crop.
 
@@ -295,17 +326,12 @@ export function NodeFigures({ target, groups, context }: NodeFiguresProps) {
             >
               {t("inspectionWork.figures.dropHint")}
             </div>
-            <Input
-              size="small"
+            <FigureCaptionInput
               value={group.caption ?? ""}
-              disabled={blocked}
-              status={captionMissing ? "error" : undefined}
-              aria-label={t("inspectionWork.figures.captionLabel")}
-              placeholder={t("inspectionWork.figures.captionPlaceholder")}
-              onChange={(event) =>
-                context.onCaptionInput(target, group.group_id, event.target.value)
-              }
-              onBlur={() => context.onCaptionCommit()}
+              blocked={blocked}
+              missing={captionMissing}
+              onInput={(next) => context.onCaptionInput(target, group.group_id, next)}
+              onCommit={() => context.onCaptionCommit()}
             />
           </div>
         );

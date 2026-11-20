@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -524,12 +524,19 @@ async function openWork(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
 }
 
+/** Let queued timers and microtasks run so "nothing happened" is meaningful. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe("欄位值同步與自動儲存", () => {
-  it("共用欄位在任一引用位置修改後同一作用範圍立即同步並失焦保存", async () => {
+  it("共用欄位在任一引用位置修改並失焦後，同一作用範圍同步並保存", async () => {
     const api = mockInspectionApi();
     const user = userEvent.setup();
     renderTab();
@@ -544,16 +551,44 @@ describe("欄位值同步與自動儲存", () => {
     await user.clear(inputs[0] as HTMLInputElement);
     await user.type(inputs[0] as HTMLInputElement, "DJI Matrice 350");
 
-    const synced = screen.getAllByLabelText("欄位值：受測設備型號");
-    for (const input of synced) {
-      expect(input).toHaveValue("DJI Matrice 350");
-    }
+    // 打字期間只有編輯中的輸入框顯示草稿，其餘引用位置與結構要等失焦提交
+    // 才跟上（spec.md:346 文字於失焦後保存；逐鍵提交會重建整張畫布）。
+    const during = screen.getAllByLabelText("欄位值：受測設備型號");
+    expect(during[0]).toHaveValue("DJI Matrice 350");
+    expect(during[1]).toHaveValue("DJI Matrice 300");
     expect(api.putBodies).toHaveLength(0);
 
     await user.tab();
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const synced = screen.getAllByLabelText("欄位值：受測設備型號");
+    for (const input of synced) {
+      expect(input).toHaveValue("DJI Matrice 350");
+    }
     expect(api.putBodies[0]?.["common_field_values"]).toEqual({ "field-1": "DJI Matrice 350" });
     expect(api.putBodies[0]?.["expected_revision"]).toBe(0);
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+  });
+
+  it("欄位值注音組字期間失焦不觸發儲存，組字結束後才保存", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const inputs = await screen.findAllByLabelText("欄位值：受測設備型號");
+    const editing = inputs[1] as HTMLInputElement;
+    editing.focus();
+    fireEvent.compositionStart(editing);
+    fireEvent.change(editing, { target: { value: "中" } });
+    fireEvent.blur(editing);
+
+    await settle();
+    expect(api.putBodies).toHaveLength(0);
+    expect(editing).toHaveValue("中");
+
+    fireEvent.compositionEnd(editing);
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(api.putBodies[0]?.["common_field_values"]).toEqual({ "field-1": "中" });
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
   });
 
@@ -722,6 +757,32 @@ describe("插入欄位與就地新增", () => {
 });
 
 describe("管理欄位面板", () => {
+  it("管理欄位面板的欄位值注音組字期間失焦不觸發儲存", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    const serialValue = within(panel).getByLabelText("欄位值：序號") as HTMLInputElement;
+    serialValue.focus();
+    fireEvent.compositionStart(serialValue);
+    fireEvent.change(serialValue, { target: { value: "中" } });
+    fireEvent.blur(serialValue);
+
+    await settle();
+    expect(api.putBodies).toHaveLength(0);
+    expect(serialValue).toHaveValue("中");
+
+    fireEvent.compositionEnd(serialValue);
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(api.putBodies[0]?.["common_field_values"]).toMatchObject({
+      "field-2": "中",
+    });
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+  });
+
   it("列出測項共用欄位與各情境專用欄位並顯示值與引用位置", async () => {
     mockInspectionApi();
     const user = userEvent.setup();

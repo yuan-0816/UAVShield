@@ -210,7 +210,10 @@ describe("檢測作業頁籤", () => {
 
     await user.clear(input);
     await user.type(input, "新的紀錄");
-    expect(screen.getByText("未儲存")).toBeInTheDocument();
+    // 備註是本地草稿：打字只更新輸入框本身，狀態與保存都等失焦（spec.md:346）。
+    expect(input).toHaveValue("新的紀錄");
+    expect(screen.getByText("已儲存")).toBeInTheDocument();
+    expect(putBodies).toHaveLength(0);
     await user.tab();
 
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
@@ -542,6 +545,8 @@ describe("檢測作業頁籤", () => {
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     await user.type(input, "進行中的內容");
+    // 備註在失焦時才提交並排程保存，此後才進入未儲存／儲存中狀態。
+    await user.tab();
 
     const unsavedWarning = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(unsavedWarning);

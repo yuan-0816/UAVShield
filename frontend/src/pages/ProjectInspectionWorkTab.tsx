@@ -111,6 +111,7 @@ import {
 } from "./inspectionCompletion";
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
+import { draftInputProps, useNodeTextDraft } from "./inspectionTextDraft";
 import type { FigureActions, FigureTarget } from "./inspectionFigureNumbers";
 import { InspectionImageEditor } from "./InspectionImageEditor";
 import type { EditState } from "./imageEditState";
@@ -809,6 +810,31 @@ async function convertClipboardToPng(file: File): Promise<File> {
   return new File([blob], "clipboard.png", { type: "image/png" });
 }
 
+/** The work note: keystrokes stay in this control, blur commits the note and
+  schedules one snapshot; an open IME composition defers that commit until
+  compositionend (code review 2, finding one). */
+function NoteInput({
+  value,
+  status,
+  onEdit,
+  onCommit,
+}: {
+  value: string;
+  status?: "error" | undefined;
+  onEdit: (next: string) => void;
+  onCommit: (committed: string) => void;
+}) {
+  const { t } = useTranslation();
+  const draft = useNodeTextDraft(value, onEdit, onCommit);
+  return (
+    <Input
+      {...draftInputProps(draft)}
+      placeholder={t("inspectionWork.notePlaceholder")}
+      status={status}
+    />
+  );
+}
+
 function WorkEditor({
   projectPath,
   work,
@@ -1387,9 +1413,19 @@ function WorkEditor({
     void queryClient.invalidateQueries({ queryKey: fieldsQueryKey });
   }
 
-  function scheduleNote(): void {
-    if (note !== work.note) {
-      scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, judgment);
+  /** The note keeps its keystrokes local and commits on blur (code review 2):
+    a page-level state change per keystroke rebuilds the whole canvas, and a
+    blur inside an open IME composition has to wait for compositionend. */
+  function scheduleNoteValue(committed: string): void {
+    if (committed !== work.note) {
+      scheduleSnapshot(
+        committed,
+        structureRef.current,
+        toolsState,
+        toolIds,
+        draftPeriod,
+        judgment,
+      );
     }
   }
 
@@ -2795,12 +2831,11 @@ function WorkEditor({
             <div data-field-path="note">
               <label>
                 <span>{t("inspectionWork.note")}</span>
-                <Input
+                <NoteInput
                   value={note}
-                  placeholder={t("inspectionWork.notePlaceholder")}
-                  onChange={(event) => setNote(event.target.value)}
-                  onBlur={scheduleNote}
                   status={displayState === "failed" ? "error" : undefined}
+                  onEdit={setNote}
+                  onCommit={scheduleNoteValue}
                 />
               </label>
             </div>

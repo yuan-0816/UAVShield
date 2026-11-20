@@ -63,6 +63,7 @@ import {
   type FieldOption,
   type FieldValueScope,
 } from "./inspectionFieldTokens";
+import { draftInputProps, useNodeTextDraft } from "./inspectionTextDraft";
 import {
   figureNumbers,
   collectUnresolvedFigureIds,
@@ -318,70 +319,6 @@ function NodeErrorList({ errors }: { errors: string[] }) {
   );
 }
 
-/** Node-local text editing (ticket 28): keystrokes stay in this component, so
-  typing never re-renders the canvas; blur commits the burst into the
-  structure and the unified autosave coordinator schedules the save. IME
-  composition is protected: while a composition is open nothing commits, no
-  cursor tracking runs, and a blur that arrives mid-composition waits for
-  compositionend instead of interrupting the candidate window. */
-function useNodeTextDraft(
-  value: string,
-  onEdit: (next: string) => void,
-  onCommit: () => void,
-): {
-  /** The local draft while editing, the structure text otherwise. */
-  displayed: string;
-  change: (next: string) => void;
-  /** Commit the burst: structure edit first, then the autosave schedule. */
-  blur: () => void;
-  /** A discrete command (field insert/remove) replaces the text outright. */
-  applyExternal: (next: string) => void;
-  compositionStart: () => void;
-  compositionEnd: () => void;
-  /** True while an IME composition is open; guards cursor tracking. */
-  isComposing: () => boolean;
-} {
-  const [draft, setDraft] = useState<string | null>(null);
-  const composingRef = useRef(false);
-  const blurPendingRef = useRef(false);
-
-  function commit(): void {
-    if (draft !== null && draft !== value) {
-      onEdit(draft);
-    }
-    setDraft(null);
-    onCommit();
-  }
-
-  return {
-    displayed: draft ?? value,
-    change: (next: string) => setDraft(next),
-    blur: () => {
-      if (composingRef.current) {
-        blurPendingRef.current = true;
-        return;
-      }
-      commit();
-    },
-    applyExternal: (next: string) => {
-      setDraft(null);
-      onEdit(next);
-      onCommit();
-    },
-    compositionStart: () => {
-      composingRef.current = true;
-    },
-    compositionEnd: () => {
-      composingRef.current = false;
-      if (blurPendingRef.current) {
-        blurPendingRef.current = false;
-        commit();
-      }
-    },
-    isComposing: () => composingRef.current,
-  };
-}
-
 /** Single-line node text (decision question and options) with the same local
   editing state and composition guards as the node textareas. */
 function NodeTextInput({
@@ -400,6 +337,55 @@ function NodeTextInput({
       {...rest}
       value={draft.displayed}
       onChange={(event) => draft.change(event.target.value)}
+      onBlur={draft.blur}
+      onCompositionStart={draft.compositionStart}
+      onCompositionEnd={draft.compositionEnd}
+    />
+  );
+}
+
+/** One field token's value box: a local draft plus composition guards, so
+  typing here neither rebuilds the canvas nor commits half-finished IME text.
+  A token whose field is not part of this context has no scope and keeps
+  showing the stored value without accepting edits. */
+function FieldTokenValueInput({
+  fieldId,
+  name,
+  scope,
+  value,
+  blocked,
+  onFieldValueInput,
+  onFieldValueCommit,
+}: {
+  fieldId: string;
+  name: string;
+  scope: FieldValueScope | undefined;
+  value: string;
+  blocked: boolean;
+  onFieldValueInput: (scope: FieldValueScope, fieldId: string, value: string) => void;
+  onFieldValueCommit: () => void;
+}) {
+  const { t } = useTranslation();
+  const draft = useNodeTextDraft(
+    value,
+    (next) => {
+      if (scope !== undefined) {
+        onFieldValueInput(scope, fieldId, next);
+      }
+    },
+    onFieldValueCommit,
+  );
+  return (
+    <input
+      className="inspection-field-token__value nodrag"
+      aria-label={t("inspectionWork.fields.valueLabel", { name })}
+      value={draft.displayed}
+      disabled={blocked}
+      onChange={(event) => {
+        if (scope !== undefined) {
+          draft.change(event.target.value);
+        }
+      }}
       onBlur={draft.blur}
       onCompositionStart={draft.compositionStart}
       onCompositionEnd={draft.compositionEnd}
@@ -559,17 +545,14 @@ function NodeTextArea({
           return (
             <span className="inspection-field-token" key={`field-${index}`}>
               <span className="inspection-field-token__name">{name}</span>
-              <input
-                className="inspection-field-token__value nodrag"
-                aria-label={t("inspectionWork.fields.valueLabel", { name })}
+              <FieldTokenValueInput
+                fieldId={segment.fieldId}
+                name={name}
+                scope={scope}
                 value={fieldContext.values[segment.fieldId] ?? ""}
-                disabled={textBlocked}
-                onChange={(event) => {
-                  if (scope !== undefined) {
-                    onFieldValueInput(scope, segment.fieldId, event.target.value);
-                  }
-                }}
-                onBlur={onFieldValueCommit}
+                blocked={textBlocked}
+                onFieldValueInput={onFieldValueInput}
+                onFieldValueCommit={onFieldValueCommit}
               />
               <Button
                 size="small"
@@ -813,6 +796,9 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
 function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
   const { t } = useTranslation();
   const errorClass = data.errors.length > 0 ? " inspection-canvas-scenario--error" : "";
+  // 情境名稱也走本地草稿：逐鍵更新結構會重建整張畫布，組字中的失焦則要等
+  // compositionend 才提交（code review 2 第 1 項）。
+  const nameDraft = useNodeTextDraft(data.name, data.onRename, data.onCommitRename);
   return (
     <div className={`inspection-canvas-scenario nopan${errorClass}`}>
       <div className="inspection-canvas-scenario__bar">
@@ -824,13 +810,11 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
         <div className="inspection-canvas-scenario__header nodrag">
           <Input
             size="small"
-            value={data.name}
+            {...draftInputProps(nameDraft)}
             placeholder={t("inspectionWork.canvas.scenarioPlaceholder")}
             aria-label={t("inspectionWork.canvas.scenarioNameLabel")}
             disabled={data.textBlocked}
             status={data.fieldError === null ? undefined : "error"}
-            onChange={(event) => data.onRename(event.target.value)}
-            onBlur={data.onCommitRename}
           />
         </div>
         <Dropdown

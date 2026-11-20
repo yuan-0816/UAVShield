@@ -405,3 +405,108 @@ describe("節點文字輸入體驗", () => {
     expect(screen.getByText("儲存失敗")).toBeInTheDocument();
   });
 });
+
+describe("情境名稱與作業備註輸入體驗", () => {
+  it("情境名稱以本地狀態輸入，打字不重繪畫布、失焦後才保存一次", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [entryScenario()];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const scenarioName = await screen.findByLabelText("情境名稱");
+    await user.click(scenarioName);
+    const nodesBefore = capturedFlow.current?.nodes;
+
+    fireEvent.change(scenarioName, { target: { value: "USB 傳" } });
+    // 逐鍵更新結構會重建整張畫布的節點陣列（與節點文字同一個根因）。
+    expect(capturedFlow.current?.nodes).toBe(nodesBefore);
+    expect(api.putBodies).toHaveLength(0);
+
+    fireEvent.change(scenarioName, { target: { value: "USB 傳輸情境二" } });
+    expect(capturedFlow.current?.nodes).toBe(nodesBefore);
+    expect(api.putBodies).toHaveLength(0);
+    expect(scenarioName).toHaveValue("USB 傳輸情境二");
+
+    await user.tab();
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    expect(scenarios[0]?.name).toBe("USB 傳輸情境二");
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(scenarioName).toHaveValue("USB 傳輸情境二");
+  });
+
+  it("情境名稱注音組字期間失焦不觸發儲存，組字結束後才提交保存", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [entryScenario()];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const scenarioName = await screen.findByLabelText("情境名稱");
+    scenarioName.focus();
+    fireEvent.compositionStart(scenarioName);
+    fireEvent.change(scenarioName, { target: { value: "中" } });
+    fireEvent.blur(scenarioName);
+
+    // 組字中到來的失焦不得打斷候選視窗，也不得送出半成品。
+    await settle();
+    expect(api.putBodies).toHaveLength(0);
+    expect(screen.getByText("已儲存")).toBeInTheDocument();
+    expect(scenarioName).toHaveValue("中");
+
+    fireEvent.compositionEnd(scenarioName);
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    expect(scenarios[0]?.name).toBe("中");
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+  });
+
+  it("作業備註以本地狀態輸入，打字不重繪畫布、失焦後才保存一次", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const note = await screen.findByLabelText("作業備註");
+    await user.click(note);
+    const nodesBefore = capturedFlow.current?.nodes;
+
+    fireEvent.change(note, { target: { value: "初步" } });
+    expect(capturedFlow.current?.nodes).toBe(nodesBefore);
+    expect(api.putBodies).toHaveLength(0);
+
+    fireEvent.change(note, { target: { value: "初步紀錄" } });
+    expect(capturedFlow.current?.nodes).toBe(nodesBefore);
+    expect(api.putBodies).toHaveLength(0);
+    expect(note).toHaveValue("初步紀錄");
+
+    await user.tab();
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(api.putBodies[0]?.["note"]).toBe("初步紀錄");
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+  });
+
+  it("作業備註注音組字期間失焦不觸發儲存，組字結束後才提交保存", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const note = await screen.findByLabelText("作業備註");
+    note.focus();
+    fireEvent.compositionStart(note);
+    fireEvent.change(note, { target: { value: "中" } });
+    fireEvent.blur(note);
+
+    await settle();
+    expect(api.putBodies).toHaveLength(0);
+    expect(screen.getByText("已儲存")).toBeInTheDocument();
+    expect(note).toHaveValue("中");
+
+    fireEvent.compositionEnd(note);
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(api.putBodies[0]?.["note"]).toBe("中");
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+  });
+});
