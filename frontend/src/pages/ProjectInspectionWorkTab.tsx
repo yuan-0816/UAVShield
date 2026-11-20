@@ -358,13 +358,17 @@ export function ProjectInspectionWorkTab({
     : null;
 
   return (
-    <div>
-      <nav aria-label={t("inspectionWork.navLabel")}>
+    <div className="inspection-workbench">
+      <nav className="inspection-workbench__nav" aria-label={t("inspectionWork.navLabel")}>
         {workspace.chapters.length === 0 && <p>{t("inspectionWork.emptyScope")}</p>}
         {workspace.chapters.map((chapter) => {
           const expanded = expandedChapters.has(chapter.chapter_id);
           return (
-            <section key={chapter.chapter_id} aria-label={`${chapter.chapter_id} ${chapter.name}`}>
+            <section
+              key={chapter.chapter_id}
+              className="inspection-workbench__chapter"
+              aria-label={`${chapter.chapter_id} ${chapter.name}`}
+            >
               <h3>
                 <button
                   type="button"
@@ -375,27 +379,42 @@ export function ProjectInspectionWorkTab({
                 </button>
               </h3>
               {expanded && (
-                <ul>
+                <ul className="inspection-workbench__items">
                   {chapter.test_items.map((item) => {
                     const selected = selectedItem?.test_item_id === item.test_item_id;
+                    const statuses = item.works
+                      .filter((work) => work.is_active)
+                      .map((work) => ({
+                        target: work.target,
+                        status: work.status,
+                        label: `${t(`inspectionWork.targets.${work.target}`)} ${t(
+                          `inspectionWork.status.${work.status}`,
+                        )}`,
+                      }));
+                    const rowLabel = [item.test_item_id, item.name, ...statuses.map((entry) => entry.label)].join(
+                      " ",
+                    );
                     return (
                       <li key={item.test_item_id}>
                         <button
                           type="button"
+                          className="inspection-test-item"
                           aria-pressed={selected}
+                          aria-label={rowLabel}
                           onClick={() => selectItem(chapter.chapter_id, item)}
                         >
-                          <span>{item.name}</span>
-                          <span>{item.test_item_id}</span>
-                          {item.works
-                            .filter((work) => work.is_active)
-                            .map((work) => (
-                              <span key={work.target}>
-                                {`${t(`inspectionWork.targets.${work.target}`)} ${t(
-                                  `inspectionWork.status.${work.status}`,
-                                )}`}
+                          <span className="inspection-test-item__id">{item.test_item_id}</span>
+                          <span className="inspection-test-item__name">{item.name}</span>
+                          <span className="inspection-test-item__statuses">
+                            {statuses.map((entry) => (
+                              <span
+                                key={entry.target}
+                                className={`inspection-test-item__status inspection-test-item__status--${entry.status}`}
+                              >
+                                {entry.label}
                               </span>
                             ))}
+                          </span>
                         </button>
                       </li>
                     );
@@ -407,21 +426,28 @@ export function ProjectInspectionWorkTab({
         })}
       </nav>
 
-      {selectedItem === null || selection === null ? (
-        <p>{t("inspectionWork.selectHint")}</p>
-      ) : (
-        <WorkPane
-          projectPath={projectPath}
-          item={selectedItem}
-          target={selection.target}
-          projectTools={projectToolsQuery.data?.tools ?? []}
-          toolsLoadFailed={projectToolsQuery.isError}
-          onTargetChange={(target) =>
-            requestSelection({ testItemId: selectedItem.test_item_id, target })
-          }
-          onBlockedChange={setBlocked}
-        />
-      )}
+      <div className="inspection-workbench__main">
+        {selectedItem === null || selection === null ? (
+          <p>{t("inspectionWork.selectHint")}</p>
+        ) : (
+          <WorkPane
+            projectPath={projectPath}
+            item={selectedItem}
+            target={selection.target}
+            projectTools={projectToolsQuery.data?.tools ?? []}
+            toolsLoadFailed={projectToolsQuery.isError}
+            onTargetChange={(target) =>
+              requestSelection({ testItemId: selectedItem.test_item_id, target })
+            }
+            onBlockedChange={setBlocked}
+          />
+        )}
+      </div>
+
+      <aside className="inspection-workbench__side" aria-label={t("inspectionWork.sidePanelLabel")}>
+        <h3>{t("inspectionWork.sidePanelLabel")}</h3>
+        <p>{t("inspectionWork.sidePanelHint")}</p>
+      </aside>
       {pendingSelection !== null && (
         <Modal
           open
