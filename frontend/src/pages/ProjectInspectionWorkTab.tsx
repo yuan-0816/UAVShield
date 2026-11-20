@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Input, Modal, Radio, Segmented, Spin, Tag } from "antd";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { ApiRequestError } from "../api/client";
@@ -300,6 +301,9 @@ export function ProjectInspectionWorkTab({
   const [expandedChapters, setExpandedChapters] = useState<ReadonlySet<string>>(new Set());
   const [blocked, setBlocked] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<Selection | null>(null);
+  // 右欄容器由工作台層渲染，作業編輯器把面板內容 portal 進去，
+  // 讓流程問題、工具、判定、備註、期間與素材固定在畫布右側。
+  const [sideHost, setSideHost] = useState<HTMLElement | null>(null);
 
   // 專案工具頁籤以目前測項作為新增工具的預設加入測項。
   // 即時外部上傳提示也依此判斷目前是否停留在目的素材區。
@@ -391,9 +395,11 @@ export function ProjectInspectionWorkTab({
                           `inspectionWork.status.${work.status}`,
                         )}`,
                       }));
-                    const rowLabel = [item.test_item_id, item.name, ...statuses.map((entry) => entry.label)].join(
-                      " ",
-                    );
+                    const rowLabel = [
+                      item.test_item_id,
+                      item.name,
+                      ...statuses.map((entry) => entry.label),
+                    ].join(" ");
                     return (
                       <li key={item.test_item_id}>
                         <button
@@ -436,6 +442,7 @@ export function ProjectInspectionWorkTab({
             target={selection.target}
             projectTools={projectToolsQuery.data?.tools ?? []}
             toolsLoadFailed={projectToolsQuery.isError}
+            sideHost={sideHost}
             onTargetChange={(target) =>
               requestSelection({ testItemId: selectedItem.test_item_id, target })
             }
@@ -444,9 +451,17 @@ export function ProjectInspectionWorkTab({
         )}
       </div>
 
-      <aside className="inspection-workbench__side" aria-label={t("inspectionWork.sidePanelLabel")}>
-        <h3>{t("inspectionWork.sidePanelLabel")}</h3>
-        <p>{t("inspectionWork.sidePanelHint")}</p>
+      <aside
+        className="inspection-workbench__side"
+        aria-label={t("inspectionWork.sidePanelLabel")}
+        ref={setSideHost}
+      >
+        {selectedItem === null || selection === null ? (
+          <>
+            <h3>{t("inspectionWork.sidePanelLabel")}</h3>
+            <p>{t("inspectionWork.sidePanelHint")}</p>
+          </>
+        ) : null}
       </aside>
       {pendingSelection !== null && (
         <Modal
@@ -474,6 +489,7 @@ function WorkPane({
   target,
   projectTools,
   toolsLoadFailed,
+  sideHost,
   onTargetChange,
   onBlockedChange,
 }: {
@@ -482,6 +498,7 @@ function WorkPane({
   target: InspectionWorkTarget;
   projectTools: ProjectTool[];
   toolsLoadFailed: boolean;
+  sideHost: HTMLElement | null;
   onTargetChange: (target: InspectionWorkTarget) => void;
   onBlockedChange: (blocked: boolean) => void;
 }) {
@@ -566,6 +583,10 @@ function WorkPane({
           work={workQuery.data}
           projectTools={projectTools}
           toolsLoadFailed={toolsLoadFailed}
+          sideHost={sideHost}
+          copyTargets={activeTargets
+            .map((work) => work.target)
+            .filter((workTarget) => workTarget !== target)}
           onSaved={(updated) => {
             queryClient.setQueryData(queryKey, updated);
             void queryClient.invalidateQueries({
@@ -578,14 +599,6 @@ function WorkPane({
           }}
         />
       )}
-      <ProjectInspectionWorkMaterials
-        projectPath={projectPath}
-        testItemId={item.test_item_id}
-        target={target}
-        copyTargets={activeTargets
-          .map((work) => work.target)
-          .filter((workTarget) => workTarget !== target)}
-      />
     </section>
   );
 }
@@ -784,6 +797,8 @@ function WorkEditor({
   work,
   projectTools,
   toolsLoadFailed,
+  sideHost,
+  copyTargets,
   onSaved,
   onBlockedChange,
 }: {
@@ -791,6 +806,8 @@ function WorkEditor({
   work: InspectionWorkResponse;
   projectTools: ProjectTool[];
   toolsLoadFailed: boolean;
+  sideHost: HTMLElement | null;
+  copyTargets: InspectionWorkTarget[];
   onSaved: (work: InspectionWorkResponse) => void;
   onBlockedChange: (blocked: boolean) => void;
 }) {
@@ -2480,181 +2497,6 @@ function WorkEditor({
           }
         />
       )}
-      <section aria-label={t("inspectionWork.tools.areaLabel")}>
-        <h4>{t("inspectionWork.tools.title")}</h4>
-        <div role="group" aria-label={t("inspectionWork.tools.stateLabel")}>
-          <Radio.Group
-            name="work-tools-state"
-            value={toolsState}
-            disabled={locked}
-            onChange={(event) => handleStateChange(event.target.value as InspectionWorkToolState)}
-            options={[
-              { value: "unconfirmed", label: t("inspectionWork.tools.states.unconfirmed") },
-              { value: "using", label: t("inspectionWork.tools.states.using") },
-              { value: "na", label: t("inspectionWork.tools.states.na") },
-            ]}
-          />
-        </div>
-        {toolsState === "using" && (
-          <div>
-            {toolsLoadFailed ? (
-              <Alert type="error" message={t("inspectionWork.tools.loadFailed")} showIcon />
-            ) : candidates.length === 0 ? (
-              <p role="alert">{t("inspectionWork.tools.noCandidates")}</p>
-            ) : (
-              <Checkbox.Group
-                aria-label={t("inspectionWork.tools.candidatesLabel")}
-                value={toolIds}
-                disabled={locked}
-                onChange={(checked) => handleToolToggle(checked as string[])}
-                options={candidates.map((tool) => ({
-                  value: tool.tool_id,
-                  label: `${tool.name}／${tool.version}`,
-                }))}
-              />
-            )}
-            {toolIds.length === 0 && (
-              <p role="alert">{t("inspectionWork.tools.usingRequiresOne")}</p>
-            )}
-          </div>
-        )}
-        {toolsState === "na" && <p>{t("inspectionWork.tools.naHint")}</p>}
-        {toolsState === "unconfirmed" && <p>{t("inspectionWork.tools.unconfirmedHint")}</p>}
-        {completionToolsProblems.length > 0 && (
-          <ul>
-            {completionToolsProblems.map((problem, index) => (
-              <li key={`${problem.problem_type}-${index}`}>
-                {t(problem.message_key, problem.params ?? {})}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <section aria-label={t("inspectionWork.judgment.areaLabel")}>
-        <h4>{t("inspectionWork.judgment.title")}</h4>
-        <div>
-          <Checkbox
-            checked={judgment.notApplicable}
-            disabled={locked}
-            onChange={(event) => handleNotApplicableToggle(event.target.checked)}
-          >
-            {t("inspectionWork.judgment.notApplicable")}
-          </Checkbox>
-        </div>
-        <div role="group" aria-label={t("inspectionWork.judgment.conditionsLabel")}>
-          {criteria.length === 0 ? (
-            <p>{t("inspectionWork.judgment.noCriteria")}</p>
-          ) : (
-            <Checkbox.Group
-              value={criteria
-                .map((_, index) => String(index))
-                .filter((key) => judgment.conditionValues[key] === true)}
-              onChange={(checked) =>
-                handleConditionToggle(checked as (string | number | boolean)[])
-              }
-              disabled={locked || judgment.notApplicable}
-              options={criteria.map((criterion, index) => ({
-                value: String(index),
-                label: criterion,
-              }))}
-            />
-          )}
-        </div>
-        {judgment.notApplicable && <p>{t("inspectionWork.judgment.naHint")}</p>}
-        {missingTexts.length > 0 && (
-          <ul>
-            {missingTexts.map((reason, index) => (
-              <li key={`${index}-${reason}`}>{reason}</li>
-            ))}
-          </ul>
-        )}
-        {completionJudgmentProblems.length > 0 && (
-          <ul>
-            {completionJudgmentProblems.map((problem, index) => (
-              <li key={`${problem.problem_type}-${index}`}>
-                {t(problem.message_key, problem.params ?? {})}
-              </li>
-            ))}
-          </ul>
-        )}
-        <p>
-          {t("inspectionWork.judgment.resultLabel")}：
-          {t(`inspectionWork.canvas.result.${workingResult}`)}
-        </p>
-        {work.formal_result !== null && work.formal_result !== undefined && (
-          <p>
-            {t("inspectionWork.judgment.formalLabel")}：
-            {t(`inspectionWork.canvas.result.${work.formal_result}`)}
-          </p>
-        )}
-        <p>{t("inspectionWork.judgment.workingHint")}</p>
-      </section>
-      <div data-field-path="note">
-        <label>
-          <span>{t("inspectionWork.note")}</span>
-          <Input
-            value={note}
-            placeholder={t("inspectionWork.notePlaceholder")}
-            onChange={(event) => setNote(event.target.value)}
-            onBlur={scheduleNote}
-            status={displayState === "failed" ? "error" : undefined}
-          />
-        </label>
-      </div>
-      <div data-field-path="period">
-        <h4>{t("inspectionPeriod.workTitle")}</h4>
-        <Checkbox
-          checked={mode === "custom"}
-          onChange={(event) =>
-            applyPeriod({
-              mode: event.target.checked ? "custom" : "inherit",
-              start: null,
-              end: null,
-            })
-          }
-          disabled={locked}
-        >
-          {t("inspectionPeriod.custom")}
-        </Checkbox>
-        {mode === "inherit" ? (
-          <p>
-            {work.effective_period?.start != null && work.effective_period?.end != null
-              ? t("inspectionPeriod.inheritEffective", {
-                  start: formatPeriod(work.effective_period.start),
-                  end: formatPeriod(work.effective_period.end),
-                })
-              : t("inspectionPeriod.inheritMissing")}
-          </p>
-        ) : (
-          <div>
-            <PeriodFields
-              start={periodStart}
-              end={periodEnd}
-              onChange={(start, end) => applyPeriod({ mode: "custom", start, end })}
-              fieldPath="period"
-              disabled={locked}
-              issue={issue}
-            />
-            <Button
-              size="small"
-              onClick={() => applyPeriod({ mode: "inherit", start: null, end: null })}
-              disabled={locked}
-            >
-              {t("inspectionPeriod.restoreDefault")}
-            </Button>
-          </div>
-        )}
-        {locked && <p>{t("inspectionPeriod.locked")}</p>}
-        {completionPeriodProblems.length > 0 && (
-          <ul>
-            {completionPeriodProblems.map((problem, index) => (
-              <li key={`${problem.problem_type}-${index}`}>
-                {t(problem.message_key, problem.params ?? {})}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
       <Button
         onMouseDown={() => {
           // Captured before the click moves focus into the trigger itself.
@@ -2814,13 +2656,202 @@ function WorkEditor({
           {deleteFailure !== null && <Alert type="error" message={deleteFailure} showIcon />}
         </Modal>
       )}
-      <InspectionFlowProblemList
-        structure={structure}
-        problems={flowProblems}
-        expanded={flowProblemsExpanded}
-        onToggle={() => setFlowProblemsExpanded((open) => !open)}
-        onLocate={locateFlowProblem}
-      />
+      {sideHost !== null &&
+        createPortal(
+          <>
+            <InspectionFlowProblemList
+              structure={structure}
+              problems={flowProblems}
+              expanded={flowProblemsExpanded}
+              onToggle={() => setFlowProblemsExpanded((open) => !open)}
+              onLocate={locateFlowProblem}
+            />
+            <section aria-label={t("inspectionWork.tools.areaLabel")}>
+              <h4>{t("inspectionWork.tools.title")}</h4>
+              <div role="group" aria-label={t("inspectionWork.tools.stateLabel")}>
+                <Radio.Group
+                  name="work-tools-state"
+                  value={toolsState}
+                  disabled={locked}
+                  onChange={(event) =>
+                    handleStateChange(event.target.value as InspectionWorkToolState)
+                  }
+                  options={[
+                    { value: "unconfirmed", label: t("inspectionWork.tools.states.unconfirmed") },
+                    { value: "using", label: t("inspectionWork.tools.states.using") },
+                    { value: "na", label: t("inspectionWork.tools.states.na") },
+                  ]}
+                />
+              </div>
+              {toolsState === "using" && (
+                <div>
+                  {toolsLoadFailed ? (
+                    <Alert type="error" message={t("inspectionWork.tools.loadFailed")} showIcon />
+                  ) : candidates.length === 0 ? (
+                    <p role="alert">{t("inspectionWork.tools.noCandidates")}</p>
+                  ) : (
+                    <Checkbox.Group
+                      aria-label={t("inspectionWork.tools.candidatesLabel")}
+                      value={toolIds}
+                      disabled={locked}
+                      onChange={(checked) => handleToolToggle(checked as string[])}
+                      options={candidates.map((tool) => ({
+                        value: tool.tool_id,
+                        label: `${tool.name}／${tool.version}`,
+                      }))}
+                    />
+                  )}
+                  {toolIds.length === 0 && (
+                    <p role="alert">{t("inspectionWork.tools.usingRequiresOne")}</p>
+                  )}
+                </div>
+              )}
+              {toolsState === "na" && <p>{t("inspectionWork.tools.naHint")}</p>}
+              {toolsState === "unconfirmed" && <p>{t("inspectionWork.tools.unconfirmedHint")}</p>}
+              {completionToolsProblems.length > 0 && (
+                <ul>
+                  {completionToolsProblems.map((problem, index) => (
+                    <li key={`${problem.problem_type}-${index}`}>
+                      {t(problem.message_key, problem.params ?? {})}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+            <section aria-label={t("inspectionWork.judgment.areaLabel")}>
+              <h4>{t("inspectionWork.judgment.title")}</h4>
+              <div>
+                <Checkbox
+                  checked={judgment.notApplicable}
+                  disabled={locked}
+                  onChange={(event) => handleNotApplicableToggle(event.target.checked)}
+                >
+                  {t("inspectionWork.judgment.notApplicable")}
+                </Checkbox>
+              </div>
+              <div role="group" aria-label={t("inspectionWork.judgment.conditionsLabel")}>
+                {criteria.length === 0 ? (
+                  <p>{t("inspectionWork.judgment.noCriteria")}</p>
+                ) : (
+                  <Checkbox.Group
+                    value={criteria
+                      .map((_, index) => String(index))
+                      .filter((key) => judgment.conditionValues[key] === true)}
+                    onChange={(checked) =>
+                      handleConditionToggle(checked as (string | number | boolean)[])
+                    }
+                    disabled={locked || judgment.notApplicable}
+                    options={criteria.map((criterion, index) => ({
+                      value: String(index),
+                      label: criterion,
+                    }))}
+                  />
+                )}
+              </div>
+              {judgment.notApplicable && <p>{t("inspectionWork.judgment.naHint")}</p>}
+              {missingTexts.length > 0 && (
+                <ul>
+                  {missingTexts.map((reason, index) => (
+                    <li key={`${index}-${reason}`}>{reason}</li>
+                  ))}
+                </ul>
+              )}
+              {completionJudgmentProblems.length > 0 && (
+                <ul>
+                  {completionJudgmentProblems.map((problem, index) => (
+                    <li key={`${problem.problem_type}-${index}`}>
+                      {t(problem.message_key, problem.params ?? {})}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p>
+                {t("inspectionWork.judgment.resultLabel")}：
+                {t(`inspectionWork.canvas.result.${workingResult}`)}
+              </p>
+              {work.formal_result !== null && work.formal_result !== undefined && (
+                <p>
+                  {t("inspectionWork.judgment.formalLabel")}：
+                  {t(`inspectionWork.canvas.result.${work.formal_result}`)}
+                </p>
+              )}
+              <p>{t("inspectionWork.judgment.workingHint")}</p>
+            </section>
+            <div data-field-path="note">
+              <label>
+                <span>{t("inspectionWork.note")}</span>
+                <Input
+                  value={note}
+                  placeholder={t("inspectionWork.notePlaceholder")}
+                  onChange={(event) => setNote(event.target.value)}
+                  onBlur={scheduleNote}
+                  status={displayState === "failed" ? "error" : undefined}
+                />
+              </label>
+            </div>
+            <div data-field-path="period">
+              <h4>{t("inspectionPeriod.workTitle")}</h4>
+              <Checkbox
+                checked={mode === "custom"}
+                onChange={(event) =>
+                  applyPeriod({
+                    mode: event.target.checked ? "custom" : "inherit",
+                    start: null,
+                    end: null,
+                  })
+                }
+                disabled={locked}
+              >
+                {t("inspectionPeriod.custom")}
+              </Checkbox>
+              {mode === "inherit" ? (
+                <p>
+                  {work.effective_period?.start != null && work.effective_period?.end != null
+                    ? t("inspectionPeriod.inheritEffective", {
+                        start: formatPeriod(work.effective_period.start),
+                        end: formatPeriod(work.effective_period.end),
+                      })
+                    : t("inspectionPeriod.inheritMissing")}
+                </p>
+              ) : (
+                <div>
+                  <PeriodFields
+                    start={periodStart}
+                    end={periodEnd}
+                    onChange={(start, end) => applyPeriod({ mode: "custom", start, end })}
+                    fieldPath="period"
+                    disabled={locked}
+                    issue={issue}
+                  />
+                  <Button
+                    size="small"
+                    onClick={() => applyPeriod({ mode: "inherit", start: null, end: null })}
+                    disabled={locked}
+                  >
+                    {t("inspectionPeriod.restoreDefault")}
+                  </Button>
+                </div>
+              )}
+              {locked && <p>{t("inspectionPeriod.locked")}</p>}
+              {completionPeriodProblems.length > 0 && (
+                <ul>
+                  {completionPeriodProblems.map((problem, index) => (
+                    <li key={`${problem.problem_type}-${index}`}>
+                      {t(problem.message_key, problem.params ?? {})}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <ProjectInspectionWorkMaterials
+              projectPath={projectPath}
+              testItemId={work.test_item_id}
+              target={work.target}
+              copyTargets={copyTargets}
+            />
+          </>,
+          sideHost,
+        )}
       <InspectionCompletionProblemList
         structure={structure}
         problems={completionCanvasProblems}

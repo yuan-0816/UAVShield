@@ -922,6 +922,11 @@ body {
   font-size: 13px;
 }
 
+/* 票 30：右欄面板依序直向排列，面板之間保留間距（佔位說明不套用）。 */
+.inspection-workbench__side > * + *:not(p) {
+  margin-top: 12px;
+}
+
 .inspection-work-canvas {
   position: relative;
   margin-top: 16px;
