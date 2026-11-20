@@ -116,6 +116,15 @@ import type { FigureActions, FigureTarget } from "./inspectionFigureNumbers";
 import { InspectionImageEditor } from "./InspectionImageEditor";
 import type { EditState } from "./imageEditState";
 
+/** 規範資料的測項名稱自帶編號（例如「6.2.1 身分鑑別」），而測項列另有編號 span。
+  顯示名稱去掉前導編號，同一個編號不會在列上出現兩次；章節標題不受影響。 */
+function stripLeadingTestId(testItemId: string, name: string): string {
+  if (name === testItemId) {
+    return "";
+  }
+  return name.startsWith(`${testItemId} `) ? name.slice(testItemId.length + 1) : name;
+}
+
 type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
 type Selection = { testItemId: string; target: InspectionWorkTarget };
@@ -413,11 +422,14 @@ export function ProjectInspectionWorkTab({
                           `inspectionWork.status.${work.status}`,
                         )}`,
                       }));
+                    const displayName = stripLeadingTestId(item.test_item_id, item.name);
                     const rowLabel = [
                       item.test_item_id,
-                      item.name,
+                      displayName,
                       ...statuses.map((entry) => entry.label),
-                    ].join(" ");
+                    ]
+                      .filter((part) => part !== "")
+                      .join(" ");
                     return (
                       <li key={item.test_item_id}>
                         <button
@@ -428,7 +440,7 @@ export function ProjectInspectionWorkTab({
                           onClick={() => selectItem(chapter.chapter_id, item)}
                         >
                           <span className="inspection-test-item__id">{item.test_item_id}</span>
-                          <span className="inspection-test-item__name">{item.name}</span>
+                          <span className="inspection-test-item__name">{displayName}</span>
                           <span className="inspection-test-item__statuses">
                             {statuses.map((entry) => (
                               <span

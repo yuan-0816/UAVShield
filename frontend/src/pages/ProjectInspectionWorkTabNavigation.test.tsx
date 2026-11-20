@@ -46,6 +46,14 @@ const workspaceBody = {
             workSummary("UAV_GCS", "work-disabled-joint", "completed", false),
           ],
         },
+        {
+          // 規範資料的名稱自帶編號（moda 規範的「6.2.1 身分鑑別」同型）。
+          test_item_id: "6.1.3",
+          name: "6.1.3 身分鑑別",
+          targets: ["UAV"],
+          mode: null,
+          works: [workSummary("UAV", "work-uav-extra", "not_started", true)],
+        },
       ],
     },
     {
@@ -243,6 +251,21 @@ describe("測項列結構", () => {
     expect(gcs).toHaveClass("inspection-test-item__status--in_progress");
     // 可及名稱分段可讀，不再是重複編號的相連文字。
     expect(row).toHaveAccessibleName("6.1.2 地面站盤查 UAV 已完成 GCS 進行中");
+  });
+
+  it("測項名稱已含編號時，列上的編號只顯示一次", async () => {
+    mockWorkspaceAndWork();
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    const row = screen.getByRole("button", { name: /身分鑑別/ });
+
+    // 編號 span 與名稱 span 各顯示一次，不再出現「6.1.3 6.1.3 身分鑑別」。
+    expect(within(row).getByText("6.1.3")).toBeInTheDocument();
+    expect(within(row).queryByText("6.1.3 身分鑑別")).toBeNull();
+    expect(row).toHaveAccessibleName("6.1.3 身分鑑別 UAV 未開始");
+    expect(row.textContent?.match(/6\.1\.3/g) ?? []).toHaveLength(1);
   });
 });
 
