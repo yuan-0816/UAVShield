@@ -46,3 +46,11 @@
 | Lint | `pnpm --filter uavshield-frontend exec eslint <本次修改檔>` | 通過；`prettier --check` 在基線即對這些檔案失敗（既有 drift），未整檔重寫以避免與平行票衝突 |
 | 合併 | `git merge integration/inspection-workbench`（tip `c3ce3be`） | 無衝突；合併後重跑 Tab、TextInput、Canvas、Decision 皆通過 |
 | E2E | `pnpm test:e2e` | 未執行（整合分支為綠，依指示跳過；本次改動由逐檔 Vitest 覆蓋） |
+
+## Addendum — code review 2 修正（第 1、4 項）
+
+- **草稿機制擴到整個工作台文字輸入**：`useNodeTextDraft` 從 `InspectionWorkCanvas.tsx` 抽出為共用模組 `inspectionTextDraft.ts`，另加 `draftInputProps` 讓原生 `input` 與 antd `Input` 共用同一組 value／onChange／onBlur／composition 處理，不再各自複製。原本逐鍵提交的五個控制項改接本地草稿：情境名稱（`ScenarioFrameNode`）、畫布欄位 token 值（新元件 `FieldTokenValueInput`）、管理欄位面板值（`FieldRow`）、圖說（新元件 `FigureCaptionInput`）、作業備註（新元件 `NoteInput`）。打字只重繪該輸入框本身，失焦才提交一次並走既有自動儲存；組字中到來的失焦照舊延後到 `compositionend`。`onCommit` 改回傳已提交文字，備註用它排程保存，避免同一個事件裡讀到上一次渲染的值。
+- **同一個 tick 內的「提交＋保存」不再讀到舊結構**：`renameScenario`、`fieldValueInput` 改為經 `updateStructure` 同步寫入 `structureRef`，`commitScenarioRename`、`commitFieldValues` 改讀 `structureRef.current`。`updateStructure` 同時取代全檔散落的 `structureRef.current = next; setStructure(next)` 配對（`editQuestion`、`editOptionText`、`editNodeText`、`updateFigureGroups`、`applyWorkUpdate`、`adoptStructureCommand`、`restoreFromHistory`、`moveNodes`、`deleteCommonStep`、`reorderOption`、`answerDecision`、衝突合併路徑），結構寫入只剩一條路徑。
+- **行為變更（規範張力，供審查判斷）**：欄位值的同作用範圍同步由「逐鍵」改為「失焦提交後」——spec.md:304「任一位置變更後同一作用範圍立即同步本機值」與 spec.md:346「文字於失焦或 `Tab` 後保存」互相拉扯，本修正依本票既定的草稿模型取後者。連帶調整：`ProjectInspectionWorkFields.test.tsx` 的「立即同步」案例改為失焦後同步；`ProjectInspectionWorkTab.test.tsx` 與 `ProjectInspectionWorkCopy.test.tsx` 中「打字後立即出現未儲存／停用複製」的斷言改為失焦後成立（複製案例以 `holdWorkPut` 讓保存保持在途）。
+- **審查清單**：已合規（本地草稿＋組字護欄）——節點 textarea 與判斷問題／選項（本票原案）、情境名稱、畫布欄位值、面板欄位值、圖說、作業備註。維持原樣——新增／重新命名／刪除欄位對話框名稱（本地狀態，Enter 由 rc-input 的 `isComposing` 護欄擋下）、素材描述（本地草稿＋按鈕送出）、素材回收區搜尋（只篩選不提交）、期間欄位（antd DatePicker 離散值）、圖片編輯器數值欄位（數值草稿，無組字提交）。
+- **驗證**：`ProjectInspectionWorkTextInput.test.tsx` 新增 4 例（情境名稱與備註各自「打字不重繪畫布＋失焦保存」與「組字中失焦不保存」）、`ProjectInspectionWorkFields.test.tsx` 新增 2 例組字、`ProjectInspectionWorkFigures.test.tsx` 新增 1 例圖說組字，全部先紅後綠；`pnpm typecheck` 與 eslint 於每次提交前通過。

@@ -27,3 +27,8 @@
 - **附帶修正**：三欄使畫布變窄後，fitView 的內容會壓到左下角圖例浮層，e2e 點擊被攔截；圖例純供顯示，改為 `pointer-events: none`（與既有 `.inspection-work-canvas__hint` 一致）。
 - **測試**：`ProjectInspectionWorkTabNavigation.test.tsx` 新增三欄結構（landmark 順序）與測項列分段、可及名稱斷言；`styles.test.ts` 新增三欄格線與畫布高度合約（對修改前的 CSS 會紅：缺選擇器、`480px` 不含 clamp）。逐檔通過：TabNavigation 8、Tab 15、styles 4、Canvas 18、CanvasToolbar 12、TextInput 6、Mode 6、Copy 5、Completion 4、Decision 6、Fields 11、Figures 6、FlowProblems 6、ImageEditor 8、Judgment 4、Period 4（首輪 2 failed、其後三輪全綠，屬已知負載浮動）、ScenarioLifecycle 7、WorkspaceNavigation 7、WorkspacePage 12；`pnpm typecheck` 與 `eslint` 通過。E2E 未跑全套，單檔驗證 formal-inspection-tracer 2/2、external-batch-upload 1/1、unsaved-navigation-guard 2/2 通過；全程未調整任何 e2e selector。
 - **整合**：`integration/inspection-workbench`（0cc1244）與本分支基準相同，merge 結果 already up to date，無衝突。
+
+## Addendum — code review 2 修正（第 2 項）
+
+- **測項列編號不再出現兩次**：規範資料的測項名稱自帶編號（moda 規範的「6.2.1 身分鑑別」同型），而列上另有 `__id` span 與 `aria-label` 開頭的編號，直接使用 `item.name` 會呈現「6.2.1 身分鑑別6.2.1」。新增 `stripLeadingTestId`：顯示名稱去掉前導 `"<test_item_id> "`（名稱恰等於編號時退為空字串），`rowLabel` 組裝時過濾空段；章節標題的 `"<chapter_id> <name>"` 維持原狀。
+- **測試**：`ProjectInspectionWorkTabNavigation.test.tsx` 新增 fixture `6.1.3 6.1.3 身分鑑別` 與案例：`within(row)` 的編號 span 存在、`queryByText("6.1.3 身分鑑別")` 為空、可及名稱為「6.1.3 身分鑑別 UAV 未開始」、`textContent` 中 `6.1.3` 只出現一次；修正前為紅，修正後連同既有 9 例全綠。
