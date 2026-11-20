@@ -172,13 +172,19 @@ describe("檢測方式二態滑桿", () => {
     await expandChapterSix(user);
 
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    expect(screen.queryByRole("radiogroup", { name: "檢測方式" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "UAV 與 GCS 分開檢測" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "UAV＋GCS 共同檢測" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /地面站盤查/ }));
-    expect(screen.getByRole("radio", { name: "UAV 與 GCS 分開檢測" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "UAV＋GCS 共同檢測" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "UAV 與 GCS 分開檢測" })).toBeChecked();
+    // 二態滑桿：兩端是滑桿內的完整方式名稱，不是開關語意。
+    const slider = screen.getByRole("radiogroup", { name: "檢測方式" });
+    expect(within(slider).getByRole("radio", { name: "UAV 與 GCS 分開檢測" })).toBeInTheDocument();
+    expect(within(slider).getByRole("radio", { name: "UAV＋GCS 共同檢測" })).toBeInTheDocument();
+    expect(within(slider).getByRole("radio", { name: "UAV 與 GCS 分開檢測" })).toBeChecked();
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    // 控件本身不再是 AntD Segmented（偏離 14）。
+    expect(document.querySelector(".ant-segmented")).toBeNull();
   });
 
   it("切換前列出將停用及將啟用的作業，確認後送出切換命令", async () => {

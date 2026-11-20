@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Checkbox, Input, Modal, Radio, Segmented, Spin, Tag } from "antd";
+import { Alert, Button, Checkbox, Input, Modal, Radio, Spin, Tag } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -216,16 +216,27 @@ function ModeSwitcher({
 
   return (
     <div>
-      <Segmented
+      {/* 二態滑桿：兩端完整顯示方式名稱，不使用開關／分段按鈕語意（CONTEXT.md:126、spec 工作區與導覽）。 */}
+      <div
+        className="inspection-mode-slider"
+        role="radiogroup"
         aria-label={t("inspectionWork.mode.label")}
-        name="inspection-mode"
-        value={currentMode}
-        options={MODE_OPTIONS.map((option) => ({
-          value: option.value,
-          label: t(option.label),
-        }))}
-        onChange={(value) => openSwitch(value)}
-      />
+      >
+        <span className="inspection-mode-slider__thumb" aria-hidden="true" />
+        {MODE_OPTIONS.map((option) => (
+          <label key={option.value} className="inspection-mode-slider__option">
+            <input
+              type="radio"
+              name="inspection-mode"
+              className="inspection-mode-slider__input"
+              value={option.value}
+              checked={currentMode === option.value}
+              onChange={() => openSwitch(option.value)}
+            />
+            <span className="inspection-mode-slider__text">{t(option.label)}</span>
+          </label>
+        ))}
+      </div>
       {pendingMode !== null && (
         <Modal
           open

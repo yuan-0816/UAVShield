@@ -254,9 +254,11 @@ function buttonRadioOption(container: Page | Locator, name: string): Locator {
     .filter({ hasText: new RegExp(`^${name}$`) });
 }
 
-function segmentedOption(container: Page | Locator, name: string): Locator {
+/** 檢測方式二態滑桿（票 34，原本是 AntD Segmented）：兩端是包住隱藏 radio 的可見標籤，
+    點標籤文字由瀏覽器轉發給 radio。 */
+function modeOption(container: Page | Locator, name: string): Locator {
   return container
-    .locator(".ant-segmented-item-label")
+    .locator(".inspection-mode-slider__option")
     .filter({ hasText: new RegExp(`^${name}$`) });
 }
 
@@ -765,7 +767,7 @@ test("正式流程涵蓋 UAV／GCS 分開測項與共同作業案例並更新進
   // 切換共同作業：涉及已完成作業需再次確認，切換後只剩共同作業參與檢測。
   await gotoSection(page, "檢測作業");
   await openWorkItem(page, "地面站盤查");
-  await segmentedOption(page, "UAV＋GCS 共同檢測").click();
+  await modeOption(page, "UAV＋GCS 共同檢測").click();
   const switchModal = page.locator(".ant-modal").filter({ hasText: "切換檢測方式" });
   await expect(switchModal).toBeVisible();
   await expect(switchModal).toContainText("本次切換涉及已完成作業，請再次確認");

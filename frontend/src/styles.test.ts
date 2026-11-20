@@ -59,3 +59,17 @@ describe("三欄工作台樣式（票 29）", () => {
     expect(height).not.toMatch(/^\d+px$/);
   });
 });
+
+describe("檢測方式二態滑桿樣式（票 34）", () => {
+  it("滑桿以絕對定位拇指依目前狀態移動到對應端", () => {
+    const thumb = ruleBody(".inspection-mode-slider__thumb");
+    expect(thumb).toContain("position: absolute");
+
+    // 共同檢測被選中時，拇指從左端滑到右端（開關語意以外的滑桿視覺）。
+    const jointRule = ruleBody(
+      '.inspection-mode-slider:has(.inspection-mode-slider__input[value="joint"]:checked) .inspection-mode-slider__thumb',
+    );
+    expect(jointRule).toContain("transform");
+    expect(jointRule).toContain("translateX");
+  });
+});
