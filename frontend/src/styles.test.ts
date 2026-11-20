@@ -36,3 +36,26 @@ describe("檢測作業畫布樣式", () => {
     expect(body).toContain("overflow-wrap: anywhere");
   });
 });
+
+describe("三欄工作台樣式（票 29）", () => {
+  it("工作台為導覽欄、畫布主體、右欄的三欄格線", () => {
+    const body = ruleBody(".inspection-workbench");
+    const columns = /grid-template-columns:\s*([^;]+);/.exec(body)?.[1] ?? "";
+
+    // 移除括號內容後數欄位數，避免把 minmax(0, 1fr) 誤算成多欄。
+    const tokens = columns
+      .replace(/\([^)]*\)/g, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+    expect(tokens).toHaveLength(3);
+  });
+
+  it("畫布高度隨視窗伸縮，不寫死固定像素", () => {
+    const body = ruleBody(".inspection-work-canvas__flow");
+    const height = /(?:^|[^-])height:\s*([^;]+);/.exec(body)?.[1]?.trim() ?? "";
+
+    expect(height).toContain("clamp(");
+    expect(height).toContain("100vh");
+    expect(height).not.toMatch(/^\d+px$/);
+  });
+});
