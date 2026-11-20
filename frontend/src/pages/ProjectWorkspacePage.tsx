@@ -800,34 +800,45 @@ function ProjectForm({
 
   return (
     <WorkspaceShell title={t("projectWorkspace.title")}>
-      <dl>
-        <dt>{t("projectWorkspace.projectId")}</dt>
-        <dd>{project.project_id}</dd>
-        <dt>{t("projectWorkspace.path")}</dt>
-        <dd>{project.path}</dd>
-        <dt>{t("projectWorkspace.standard")}</dt>
-        <dd>{`${standard.name || standard.standard_id} ${standard.version}`}</dd>
-      </dl>
+      <header className="workspace-project-header" aria-label={t("projectWorkspace.headerLabel")}>
+        <dl className="workspace-project-identity">
+          <div className="workspace-project-identity-item">
+            <dt>{t("projectWorkspace.projectId")}</dt>
+            <dd className="workspace-project-identity-technical" title={project.project_id}>
+              {project.project_id}
+            </dd>
+          </div>
+          <div className="workspace-project-identity-item">
+            <dt>{t("projectWorkspace.path")}</dt>
+            <dd title={project.path}>{project.path}</dd>
+          </div>
+          <div className="workspace-project-identity-item">
+            <dt>{t("projectWorkspace.standard")}</dt>
+            <dd
+              title={`${standard.name || standard.standard_id} ${standard.version}`}
+            >{`${standard.name || standard.standard_id} ${standard.version}`}</dd>
+          </div>
+        </dl>
 
-      <div>
-        <Tag
-          color={
-            displayState === "saved"
-              ? "success"
-              : displayState === "failed"
-                ? "error"
-                : displayState === "saving"
-                  ? "processing"
-                  : "warning"
-          }
-        >
-          {t(`projectWorkspace.${displayState}`)}
-        </Tag>
-        {dirty && <span>{t("projectWorkspace.unsavedHint")}</span>}
-        {successMessage && <span>{successMessage}</span>}
-      </div>
-
-      <ExternalUploadQr projectPath={project.path} />
+        <div className="workspace-project-status">
+          <Tag
+            color={
+              displayState === "saved"
+                ? "success"
+                : displayState === "failed"
+                  ? "error"
+                  : displayState === "saving"
+                    ? "processing"
+                    : "warning"
+            }
+          >
+            {t(`projectWorkspace.${displayState}`)}
+          </Tag>
+          {dirty && <span>{t("projectWorkspace.unsavedHint")}</span>}
+          {successMessage && <span>{successMessage}</span>}
+          <ExternalUploadQr projectPath={project.path} />
+        </div>
+      </header>
 
       <UploadRealtime
         projectPath={project.path}

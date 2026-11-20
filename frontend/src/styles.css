@@ -92,6 +92,61 @@ body {
   text-decoration: underline;
 }
 
+/* Fixed workspace header: project identity on the left, save state and the
+   external upload entry grouped on the right so they stay readable. */
+.workspace-project-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 12px 0 8px;
+  padding: 8px 12px;
+  background: #ffffff;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}
+
+.workspace-project-identity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  min-width: 0;
+  margin: 0;
+}
+
+.workspace-project-identity-item {
+  min-width: 0;
+}
+
+.workspace-project-identity dt {
+  font-size: 12px;
+  color: #57606a;
+}
+
+.workspace-project-identity dd {
+  margin: 0;
+  font-size: 13px;
+  color: #24292f;
+  overflow-wrap: anywhere;
+}
+
+.workspace-project-identity-technical {
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  color: #57606a;
+}
+
+.workspace-project-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
 .standards-toolbar {
   margin: 20px 0 8px;
 }

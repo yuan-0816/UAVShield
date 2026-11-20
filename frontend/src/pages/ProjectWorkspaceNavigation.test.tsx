@@ -107,6 +107,21 @@ describe("專案總覽預設入口", () => {
     expect(screen.getByText("無人機資安規範 1.0")).toBeInTheDocument();
   });
 
+  it("專案識別碼、路徑與綁定規範固定顯示於工作區頁首", async () => {
+    trackFetch();
+    renderWorkspace();
+
+    const header = await screen.findByLabelText("專案工作區頁首");
+    expect(within(header).getByText(project.project_id)).toBeInTheDocument();
+    expect(within(header).getByText(projectPath)).toBeInTheDocument();
+    expect(within(header).getByText("無人機資安規範 1.0")).toBeInTheDocument();
+    // 儲存狀態與外部上傳入口固定在頁首狀態區，且不混入識別資訊清單。
+    expect(within(header).getByRole("button", { name: "外部上傳" })).toBeInTheDocument();
+    const saveTag = within(header).getByText("已儲存");
+    expect(saveTag).toBeInTheDocument();
+    expect(saveTag.closest("dl")).toBeNull();
+  });
+
   it("由總覽入口分別進入專案資訊與檢測作業", async () => {
     trackFetch();
     const user = userEvent.setup();
