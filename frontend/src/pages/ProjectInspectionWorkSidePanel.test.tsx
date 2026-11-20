@@ -14,6 +14,10 @@ function jsonResponse(body: unknown): Response {
   return { ok: true, status: 200, json: async () => body } as Response;
 }
 
+function errorResponse(status: number, body: unknown): Response {
+  return { ok: false, status, json: async () => body } as Response;
+}
+
 const workspaceBody = {
   project_id: "project-1",
   standard_version_id: "standard-1",
@@ -106,7 +110,14 @@ function requestTarget(url: string, init?: RequestInit): string {
   return new URL(url, "http://localhost").searchParams.get("target") ?? "UAV";
 }
 
-function mockSidePanelApi() {
+type MockOptions = {
+  /** Keep the work GET in flight so the loading placeholder stays observable. */
+  holdWork?: boolean;
+  /** Fail the work GET so the right column shows the load error. */
+  workError?: { status: number; body: unknown };
+};
+
+function mockSidePanelApi(options: MockOptions = {}) {
   const servers: Record<string, Record<string, unknown>> = {
     UAV: workBody("UAV"),
     // The GCS work carries its own tool state and judgment so the switch can
@@ -117,6 +128,13 @@ function mockSidePanelApi() {
       condition_values: { "0": true },
     }),
   };
+  let resolveWork: (() => void) | null = null;
+  const workGate =
+    options.holdWork === true
+      ? new Promise<void>((resolve) => {
+          resolveWork = () => resolve();
+        })
+      : null;
 
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
@@ -159,6 +177,12 @@ function mockSidePanelApi() {
       return jsonResponse({ ...server });
     }
     if (url.includes("/api/inspection-work/work")) {
+      if (workGate !== null) {
+        await workGate;
+      }
+      if (options.workError !== undefined) {
+        return errorResponse(options.workError.status, options.workError.body);
+      }
       const server = servers[requestTarget(url, init)];
       if (server === undefined) {
         throw new Error(`unknown target ${requestTarget(url, init)}`);
@@ -168,7 +192,7 @@ function mockSidePanelApi() {
     throw new Error(`unexpected ${url}`);
   });
 
-  return { servers };
+  return { servers, releaseWork: () => resolveWork?.() };
 }
 
 function renderTab() {
@@ -259,5 +283,48 @@ describe("右側素材與作業面板", () => {
     expect(within(gcsJudgment).getByRole("checkbox", { name: "條件一" })).toBeChecked();
     expect(await within(aside).findByText("照片_GCS")).toBeInTheDocument();
     await waitFor(() => expect(within(aside).queryByText("照片_UAV")).not.toBeInTheDocument());
+  });
+
+  it("選定測項後右欄在作業載入期間顯示載入狀態，載入完成換成面板", async () => {
+    const { releaseWork } = mockSidePanelApi({ holdWork: true });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    // 作業查詢完成前右欄不能是空白窗口（code review 2 第 3 項）。
+    const aside = await screen.findByRole("complementary", { name: "素材與作業面板" });
+    expect(await within(aside).findByText("載入檢測作業中")).toBeInTheDocument();
+    expect(within(aside).queryByRole("region", { name: "本作業使用工具" })).toBeNull();
+
+    releaseWork();
+
+    expect(
+      await within(aside).findByRole("region", { name: "本作業使用工具" }),
+    ).toBeInTheDocument();
+    expect(within(aside).queryByText("載入檢測作業中")).toBeNull();
+  });
+
+  it("作業載入失敗時右欄顯示可理解的失敗原因", async () => {
+    mockSidePanelApi({
+      workError: {
+        status: 500,
+        body: {
+          code: "inspection_work_read_failed",
+          message_key: "errors.unexpected",
+          field_path: null,
+          params: {},
+          issues: [],
+        },
+      },
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const aside = await screen.findByRole("complementary", { name: "素材與作業面板" });
+    expect(await within(aside).findByText("無法載入檢測作業")).toBeInTheDocument();
+    expect(within(aside).getByText("發生未預期的錯誤")).toBeInTheDocument();
+    // 主欄保留測項標題與對象切換，失敗原因在右欄脈絡中可理解。
+    expect(screen.getByRole("region", { name: "檢測對象作業" })).toBeInTheDocument();
   });
 });

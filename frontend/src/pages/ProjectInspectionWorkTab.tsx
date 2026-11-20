@@ -547,6 +547,19 @@ function WorkPane({
 
   const activeTargets = item.works.filter((work) => work.is_active);
 
+  // 作業查詢完成前右欄不能空白：載入與失敗狀態 portal 進 sideHost，作業編輯器
+  // 掛上後由它的面板接管同一個容器（code review 2 第 3 項）。
+  const sideStatus = workQuery.isPending ? (
+    <Spin tip={t("inspectionWork.loading")} />
+  ) : workQuery.isError ? (
+    <Alert
+      type="error"
+      message={t("inspectionWork.loadFailed")}
+      description={translateApiError(t, workQuery.error)}
+      showIcon
+    />
+  ) : null;
+
   return (
     <section aria-label={t("inspectionWork.workLabel")}>
       <h3>
@@ -597,15 +610,8 @@ function WorkPane({
         }}
       />
 
-      {workQuery.isPending && <Spin tip={t("inspectionWork.loading")} />}
-      {workQuery.isError && (
-        <Alert
-          type="error"
-          message={t("inspectionWork.loadFailed")}
-          description={translateApiError(t, workQuery.error)}
-          showIcon
-        />
-      )}
+      {sideStatus !== null &&
+        (sideHost !== null ? createPortal(sideStatus, sideHost) : sideStatus)}
       {workQuery.isSuccess && (
         <WorkEditor
           key={`${workQuery.data.work_id}-${copyEpoch}`}
