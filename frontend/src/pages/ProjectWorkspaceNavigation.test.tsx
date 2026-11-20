@@ -158,6 +158,23 @@ describe("專案總覽預設入口", () => {
 });
 
 describe("專案主導覽收合", () => {
+  it("收合切換以圖示按鈕呈現且保留完整名稱", async () => {
+    trackFetch();
+    const user = userEvent.setup();
+    renderWorkspace();
+
+    const collapseToggle = await screen.findByRole("button", { name: "收合主導覽" });
+    expect(collapseToggle.querySelector("svg")).not.toBeNull();
+    expect(collapseToggle.textContent).toBe("");
+    expect(collapseToggle).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(collapseToggle);
+    const expandToggle = await screen.findByRole("button", { name: "展開主導覽" });
+    expect(expandToggle.querySelector("svg")).not.toBeNull();
+    expect(expandToggle.textContent).toBe("");
+    expect(expandToggle).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("進入檢測作業預設收合、離開後恢復展開且可手動控制", async () => {
     trackFetch();
     const user = userEvent.setup();

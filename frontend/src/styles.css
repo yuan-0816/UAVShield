@@ -651,12 +651,28 @@ body {
 
 .project-nav-toggle {
   align-self: flex-start;
-  padding: 4px 8px;
-  border: 0;
-  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: #ffffff;
   color: #1f6feb;
   font: inherit;
   cursor: pointer;
+}
+
+.project-nav-toggle:hover {
+  background: #eef3fd;
+}
+
+.project-nav-toggle-icon {
+  display: block;
+  pointer-events: none;
 }
 
 .project-overview-entries {
