@@ -117,6 +117,7 @@
    移動節點即時擴張、推開下方情境、同寬同步（CONTEXT.md:62-66、US50-US52）。涉及 inspectionCanvasLayout.ts 與 InspectionWorkCanvas.tsx 拖曳流程。
 7. **票 G：共用步驟手動連線範圍（中，需先做規格決策）**
    validation:34 與 spec.md:286 衝突（手動跨情境連線對外層線系統管理），須先確認採何者，再決定是否調整 canConnect 或維持現狀並更新驗證記錄。
+   已裁決（2026-11-20）：系統管理為準，舊驗證記錄不再適用。
 8. **票 H：控件與文案收尾（低）**
    二態滑桿替換 Segmented（CONTEXT.md:126）、測項列狀態標籤視覺、測項導覽首次展開規則（偏離 14、15）。
 
