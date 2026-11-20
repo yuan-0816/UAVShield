@@ -16,4 +16,4 @@
 
 **Blocked by:** 29 — 建立三欄工作台骨架與測項導覽清單
 
-**Status:** ready-for-agent
+**Status:** claimed
