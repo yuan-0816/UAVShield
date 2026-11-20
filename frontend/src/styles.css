@@ -786,13 +786,150 @@ body {
   color: #b42318;
 }
 
+/* 票 29：三欄工作台骨架 —— 測項導覽欄、可伸縮畫布主體、右欄面板（內容由票 30 補齊）。 */
+.inspection-workbench {
+  display: grid;
+  grid-template-columns: minmax(184px, 220px) minmax(0, 1fr) minmax(240px, 330px);
+  gap: 16px;
+  align-items: start;
+}
+
+.inspection-workbench__nav {
+  min-width: 0;
+  padding-right: 12px;
+  border-right: 1px solid #e5e7eb;
+}
+
+.inspection-workbench__main {
+  min-width: 0;
+}
+
+.inspection-workbench__chapter h3 {
+  margin: 0;
+}
+
+.inspection-workbench__chapter h3 button {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inspection-workbench__chapter h3 button:hover {
+  background: #eef3fd;
+}
+
+.inspection-workbench__items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 測項列：編號、名稱與各對象狀態標籤分段呈現，避免裸文字相連。 */
+.inspection-test-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inspection-test-item:hover,
+.inspection-test-item[aria-pressed="true"] {
+  background: #eef3fd;
+}
+
+.inspection-test-item__id {
+  font-size: 12px;
+  color: #57606a;
+}
+
+.inspection-test-item__name {
+  font-weight: 600;
+}
+
+.inspection-test-item__statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.inspection-test-item__status {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #eaeef2;
+  color: #57606a;
+  font-size: 12px;
+}
+
+.inspection-test-item__status--in_progress {
+  background: #fff8c5;
+  color: #7d4e00;
+}
+
+.inspection-test-item__status--completed {
+  background: #dafbe1;
+  color: #067647;
+}
+
+.inspection-workbench__side {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #f6f8fa;
+}
+
+/* 窄畫面降欄：小視窗把右欄移到下方、再退化為單欄，
+   避免三欄最小寬度把畫布與工具列擠出視野（e2e 480px 窄畫面檢查）。 */
+@media (max-width: 1100px) {
+  .inspection-workbench {
+    grid-template-columns: minmax(160px, 200px) minmax(0, 1fr);
+  }
+
+  .inspection-workbench__side {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 720px) {
+  .inspection-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.inspection-workbench__side h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.inspection-workbench__side p {
+  margin: 0;
+  color: #57606a;
+  font-size: 13px;
+}
+
 .inspection-work-canvas {
   position: relative;
   margin-top: 16px;
 }
 
+/* 畫布為工作台可伸縮主體：高度隨視窗變化，440px 只是可用下限（票 29）。 */
 .inspection-work-canvas__flow {
-  height: 480px;
+  height: clamp(440px, calc(100vh - 320px), 960px);
   border: 1px solid #d0d7de;
   border-radius: 6px;
   background: #f6f8fa;
@@ -1498,6 +1635,8 @@ body {
 }
 
 .inspection-work-canvas__legend {
+  /* 圖例純供顯示；窄畫布下浮層會蓋住節點，點擊須穿透到下方元素（票 29）。 */
+  pointer-events: none;
   padding: 6px 10px;
   border: 1px solid #d0d7de;
   border-radius: 6px;

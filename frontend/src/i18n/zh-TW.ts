@@ -888,6 +888,8 @@ export const zhTW = {
     inspectionWork: {
       title: "檢測作業",
       navLabel: "章節與測項導覽",
+      sidePanelLabel: "素材與作業面板",
+      sidePanelHint: "此區將顯示目前檢測對象的流程問題、本作業使用工具、本作業判定、照片區與檔案室。",
       workLabel: "檢測對象作業",
       loading: "載入檢測作業中",
       loadFailed: "無法載入檢測作業",

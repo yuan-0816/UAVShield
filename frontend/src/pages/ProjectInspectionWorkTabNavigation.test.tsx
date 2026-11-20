@@ -171,6 +171,53 @@ describe("測項導覽章節分組", () => {
   });
 });
 
+describe("三欄工作台骨架", () => {
+  it("測項導覽、作業主體與右欄面板在同一容器內依序排列", async () => {
+    mockWorkspaceAndWork();
+    const user = userEvent.setup();
+    renderTab();
+
+    const nav = await screen.findByRole("navigation", { name: "章節與測項導覽" });
+    const side = screen.getByRole("complementary", { name: "素材與作業面板" });
+    const hint = screen.getByText("請選擇一個測項以載入檢測作業");
+
+    expect(side.parentElement).toBe(nav.parentElement);
+    expect(nav.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(hint.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    await user.click(screen.getByRole("button", { name: /機體盤查/ }));
+    const work = await screen.findByRole("region", { name: "檢測對象作業" });
+    expect(work.closest("aside")).toBeNull();
+    expect(nav.compareDocumentPosition(work) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(work.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  });
+});
+
+describe("測項列結構", () => {
+  it("測項列分段呈現編號、名稱與各對象狀態標籤", async () => {
+    mockWorkspaceAndWork();
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    const row = screen.getByRole("button", { name: /地面站盤查/ });
+
+    const id = within(row).getByText("6.1.2");
+    const name = within(row).getByText("地面站盤查");
+    const uav = within(row).getByText("UAV 已完成");
+    const gcs = within(row).getByText("GCS 進行中");
+
+    // 編號先於名稱，形成章節到測項的層級順序。
+    expect(id.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    // 各對象狀態集中在獨立狀態區，不與編號、名稱裸文字相連。
+    expect(uav.parentElement).toBe(gcs.parentElement);
+    expect(uav.parentElement).not.toBe(row);
+    // 可及名稱分段可讀，不再是重複編號的相連文字。
+    expect(row).toHaveAccessibleName("6.1.2 地面站盤查 UAV 已完成 GCS 進行中");
+  });
+});
+
 describe("測項狀態呈現與預設選擇", () => {
   it("單一 UAV 測項顯示 UAV 狀態並直接開啟 UAV 作業", async () => {
     mockWorkspaceAndWork();
