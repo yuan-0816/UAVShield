@@ -47,6 +47,7 @@ import {
   SYSTEM_START_ID,
   type CanvasPoint,
   type CanvasScenario,
+  type CanvasSize,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
 import { computeScenarioPath, type PathState, type ScenarioPath } from "./inspectionActivePath";
@@ -1208,8 +1209,14 @@ function CanvasFlow({
 }: InspectionWorkCanvasProps) {
   const { t } = useTranslation();
   const flow = useReactFlow();
-  const layout = buildCanvasLayout(structure);
   const [dragPositions, setDragPositions] = useState<Record<string, CanvasPoint>>({});
+  // React Flow reports real node sizes through dimension changes; frames are
+  // sized from these instead of the estimated constants (ticket 27).
+  const [measuredSizes, setMeasuredSizes] = useState<Record<string, CanvasSize>>({});
+  const layout = buildCanvasLayout(structure, {
+    nodeSizes: measuredSizes,
+    dragPositions,
+  });
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [reconnectId, setReconnectId] = useState<string | null>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
@@ -1480,10 +1487,29 @@ function CanvasFlow({
 
   function handleNodesChange(changes: NodeChange<CanvasFlowNode>[]): void {
     const positions: Record<string, CanvasPoint> = {};
+    const sizes: Record<string, CanvasSize> = {};
     for (const change of changes) {
       if (change.type === "position" && change.position !== undefined) {
         positions[change.id] = change.position;
       }
+      if (change.type === "dimensions" && change.dimensions !== undefined) {
+        sizes[change.id] = change.dimensions;
+      }
+    }
+    // Only commit sizes that actually changed, otherwise every React Flow
+    // re-measure would schedule a render of our own.
+    if (Object.keys(sizes).length > 0) {
+      setMeasuredSizes((previous) => {
+        let changed = false;
+        for (const [id, size] of Object.entries(sizes)) {
+          const known = previous[id];
+          if (known === undefined || known.width !== size.width || known.height !== size.height) {
+            changed = true;
+            break;
+          }
+        }
+        return changed ? { ...previous, ...sizes } : previous;
+      });
     }
     // While a scenario frame is dragged by its title bar, its inner nodes
     // follow with the same offset so the whole frame moves as one piece.
@@ -1663,11 +1689,11 @@ function CanvasFlow({
       },
       zIndex: 1,
       width: CANVAS_LAYOUT.step.width,
-      height: CANVAS_LAYOUT.step.height + figureBlockHeight(step),
-      style: {
-        width: CANVAS_LAYOUT.step.width,
-        height: CANVAS_LAYOUT.step.height + figureBlockHeight(step),
-      },
+      // US78: 固定寬度、高度依內容增高。initialHeight 只是量測前的預估值，
+      // React Flow 量測到實際高度後會以 dimension change 回報（ticket 27）。
+      initialHeight: CANVAS_LAYOUT.step.height + figureBlockHeight(step),
+      measured: measuredSizes[id],
+      style: { width: CANVAS_LAYOUT.step.width },
     });
   });
   if (structure.common_steps.length === 0) {
@@ -1785,9 +1811,13 @@ function CanvasFlow({
         dragHandle: DRAG_HANDLE_SELECTOR,
         className: `inspection-path--${pathState}`,
         zIndex: 1,
+        // US78: 固定寬度、高度依內容增高。寬度寫死，高度只在量測前用
+        // initialHeight 估算；量測後由 React Flow 回報的 dimension change 接管，
+        // 情境框再依實測值擴張（ticket 27）。
         width: size.width,
-        height: size.height,
-        style: { width: size.width, height: size.height },
+        initialHeight: size.height,
+        measured: measuredSizes[id],
+        style: { width: size.width },
       };
       if (node.kind === "result") {
         nodes.push({

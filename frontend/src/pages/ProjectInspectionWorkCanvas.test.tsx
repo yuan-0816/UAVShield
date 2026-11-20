@@ -9,6 +9,7 @@ import type {
   InspectionConnection,
   InspectionScenario,
 } from "../api/inspectionWork";
+import { CANVAS_LAYOUT } from "./inspectionCanvasLayout";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 
 // React Flow rendering makes these interaction tests heavier than average, and
@@ -913,5 +914,75 @@ describe("檢測作業畫布操作與結果節點", () => {
     expect(position?.x ?? 0).toBeGreaterThan(16);
     expect(position?.y ?? 0).toBeGreaterThanOrEqual(64);
     expect(api.putBodies).toHaveLength(1);
+  });
+});
+
+describe("檢測作業畫布實際量測與溢出（ticket 27）", () => {
+  type CapturedFlow = {
+    nodes?: Array<Record<string, unknown>>;
+    onNodesChange?: (changes: unknown[]) => void;
+  };
+
+  function captured(): CapturedFlow {
+    const flow = capturedFlow.current;
+    if (flow === null) {
+      throw new Error("ReactFlow props 尚未被攔截");
+    }
+    return flow as CapturedFlow;
+  }
+
+  it("內容節點固定寬度、高度不寫死，交給量測決定（US78）", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    const entry = captured().nodes?.find((node) => node["id"] === "node-2");
+    expect(entry).toBeDefined();
+    const style = entry?.["style"] as Record<string, unknown>;
+    expect(style).not.toHaveProperty("height");
+    expect(style["width"]).toBe(CANVAS_LAYOUT.operation.width);
+    expect(entry?.["initialHeight"]).toBe(CANVAS_LAYOUT.operation.height);
+  });
+
+  it("節點實測長大時情境框跟著擴張", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    const frame = frameOf("scenario-1");
+    expect(frame.style.height).toBe("220px");
+
+    act(() => {
+      captured().onNodesChange?.([
+        { type: "dimensions", id: "node-2", dimensions: { width: 200, height: 400 } },
+      ]);
+    });
+
+    // 預設位置 y = 標題列 48 + 內距 16 = 64；框高 = 64 + 400 + 內距 16。
+    await waitFor(() => expect(frameOf("scenario-1").style.height).toBe("480px"));
+  });
+
+  it("拖曳中的節點位置納入情境框尺寸", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    act(() => {
+      captured().onNodesChange?.([
+        { type: "position", id: "node-2", position: { x: 600, y: 600 }, dragging: true },
+      ]);
+    });
+
+    const expected =
+      600 + CANVAS_LAYOUT.operation.height + CANVAS_LAYOUT.scenarioPadding;
+    await waitFor(() =>
+      expect(frameOf("scenario-1").style.height).toBe(`${expected}px`),
+    );
   });
 });
