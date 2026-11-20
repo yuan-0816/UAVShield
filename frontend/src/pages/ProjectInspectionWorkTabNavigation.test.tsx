@@ -153,6 +153,31 @@ describe("測項導覽章節分組", () => {
     expect(screen.getByText("通行防護")).toBeInTheDocument();
   });
 
+  it("首次進入測項只展開所在章節，其他章節收合，之後自行展開的保留", async () => {
+    mockWorkspaceAndWork();
+    const user = userEvent.setup();
+    renderTab();
+
+    // 使用者先自行展開兩個章節。
+    await user.click(await screen.findByRole("button", { name: "8.1 一般安全" }));
+    await user.click(screen.getByRole("button", { name: "6 無人機系統" }));
+    expect(screen.getByText("通行防護")).toBeInTheDocument();
+
+    // 首次進入測項：只保留目前測項所屬章節展開（CONTEXT.md:42、US11）。
+    await user.click(screen.getByRole("button", { name: /機體盤查/ }));
+    expect(await screen.findByRole("heading", { name: "測項 6.1.1・UAV" })).toBeInTheDocument();
+    expect(screen.queryByText("通行防護")).not.toBeInTheDocument();
+
+    // 使用者之後自行展開的章節不被重設。
+    await user.click(screen.getByRole("button", { name: "8.1 一般安全" }));
+    expect(await screen.findByText("通行防護")).toBeInTheDocument();
+
+    // 切換測項只補展開所在章節，不收合其他章節。
+    await user.click(screen.getByRole("button", { name: /通行防護/ }));
+    expect(await screen.findByRole("heading", { name: "測項 8.1.1・GCS" })).toBeInTheDocument();
+    expect(screen.getByText("機體盤查")).toBeInTheDocument();
+  });
+
   it("首次進入測項只展開其所在章節，切換測項不重設既有展開狀態", async () => {
     mockWorkspaceAndWork();
     const user = userEvent.setup();

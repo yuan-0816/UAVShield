@@ -340,8 +340,14 @@ export function ProjectInspectionWorkTab({
   }
 
   function selectItem(chapterId: string, item: InspectionTestItemNav): void {
+    // 首次進入測項只展開所在章節、其他章節維持收合（CONTEXT.md:42、US11）；
+    // 之後切換測項只補展開所在章節，不重設使用者自行展開的章節。
     setExpandedChapters((previous) =>
-      previous.has(chapterId) ? previous : new Set(previous).add(chapterId),
+      selection === null
+        ? new Set([chapterId])
+        : previous.has(chapterId)
+          ? previous
+          : new Set(previous).add(chapterId),
     );
     requestSelection({ testItemId: item.test_item_id, target: defaultTarget(item) });
   }
