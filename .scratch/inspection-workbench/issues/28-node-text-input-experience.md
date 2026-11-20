@@ -8,12 +8,41 @@
 
 **驗收標準:**
 
-- [ ] 注音中文連續輸入不卡頓、不中斷、游標不跳（模擬 composition 事件的測試）
-- [ ] 打字過程不會每鍵重繪整張畫布（本地狀態 + 失焦提交）
-- [ ] 自動儲存進行中，正在編輯的文字框仍可繼續輸入
-- [ ] 失焦後仍依統一自動儲存協調器保存，四種儲存狀態顯示不變
-- [ ] 受影響 Vitest 逐檔通過、`pnpm typecheck` 通過
+- [x] 注音中文連續輸入不卡頓、不中斷、游標不跳（模擬 composition 事件的測試）
+- [x] 打字過程不會每鍵重繪整張畫布（本地狀態 + 失焦提交）
+- [x] 自動儲存進行中，正在編輯的文字框仍可繼續輸入
+- [x] 失焦後仍依統一自動儲存協調器保存，四種儲存狀態顯示不變
+- [x] 受影響 Vitest 逐檔通過、`pnpm typecheck` 通過
 
 **Blocked by:** None — can start immediately.
 
-**Status:** claimed
+**Status:** resolved
+
+## Answer
+
+**做了什麼**（三個疊加根因全部修復，改動集中於 `InspectionWorkCanvas.tsx` 與 `ProjectInspectionWorkTab.tsx`）
+
+1. 每鍵重繪整張畫布 → 節點本地狀態 + 失焦提交（commit `015b94a`）
+   - 新增 `useNodeTextDraft` hook 與 `NodeTextInput` 元件：操作、結果、共用步驟 textarea 與判斷問題／選項輸入框在元件內維護草稿。打字只重繪該輸入框本身，失焦時才把整段文字一次提交到結構快照，再走既有 `commitNodeText` → 統一自動儲存排程與 undo burst 記錄；欄位／圖組的插入與移除仍走離散提交。
+   - `editQuestion`、`editOptionText` 改為同步寫入 `structureRef`（與 `editNodeText` 既有模式相同），讓「提交 + 失焦」在同一個事件內完成時不會讀到舊結構而漏掉排程。
+2. 存檔期間文字框被停用 → 文字控制項只受 `locked` 控制（commit `e27fdd6`）
+   - `TextEditData`、`ScenarioData`、`DecisionData` 新增 `textBlocked`：textarea、欄位值輸入、判斷問題／選項、情境名稱輸入框在 unsaved / saving / failed 期間保持可輸入，只有已完成作業（`locked`）才停用；按鈕、選單與結構命令維持原本完整的 `commandsBlocked`。
+3. 無注音組字防護 → `onCompositionStart` / `onCompositionEnd` 護欄（commit `564cf13`）
+   - 組字期間不提交、不排程儲存、不讀取選取游標（`onSelect` 的 `trackCursor` 跳過）；組字中到來的失焦延後到 `compositionend` 才提交，候選視窗與游標不會被打斷或重設。
+
+**行為變更**
+
+- 流程問題數量與節點紅色標記改為失焦提交後更新（原本逐鍵即時）：結構快照不再逐字元更新，`ProjectInspectionWorkFlowProblems.test.tsx` 兩個案例改為失焦後斷言，與新的提交時機一致。
+- 組字結束但未失焦仍不排程保存，符合 spec「連續輸入只更新本機狀態、失焦或 Tab 後保存」；四種儲存狀態（未儲存／儲存中／已儲存／儲存失敗）顯示與失敗保留本機內容、重新儲存的行為不變。
+- 未納入本票範圍（不在偏離報告根因引用的行號內）：圖說輸入與作業備註仍為逐鍵頁級狀態。
+
+**驗證（逐檔執行與結果）**
+
+| 項目 | 命令 | 結果 |
+| --- | --- | --- |
+| 新測試 | `pnpm --filter uavshield-frontend exec vitest run src/pages/ProjectInspectionWorkTextInput.test.tsx` | 通過 6/6（本地狀態不重繪畫布、組字期間失焦延後提交、組字不排程保存、判斷問題組字、儲存中與失敗後仍可輸入） |
+| 受影響逐檔 | `vitest run <各檔>`：Canvas、Decision、Fields、Figures、FlowProblems、ScenarioLifecycle、Completion、Tab、Materials、Judgment、Period、Mode、Copy、CanvasToolbar、ImageEditor、TabNavigation、autosave | 逐檔全數通過（合併前後各跑一批；期間 3 次 5 秒逾時為已知整包負載 flake，單檔重跑皆通過） |
+| 型別檢查 | `pnpm typecheck` | 通過（pyright 0 errors，`tsc --noEmit` 無錯誤） |
+| Lint | `pnpm --filter uavshield-frontend exec eslint <本次修改檔>` | 通過；`prettier --check` 在基線即對這些檔案失敗（既有 drift），未整檔重寫以避免與平行票衝突 |
+| 合併 | `git merge integration/inspection-workbench`（tip `c3ce3be`） | 無衝突；合併後重跑 Tab、TextInput、Canvas、Decision 皆通過 |
+| E2E | `pnpm test:e2e` | 未執行（整合分支為綠，依指示跳過；本次改動由逐檔 Vitest 覆蓋） |
