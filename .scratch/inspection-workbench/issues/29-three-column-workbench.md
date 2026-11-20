@@ -9,12 +9,21 @@
 
 **驗收標準:**
 
-- [ ] 檢測作業頁呈現三欄：測項導覽｜畫布｜右欄面板
-- [ ] 測項列顯示章節層級與對象狀態標籤，不再是重複編號的裸文字
-- [ ] 畫布為可伸縮主體，無固定 480px 限制
-- [ ] 章節分組、首次只展開所在章節等導覽規則符合 spec
-- [ ] 受影響 Vitest 逐檔通過、`pnpm typecheck` 通過
+- [x] 檢測作業頁呈現三欄：測項導覽｜畫布｜右欄面板
+- [x] 測項列顯示章節層級與對象狀態標籤，不再是重複編號的裸文字
+- [x] 畫布為可伸縮主體，無固定 480px 限制
+- [x] 章節分組、首次只展開所在章節等導覽規則符合 spec
+- [x] 受影響 Vitest 逐檔通過、`pnpm typecheck` 通過
 
 **Blocked by:** 27 — 修復畫布視覺缺陷（畫布尺寸模型需先改為實際量測）
 
-**Status:** ready-for-agent
+**Status:** resolved
+
+## Answer
+
+- **三欄骨架**：`ProjectInspectionWorkTab` 外層改為 `.inspection-workbench` grid（`ProjectInspectionWorkTab.tsx`）：測項導覽 `nav`｜作業主體 `div`｜右欄 `aside` 佔位（i18n `inspectionWork.sidePanelLabel`／`sidePanelHint`，票 30 補右欄內容）。欄寬參考 Prototype A（184px／1fr／330px），1100px 以下右欄移到下方、720px 以下退化為單欄，避免三欄最小寬度把畫布與工具列擠出視野。
+- **測項列**：改為編號 `__id`、名稱 `__name`、狀態區 `__statuses` 分段結構，狀態標籤依三態上色（`__status--in_progress`／`--completed`）；整列以 `aria-label`（編號、名稱、各對象狀態）提供可及名稱，狀態文字仍屬整列點擊（US13、CONTEXT:46）。章節分組、陣列順序、首次只展開所在章節與票 02 專案主導覽收合行為皆維持原狀。
+- **畫布**：`.inspection-work-canvas__flow` 由固定 `height: 480px` 改為 `height: clamp(440px, calc(100vh - 320px), 960px)`，高度隨視窗伸縮。
+- **附帶修正**：三欄使畫布變窄後，fitView 的內容會壓到左下角圖例浮層，e2e 點擊被攔截；圖例純供顯示，改為 `pointer-events: none`（與既有 `.inspection-work-canvas__hint` 一致）。
+- **測試**：`ProjectInspectionWorkTabNavigation.test.tsx` 新增三欄結構（landmark 順序）與測項列分段、可及名稱斷言；`styles.test.ts` 新增三欄格線與畫布高度合約（對修改前的 CSS 會紅：缺選擇器、`480px` 不含 clamp）。逐檔通過：TabNavigation 8、Tab 15、styles 4、Canvas 18、CanvasToolbar 12、TextInput 6、Mode 6、Copy 5、Completion 4、Decision 6、Fields 11、Figures 6、FlowProblems 6、ImageEditor 8、Judgment 4、Period 4（首輪 2 failed、其後三輪全綠，屬已知負載浮動）、ScenarioLifecycle 7、WorkspaceNavigation 7、WorkspacePage 12；`pnpm typecheck` 與 `eslint` 通過。E2E 未跑全套，單檔驗證 formal-inspection-tracer 2/2、external-batch-upload 1/1、unsaved-navigation-guard 2/2 通過；全程未調整任何 e2e selector。
+- **整合**：`integration/inspection-workbench`（0cc1244）與本分支基準相同，merge 結果 already up to date，無衝突。
