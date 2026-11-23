@@ -396,7 +396,7 @@ UAVShield 第一版已能建立、開啟及維護檢測專案，管理檢測規�
 
 ## Further Notes
 
-- 本規格的產品決策來源優先順序為 `CONTEXT.md`、已完成的訪談狀態、Prototype A reconciliation handoff、Prototype A validation handoff；Prototype 程式本身不是需求來源。
+- 本規格的產品決策來源優先順序為 `CONTEXT.md`、已完成的訪談狀態、Prototype A reconciliation handoff、Prototype A validation handoff；Prototype 程式本身不是需求來源。兩份 handoff 的永久副本保存在 `.scratch/inspection-workbench/uavshield-prototype-a-reconciliation-handoff-2026-11-17.md` 與 `.scratch/inspection-workbench/uavshield-prototype-a-validation-handoff-2026-11-17.md`——審查、實作或驗收需要比對「已驗證的互動與版面決策」時讀取 repo 內副本；原 Temp 路徑可能已被系統清理，不再使用。
 - Prototype A 已驗證的核心操作包含單一畫布、七組工具列、共用步驟可省略、空白情境後建立第一步、節點「＋」新增結果、手動連線與改接、流程問題定位、未啟用分支、情境移出與恢復、右側工具與判定，以及完成檢測阻擋。正式建置需以本規格資料與 API 邊界重新實作。
 - 既有正式系統仍遵守專案身分與路徑分離、已使用規範不可變、JSON 設定、後端擁有檔案、Windows-only、React／FastAPI、OpenAPI 型別、伺服器狀態與未保存編輯狀態分離，以及專案原子寫入等 ADR。
 - 其他設備上傳造成一個必要的新網路安全邊界。它不推翻主要後端 loopback-only 決策；實作 ticket 必須先建立對應 ADR，再建置受限 ingress。
