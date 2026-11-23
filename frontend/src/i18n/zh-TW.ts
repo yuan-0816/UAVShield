@@ -3,6 +3,8 @@ export const zhTW = {
     app: {
       name: "UAVShield",
       backToHome: "回首頁",
+      managementNavigation: "系統管理",
+      systemManagement: "系統管理",
     },
     home: {
       title: "系統首頁",
@@ -800,16 +802,8 @@ export const zhTW = {
       },
     },
     projectOpen: {
-      title: "開啟專案",
-      loading: "載入中",
-      path: "專案資料夾",
-      pathPlaceholder: "請選擇或輸入包含專案設定的資料夾完整路徑",
-      pickFolder: "選擇資料夾",
-      picking: "選擇視窗已開啟，若未看到請查看工作列",
-      pickerCanceled: "已取消選擇",
-      open: "開啟專案",
-      opening: "開啟中",
-      openFailed: "無法開啟專案",
+      picking: "正在選擇資料夾",
+      opening: "正在開啟專案",
     },
     unsavedGuard: {
       title: "尚有未儲存的變更",
@@ -1120,7 +1114,8 @@ export const zhTW = {
       title: "檢測作業",
       navLabel: "章節與測項導覽",
       sidePanelLabel: "素材與作業面板",
-      sidePanelHint: "此區將顯示目前檢測對象的流程問題、本作業使用工具、本作業判定、照片區與檔案室。",
+      sidePanelHint:
+        "此區將顯示目前檢測對象的流程問題、本作業使用工具、本作業判定、照片區與檔案室。",
       workLabel: "檢測對象作業",
       loading: "載入檢測作業中",
       loadFailed: "無法載入檢測作業",

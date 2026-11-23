@@ -263,10 +263,7 @@ function PhotoThumb({ name, onOpen }: { name: string; onOpen?: (name: string) =>
 function NodeDragHandle() {
   const { t } = useTranslation();
   return (
-    <div
-      className="node-drag-handle"
-      title={t("inspectionPrototype.canvas.dragNode")}
-    >
+    <div className="node-drag-handle" title={t("inspectionPrototype.canvas.dragNode")}>
       <span className="node-drag-grip" aria-hidden="true" />
       <span>{t("inspectionPrototype.canvas.drag")}</span>
     </div>
@@ -2329,7 +2326,7 @@ export function InspectionWorkbenchPrototype() {
   const currentVariant: VariantKey = isVariant(variantParam) ? variantParam : "A";
   const [screen, setScreen] = useState<ScreenKey>("overview");
   return (
-    <WorkspaceShell title={t("inspectionPrototype.pageTitle")} backTo="/">
+    <WorkspaceShell title={t("inspectionPrototype.pageTitle")}>
       <div className="inspection-prototype-wide">
         <div className="prototype-notice">
           <Tag color="warning">{t("inspectionPrototype.prototypeTag")}</Tag>

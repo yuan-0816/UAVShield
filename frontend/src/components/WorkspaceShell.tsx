@@ -11,7 +11,7 @@ type WorkspaceShellProps = {
 
 export function WorkspaceShell({
   title,
-  backTo = "/",
+  backTo,
   backLabelKey = "app.backToHome",
   children,
 }: WorkspaceShellProps) {
@@ -21,9 +21,11 @@ export function WorkspaceShell({
     <section className="workspace">
       <header className="workspace-header">
         <h1>{title}</h1>
-        <Link className="workspace-back" to={backTo}>
-          {t(backLabelKey)}
-        </Link>
+        {backTo !== undefined && (
+          <Link className="workspace-back" to={backTo}>
+            {t(backLabelKey)}
+          </Link>
+        )}
       </header>
       {children}
     </section>

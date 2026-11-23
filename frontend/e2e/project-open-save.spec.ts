@@ -205,9 +205,10 @@ test("開啟既有專案可編輯名稱資訊與範圍並以一次儲存提交",
   const standard = await seedActiveStandard(request, "main");
   const created = await createProject(request, standard.standard_version_id);
 
-  await page.goto("/projects/open");
-  await expect(page.getByRole("heading", { name: "開啟專案" })).toBeVisible();
-  await page.getByPlaceholder("請選擇或輸入包含專案設定的資料夾完整路徑").fill(created.path);
+  await page.route("**/api/picker/folder", async (route) => {
+    await route.fulfill({ json: { status: "selected", path: created.path } });
+  });
+  await page.goto("/");
   await page.getByRole("button", { name: "開啟專案" }).click();
 
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
@@ -282,8 +283,10 @@ test("無效資料夾開啟顯示具體錯誤且不建立檔案", async ({ page,
   const emptyDir = path.join(parentRoot, "empty-folder");
   await fs.mkdir(emptyDir, { recursive: true });
 
-  await page.goto("/projects/open");
-  await page.getByPlaceholder("請選擇或輸入包含專案設定的資料夾完整路徑").fill(emptyDir);
+  await page.route("**/api/picker/folder", async (route) => {
+    await route.fulfill({ json: { status: "selected", path: emptyDir } });
+  });
+  await page.goto("/");
   await page.getByRole("button", { name: "開啟專案" }).click();
 
   await expect(page.getByText("找不到專案設定，請確認選擇的資料夾包含專案設定")).toBeVisible();

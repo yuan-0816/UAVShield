@@ -140,17 +140,17 @@ test("專案工作區有未儲存變更時頁內導覽先提醒", async ({ page,
   await page.getByLabel("專案名稱").fill("E2E 守門改名");
   await expect(page.getByText("未儲存", { exact: true })).toBeVisible();
 
-  await page.getByRole("link", { name: "回首頁" }).click();
+  await page.getByRole("link", { name: "檢測規範管理" }).click();
   await expect(page.getByText("尚有未儲存的變更", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "繼續編輯" }).click();
   await expect(page.getByText("尚有未儲存的變更", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("專案名稱")).toHaveValue("E2E 守門改名");
 
-  await page.getByRole("link", { name: "回首頁" }).click();
+  await page.getByRole("link", { name: "檢測規範管理" }).click();
   await expect(page.getByText("尚有未儲存的變更", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "放棄變更並離開" }).click();
-  await expect(page.getByRole("heading", { name: "系統首頁" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "檢測規範管理" })).toBeVisible();
 });
 
 test("專案資訊設定有未儲存變更時頁內導覽先提醒", async ({ page, request }) => {
@@ -166,15 +166,15 @@ test("專案資訊設定有未儲存變更時頁內導覽先提醒", async ({ pa
   await page.getByRole("textbox", { name: "分組顯示名稱" }).fill("守門資訊改名");
   await expect(page.getByText("未儲存", { exact: true })).toBeVisible();
 
-  await page.getByRole("link", { name: "回首頁" }).click();
+  await page.getByRole("link", { name: "檢測工具管理" }).click();
   await expect(page.getByText("尚有未儲存的變更", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "繼續編輯" }).click();
   await expect(page.getByText("尚有未儲存的變更", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "分組顯示名稱" })).toHaveValue("守門資訊改名");
 
-  await page.getByRole("link", { name: "回首頁" }).click();
+  await page.getByRole("link", { name: "檢測工具管理" }).click();
   await expect(page.getByText("尚有未儲存的變更", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "放棄變更並離開" }).click();
-  await expect(page.getByRole("heading", { name: "系統首頁" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "檢測工具管理" })).toBeVisible();
 });
