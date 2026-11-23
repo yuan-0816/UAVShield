@@ -136,6 +136,7 @@ describe("專案基本照片管理", () => {
   it("顯示照片需求、縮圖、檔名及必填狀態", async () => {
     mockWorkspace();
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     expect(await screen.findByText("UAV 正面")).toBeInTheDocument();
     expect(screen.getByText("報告前必填")).toBeInTheDocument();
@@ -166,6 +167,7 @@ describe("專案基本照片管理", () => {
       return null;
     });
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
     await screen.findByText("UAV 側面");
 
     selectFile("選擇照片：UAV 側面", pngFile("side.png"));
@@ -179,6 +181,7 @@ describe("專案基本照片管理", () => {
   it("拒收非 JPEG 或 PNG 並保留原照片", async () => {
     mockWorkspace();
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
     await screen.findByText("UAV 正面");
 
     selectFile(
@@ -202,6 +205,7 @@ describe("專案基本照片管理", () => {
     });
     const user = userEvent.setup();
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
     await screen.findByText("UAV 正面");
 
     await user.click(screen.getByRole("button", { name: "移除照片：UAV 正面" }));
@@ -242,6 +246,7 @@ describe("專案基本照片管理", () => {
     });
     const user = userEvent.setup();
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
     await screen.findByText("UAV 側面");
 
     selectFile("選擇照片：UAV 側面", pngFile("side.png"));
@@ -275,6 +280,7 @@ describe("專案基本照片管理", () => {
     });
     const user = userEvent.setup();
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
     await screen.findByText("UAV 側面");
 
     selectFile("選擇照片：UAV 側面", pngFile("side.png"));
@@ -310,6 +316,7 @@ describe("專案基本照片管理", () => {
     });
     const user = userEvent.setup();
     renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
     await screen.findByText("UAV 側面");
 
     selectFile("選擇照片：UAV 側面", pngFile("side.png"));

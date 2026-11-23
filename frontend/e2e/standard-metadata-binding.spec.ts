@@ -2,6 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { openProjectInformation } from "./workspace-helpers";
+
 const sharedDataDir = path.resolve("test-results/e2e-shared-data");
 const standardsDir = path.join(sharedDataDir, "inspection-standards");
 
@@ -51,10 +53,26 @@ async function fillAndSave(page: Page, label: string, value: string) {
   await saved;
 }
 
+async function removeIgnoringLocks(target: string) {
+  // Windows can briefly hold the JSON file open in the backend process, so
+  // retry instead of failing the test on a transient EBUSY.
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await rm(target, { force: true });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EBUSY" || attempt === 4) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+}
+
 async function cleanupCatalog() {
-  await rm(path.join(sharedDataDir, "project-information", "catalog.json"), { force: true });
-  await rm(path.join(sharedDataDir, "declaration-template", "selection.json"), { force: true });
-  await rm(path.join(sharedDataDir, "declaration-template", "approval.json"), { force: true });
+  await removeIgnoringLocks(path.join(sharedDataDir, "project-information", "catalog.json"));
+  await removeIgnoringLocks(path.join(sharedDataDir, "declaration-template", "selection.json"));
+  await removeIgnoringLocks(path.join(sharedDataDir, "declaration-template", "approval.json"));
 }
 
 async function resetSharedState() {
@@ -307,6 +325,7 @@ test("綁定專案即時顯示勘誤文字", async ({ page, request }) => {
 
   await page.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await openProjectInformation(page);
   await page.getByRole("tab", { name: "檢測範圍" }).click();
   await expect(page.getByText("6 無人機系統")).toBeVisible();
 
@@ -319,6 +338,7 @@ test("綁定專案即時顯示勘誤文字", async ({ page, request }) => {
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await openProjectInformation(page);
   await page.getByRole("tab", { name: "檢測範圍" }).click();
   await expect(page.getByText("6 無人機系統修正")).toBeVisible();
 
@@ -492,6 +512,7 @@ test("日期匯入有效值套用、無效值列型別錯誤並跳過", async ({
 
   await page.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
   await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await openProjectInformation(page);
 
   const customer = path.resolve("e2e/fixtures/date-customer.docx");
   await page.getByPlaceholder("請輸入客戶 DOCX 完整路徑").fill(customer);
@@ -560,14 +581,21 @@ test("重複 Tag 斷開後阻擋確認，重連後恢復", async ({ page, reques
   await expect(page.getByText("待同步")).toBeVisible();
 
   await page.getByRole("button", { name: "套用同步" }).click();
-  await expect(page.getByText("已同步", { exact: true })).toBeVisible();
+  const syncRegion = page.getByRole("region", { name: "XML 同步" });
+  await expect(syncRegion.getByText("已同步", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "確認為範本標準" }).click();
   await expect(page.getByText("已確認", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "進入範本編輯模式" }).click();
   const unlockDialog = page.getByRole("dialog");
   await expect(unlockDialog.getByText("解除刪除鎖定")).toBeVisible();
+  const unlocked = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().includes("/api/declaration-template/unlock"),
+  );
   await unlockDialog.getByRole("button", { name: "確 認" }).click();
+  await unlocked;
   await expect(page.getByText(/已解除 \d+ 個控制項的刪除鎖定/)).toBeVisible();
   await expect(page.getByRole("button", { name: "斷開" })).toBeVisible();
 

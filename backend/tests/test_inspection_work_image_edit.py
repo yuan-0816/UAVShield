@@ -1,0 +1,311 @@
+"""Per-usage non-destructive image edit state (ticket 18)."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from test_inspection_work_canvas import prepare, read_work, save_work
+from test_inspection_work_materials import PNG_BYTES, upload
+
+
+def stored_work(project: Path) -> dict[str, Any]:
+    document = json.loads((project / "project.json").read_text(encoding="utf-8"))
+    return document["inspection_work"]["test_items"]["6.1.1"]["works"]["UAV"]
+
+
+def full_edit_state() -> dict[str, Any]:
+    return {
+        "source_width": 8,
+        "source_height": 4,
+        "crop": {"x": 1, "y": 0.5, "width": 6, "height": 3},
+        "rotation": 30,
+        # Above the minimum scale this crop/rotation/translation needs, so the
+        # round trip must preserve it verbatim.
+        "scale": 2,
+        "translate": {"x": 0.25, "y": -0.5},
+        "annotations": [
+            {
+                "annotation_id": "ann-1",
+                "cx": 2,
+                "cy": 1,
+                "width": 3,
+                "height": 1.5,
+                "rotation": 15,
+                "color": "#ff0000",
+                "line_width": "thick",
+            }
+        ],
+    }
+
+
+def usage_with(edit: dict[str, Any] | None, usage_id: str = "usage-1") -> dict[str, Any]:
+    usage: dict[str, Any] = {"usage_id": usage_id, "material_id": "photo-1"}
+    if edit is not None:
+        usage["edit"] = edit
+    return usage
+
+
+def structure_with(usages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "node_id": "step-1",
+            "kind": "operation",
+            "text": "",
+            "figure_groups": [{"group_id": "group-a", "usages": usages}],
+        }
+    ]
+
+
+def test_image_edit_state_round_trips_and_survives_reopen(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    photo = upload(client, target, "證據.png", PNG_BYTES, "image/png").json()
+
+    saved = save_work(
+        client,
+        target,
+        0,
+        common_steps=structure_with(
+            [usage_with(full_edit_state()) | {"material_id": photo["material_id"]}]
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+    group = saved.json()["common_steps"][0]["figure_groups"][0]
+    assert group["usages"][0]["edit"] == full_edit_state()
+
+    reopened = read_work(client, target)
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"] == (
+        full_edit_state()
+    )
+
+    stored = stored_work(target)
+    assert stored["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"] == (full_edit_state())
+
+
+def test_same_material_two_usages_keep_independent_edit_state(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    photo = upload(client, target, "證據.png", PNG_BYTES, "image/png").json()
+
+    edited = full_edit_state()
+    saved = save_work(
+        client,
+        target,
+        0,
+        common_steps=structure_with(
+            [
+                usage_with(edited, "usage-1") | {"material_id": photo["material_id"]},
+                usage_with(None, "usage-2") | {"material_id": photo["material_id"]},
+            ]
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+    usages = saved.json()["common_steps"][0]["figure_groups"][0]["usages"]
+    assert usages[0]["edit"] == edited
+    assert usages[1].get("edit") in (None, {})
+
+    # Only the first usage is edited again; the second one stays untouched.
+    edited_again = full_edit_state()
+    edited_again["rotation"] = -45
+    next_save = save_work(
+        client,
+        target,
+        saved.json()["revision"],
+        common_steps=structure_with(
+            [
+                usage_with(edited_again, "usage-1") | {"material_id": photo["material_id"]},
+                usage_with(None, "usage-2") | {"material_id": photo["material_id"]},
+            ]
+        ),
+    )
+    assert next_save.status_code == 200, next_save.text
+    reopened = read_work(client, target)
+    usages = reopened.json()["common_steps"][0]["figure_groups"][0]["usages"]
+    assert usages[0]["edit"]["rotation"] == -45
+    assert usages[1].get("edit") in (None, {})
+
+
+def normalized_state(**overrides: Any) -> dict[str, Any]:
+    state = full_edit_state()
+    state.update(overrides)
+    return state
+
+
+def save_single_edit(
+    client: TestClient,
+    target: Path,
+    edit: dict[str, Any],
+    revision: int = 0,
+) -> Any:
+    document = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    photos = document["inspection_work"]["materials"]["6.1.1"]["UAV"]["photos"]
+    material_id = next(iter(photos))
+    return save_work(
+        client,
+        target,
+        revision,
+        common_steps=structure_with([usage_with(edit) | {"material_id": material_id}]),
+    )
+
+
+def test_edit_state_is_normalized_on_save(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    upload(client, target, "證據.png", PNG_BYTES, "image/png")
+
+    saved = save_single_edit(
+        client,
+        target,
+        normalized_state(
+            # Out of bounds crop is clamped back into the source image.
+            crop={"x": 100, "y": -5, "width": 6, "height": 3},
+            # Angles wrap into (-180, 180].
+            rotation=450,
+            scale=0.1,
+            translate={"x": 0, "y": 0},
+            annotations=[
+                {
+                    "annotation_id": "ann-1",
+                    "cx": 2,
+                    "cy": 1,
+                    "width": 3,
+                    "height": 1.5,
+                    "rotation": -270,
+                    "color": "#AABBCC",
+                    "line_width": "thin",
+                }
+            ],
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+    edit = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"]
+    assert edit["crop"] == {"x": 2, "y": 0, "width": 6, "height": 3}
+    assert edit["rotation"] == 90
+    assert edit["annotations"][0]["rotation"] == 90
+    assert edit["annotations"][0]["color"] == "#aabbcc"
+    # Scale 0.1 cannot cover the crop after a 90 degree rotation: the
+    # backend raises it to the computed minimum instead of storing blanks.
+    assert edit["scale"] > 0.1
+    assert edit["scale"] >= 1
+
+    reopened = read_work(client, target)
+    assert reopened.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"] == edit
+
+
+def test_edit_state_rejects_duplicate_annotation_ids(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    upload(client, target, "證據.png", PNG_BYTES, "image/png")
+
+    duplicate = {
+        "annotation_id": "ann-1",
+        "cx": 1,
+        "cy": 1,
+        "width": 2,
+        "height": 2,
+        "rotation": 0,
+        "color": "#00ff00",
+        "line_width": "medium",
+    }
+    saved = save_single_edit(
+        client,
+        target,
+        normalized_state(annotations=[duplicate, dict(duplicate)]),
+    )
+    assert saved.status_code == 422, saved.text
+    body = saved.json()
+    assert body["message_key"] == "errors.inspectionWork.invalid"
+    matching = [
+        issue
+        for issue in body["issues"]
+        if issue["message_key"] == "errors.inspectionWork.imageEditDuplicateAnnotationId"
+    ]
+    assert matching
+    assert matching[0]["field_path"] == (
+        "common_steps.0.figure_groups.0.usages.0.edit.annotations.1.annotation_id"
+    )
+
+
+def test_edit_state_rejects_unknown_line_width(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    upload(client, target, "證據.png", PNG_BYTES, "image/png")
+
+    saved = save_single_edit(
+        client,
+        target,
+        normalized_state(
+            annotations=[
+                {
+                    "annotation_id": "ann-1",
+                    "cx": 1,
+                    "cy": 1,
+                    "width": 2,
+                    "height": 2,
+                    "rotation": 0,
+                    "color": "#00ff00",
+                    "line_width": "extra-bold",
+                }
+            ]
+        ),
+    )
+    assert saved.status_code == 422, saved.text
+
+
+def test_annotation_outside_crop_is_kept_verbatim(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    upload(client, target, "證據.png", PNG_BYTES, "image/png")
+
+    far_away = {
+        "annotation_id": "ann-outside",
+        "cx": 500,
+        "cy": 500,
+        "width": 40,
+        "height": 40,
+        "rotation": 10,
+        "color": "#ffffff",
+        "line_width": "medium",
+    }
+    saved = save_single_edit(client, target, normalized_state(annotations=[far_away]))
+    assert saved.status_code == 200, saved.text
+    edit = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"]
+    assert edit["annotations"] == [far_away]
+
+    reopened = read_work(client, target)
+    assert reopened.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"][
+        "annotations"
+    ] == [far_away]
+
+
+def test_reset_transform_and_clear_annotations_stay_separate(tmp_path: Path) -> None:
+    """重設圖片變換 keeps annotations; 移除所有標註 keeps the transform."""
+
+    client, target = prepare(tmp_path)
+    upload(client, target, "證據.png", PNG_BYTES, "image/png")
+
+    # A saved state with both a transform and annotations.
+    both = save_single_edit(client, target, normalized_state())
+    assert both.status_code == 200, both.text
+    revision = both.json()["revision"]
+
+    # Reset only the transform: crop back to full image, identity transform.
+    reset_transform = normalized_state(
+        crop={"x": 0, "y": 0, "width": 8, "height": 4},
+        rotation=0,
+        scale=1,
+        translate={"x": 0, "y": 0},
+    )
+    saved = save_single_edit(client, target, reset_transform, revision)
+    assert saved.status_code == 200, saved.text
+    edit = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"]
+    assert edit["rotation"] == 0
+    assert edit["scale"] == 1
+    assert edit["annotations"] == full_edit_state()["annotations"]
+    revision = saved.json()["revision"]
+
+    # Clear only the annotations: the transform stays as saved.
+    cleared = normalized_state(annotations=[])
+    saved = save_single_edit(client, target, cleared, revision)
+    assert saved.status_code == 200, saved.text
+    edit = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"]
+    assert edit["annotations"] == []
+    assert edit["rotation"] == 30
+    assert edit["scale"] == 2

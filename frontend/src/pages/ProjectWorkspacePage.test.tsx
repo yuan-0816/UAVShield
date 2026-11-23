@@ -116,7 +116,8 @@ describe("開啟編輯及儲存專案核心", () => {
     renderWorkspace(projectPath);
 
     expect(await screen.findByText("33333333-3333-3333-3333-333333333333")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("測試專案")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
+    expect(await screen.findByDisplayValue("測試專案")).toBeInTheDocument();
     expect(screen.getByText("無人機資安規範 1.0")).toBeInTheDocument();
     expect(screen.getByText("一般")).toBeInTheDocument();
     expect(screen.getByDisplayValue("委託單位")).toBeInTheDocument();
@@ -129,13 +130,13 @@ describe("開啟編輯及儲存專案核心", () => {
     expect(screen.getByRole("checkbox", { name: "8.1 一般安全" })).not.toBeChecked();
   });
 
-  it("只顯示專案資訊與檢測範圍兩個頁籤", async () => {
+  it("專案資訊區保留專案資訊與檢測範圍頁籤且沒有報告頁籤", async () => {
     mockHappy();
     renderWorkspace(projectPath);
     await screen.findByText("33333333-3333-3333-3333-333333333333");
-    expect(screen.getByRole("tab", { name: "專案資訊" })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
+    expect(await screen.findByRole("tab", { name: "專案資訊" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "檢測範圍" })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: /檢測作業/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /報告/ })).not.toBeInTheDocument();
   });
 
@@ -144,6 +145,7 @@ describe("開啟編輯及儲存專案核心", () => {
     const user = userEvent.setup();
     renderWorkspace(projectPath);
     await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     await user.clear(screen.getByDisplayValue("測試專案"));
     await user.type(screen.getByLabelText(/專案名稱/), "改名專案");
@@ -171,6 +173,7 @@ describe("開啟編輯及儲存專案核心", () => {
     const user = userEvent.setup();
     renderWorkspace(projectPath);
     await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     await user.clear(screen.getByLabelText(/專案名稱/));
     await user.type(screen.getByLabelText(/專案名稱/), "改名專案");
@@ -198,6 +201,7 @@ describe("開啟編輯及儲存專案核心", () => {
     const user = userEvent.setup();
     renderWorkspace(projectPath);
     await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     await user.click(screen.getByRole("tab", { name: "檢測範圍" }));
     await user.click(screen.getByRole("checkbox", { name: "6 無人機系統" }));
@@ -233,6 +237,7 @@ describe("開啟編輯及儲存專案核心", () => {
     const user = userEvent.setup();
     renderWorkspace(projectPath);
     await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     await user.type(screen.getByLabelText(/檢測日期/), "2026/10/28");
     await user.click(screen.getByRole("button", { name: "儲存專案" }));
@@ -261,6 +266,7 @@ describe("開啟編輯及儲存專案核心", () => {
     const user = userEvent.setup();
     renderWorkspace(projectPath);
     await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     await user.clear(screen.getByLabelText(/專案名稱/));
     await user.type(screen.getByLabelText(/專案名稱/), "改名專案");
@@ -304,6 +310,7 @@ describe("開啟編輯及儲存專案核心", () => {
     });
     const user = userEvent.setup();
     renderWorkspace(projectPath);
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
     await screen.findByText("current.docx");
 
     await user.click(screen.getByRole("button", { name: "移除目前宣告表" }));
@@ -344,6 +351,7 @@ describe("開啟編輯及儲存專案核心", () => {
     });
     const user = userEvent.setup();
     renderWorkspace(projectPath);
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
     await screen.findByText("current.docx");
 
     await user.click(screen.getByRole("button", { name: "移除目前宣告表" }));

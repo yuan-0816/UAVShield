@@ -1,5 +1,6 @@
 """FastAPI application factory."""
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,6 +22,12 @@ from uavshield.errors import (
 )
 from uavshield.frontend import register_frontend
 from uavshield.health import router as health_router
+from uavshield.inspection_tools.project_tools import ProjectToolsService
+from uavshield.inspection_tools.repository import InspectionToolsRepository
+from uavshield.inspection_tools.router import build_inspection_tools_router
+from uavshield.inspection_tools.service import InspectionToolsService
+from uavshield.inspection_work.router import build_inspection_work_router
+from uavshield.inspection_work.service import InspectionWorkService
 from uavshield.picker.router import build_picker_router
 from uavshield.picker.service import PickerService
 from uavshield.project_information.repository import ProjectInfoRepository
@@ -31,10 +38,18 @@ from uavshield.settings import (
     LOOPBACK_HOST,
     Settings,
     data_dir_from_environment,
+    ingress_port_from_environment,
     static_dir_from_environment,
 )
 from uavshield.standards.repository import StandardsRepository
 from uavshield.standards.router import build_standards_router
+from uavshield.upload_ingress import (
+    IngressListener,
+    UploadSessionRegistry,
+    build_upload_ingress_app,
+)
+from uavshield.upload_ingress.events import UploadEventInbox
+from uavshield.upload_ingress.listener import ThreadedIngressListener, detect_lan_ip
 
 GRACEFUL_SHUTDOWN_SECONDS = 5
 
@@ -44,6 +59,7 @@ def create_app(
     data_dir: Path | str | None = None,
     picker_dialog_runner: Callable[[], dict[str, str | None]] | None = None,
     docx_dialog_runner: Callable[[], dict[str, str | None]] | None = None,
+    ingress_listener_factory: Callable[[FastAPI], IngressListener] | None = None,
 ) -> FastAPI:
     picker_service = PickerService(
         dialog_runner=picker_dialog_runner, docx_dialog_runner=docx_dialog_runner
@@ -61,9 +77,22 @@ def create_app(
     app.include_router(health_router, prefix="/api")
 
     resolved_data_dir = Path(data_dir) if data_dir is not None else data_dir_from_environment()
+    upload_sessions = UploadSessionRegistry()
+    upload_events = UploadEventInbox()
     standards_repository = StandardsRepository(resolved_data_dir)
+    inspection_tools_service = InspectionToolsService(
+        InspectionToolsRepository(resolved_data_dir), standards_repository
+    )
+    standards_repository.set_draft_validator(inspection_tools_service.validate_draft_links)
     catalog_repository = ProjectInfoRepository(resolved_data_dir)
     app.include_router(build_standards_router(standards_repository), prefix="/api")
+    app.include_router(
+        build_inspection_tools_router(
+            inspection_tools_service,
+            ProjectToolsService(inspection_tools_service, standards_repository),
+        ),
+        prefix="/api",
+    )
     app.include_router(
         build_project_information_router(catalog_repository),
         prefix="/api",
@@ -80,7 +109,16 @@ def create_app(
         prefix="/api",
     )
     app.include_router(
-        build_projects_router(ProjectService(standards_repository, catalog_repository)),
+        build_projects_router(
+            ProjectService(standards_repository, catalog_repository, inspection_tools_service),
+            upload_sessions,
+            upload_events,
+        ),
+        prefix="/api",
+    )
+    inspection_work_service = InspectionWorkService(standards_repository)
+    app.include_router(
+        build_inspection_work_router(inspection_work_service),
         prefix="/api",
     )
 
@@ -104,12 +142,39 @@ def create_app(
         Path(static_dir) if static_dir is not None else static_dir_from_environment()
     )
     register_frontend(app, resolved_static_dir)
+
+    ingress_app = build_upload_ingress_app(
+        upload_sessions, inspection_work_service, upload_events, resolved_static_dir
+    )
+    if ingress_listener_factory is not None:
+        upload_sessions.attach_listener(ingress_listener_factory(ingress_app))
+    app.state.upload_ingress_app = ingress_app
+    app.state.upload_ingress_router = ingress_app.state.upload_ingress_router
+    app.state.upload_sessions = upload_sessions
+    app.state.upload_events = upload_events
     return app
 
 
+def create_app_with_ingress() -> FastAPI:
+    """Uvicorn factory that also runs the restricted LAN upload ingress."""
+
+    port = ingress_port_from_environment()
+
+    def listener_factory(app: FastAPI) -> IngressListener:
+        return ThreadedIngressListener(detect_lan_ip(), port, app)
+
+    return create_app(ingress_listener_factory=listener_factory)
+
+
 def serve(settings: Settings, *, reload: bool = False) -> None:
+    # The reload child process re-imports this module, so the ingress port
+    # travels through the environment instead of a function argument.
+    # ADR-0035: an explicitly set UAVSHIELD_INGRESS_PORT overrides the
+    # derived default; only an absent variable is filled with main + 1.
+    if "UAVSHIELD_INGRESS_PORT" not in os.environ:
+        os.environ["UAVSHIELD_INGRESS_PORT"] = str(settings.port + 1)
     uvicorn.run(
-        "uavshield.main:create_app",
+        "uavshield.main:create_app_with_ingress",
         factory=True,
         host=LOOPBACK_HOST,
         port=settings.port,

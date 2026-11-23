@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -22,6 +23,8 @@ from uavshield.standards.validation import DraftFieldError, normalize_version, v
 from uavshield.storage import read_json, write_json
 
 TAIPEI_TIMEZONE = ZoneInfo("Asia/Taipei")
+
+DraftValidator = Callable[[StandardDraftUpdate, StandardDocument], None]
 
 
 class StandardNotFoundError(Exception):
@@ -81,6 +84,11 @@ class StandardsRepository:
         self._root_dir = data_dir / "inspection-standards"
         self._drafts_dir = self._root_dir / "drafts"
         self._archive_dir = self._root_dir / "archive"
+        self._draft_validator: DraftValidator | None = None
+
+    def set_draft_validator(self, validator: DraftValidator) -> None:
+        """Inject cross-module draft rules, such as global tool link checks."""
+        self._draft_validator = validator
 
     def catalog(self) -> StandardCatalog:
         grouped: dict[str, list[StandardDocument]] = {}
@@ -186,6 +194,8 @@ class StandardsRepository:
             )
         ):
             raise StandardIdentityConflictError
+        if self._draft_validator is not None:
+            self._draft_validator(update, document)
 
         updated = document.model_copy(
             update={

@@ -18,6 +18,11 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
+from uavshield.inspection_tools.models import ProjectTool
+from uavshield.inspection_tools.repository import ToolCorruptError
+from uavshield.inspection_tools.service import InspectionToolsService
+from uavshield.inspection_work.models import InspectionPeriod
+from uavshield.inspection_work.period import freeze_completed_works
 from uavshield.project_information.models import (
     ProjectInfoCatalog,
     ProjectInfoField,
@@ -94,8 +99,10 @@ from uavshield.projects.validation import (
     normalize_multi_line,
     normalize_name_list,
     normalize_single_line,
+    validate_period,
     validate_project_name,
 )
+from uavshield.standards.models import StandardDocument
 from uavshield.standards.repository import (
     StandardCorruptError,
     StandardNotFoundError,
@@ -330,7 +337,7 @@ REQUIRED_PROJECT_DIRS = (
 REQUIRED_PROJECT_FILES = ("project.json", "reports/index.json")
 
 
-def _resolve_project_path(raw_path: str) -> tuple[Path | None, list[ProjectIssue]]:
+def resolve_project_path(raw_path: str) -> tuple[Path | None, list[ProjectIssue]]:
     candidate = Path(raw_path).expanduser()
     if not candidate.is_absolute():
         return None, [
@@ -367,14 +374,48 @@ def _resolve_project_path(raw_path: str) -> tuple[Path | None, list[ProjectIssue
     return resolved, []
 
 
+def load_project_document(resolved: Path) -> ProjectDocument:
+    """Load project.json and verify the required project folder layout exists."""
+    config_path = resolved / "project.json"
+    if not config_path.is_file():
+        raise ProjectNotFoundError
+    try:
+        document = ProjectDocument.model_validate(read_json(config_path))
+    except (OSError, json.JSONDecodeError, ValidationError, ValueError) as error:
+        raise ProjectCorruptError from error
+    for relative in REQUIRED_PROJECT_DIRS:
+        if not (resolved / relative).is_dir():
+            raise ProjectIncompleteError(relative)
+    for relative in REQUIRED_PROJECT_FILES:
+        if relative == "project.json":
+            continue
+        if not (resolved / relative).is_file():
+            raise ProjectIncompleteError(relative)
+    return document
+
+
 class ProjectService:
     def __init__(
         self,
         standards: StandardsRepository,
         catalogs: ProjectInfoRepository,
+        tools: InspectionToolsService,
     ) -> None:
         self._standards = standards
         self._catalogs = catalogs
+        self._tools = tools
+
+    def _tool_snapshot(
+        self,
+        standard: StandardDocument,
+        ordered_selection: list[str],
+        existing: list[ProjectTool],
+    ) -> list[ProjectTool]:
+        """Build project tool snapshots for a scope; corrupt catalogs abort the write."""
+        try:
+            return self._tools.snapshot_for_scope(standard, ordered_selection, existing)
+        except ToolCorruptError as error:
+            raise ProjectWriteError from error
 
     def create_project(self, request: ProjectCreateRequest) -> ProjectCreateResponse:
         name_issue = validate_project_name(request.name)
@@ -463,6 +504,7 @@ class ProjectService:
             raise ProjectValidationError(value_issues)
 
         project_id = str(uuid.uuid4())
+        tool_snapshot = self._tool_snapshot(standard, ordered_selection, [])
         document: dict[str, Any] = {
             "project_id": project_id,
             "name": request.name,
@@ -473,6 +515,7 @@ class ProjectService:
             "values": normalized_values,
             "photos": {group_id: {} for group_id in FIXED_PHOTO_GROUPS},
             "declaration": {"current_path": None, "confirmed_at": None},
+            "tools": [tool.model_dump(mode="json") for tool in tool_snapshot],
         }
 
         created_root = False
@@ -521,10 +564,10 @@ class ProjectService:
         )
 
     def open_project(self, raw_path: str) -> ProjectOpenResponse:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        document = self._load_open_document(resolved)
+        document = load_project_document(resolved)
         self._require_bound_standard(document)
         return ProjectOpenResponse(
             project_id=document.project_id,
@@ -540,13 +583,15 @@ class ProjectService:
                 current_path=document.declaration.current_path,
                 confirmed_at=document.declaration.confirmed_at,
             ),
+            tools=list(document.tools),
+            inspection_period=document.inspection_period,
         )
 
     def save_project(self, request: ProjectSaveRequest) -> ProjectOpenResponse:
-        resolved, path_issues = _resolve_project_path(request.path)
+        resolved, path_issues = resolve_project_path(request.path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        document = self._load_open_document(resolved)
+        document = load_project_document(resolved)
         standard = self._require_bound_standard(document)
 
         name_issue = validate_project_name(request.name)
@@ -571,6 +616,20 @@ class ProjectService:
         ordered_selection = [
             chapter_id for chapter_id in ordered_chapters if chapter_id in request.chapter_ids
         ]
+        requested_period = request.inspection_period
+        period_bounds, period_issues = validate_period(
+            requested_period.start if requested_period is not None else None,
+            requested_period.end if requested_period is not None else None,
+            "inspection_period",
+        )
+        if period_issues:
+            raise ProjectValidationError(period_issues)
+        inspection_period = (
+            InspectionPeriod(start=period_bounds.start, end=period_bounds.end)
+            if period_bounds is not None
+            else None
+        )
+        updated_tools = self._tool_snapshot(standard, ordered_selection, document.tools)
 
         try:
             catalog = self._catalogs.get()
@@ -617,8 +676,19 @@ class ProjectService:
                 "name": request.name,
                 "chapter_ids": ordered_selection,
                 "values": normalized_values,
+                "tools": updated_tools,
+                "inspection_period": inspection_period,
             }
         )
+        if inspection_period != document.inspection_period:
+            # Completed works keep the period they had before the default moved.
+            updated = updated.model_copy(
+                update={
+                    "inspection_work": freeze_completed_works(
+                        updated.inspection_work, document.inspection_period
+                    )
+                }
+            )
         # Validate declaration intent before touching any file so that a bad
         # staged reference never leaves photo trash or archive moves behind.
         declaration_plan = self._validate_declaration_intent(resolved, document, request)
@@ -693,6 +763,8 @@ class ProjectService:
                 current_path=updated.declaration.current_path,
                 confirmed_at=updated.declaration.confirmed_at,
             ),
+            tools=list(updated.tools),
+            inspection_period=inspection_period,
         )
 
     def preview_declaration(
@@ -700,10 +772,10 @@ class ProjectService:
     ) -> DeclarationPreviewResponse:
         from uavshield.declaration_template.scanner import CatalogFieldView
 
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        self._load_open_document(resolved)
+        load_project_document(resolved)
         # Declaration errors come directly from uavshield.projects.declarations
         # (single identity re-exported above); no translation layer.
         source = validate_source_path(source_raw)
@@ -755,10 +827,10 @@ class ProjectService:
         )
 
     def stage_declaration(self, raw_path: str, source_raw: str) -> DeclarationStageResponse:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        document = self._load_open_document(resolved)
+        document = load_project_document(resolved)
         self._require_bound_standard(document)
         source = validate_source_path(source_raw)
         try:
@@ -789,20 +861,20 @@ class ProjectService:
     def discard_staged_declarations(
         self, raw_path: str, staged_ids: list[str]
     ) -> DeclarationDiscardResponse:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        self._load_open_document(resolved)
+        load_project_document(resolved)
         deleted = discard_staged_declarations(resolved, staged_ids or [])
         return DeclarationDiscardResponse(deleted=deleted)
 
     def stage_photo(
         self, raw_path: str, slot_id: str, filename: str, content_base64: str
     ) -> PhotoStageResponse:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        document = self._load_open_document(resolved)
+        document = load_project_document(resolved)
         self._require_bound_standard(document)
 
         try:
@@ -847,10 +919,10 @@ class ProjectService:
         )
 
     def discard_staged_photos(self, raw_path: str, staged_ids: list[str]) -> PhotoDiscardResponse:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        self._load_open_document(resolved)
+        load_project_document(resolved)
         staging_dir = resolved / STAGING_DIR_NAME
         deleted: list[str] = []
         for staged_id in staged_ids:
@@ -866,10 +938,10 @@ class ProjectService:
         return PhotoDiscardResponse(deleted=deleted)
 
     def photo_content_path(self, raw_path: str, slot_id: str) -> tuple[Path, str]:
-        resolved, path_issues = _resolve_project_path(raw_path)
+        resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
-        document = self._load_open_document(resolved)
+        document = load_project_document(resolved)
         photos = _photos_or_empty(document)
         for group_id, slots in photos.items():
             if slot_id not in slots:
@@ -1103,24 +1175,6 @@ class ProjectService:
         except (OSError, ValueError) as error:
             rollback_files(placed, archive_moves)
             raise ProjectWriteError from error
-
-    def _load_open_document(self, resolved: Path) -> ProjectDocument:
-        config_path = resolved / "project.json"
-        if not config_path.is_file():
-            raise ProjectNotFoundError
-        try:
-            document = ProjectDocument.model_validate(read_json(config_path))
-        except (OSError, json.JSONDecodeError, ValidationError, ValueError) as error:
-            raise ProjectCorruptError from error
-        for relative in REQUIRED_PROJECT_DIRS:
-            if not (resolved / relative).is_dir():
-                raise ProjectIncompleteError(relative)
-        for relative in REQUIRED_PROJECT_FILES:
-            if relative == "project.json":
-                continue
-            if not (resolved / relative).is_file():
-                raise ProjectIncompleteError(relative)
-        return document
 
     def _require_bound_standard(self, document: ProjectDocument):  # type: ignore[no-untyped-def]
         try:

@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from uavshield.standards.validation import STANDARD_ID_PATTERN, VERSION_PATTERN
 
@@ -20,6 +20,7 @@ class TestItem(BaseModel):
     method: str
     criteria: list[str]
     criteria_logic: CriterionLogic
+    tool_source_ids: list[str] = Field(default_factory=list[str])
 
 
 class Chapter(BaseModel):

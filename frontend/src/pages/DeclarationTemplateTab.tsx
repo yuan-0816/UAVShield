@@ -529,8 +529,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
               pagination={false}
               scroll={{ x: 1600 }}
               expandable={{
-                rowExpandable: (row) =>
-                  row.tag === "" && (row.blankControls?.length ?? 0) > 0,
+                rowExpandable: (row) => row.tag === "" && (row.blankControls?.length ?? 0) > 0,
                 expandedRowRender: (row) => {
                   const controls = row.blankControls ?? [];
                   if (controls.length === 0) {
@@ -540,8 +539,7 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                     <ul aria-label={t("declarationTemplate.blankControlList")}>
                       {controls.map((control, index) => {
                         const title =
-                          typeof control.title === "string" &&
-                          control.title.trim() !== ""
+                          typeof control.title === "string" && control.title.trim() !== ""
                             ? control.title
                             : null;
                         const nearby =
@@ -552,12 +550,9 @@ export function DeclarationTemplateTab({ catalog }: { catalog: ProjectInfoCatalo
                         return (
                           <li
                             key={`${index}-${title ?? ""}-${nearby ?? ""}`}
-                            aria-label={t(
-                              "declarationTemplate.blankControlItem",
-                              {
-                                index: String(index + 1),
-                              },
-                            )}
+                            aria-label={t("declarationTemplate.blankControlItem", {
+                              index: String(index + 1),
+                            })}
                           >
                             {title !== null && (
                               <div>

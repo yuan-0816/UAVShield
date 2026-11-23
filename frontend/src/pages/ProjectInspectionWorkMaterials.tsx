@@ -1,0 +1,899 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Alert, Button, Input, Modal, Progress, Radio, Tag } from "antd";
+import type { TFunction } from "i18next";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useTranslation } from "react-i18next";
+
+import {
+  confirmInspectionMaterialMissing,
+  copyInspectionMaterial,
+  deleteInspectionMaterial,
+  fetchInspectionMaterialTrash,
+  fetchInspectionMaterials,
+  inspectionMaterialContentUrl,
+  purgeInspectionMaterial,
+  restoreInspectionMaterial,
+  scanInspectionMaterials,
+  updateInspectionMaterialDescription,
+  uploadInspectionMaterial,
+  type InspectionMaterialListResponse,
+  type InspectionMaterialRecord,
+  type InspectionWorkTarget,
+  type MaterialTrashRecord,
+} from "../api/inspectionWork";
+import { translateApiError, translateApiIssues } from "../api/messages";
+import { FIGURE_MATERIAL_MIME } from "./inspectionFigureNumbers";
+
+type MaterialsProps = {
+  projectPath: string;
+  testItemId: string;
+  target: InspectionWorkTarget;
+};
+
+type QueuePhase = "waiting" | "uploading" | "success" | "failed";
+
+type QueueItem = {
+  key: string;
+  file: File;
+  phase: QueuePhase;
+  percent: number;
+  error: unknown;
+};
+
+type Kind = "photo" | "file";
+
+type PresenceFilter = "general" | "confirmed";
+
+/** Controlled low concurrency: a large selection never floods the browser. */
+const UPLOAD_CONCURRENCY = 2;
+
+function formatSize(t: TFunction, bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return t("inspectionWork.materials.sizeMegabytes", {
+      value: (bytes / (1024 * 1024)).toFixed(1),
+    });
+  }
+  if (bytes >= 1024) {
+    return t("inspectionWork.materials.sizeKilobytes", { value: (bytes / 1024).toFixed(1) });
+  }
+  return t("inspectionWork.materials.sizeBytes", { value: bytes });
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+function replaceRecord(
+  list: InspectionMaterialListResponse,
+  updated: InspectionMaterialRecord,
+): InspectionMaterialListResponse {
+  const bucket = updated.kind === "photo" ? "photos" : "files";
+  return {
+    ...list,
+    [bucket]: list[bucket].map((record) =>
+      record.material_id === updated.material_id ? updated : record,
+    ),
+  };
+}
+
+function MaterialRow({
+  projectPath,
+  testItemId,
+  target,
+  record,
+  onUpdated,
+  onRemoved,
+  copyTargets,
+  onCopied,
+}: MaterialsProps & {
+  record: InspectionMaterialRecord;
+  onUpdated: (r: InspectionMaterialRecord) => void;
+  onRemoved: () => void;
+  copyTargets: InspectionWorkTarget[];
+  onCopied: () => void;
+}) {
+  const { t } = useTranslation();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmFailure, setConfirmFailure] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailure, setDeleteFailure] = useState<unknown>(null);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [copyFailure, setCopyFailure] = useState<unknown>(null);
+  const [copyDestination, setCopyDestination] = useState<InspectionWorkTarget | null>(null);
+
+  const kind: Kind = record.kind;
+  const contentUrl = inspectionMaterialContentUrl(
+    projectPath,
+    testItemId,
+    target,
+    record.material_id,
+  );
+
+  async function saveDescription(): Promise<void> {
+    if (saving) return;
+    setSaving(true);
+    setFailure(null);
+    try {
+      const updated = await updateInspectionMaterialDescription({
+        path: projectPath,
+        test_item_id: testItemId,
+        target,
+        material_id: record.material_id,
+        description: draft,
+      });
+      onUpdated(updated);
+      setEditing(false);
+    } catch (error) {
+      setFailure(translateApiError(t, error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function confirmMissing(): Promise<void> {
+    if (confirming) return;
+    setConfirming(true);
+    setConfirmFailure(null);
+    try {
+      const updated = await confirmInspectionMaterialMissing({
+        path: projectPath,
+        test_item_id: testItemId,
+        target,
+        material_id: record.material_id,
+      });
+      onUpdated(updated);
+    } catch (error) {
+      setConfirmFailure(translateApiError(t, error));
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  async function moveToTrash(): Promise<void> {
+    if (deleting) return;
+    setDeleting(true);
+    setDeleteFailure(null);
+    try {
+      await deleteInspectionMaterial({
+        path: projectPath,
+        test_item_id: testItemId,
+        target,
+        material_id: record.material_id,
+      });
+      onRemoved();
+    } catch (error) {
+      setDeleteFailure(error);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function openCopy(): void {
+    setCopyDestination(copyTargets[0] ?? null);
+    setCopyFailure(null);
+    setCopyOpen(true);
+  }
+
+  async function copyToTarget(): Promise<void> {
+    if (copying || copyDestination === null) return;
+    setCopying(true);
+    setCopyFailure(null);
+    try {
+      await copyInspectionMaterial({
+        path: projectPath,
+        test_item_id: testItemId,
+        source_target: target,
+        destination_target: copyDestination,
+        material_id: record.material_id,
+      });
+      setCopyOpen(false);
+      onCopied();
+    } catch (error) {
+      setCopyFailure(error);
+    } finally {
+      setCopying(false);
+    }
+  }
+
+  return (
+    <li>
+      {kind === "photo" && (
+        <span
+          className="inspection-material-drag"
+          draggable
+          aria-label={t("inspectionWork.materials.dragToFigure")}
+          title={t("inspectionWork.materials.dragToFigure")}
+          onDragStart={(event) => {
+            event.dataTransfer.setData(FIGURE_MATERIAL_MIME, record.material_id);
+            event.dataTransfer.effectAllowed = "copy";
+          }}
+        />
+      )}
+      <span>{record.display_name}</span>
+      {kind === "photo" && (
+        <Tag color={record.used ? "success" : "default"}>
+          {t(record.used ? "inspectionWork.materials.used" : "inspectionWork.materials.unused")}
+        </Tag>
+      )}
+      {record.presence !== "normal" && (
+        <Tag color={record.presence === "missing" ? "warning" : "default"}>
+          {t(
+            record.presence === "missing"
+              ? "inspectionWork.materials.presenceMissing"
+              : "inspectionWork.materials.presenceMissingConfirmed",
+          )}
+        </Tag>
+      )}
+      <span>{formatSize(t, record.size_bytes)}</span>
+      <span>{t("inspectionWork.materials.originalName", { value: record.original_filename })}</span>
+      <a
+        href={contentUrl}
+        target="_blank"
+        rel="noreferrer"
+        download={kind === "file" ? record.original_filename : undefined}
+      >
+        {t(
+          kind === "photo" ? "inspectionWork.materials.view" : "inspectionWork.materials.download",
+        )}
+      </a>
+      {editing ? (
+        <span>
+          <Input
+            value={draft}
+            aria-label={t("inspectionWork.materials.descriptionLabel")}
+            placeholder={t("inspectionWork.materials.descriptionPlaceholder")}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <Button loading={saving} onClick={() => void saveDescription()}>
+            {t("inspectionWork.materials.saveDescription")}
+          </Button>
+          <Button
+            onClick={() => {
+              setEditing(false);
+              setFailure(null);
+            }}
+          >
+            {t("inspectionWork.materials.cancelEdit")}
+          </Button>
+          {failure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.descriptionSaveFailed")}
+              description={failure}
+              showIcon
+            />
+          )}
+        </span>
+      ) : (
+        <Button
+          onClick={() => {
+            setDraft(record.description);
+            setEditing(true);
+            setFailure(null);
+          }}
+        >
+          {t("inspectionWork.materials.editDescription")}
+        </Button>
+      )}
+      {record.presence === "missing" && (
+        <span>
+          <Button loading={confirming} onClick={() => void confirmMissing()}>
+            {t("inspectionWork.materials.confirmMissing")}
+          </Button>
+          {confirmFailure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.confirmMissingFailed")}
+              description={confirmFailure}
+              showIcon
+            />
+          )}
+        </span>
+      )}
+      <Button loading={deleting} onClick={() => void moveToTrash()}>
+        {t("inspectionWork.materials.moveToTrash")}
+      </Button>
+      <Button onClick={openCopy}>{t("inspectionWork.materials.copy")}</Button>
+      {deleteFailure !== null && (
+        <Alert
+          type="error"
+          message={t("inspectionWork.materials.deleteFailed")}
+          description={
+            <>
+              <span>{translateApiError(t, deleteFailure)}</span>
+              {translateApiIssues(t, deleteFailure).map((line) => (
+                <span key={line}>{line}</span>
+              ))}
+            </>
+          }
+          showIcon
+        />
+      )}
+      {copyOpen && (
+        <Modal
+          open
+          title={t("inspectionWork.materials.copyTitle")}
+          okText={t("inspectionWork.materials.copyConfirm")}
+          cancelText={t("inspectionWork.materials.copyCancel")}
+          okButtonProps={{ autoInsertSpace: false, disabled: copyDestination === null }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          confirmLoading={copying}
+          onOk={() => void copyToTarget()}
+          onCancel={() => {
+            setCopyOpen(false);
+            setCopyFailure(null);
+          }}
+        >
+          <p>{t("inspectionWork.materials.copyHint")}</p>
+          {copyTargets.length === 0 ? (
+            <p>{t("inspectionWork.materials.copyNoTargets")}</p>
+          ) : (
+            <Radio.Group
+              value={copyDestination}
+              onChange={(event) => setCopyDestination(event.target.value as InspectionWorkTarget)}
+              options={copyTargets.map((item) => ({
+                value: item,
+                label: t(`inspectionWork.targets.${item}`),
+              }))}
+              aria-label={t("inspectionWork.materials.copyTargetLabel")}
+            />
+          )}
+          {copyFailure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.copyFailed")}
+              description={translateApiError(t, copyFailure)}
+              showIcon
+            />
+          )}
+        </Modal>
+      )}
+    </li>
+  );
+}
+
+type TrashGroup = {
+  date: string;
+  photos: MaterialTrashRecord[];
+  files: MaterialTrashRecord[];
+};
+
+/** Newest deletion dates first, each date split into photo and file class. */
+function groupTrashItems(items: MaterialTrashRecord[]): TrashGroup[] {
+  const dates: string[] = [];
+  const byDate = new Map<string, TrashGroup>();
+  for (const item of items) {
+    let group = byDate.get(item.deleted_date);
+    if (group === undefined) {
+      group = { date: item.deleted_date, photos: [], files: [] };
+      byDate.set(item.deleted_date, group);
+      dates.push(item.deleted_date);
+    }
+    (item.kind === "photo" ? group.photos : group.files).push(item);
+  }
+  return dates
+    .sort()
+    .reverse()
+    .map((date) => byDate.get(date) as TrashGroup);
+}
+
+function TrashRow({
+  projectPath,
+  testItemId,
+  target,
+  record,
+  onRestored,
+  onPurged,
+}: MaterialsProps & {
+  record: MaterialTrashRecord;
+  onRestored: () => void;
+  onPurged: () => void;
+}) {
+  const { t } = useTranslation();
+  const [restoring, setRestoring] = useState(false);
+  const [restoreFailure, setRestoreFailure] = useState<unknown>(null);
+  const [purgeOpen, setPurgeOpen] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [purgeFailure, setPurgeFailure] = useState<unknown>(null);
+
+  async function restore(): Promise<void> {
+    if (restoring) return;
+    setRestoring(true);
+    setRestoreFailure(null);
+    try {
+      await restoreInspectionMaterial({
+        path: projectPath,
+        test_item_id: testItemId,
+        target,
+        material_id: record.material_id,
+      });
+      onRestored();
+    } catch (error) {
+      setRestoreFailure(error);
+    } finally {
+      setRestoring(false);
+    }
+  }
+
+  async function purge(): Promise<void> {
+    if (purging) return;
+    setPurging(true);
+    setPurgeFailure(null);
+    try {
+      await purgeInspectionMaterial({
+        path: projectPath,
+        test_item_id: testItemId,
+        target,
+        material_id: record.material_id,
+        confirm: true,
+      });
+      setPurgeOpen(false);
+      onPurged();
+    } catch (error) {
+      setPurgeFailure(error);
+    } finally {
+      setPurging(false);
+    }
+  }
+
+  return (
+    <li>
+      <span>{record.display_name}</span>
+      <span>{t("inspectionWork.materials.originalName", { value: record.original_filename })}</span>
+      <span>{formatSize(t, record.size_bytes)}</span>
+      <span>{t("inspectionWork.materials.deletedAt", { value: record.deleted_at })}</span>
+      <Button loading={restoring} onClick={() => void restore()}>
+        {t("inspectionWork.materials.restore")}
+      </Button>
+      <Button
+        onClick={() => {
+          setPurgeOpen(true);
+          setPurgeFailure(null);
+        }}
+      >
+        {t("inspectionWork.materials.purge")}
+      </Button>
+      {restoreFailure !== null && (
+        <Alert
+          type="error"
+          message={t("inspectionWork.materials.restoreFailed")}
+          description={translateApiError(t, restoreFailure)}
+          showIcon
+        />
+      )}
+      {purgeOpen && (
+        <Modal
+          open
+          title={t("inspectionWork.materials.purgeTitle")}
+          okText={t("inspectionWork.materials.purgeConfirm")}
+          cancelText={t("inspectionWork.materials.purgeCancel")}
+          okButtonProps={{ danger: true, autoInsertSpace: false }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          confirmLoading={purging}
+          onOk={() => void purge()}
+          onCancel={() => {
+            setPurgeOpen(false);
+            setPurgeFailure(null);
+          }}
+        >
+          <p>{t("inspectionWork.materials.purgeMessage", { name: record.display_name })}</p>
+          {purgeFailure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.purgeFailed")}
+              description={translateApiError(t, purgeFailure)}
+              showIcon
+            />
+          )}
+        </Modal>
+      )}
+    </li>
+  );
+}
+
+export function ProjectInspectionWorkMaterials({
+  projectPath,
+  testItemId,
+  target,
+  copyTargets = [],
+}: MaterialsProps & { copyTargets?: InspectionWorkTarget[] }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const queryKey = ["inspection-materials", projectPath, testItemId, target];
+  const destination = `${projectPath}|${testItemId}|${target}`;
+  const [scanned, setScanned] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<unknown>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [presenceFilter, setPresenceFilter] = useState<PresenceFilter>("general");
+  const [view, setView] = useState<"list" | "trash">("list");
+  const [trashSearch, setTrashSearch] = useState("");
+  const abortRef = useRef<AbortController>(new AbortController());
+  const startedRef = useRef<Set<string>>(new Set());
+  const counterRef = useRef(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const materialsQuery = useQuery({
+    queryKey,
+    queryFn: () => fetchInspectionMaterials(projectPath, testItemId, target),
+    retry: false,
+    enabled: scanned === destination,
+  });
+
+  const trashQueryKey = ["inspection-material-trash", projectPath, testItemId, target];
+  const trashQuery = useQuery({
+    queryKey: trashQueryKey,
+    queryFn: () => fetchInspectionMaterialTrash(projectPath, testItemId, target),
+    retry: false,
+    enabled: view === "trash" && scanned === destination,
+  });
+
+  // Adjust queue and scan leftovers as soon as the destination changes.
+  const [previousDestination, setPreviousDestination] = useState(destination);
+  if (previousDestination !== destination) {
+    setPreviousDestination(destination);
+    setQueue([]);
+    setScanError(null);
+    setRefreshing(false);
+    setTrashSearch("");
+  }
+
+  /** One scan per opened material area; the plain list read follows it. */
+  useEffect(() => {
+    const controller = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = controller;
+    let cancelled = false;
+    void runScan(controller).then((settled) => {
+      if (!cancelled && settled) {
+        setScanned(destination);
+      }
+    });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [destination]);
+
+  async function runScan(controller: AbortController): Promise<boolean> {
+    try {
+      const list = await scanInspectionMaterials(
+        { path: projectPath, test_item_id: testItemId, target },
+        { signal: controller.signal },
+      );
+      if (abortRef.current !== controller) return false;
+      queryClient.setQueryData<InspectionMaterialListResponse>(queryKey, list);
+      setScanError(null);
+      return true;
+    } catch (error) {
+      if (abortRef.current !== controller || isAbortError(error)) return false;
+      setScanError(error);
+      return true;
+    }
+  }
+
+  async function refresh(): Promise<void> {
+    const controller = abortRef.current;
+    setRefreshing(true);
+    await runScan(controller);
+    if (abortRef.current === controller) {
+      setRefreshing(false);
+    }
+  }
+
+  function updateItem(key: string, patch: Partial<QueueItem>): void {
+    setQueue((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+  }
+
+  async function runUpload(item: QueueItem): Promise<void> {
+    const controller = abortRef.current;
+    updateItem(item.key, { phase: "uploading", percent: 0, error: null });
+    try {
+      await uploadInspectionMaterial({
+        path: projectPath,
+        testItemId,
+        target,
+        file: item.file,
+        signal: controller.signal,
+        onProgress: (percent) => updateItem(item.key, { percent }),
+      });
+      updateItem(item.key, { phase: "success", percent: 100, error: null });
+      await queryClient.invalidateQueries({ queryKey });
+    } catch (error) {
+      updateItem(item.key, { phase: "failed", error });
+    }
+  }
+
+  /** Start waiting items while fewer than the concurrency limit are running. */
+  useEffect(() => {
+    const running = queue.filter((item) => item.phase === "uploading").length;
+    let slots = UPLOAD_CONCURRENCY - running;
+    if (slots <= 0) return;
+    for (const item of queue) {
+      if (slots <= 0) break;
+      if (item.phase !== "waiting" || startedRef.current.has(item.key)) continue;
+      startedRef.current.add(item.key);
+      slots -= 1;
+      void runUpload(item);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue]);
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>): void {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (files.length === 0) return;
+    const items = files.map<QueueItem>((file) => ({
+      key: `upload-${counterRef.current++}`,
+      file,
+      phase: "waiting",
+      percent: 0,
+      error: null,
+    }));
+    setQueue((current) => [...current, ...items]);
+  }
+
+  function retryItem(key: string): void {
+    startedRef.current.delete(key);
+    updateItem(key, { phase: "waiting", percent: 0, error: null });
+  }
+
+  function handleUpdated(updated: InspectionMaterialRecord): void {
+    queryClient.setQueryData<InspectionMaterialListResponse>(queryKey, (current) =>
+      current === undefined ? current : replaceRecord(current, updated),
+    );
+  }
+
+  function handleRemoved(): void {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+
+  function handleCopied(): void {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+
+  function refreshTrash(): void {
+    void queryClient.invalidateQueries({ queryKey: trashQueryKey });
+    void queryClient.invalidateQueries({ queryKey });
+  }
+
+  const allPhotos = materialsQuery.data?.photos ?? [];
+  const allFiles = materialsQuery.data?.files ?? [];
+  const matchesFilter = (record: InspectionMaterialRecord): boolean =>
+    presenceFilter === "confirmed"
+      ? record.presence === "missing_confirmed"
+      : record.presence !== "missing_confirmed";
+  const photos = allPhotos.filter(matchesFilter);
+  const files = allFiles.filter(matchesFilter);
+  const photosEmptyKey =
+    presenceFilter === "confirmed"
+      ? "inspectionWork.materials.confirmedMissingEmpty"
+      : "inspectionWork.materials.photosEmpty";
+  const filesEmptyKey =
+    presenceFilter === "confirmed"
+      ? "inspectionWork.materials.confirmedMissingEmpty"
+      : "inspectionWork.materials.filesEmpty";
+
+  const trashItems = trashQuery.data?.items ?? [];
+  const search = trashSearch.trim().toLowerCase();
+  const matchedTrash =
+    search === ""
+      ? trashItems
+      : trashItems.filter(
+          (item) =>
+            item.original_filename.toLowerCase().includes(search) ||
+            item.display_name.toLowerCase().includes(search),
+        );
+  const trashGroups = groupTrashItems(matchedTrash);
+
+  return (
+    <section aria-label={t("inspectionWork.materials.sectionLabel")}>
+      <h4>{t("inspectionWork.materials.title")}</h4>
+      <Radio.Group
+        value={view}
+        onChange={(event) => setView(event.target.value as "list" | "trash")}
+        optionType="button"
+        aria-label={t("inspectionWork.materials.viewToggle")}
+        options={[
+          { value: "list", label: t("inspectionWork.materials.viewList") },
+          { value: "trash", label: t("inspectionWork.materials.viewTrash") },
+        ]}
+      />
+      <div>
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(event) => handleFileChange(event)}
+        />
+        <Button onClick={() => inputRef.current?.click()}>
+          {t("inspectionWork.materials.upload")}
+        </Button>
+        <span>{t("inspectionWork.materials.uploadHint")}</span>
+        <Button loading={refreshing} onClick={() => void refresh()}>
+          {t("inspectionWork.materials.refresh")}
+        </Button>
+      </div>
+      {scanError !== null && (
+        <Alert
+          type="error"
+          message={t("inspectionWork.materials.syncFailed")}
+          description={translateApiError(t, scanError)}
+          showIcon
+        />
+      )}
+      {queue.length > 0 && (
+        <ul aria-label={t("inspectionWork.materials.queueLabel")}>
+          {queue.map((item) => (
+            <li key={item.key}>
+              <span>{item.file.name}</span>
+              {item.phase === "waiting" && (
+                <span>{t("inspectionWork.materials.queueWaiting")}</span>
+              )}
+              {item.phase === "uploading" && (
+                <span>
+                  {t("inspectionWork.materials.uploading", { value: item.percent })}
+                  <Progress
+                    percent={item.percent}
+                    aria-label={t("inspectionWork.materials.uploading", {
+                      value: item.percent,
+                    })}
+                  />
+                </span>
+              )}
+              {item.phase === "success" && (
+                <span>{t("inspectionWork.materials.queueSuccess")}</span>
+              )}
+              {item.phase === "failed" && (
+                <span>
+                  <Alert
+                    type="error"
+                    message={t("inspectionWork.materials.uploadFailed")}
+                    description={translateApiError(t, item.error)}
+                    showIcon
+                  />
+                  <Button onClick={() => retryItem(item.key)}>
+                    {t("inspectionWork.materials.retryUpload")}
+                  </Button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {materialsQuery.isError && (
+        <Alert
+          type="error"
+          message={t("inspectionWork.materials.loadFailed")}
+          description={translateApiError(t, materialsQuery.error)}
+          showIcon
+        />
+      )}
+      {view === "list" && materialsQuery.isSuccess && (
+        <div>
+          <Radio.Group
+            value={presenceFilter}
+            onChange={(event) => setPresenceFilter(event.target.value as PresenceFilter)}
+            optionType="button"
+            aria-label={t("inspectionWork.materials.showFilter")}
+            options={[
+              { value: "general", label: t("inspectionWork.materials.filterGeneral") },
+              {
+                value: "confirmed",
+                label: t("inspectionWork.materials.presenceMissingConfirmed"),
+              },
+            ]}
+          />
+          <h5>{t("inspectionWork.materials.photosTitle")}</h5>
+          {photos.length === 0 && <p>{t(photosEmptyKey)}</p>}
+          <ul>
+            {photos.map((record) => (
+              <MaterialRow
+                key={record.material_id}
+                projectPath={projectPath}
+                testItemId={testItemId}
+                target={target}
+                record={record}
+                onUpdated={handleUpdated}
+                onRemoved={handleRemoved}
+                copyTargets={copyTargets}
+                onCopied={handleCopied}
+              />
+            ))}
+          </ul>
+          <h5>{t("inspectionWork.materials.filesTitle")}</h5>
+          {files.length === 0 && <p>{t(filesEmptyKey)}</p>}
+          <ul>
+            {files.map((record) => (
+              <MaterialRow
+                key={record.material_id}
+                projectPath={projectPath}
+                testItemId={testItemId}
+                target={target}
+                record={record}
+                onUpdated={handleUpdated}
+                onRemoved={handleRemoved}
+                copyTargets={copyTargets}
+                onCopied={handleCopied}
+              />
+            ))}
+          </ul>
+        </div>
+      )}
+      {view === "trash" && (
+        <div>
+          <Input
+            value={trashSearch}
+            aria-label={t("inspectionWork.materials.trashSearchLabel")}
+            placeholder={t("inspectionWork.materials.trashSearchPlaceholder")}
+            onChange={(event) => setTrashSearch(event.target.value)}
+          />
+          {trashQuery.isError && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.loadTrashFailed")}
+              description={translateApiError(t, trashQuery.error)}
+              showIcon
+            />
+          )}
+          {trashQuery.isSuccess && (
+            <div>
+              {trashItems.length === 0 && <p>{t("inspectionWork.materials.trashEmpty")}</p>}
+              {trashItems.length > 0 && trashGroups.length === 0 && (
+                <p>{t("inspectionWork.materials.trashSearchEmpty")}</p>
+              )}
+              {trashGroups.map((group) => (
+                <div key={group.date}>
+                  <h5>{group.date}</h5>
+                  {group.photos.length > 0 && (
+                    <div>
+                      <h6>{t("inspectionWork.materials.trashKindPhoto")}</h6>
+                      <ul>
+                        {group.photos.map((record) => (
+                          <TrashRow
+                            key={record.material_id}
+                            projectPath={projectPath}
+                            testItemId={testItemId}
+                            target={target}
+                            record={record}
+                            onRestored={refreshTrash}
+                            onPurged={refreshTrash}
+                          />
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {group.files.length > 0 && (
+                    <div>
+                      <h6>{t("inspectionWork.materials.trashKindFile")}</h6>
+                      <ul>
+                        {group.files.map((record) => (
+                          <TrashRow
+                            key={record.material_id}
+                            projectPath={projectPath}
+                            testItemId={testItemId}
+                            target={target}
+                            record={record}
+                            onRestored={refreshTrash}
+                            onPurged={refreshTrash}
+                          />
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

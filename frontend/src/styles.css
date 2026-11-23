@@ -38,6 +38,12 @@ body {
   padding: 32px 24px 64px;
 }
 
+/* 工作區（含外部上傳頁）使用可用的全部寬度，不受首頁窄欄置中限制 */
+.app-content:has(.workspace) {
+  max-width: none;
+  margin: 0;
+}
+
 .home h1,
 .workspace h1 {
   margin: 0;
@@ -90,6 +96,61 @@ body {
 
 .workspace-back:hover {
   text-decoration: underline;
+}
+
+/* Fixed workspace header: project identity on the left, save state and the
+   external upload entry grouped on the right so they stay readable. */
+.workspace-project-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 12px 0 8px;
+  padding: 8px 12px;
+  background: #ffffff;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}
+
+.workspace-project-identity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  min-width: 0;
+  margin: 0;
+}
+
+.workspace-project-identity-item {
+  min-width: 0;
+}
+
+.workspace-project-identity dt {
+  font-size: 12px;
+  color: #57606a;
+}
+
+.workspace-project-identity dd {
+  margin: 0;
+  font-size: 13px;
+  color: #24292f;
+  overflow-wrap: anywhere;
+}
+
+.workspace-project-identity-technical {
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  color: #57606a;
+}
+
+.workspace-project-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
 }
 
 .standards-toolbar {
@@ -543,4 +604,1367 @@ body {
 
 .errata-change-new {
   color: #067647;
+}
+
+.project-layout {
+  display: grid;
+  grid-template-columns: minmax(160px, 200px) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 16px;
+}
+
+.project-layout[data-nav-collapsed="true"] {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+
+.project-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 16px;
+  border-right: 1px solid #e5e7eb;
+}
+
+.project-nav-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-nav-item {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-nav-item:hover,
+.project-nav-item[aria-current="page"] {
+  background: #eef3fd;
+}
+
+.project-nav-collapsed .project-nav-item {
+  text-align: center;
+}
+
+.project-nav-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1f6feb;
+  font: inherit;
+  cursor: pointer;
+}
+
+.project-nav-toggle:hover {
+  background: #eef3fd;
+}
+
+.project-nav-toggle-icon {
+  display: block;
+  pointer-events: none;
+}
+
+.project-overview-entries {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-overview-entries button {
+  padding: 8px 16px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.project-overview-entries button:hover {
+  border-color: #1f6feb;
+  color: #1f6feb;
+}
+
+/* 專案總覽進度：只供顯示的計數卡與進度條（票 23）。 */
+.project-overview-progress {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin: 8px 0 24px;
+  padding: 0;
+  list-style: none;
+}
+
+.project-overview-card {
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  padding: 12px;
+}
+
+.project-overview-card h4 {
+  margin: 0 0 8px;
+}
+
+.project-overview-card p {
+  margin: 4px 0;
+}
+
+.project-overview-bar {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: #eaeef2;
+  overflow: hidden;
+}
+
+.project-overview-bar-fill {
+  display: block;
+  height: 100%;
+  background: #1f6feb;
+}
+
+.project-overview-in-progress {
+  color: #57606a;
+}
+
+.inspection-tools-description {
+  max-width: 72ch;
+  color: #57606a;
+  margin-bottom: 16px;
+}
+
+.inspection-tools-create {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  padding: 16px;
+  margin-bottom: 16px;
+  max-width: 480px;
+}
+
+.inspection-tools-create h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.inspection-tools-create .editor-field {
+  width: 100%;
+}
+
+.inspection-tools-empty {
+  color: #57606a;
+}
+
+.inspection-tools-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+
+.inspection-tools-error-issues {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: #b42318;
+}
+
+/* 票 29：三欄工作台骨架 —— 測項導覽欄、可伸縮畫布主體、右欄面板（內容由票 30 補齊）。 */
+.inspection-workbench {
+  display: grid;
+  grid-template-columns: minmax(184px, 220px) minmax(0, 1fr) minmax(240px, 330px);
+  gap: 16px;
+  align-items: start;
+}
+
+.inspection-workbench__nav {
+  min-width: 0;
+  padding-right: 12px;
+  border-right: 1px solid #e5e7eb;
+}
+
+.inspection-workbench__main {
+  min-width: 0;
+}
+
+.inspection-workbench__chapter h3 {
+  margin: 0;
+}
+
+.inspection-workbench__chapter h3 button {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inspection-workbench__chapter h3 button:hover {
+  background: #eef3fd;
+}
+
+.inspection-workbench__items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 測項列：編號、名稱與各對象狀態標籤分段呈現，避免裸文字相連。 */
+.inspection-test-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inspection-test-item:hover,
+.inspection-test-item[aria-pressed="true"] {
+  background: #eef3fd;
+}
+
+.inspection-test-item__id {
+  font-size: 12px;
+  color: #57606a;
+}
+
+.inspection-test-item__name {
+  font-weight: 600;
+}
+
+.inspection-test-item__statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.inspection-test-item__status {
+  padding: 1px 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #57606a;
+  font-size: 12px;
+}
+
+/* 三態狀態標籤（票 34）：未開始、進行中、已完成各有獨立配色與邊框。 */
+.inspection-test-item__status--not_started {
+  background: #eaeef2;
+  border: 1px solid #d0d7de;
+  color: #57606a;
+}
+
+.inspection-test-item__status--in_progress {
+  background: #fff8c5;
+  border: 1px solid #e3b341;
+  color: #7d4e00;
+}
+
+.inspection-test-item__status--completed {
+  background: #dafbe1;
+  border: 1px solid #82d99a;
+  color: #067647;
+}
+
+.inspection-workbench__side {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #f6f8fa;
+}
+
+/* 窄畫面降欄：小視窗把右欄移到下方、再退化為單欄，
+   避免三欄最小寬度把畫布與工具列擠出視野（e2e 480px 窄畫面檢查）。 */
+@media (max-width: 1100px) {
+  .inspection-workbench {
+    grid-template-columns: minmax(160px, 200px) minmax(0, 1fr);
+  }
+
+  .inspection-workbench__side {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 720px) {
+  .inspection-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.inspection-workbench__side h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.inspection-workbench__side p {
+  margin: 0;
+  color: #57606a;
+  font-size: 13px;
+}
+
+/* 票 30：右欄面板依序直向排列，面板之間保留間距（佔位說明不套用）。 */
+.inspection-workbench__side > * + *:not(p) {
+  margin-top: 12px;
+}
+
+.inspection-work-canvas {
+  position: relative;
+  margin-top: 16px;
+}
+
+/* 畫布為工作台可伸縮主體：高度隨視窗變化，440px 只是可用下限（票 29）。 */
+.inspection-work-canvas__flow {
+  height: clamp(440px, calc(100vh - 320px), 960px);
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #f6f8fa;
+}
+
+.inspection-work-canvas__hint {
+  padding: 4px 12px;
+  border: 1px dashed #afb8c1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #57606a;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.inspection-canvas-toolbar {
+  overflow-x: auto;
+  padding: 8px 0;
+}
+
+.inspection-canvas-toolbar__row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  margin: 0 auto;
+}
+
+.inspection-canvas-toolbar__group {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.inspection-canvas-toolbar__group + .inspection-canvas-toolbar__group {
+  padding-left: 8px;
+  border-left: 1px solid #d0d7de;
+}
+
+.inspection-canvas-toolbar__zoom {
+  min-width: 56px;
+}
+
+.inspection-canvas-toolbar__hint {
+  margin: 0;
+  padding: 0 4px 8px;
+  color: #57606a;
+  font-size: 13px;
+}
+
+.inspection-canvas-node {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 13px;
+  /* 寬度由 React Flow 固定（US78），高度依內容增高；長字串可斷行，
+     不會橫向溢出節點盒外壓過情境框線。 */
+  overflow-wrap: anywhere;
+}
+
+.inspection-canvas-node--start,
+.inspection-canvas-node--final {
+  align-items: center;
+  justify-content: center;
+  border-color: #57606a;
+  background: #eaeef2;
+  font-weight: 600;
+  text-align: center;
+}
+
+.inspection-canvas-node__final-result {
+  font-size: 13px;
+}
+
+.inspection-canvas-node__final-missing {
+  color: #57606a;
+  font-size: 12px;
+  font-weight: 400;
+  word-break: break-word;
+}
+
+.inspection-canvas-node__label {
+  font-weight: 600;
+}
+
+.inspection-canvas-node__text {
+  margin: 0;
+  color: #57606a;
+  word-break: break-word;
+}
+
+.inspection-canvas-node__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: auto;
+}
+
+.inspection-canvas-add-entry {
+  display: flex;
+  align-items: center;
+}
+
+.inspection-canvas-scenario {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  border: 2px solid #1f6feb;
+  border-radius: 8px;
+  /* 半透明框底：React Flow 的邊線 svg 繪在節點圖層之前，不透明白底會把
+     框內連線與箭頭整個蓋住（偏離報告根因四）。只保留框線與標題列。 */
+  background: rgb(233 241 243 / 56%);
+}
+
+.inspection-canvas-scenario__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+
+.inspection-canvas-scenario__header {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Title-bar drag grip: dragging here reorders the scenario frame. */
+.inspection-canvas-scenario__grip {
+  flex: none;
+  align-self: stretch;
+  width: 12px;
+  cursor: grab;
+  border-radius: 4px;
+  background-image: radial-gradient(#afb8c1 1.2px, transparent 1.2px);
+  background-size: 7px 7px;
+  background-position: center;
+  background-repeat: repeat-y;
+}
+
+.inspection-canvas-scenario__removed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspection-canvas-scenario__error {
+  margin: 4px 0 0;
+  color: #b42318;
+  font-size: 12px;
+}
+
+.inspection-canvas-scenario__body {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+}
+
+.inspection-canvas-node--operation {
+  background: #f6f8fa;
+}
+
+/* Drag grip: the only element that moves a node; text and figure areas use
+   .nodrag so editing never drags the node. */
+.inspection-canvas-node__drag {
+  flex: none;
+  height: 10px;
+  margin: -4px 0 2px;
+  cursor: grab;
+  border-radius: 4px;
+  background-image: radial-gradient(#afb8c1 1.2px, transparent 1.2px);
+  background-size: 7px 7px;
+  background-position: center;
+  background-repeat: repeat-x;
+}
+
+.inspection-canvas-node__textarea {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1f2328;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: none;
+}
+
+.inspection-canvas-node__textarea::placeholder {
+  color: #8b949e;
+}
+
+/* Stacked text runs and inline field tokens inside one node's text editor. */
+.inspection-canvas-node__content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+
+.inspection-field-token {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid #1f6feb;
+  border-radius: 6px;
+  background: #ddf4ff;
+  font-size: 12px;
+}
+
+.inspection-field-token__name {
+  font-weight: 600;
+  color: #0969da;
+  word-break: break-word;
+}
+
+.inspection-field-token__value {
+  box-sizing: border-box;
+  min-width: 72px;
+  width: 100%;
+  padding: 1px 4px;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: #ffffff;
+  font-size: 12px;
+}
+
+.inspection-field-token__remove {
+  padding: 0 4px;
+  color: #57606a;
+}
+
+/* Report figure groups inside an operation node or shared step (ticket 17). */
+.inspection-figures {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inspection-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.inspection-figure__header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.inspection-figure__label {
+  font-weight: 600;
+}
+
+.inspection-figure__number {
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #ddf4ff;
+  color: #0969da;
+  font-weight: 600;
+}
+
+.inspection-figure__caption-missing {
+  color: #b42318;
+}
+
+.inspection-figure__thumbs {
+  display: grid;
+  gap: 4px;
+}
+
+.inspection-figure__thumb {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inspection-figure__badge {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #1f2328;
+  color: #ffffff;
+  font-size: 11px;
+  text-align: center;
+}
+
+.inspection-figure__image {
+  width: 100%;
+  height: 52px;
+  object-fit: cover;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: #ffffff;
+}
+
+.inspection-figure__thumb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.inspection-figure__empty {
+  margin: 0;
+  color: #8b949e;
+  font-size: 12px;
+}
+
+.inspection-figure__drop {
+  padding: 4px;
+  border: 1px dashed #afb8c1;
+  border-radius: 4px;
+  color: #57606a;
+  font-size: 12px;
+  text-align: center;
+}
+
+.inspection-figure-token {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid #1f6feb;
+  border-radius: 6px;
+  background: #ddf4ff;
+  font-size: 12px;
+}
+
+.inspection-figure-token--unresolved {
+  border-color: #b42318;
+  background: #ffebe9;
+}
+
+.inspection-figure-token__label {
+  font-weight: 600;
+  color: #0969da;
+}
+
+.inspection-figure-token--unresolved .inspection-figure-token__label {
+  color: #b42318;
+}
+
+.inspection-figure-token__remove {
+  padding: 0 4px;
+  color: #57606a;
+}
+
+/* Photo row grip: dragging starts a link into a report figure group. */
+.inspection-material-drag {
+  display: inline-block;
+  width: 12px;
+  height: 16px;
+  margin-right: 4px;
+  cursor: grab;
+  border-radius: 4px;
+  background-image: radial-gradient(#afb8c1 1.2px, transparent 1.2px);
+  background-size: 7px 7px;
+  background-position: center;
+}
+
+/* Field management side panel: fixed on the right, above the workspace. */
+.inspection-field-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1000;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 440px;
+  max-width: 100%;
+  padding: 16px;
+  overflow-y: auto;
+  border-left: 1px solid #d0d7de;
+  background: #ffffff;
+  box-shadow: -8px 0 24px rgba(140, 149, 159, 0.25);
+}
+
+.inspection-field-panel__header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.inspection-field-panel__header h3 {
+  margin: 0;
+}
+
+.inspection-field-panel__section-header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.inspection-field-panel__section-header h4 {
+  margin: 0;
+}
+
+.inspection-field-panel__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inspection-field-panel__row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}
+
+.inspection-field-panel__name {
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.inspection-field-panel__status {
+  margin: 0;
+  color: #57606a;
+  font-size: 12px;
+}
+
+.inspection-field-panel__references {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 18px;
+  color: #57606a;
+  font-size: 12px;
+}
+
+.inspection-field-panel__blocked {
+  margin: 0;
+  color: #9a6700;
+  font-size: 12px;
+}
+
+.inspection-field-panel__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.inspection-field-panel__empty {
+  margin: 8px 0 0;
+  color: #57606a;
+}
+
+.inspection-field-panel__modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(31, 35, 40, 0.45);
+}
+
+.inspection-field-panel__modal {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 360px;
+  max-width: calc(100% - 32px);
+  padding: 16px;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.inspection-field-panel__modal h4 {
+  margin: 0;
+}
+
+.inspection-field-panel__name-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inspection-field-panel__error {
+  margin: 0;
+  color: #b42318;
+  font-size: 12px;
+}
+
+.inspection-field-panel__modal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.inspection-canvas-field-create {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inspection-canvas-field-create__error {
+  margin: 8px 0 0;
+  color: #b42318;
+  font-size: 12px;
+}
+
+.inspection-canvas-edge-label {
+  position: absolute;
+  pointer-events: all;
+}
+
+/* --- 決策節點與路徑狀態（ticket 07） --- */
+
+/* Design tokens for every canvas path state; components never hardcode them. */
+:root {
+  --inspection-path-active: #1f6feb;
+  --inspection-path-pending: #57606a;
+  --inspection-path-inactive: #6e7781;
+  --inspection-path-error: #b42318;
+}
+
+.inspection-canvas-node {
+  position: relative;
+}
+
+.inspection-canvas-node--decision {
+  gap: 6px;
+}
+
+.inspection-canvas-node__question {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1f2328;
+  font: inherit;
+  font-size: 13px;
+}
+
+.inspection-canvas-node__question::placeholder {
+  color: #8b949e;
+}
+
+.inspection-canvas-node__question:disabled {
+  background: #f6f8fa;
+  color: #57606a;
+}
+
+.inspection-canvas-node__options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inspection-canvas-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 1px dashed transparent;
+  border-radius: 6px;
+}
+
+.inspection-canvas-option:hover {
+  background: #f6f8fa;
+}
+
+.inspection-canvas-option__grip {
+  flex: none;
+  align-self: stretch;
+  width: 10px;
+  cursor: grab;
+  background-image: radial-gradient(#afb8c1 1.2px, transparent 1.2px);
+  background-size: 6px 6px;
+  background-position: center;
+  background-repeat: repeat-y;
+}
+
+.inspection-canvas-option__text {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1f2328;
+  font: inherit;
+  font-size: 13px;
+}
+
+.inspection-canvas-option__text::placeholder {
+  color: #8b949e;
+}
+
+.inspection-canvas-option__text:disabled {
+  background: #f6f8fa;
+  color: #57606a;
+}
+
+/* Each option owns its branch output: the handle anchors to its own row. */
+.inspection-canvas-option .react-flow__handle {
+  width: 9px;
+  height: 9px;
+}
+
+.inspection-canvas-node__errors {
+  margin: 0;
+  max-height: 36px;
+  padding-left: 16px;
+  overflow: hidden;
+  color: var(--inspection-path-error);
+  font-size: 12px;
+}
+
+.inspection-canvas-node--error {
+  border-color: var(--inspection-path-error);
+  border-style: dashed;
+}
+
+/* Status uses colour plus line style, transparency and a text badge. */
+.inspection-canvas-node__path-state {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  padding: 0 4px;
+  border: 1px dashed #8b949e;
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--inspection-path-pending);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.react-flow__node.inspection-path--active .inspection-canvas-node {
+  border-color: var(--inspection-path-active);
+  box-shadow: 0 0 0 1px var(--inspection-path-active);
+}
+
+.react-flow__node.inspection-path--pending .inspection-canvas-node {
+  border-style: dashed;
+  border-color: #8b949e;
+}
+
+.react-flow__node.inspection-path--inactive {
+  opacity: 0.45;
+}
+
+.react-flow__edge.inspection-path--active .react-flow__edge-path {
+  stroke: var(--inspection-path-active);
+  stroke-width: 3;
+}
+
+.react-flow__edge.inspection-path--pending .react-flow__edge-path {
+  stroke: var(--inspection-path-pending);
+  stroke-dasharray: 6 4;
+}
+
+.react-flow__edge.inspection-path--inactive .react-flow__edge-path {
+  stroke: var(--inspection-path-inactive);
+  opacity: 0.4;
+}
+
+.inspection-work-canvas__legend {
+  /* 圖例純供顯示；窄畫布下浮層會蓋住節點，點擊須穿透到下方元素（票 29）。 */
+  pointer-events: none;
+  padding: 6px 10px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--inspection-path-pending);
+  font-size: 12px;
+}
+
+.inspection-work-canvas__legend-title {
+  margin: 0 0 4px;
+  color: #1f2328;
+  font-weight: 600;
+}
+
+.inspection-work-canvas__legend ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inspection-work-canvas__legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inspection-work-canvas__legend-line {
+  display: inline-block;
+  width: 28px;
+  height: 0;
+  border-top: 3px solid var(--inspection-path-active);
+}
+
+.inspection-work-canvas__legend-line--pending {
+  border-top: 2px dashed var(--inspection-path-pending);
+}
+
+.inspection-work-canvas__legend-line--inactive {
+  border-top: 2px solid var(--inspection-path-inactive);
+  opacity: 0.45;
+}
+
+.inspection-work-canvas__legend-line--error {
+  border-top: 2px dashed var(--inspection-path-error);
+}
+
+/* --- 流程問題標示與清單（ticket 08） --- */
+
+/* Status uses colour plus a text badge, never colour alone. */
+.react-flow__edge.inspection-path--error .react-flow__edge-path {
+  stroke: var(--inspection-path-error);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
+.inspection-canvas-edge-problem {
+  position: absolute;
+  padding: 0 4px;
+  border: 1px solid var(--inspection-path-error);
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--inspection-path-error);
+  font-size: 11px;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+.inspection-canvas-scenario--error {
+  border-color: var(--inspection-path-error);
+  border-style: dashed;
+}
+
+.inspection-flow-problems {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--inspection-path-error);
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.inspection-flow-problems__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspection-flow-problems__header h4 {
+  margin: 0;
+}
+
+.inspection-flow-problems p {
+  margin: 4px 0;
+  font-size: 13px;
+}
+
+.inspection-flow-problems ul {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inspection-flow-problems__item {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #1f2328;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inspection-flow-problems__item:hover {
+  border-color: var(--inspection-path-error);
+}
+
+.inspection-flow-problems__item--static {
+  cursor: default;
+}
+
+.inspection-flow-problems__item--static:hover {
+  border-color: transparent;
+}
+
+.inspection-flow-problems__where {
+  margin-left: auto;
+  color: #57606a;
+  font-size: 12px;
+}
+
+/* 圖片編輯器與可點擊縮圖（ticket 18） */
+.inspection-figure__preview {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.inspection-figure__preview:disabled {
+  cursor: not-allowed;
+}
+
+.inspection-figure__preview .inspection-figure__image {
+  display: block;
+  width: 100%;
+}
+
+.image-editor__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.image-editor__source {
+  display: none;
+}
+
+.image-editor__stage {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: #ffffff;
+  touch-action: none;
+  user-select: none;
+}
+
+.image-editor__loading {
+  margin: 0;
+  color: #57606a;
+}
+
+.image-editor__error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  color: #b42318;
+}
+
+.image-editor__notice {
+  margin: 8px 0 0;
+  color: #9a6700;
+}
+
+.image-editor__fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.image-editor__annotations {
+  margin-top: 12px;
+  border-top: 1px solid #d0d7de;
+  padding-top: 8px;
+}
+
+.image-editor__empty {
+  margin: 0;
+  color: #8b949e;
+  font-size: 12px;
+}
+
+.image-editor__annotation {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid #d8dee4;
+}
+
+.image-editor__annotation:last-child {
+  border-bottom: none;
+}
+
+.image-editor__color-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.image-editor__color {
+  width: 32px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: none;
+}
+
+.image-editor__footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 票 34：檢測方式二態滑桿 —— 兩端完整名稱、拇指隨目前方式移動，取代 AntD Segmented（非開關語意）。 */
+.inspection-mode-slider {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #d0d7de;
+  border-radius: 999px;
+  background: #f6f8fa;
+}
+
+.inspection-mode-slider__thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border: 1px solid #d0d7de;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 15%);
+  pointer-events: none;
+  transition: transform 0.15s ease;
+}
+
+.inspection-mode-slider:has(.inspection-mode-slider__input[value="joint"]:checked) .inspection-mode-slider__thumb {
+  transform: translateX(100%);
+}
+
+.inspection-mode-slider__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.inspection-mode-slider__option {
+  position: relative;
+  z-index: 1;
+  padding: 4px 12px;
+  border-radius: 999px;
+  color: #57606a;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.inspection-mode-slider__input:checked + .inspection-mode-slider__text {
+  color: #1f6feb;
+  font-weight: 600;
+}
+
+.inspection-mode-slider__input:focus-visible + .inspection-mode-slider__text {
+  outline: 2px solid #1f6feb;
+  outline-offset: 2px;
 }

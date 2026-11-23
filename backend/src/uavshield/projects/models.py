@@ -2,7 +2,10 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
+
+from uavshield.inspection_tools.models import ProjectTool
+from uavshield.inspection_work.models import InspectionPeriod, InspectionWorkDocument
 
 
 class ProjectCreateRequest(BaseModel):
@@ -28,6 +31,21 @@ class ProjectDocument(BaseModel):
     values: dict[str, Any] = {}
     photos: dict[str, dict[str, str]] = {}
     declaration: ProjectDeclaration = ProjectDeclaration()
+    inspection_work: InspectionWorkDocument = InspectionWorkDocument()
+    tools: list[ProjectTool] = []
+    # Project-wide default inspection period; works without their own
+    # override inherit this. Absent on projects created before ticket 19.
+    inspection_period: InspectionPeriod | None = None
+
+    @model_validator(mode="after")
+    def validate_tool_identities(self) -> ProjectDocument:
+        tool_ids = [tool.tool_id for tool in self.tools]
+        if len(set(tool_ids)) != len(tool_ids):
+            raise ValueError("project tool ids must be unique")
+        source_ids = [tool.source_tool_id for tool in self.tools if tool.source_tool_id is not None]
+        if len(set(source_ids)) != len(source_ids):
+            raise ValueError("project tools must reference each source id once")
+        return self
 
 
 class ProjectCreateResponse(BaseModel):
@@ -57,6 +75,8 @@ class ProjectOpenResponse(BaseModel):
     values: dict[str, Any] = {}
     photos: dict[str, dict[str, str]] = {}
     declaration: ProjectDeclaration = ProjectDeclaration()
+    tools: list[ProjectTool] = []
+    inspection_period: InspectionPeriod | None = None
 
 
 class DeclarationPreviewRequest(BaseModel):
@@ -127,6 +147,8 @@ class ProjectSaveRequest(BaseModel):
     declaration_staged_id: str | None = None
     declaration_file_name: str | None = None
     declaration_remove: bool = False
+    # Full snapshot like name and values: omitted clears the default period.
+    inspection_period: InspectionPeriod | None = None
 
 
 class PhotoStageRequest(BaseModel):

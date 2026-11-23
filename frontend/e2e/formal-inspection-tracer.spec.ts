@@ -1,0 +1,835 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+
+/**
+ * 正式檢測作業整合驗收（票證 26）：
+ *
+ * 1. 垂直 tracer：從專案總覽進入單一適用對象測項，建立共用步驟、兩個情境、
+ *    判斷與通過／未通過結果路徑，加入本機上傳與剪貼簿證據、圖組與圖號引用，
+ *    選擇工具、設定期間與判定後完成作業，回到總覽核對進度，重新載入專案
+ *    確認持久化，再驗證唯讀、重新開啟與再次完成。
+ * 2. 共同作業案例：UAV／GCS 分開測項各自完成後切換成共同作業，確認進度
+ *    依「只計啟用作業」的規則先回退、共同作業完成後再一起補滿。
+ *
+ * 兩條測試都只操作正式路由、正式 API 與專案資料夾，不觸碰 Prototype。
+ */
+const parentRoot = path.resolve("test-results/e2e-formal-tracer");
+const sharedDataRoot = path.resolve("test-results/e2e-shared-data");
+
+const PNG_BYTES = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from("e2e-formal-tracer-png-body"),
+]);
+
+test.afterAll(async () => {
+  await fs.rm(sharedDataRoot, { recursive: true, force: true });
+  await fs.rm(parentRoot, { recursive: true, force: true });
+});
+
+type TestItemSeed = {
+  test_item_id: string;
+  name: string;
+  targets: string[];
+  purpose: string;
+  method: string;
+  criteria: string[];
+  criteria_logic: string;
+};
+
+async function seedCatalog(request: APIRequestContext): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const current = await request.get("/api/project-information/catalog");
+    expect(current.ok()).toBeTruthy();
+    const existing = (await current.json()) as {
+      groups: Array<{
+        id: string;
+        display_name: string;
+        fields: Array<{ id: string; [key: string]: unknown }>;
+      }>;
+    };
+    if (existing.groups.some((group) => group.id === "e2e.formal.general")) {
+      return;
+    }
+    const groups = [...existing.groups];
+    const photoGroupIds = new Set<string>();
+    for (const group of groups) {
+      for (const field of group.fields ?? []) {
+        if (["uav.photos", "gcs.photos", "environment.photos"].includes(field.id)) {
+          photoGroupIds.add(field.id);
+        }
+      }
+    }
+    groups.push({
+      id: "e2e.formal.general",
+      display_name: "正式驗收一般",
+      fields: [
+        {
+          id: "e2e.formal.client",
+          display_name: "正式驗收委託單位",
+          field_type: "single_line_text",
+        },
+      ] as Array<{ id: string; [key: string]: unknown }>,
+    });
+    if (photoGroupIds.size === 0) {
+      groups.push({
+        id: "e2e.formal.photos",
+        display_name: "照片",
+        fields: [
+          {
+            id: "uav.photos",
+            display_name: "UAV 照片",
+            field_type: "photo_group",
+            photo_slots: [{ id: "uav.front", display_name: "UAV 正面", requirement: "optional" }],
+          },
+          {
+            id: "gcs.photos",
+            display_name: "GCS 照片",
+            field_type: "photo_group",
+            photo_slots: [{ id: "gcs.front", display_name: "GCS 正面", requirement: "optional" }],
+          },
+          {
+            id: "environment.photos",
+            display_name: "環境照片",
+            field_type: "photo_group",
+            photo_slots: [
+              {
+                id: "environment.overview",
+                display_name: "檢測環境總覽",
+                requirement: "optional",
+              },
+            ],
+          },
+        ] as Array<{ id: string; [key: string]: unknown }>,
+      });
+    }
+    const response = await request.put("/api/project-information/catalog", { data: { groups } });
+    if (response.ok()) {
+      return;
+    }
+  }
+  throw new Error("seedCatalog failed after retries due to concurrent catalog updates");
+}
+
+async function seedActiveStandard(
+  request: APIRequestContext,
+  standardId: string,
+  name: string,
+  testItems: TestItemSeed[],
+): Promise<string> {
+  const created = await request.post("/api/standards");
+  expect(created.ok()).toBeTruthy();
+  const draft = (await created.json()) as { standard_version_id: string };
+  const updated = await request.put(`/api/standards/${draft.standard_version_id}`, {
+    data: {
+      name,
+      standard_id: standardId,
+      version: "1.0",
+      release_date: "2026-01-15",
+      doc_moda_no: "數位韌性字第1155000517號",
+      doc_motc_no: "交航字第11500099111號",
+      chapters: [
+        {
+          chapter_id: "6",
+          name: "無人機系統",
+          test_items: testItems,
+        },
+      ],
+    },
+  });
+  expect(updated.ok()).toBeTruthy();
+  const activated = await request.post(`/api/standards/${draft.standard_version_id}/activate`);
+  expect(activated.ok()).toBeTruthy();
+  return draft.standard_version_id;
+}
+
+async function createProject(
+  request: APIRequestContext,
+  standardVersionId: string,
+  name: string,
+): Promise<string> {
+  const parent = path.join(parentRoot, "projects");
+  await fs.mkdir(parent, { recursive: true });
+  const created = await request.post("/api/projects", {
+    data: {
+      name,
+      parent_path: parent,
+      standard_version_id: standardVersionId,
+      chapter_ids: ["6"],
+      values: {},
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  const body = (await created.json()) as { path: string };
+  const opened = await request.post("/api/projects/open", { data: { path: body.path } });
+  expect(opened.ok()).toBeTruthy();
+  return body.path;
+}
+
+async function addProjectTool(
+  request: APIRequestContext,
+  projectPath: string,
+  testItemId: string,
+): Promise<void> {
+  const response = await request.post("/api/inspection-tools/project", {
+    data: { path: projectPath, test_item_id: testItemId, name: "Wireshark", version: "4.4.5" },
+  });
+  expect(response.ok()).toBeTruthy();
+}
+
+async function gotoWorkspace(page: Page, projectPath: string): Promise<void> {
+  await page.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
+  await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
+}
+
+function mainNav(page: Page): Locator {
+  return page.getByRole("navigation", { name: "專案主導覽" });
+}
+
+async function gotoSection(page: Page, section: "總覽" | "檢測作業"): Promise<void> {
+  await mainNav(page).getByRole("button", { name: section, exact: true }).click();
+}
+
+async function openWorkItem(page: Page, itemName: string): Promise<void> {
+  const inspectionNav = page.getByRole("navigation", { name: "章節與測項導覽" });
+  const itemButton = inspectionNav.getByRole("button", { name: new RegExp(itemName) });
+  if (!(await itemButton.isVisible().catch(() => false))) {
+    await gotoSection(page, "檢測作業");
+    const chapterButton = inspectionNav.getByRole("button", { name: "6 無人機系統" });
+    await expect(chapterButton).toBeVisible();
+    await chapterButton.click();
+  }
+  await itemButton.click();
+}
+
+function toolbarOf(page: Page): Locator {
+  return page.getByRole("toolbar", { name: "畫布工具列" });
+}
+
+function workArea(page: Page): Locator {
+  // 工作區頁首另有專案本身的「已儲存」標籤，狀態一律限定在作業區。
+  return page.getByRole("region", { name: "檢測對象作業", exact: true });
+}
+
+/** 動作會排程一次自動存檔：先註冊回應監聽再執行動作，等到那次 PUT 抵達。
+
+  地端存檔往返可能比第一次狀態檢查還快，只看存檔標籤會漏掉
+  「未儲存 → 儲存中」的瞬間窗口，因此以網路回應為準。 */
+async function saveAfter(page: Page, action: () => Promise<void>): Promise<void> {
+  const savedResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
+  await action();
+  const response = await savedResponse;
+  expect(response.ok(), `自動存檔失敗（HTTP ${response.status()}）`).toBeTruthy();
+  await expect(workArea(page).getByText("已儲存", { exact: true })).toBeVisible();
+}
+
+/** 新節點畫在畫布視窗外時點不到；顯示全部把整張流程收回可見範圍。 */
+async function fitCanvas(page: Page): Promise<void> {
+  await toolbarOf(page).getByRole("button", { name: "顯示全部" }).click();
+}
+
+function resultNode(page: Page, resultLabel: string): Locator {
+  return page.locator(".inspection-canvas-node--result").filter({
+    has: page.locator(".inspection-canvas-node__label", {
+      hasText: new RegExp(`^${resultLabel}$`),
+    }),
+  });
+}
+
+/** 開啟中的下拉選單；關閉的選單外層會掛 ant-dropdown-hidden 留在 DOM，必須排除。 */
+function openMenu(page: Page): Locator {
+  return page.locator(".ant-dropdown-menu:visible");
+}
+
+/** antd 的 button 型 Radio 與 Segmented 把 input 藏成零尺寸，Playwright 看不見
+    也點不到；改點包住 input 的可見標籤，由瀏覽器把操作轉發給 radio。 */
+function buttonRadioOption(container: Page | Locator, name: string): Locator {
+  return container
+    .locator("label.ant-radio-button-wrapper")
+    .filter({ hasText: new RegExp(`^${name}$`) });
+}
+
+/** 檢測方式二態滑桿（票 34，原本是 AntD Segmented）：兩端是包住隱藏 radio 的可見標籤，
+    點標籤文字由瀏覽器轉發給 radio。 */
+function modeOption(container: Page | Locator, name: string): Locator {
+  return container
+    .locator(".inspection-mode-slider__option")
+    .filter({ hasText: new RegExp(`^${name}$`) });
+}
+
+/** 等待一次完成／重開／切換指令的回應，並要求成功。 */
+async function commandResponse(page: Page, apiPath: string, run: () => Promise<void>) {
+  const responsePromise = page.waitForResponse((response) => response.url().includes(apiPath), {
+    timeout: 20_000,
+  });
+  await run();
+  const response = await responsePromise;
+  expect(response.ok(), `${apiPath} 失敗（HTTP ${response.status()}）`).toBeTruthy();
+}
+
+/** 完成作業的最小充分內容：命名情境、入口操作、通過結果、工具、期間與判定。 */
+async function completeMinimalWork(
+  page: Page,
+  criteriaLabel: string,
+  toolState: "using" | "na",
+): Promise<void> {
+  const toolbar = toolbarOf(page);
+
+  await toolbar.getByRole("button", { name: "新增情境" }).click();
+  const scenarioFrame = page.locator(".inspection-canvas-scenario");
+  await expect(scenarioFrame).toHaveCount(1);
+  await fitCanvas(page);
+  const scenarioName = scenarioFrame.getByLabel("情境名稱");
+  await saveAfter(page, async () => {
+    await scenarioName.fill("基本情境");
+    await scenarioName.blur();
+  });
+
+  await scenarioFrame.getByRole("button", { name: "新增第一個步驟" }).click();
+  const operations = page.locator(".inspection-canvas-node--operation");
+  await expect(operations).toHaveCount(1);
+  await fitCanvas(page);
+  const operationText = operations.getByLabel("操作內容");
+  await saveAfter(page, async () => {
+    await operationText.fill("執行基本檢查");
+    await operationText.blur();
+  });
+
+  await operations.getByRole("button", { name: "新增後續節點" }).click();
+  await openMenu(page).getByText("新增通過結果", { exact: true }).click();
+  const passResult = resultNode(page, "通過");
+  await expect(passResult).toHaveCount(1);
+  await fitCanvas(page);
+  const passText = passResult.getByLabel("結果敘述");
+  await saveAfter(page, async () => {
+    await passText.fill("檢查結果符合規範");
+    await passText.blur();
+  });
+
+  const toolsSection = page.getByRole("region", { name: "本作業使用工具" });
+  await saveAfter(page, async () => {
+    if (toolState === "using") {
+      await toolsSection.getByRole("radio", { name: "使用工具", exact: true }).click();
+      await toolsSection.getByRole("checkbox", { name: "Wireshark／4.4.5" }).check();
+    } else {
+      await toolsSection.getByRole("radio", { name: "未使用工具（N/A）", exact: true }).click();
+    }
+  });
+
+  const nowButtons = page.getByRole("button", { name: "取得台北目前整點" });
+  await saveAfter(page, async () => {
+    await page.getByRole("checkbox", { name: "自訂期間" }).check();
+    await nowButtons.nth(0).click();
+    await nowButtons.nth(1).click();
+  });
+
+  const judgmentSection = page.getByRole("region", { name: "本作業判定" });
+  await saveAfter(page, () =>
+    judgmentSection.getByRole("checkbox", { name: criteriaLabel }).check(),
+  );
+
+  await expect(toolbar.getByRole("button", { name: "流程問題 0" })).toBeVisible();
+  await commandResponse(page, "/api/inspection-work/complete", () =>
+    toolbar.getByRole("button", { name: "完成檢測" }).click(),
+  );
+  await expect(
+    page.getByRole("alert").filter({ hasText: "完成檢測成功，本作業已鎖定" }),
+  ).toBeVisible();
+}
+
+test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持久化與重開鎖定", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(300_000);
+
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-formal-tracer",
+    "E2E 正式檢測規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "正式檢測垂直專案");
+  await addProjectTool(request, projectPath, "6.1.1");
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  const workHeading = page.getByRole("heading", { name: "測項 6.1.1・UAV" });
+  await expect(workHeading).toBeVisible();
+
+  const toolbar = toolbarOf(page);
+  await expect(toolbar.getByRole("group", { name: "完成檢測" })).toBeVisible();
+  await fitCanvas(page);
+
+  // 錯誤訊息：內容未完成時先以繁中缺漏清單回報（缺漏依修正位置分區顯示）。
+  await toolbar.getByRole("button", { name: "完成檢測" }).click();
+  const problems = page.getByRole("region", { name: "完成檢測缺漏" });
+  await expect(problems).toBeVisible();
+  await expect(problems).toContainText("完成檢測需要至少一個目前參與情境");
+  await expect(
+    page.getByText("工具狀態尚未確認，完成檢測前必須先確認", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("尚未設定有效的作業期間", { exact: true })).toBeVisible();
+
+  // 窄畫面：工具列可水平捲動且不折行；桌面一樣不折行。
+  const strip = page.locator(".inspection-canvas-toolbar");
+  const row = page.locator(".inspection-canvas-toolbar__row");
+  await page.setViewportSize({ width: 480, height: 800 });
+  const narrow = await strip.evaluate((element) => {
+    const style = window.getComputedStyle(element);
+    return {
+      overflowX: style.overflowX,
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    };
+  });
+  expect(narrow.overflowX).toBe("auto");
+  expect(narrow.scrollWidth).toBeGreaterThan(narrow.clientWidth);
+  expect(await row.evaluate((element) => window.getComputedStyle(element).flexWrap)).toBe("nowrap");
+  await strip.evaluate((element) => {
+    element.scrollLeft = element.scrollWidth;
+  });
+  await expect(toolbar.getByRole("button", { name: "完成檢測" })).toBeInViewport();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  expect(await row.evaluate((element) => window.getComputedStyle(element).flexWrap)).toBe("nowrap");
+  await strip.evaluate((element) => {
+    element.scrollLeft = 0;
+  });
+  await fitCanvas(page);
+
+  // 共用步驟（畫布上的入口節點）。
+  await page.getByRole("button", { name: "＋新增共用步驟" }).click();
+  const stepNode = page.locator(".inspection-canvas-node--step");
+  await expect(stepNode).toHaveCount(1);
+  await expect(problems).toHaveCount(0);
+  await fitCanvas(page);
+  const stepText = stepNode.getByLabel("操作內容");
+  await saveAfter(page, async () => {
+    await stepText.fill("確認機體外觀與銘牌");
+    await stepText.blur();
+  });
+
+  // 情境一：入口操作與圖組證據。
+  await toolbar.getByRole("button", { name: "新增情境" }).click();
+  const scenarioFrames = page.locator(".inspection-canvas-scenario");
+  await expect(scenarioFrames).toHaveCount(1);
+  await fitCanvas(page);
+  const scenarioNameOne = scenarioFrames.nth(0).getByLabel("情境名稱");
+  await saveAfter(page, async () => {
+    await scenarioNameOne.fill("正常情境");
+    await scenarioNameOne.blur();
+  });
+  await scenarioFrames.getByRole("button", { name: "新增第一個步驟" }).click();
+  const operations = page.locator(".inspection-canvas-node--operation");
+  await expect(operations).toHaveCount(1);
+  await fitCanvas(page);
+  const entryText = operations.getByLabel("操作內容");
+  await saveAfter(page, async () => {
+    await entryText.fill("執行外觀檢查並記錄");
+    await entryText.blur();
+  });
+
+  // 本機證據：素材區上傳。
+  const materials = page.getByRole("region", { name: "素材區" });
+  const uploadResponse = page.waitForResponse(
+    (response) => response.url().includes("/api/inspection-work/materials/upload"),
+    { timeout: 20_000 },
+  );
+  await materials
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "外觀照片.png", mimeType: "image/png", buffer: PNG_BYTES });
+  expect((await uploadResponse).ok()).toBeTruthy();
+  await expect(materials.getByText("照片_001", { exact: true })).toBeVisible();
+
+  // 圖組：新增、剪貼簿貼上、圖說校驗、排列與圖號引用。
+  await operations.getByRole("button", { name: "新增圖組" }).click();
+  const figureDrop = operations.locator(".inspection-figure__drop");
+  await expect(figureDrop).toHaveCount(1);
+  await fitCanvas(page);
+  const pasteUploadResponse = page.waitForResponse(
+    (response) => response.url().includes("/api/inspection-work/materials/upload"),
+    { timeout: 20_000 },
+  );
+  await figureDrop.evaluate((element, bytes: number[]) => {
+    const file = new File([new Uint8Array(bytes)], "貼圖.png", { type: "image/png" });
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: transfer,
+      }),
+    );
+  }, Array.from(PNG_BYTES));
+  expect((await pasteUploadResponse).ok()).toBeTruthy();
+  await expect(operations.locator(".inspection-figure__image")).toHaveCount(1);
+  const captionMissing = operations.locator(".inspection-figure__caption-missing");
+  await expect(captionMissing).toBeVisible();
+  await fitCanvas(page);
+  const caption = operations.getByLabel("圖說");
+  await saveAfter(page, async () => {
+    await caption.fill("外觀檢查示意圖");
+    await caption.blur();
+  });
+  await expect(captionMissing).toHaveCount(0);
+  await fitCanvas(page);
+  await saveAfter(page, () => buttonRadioOption(operations, "雙欄").click());
+  await fitCanvas(page);
+  await expect(operations.locator(".inspection-figure__number")).toHaveText("圖 1");
+  await operations.getByRole("button", { name: "插入欄位" }).click();
+  await saveAfter(page, () => openMenu(page).getByText("圖 1", { exact: true }).click());
+  await expect(operations.locator(".inspection-figure-token__label")).toHaveText("圖 1");
+  await expect(materials.getByText("照片_002", { exact: true })).toBeVisible();
+
+  // 判斷節點與答案。
+  await fitCanvas(page);
+  await operations.getByRole("button", { name: "新增後續節點" }).click();
+  await openMenu(page).getByText("新增判斷節點", { exact: true }).click();
+  const decision = page.locator(".inspection-canvas-node--decision");
+  await expect(decision).toHaveCount(1);
+  await fitCanvas(page);
+  const question = decision.getByLabel("判斷問題");
+  await saveAfter(page, async () => {
+    await question.fill("外觀是否無損傷？");
+    await question.blur();
+  });
+  const optionOne = decision.getByRole("textbox", { name: "選項 1", exact: true });
+  await saveAfter(page, async () => {
+    await optionOne.fill("符合");
+    await optionOne.blur();
+  });
+  const optionTwo = decision.getByRole("textbox", { name: "選項 2", exact: true });
+  await saveAfter(page, async () => {
+    await optionTwo.fill("不符合");
+    await optionTwo.blur();
+  });
+  await commandResponse(page, "/api/inspection-work/answer", () =>
+    decision.getByLabel("選擇 符合").click(),
+  );
+
+  // 通過與未通過兩條結果路徑。
+  await fitCanvas(page);
+  await decision
+    .locator(".inspection-canvas-option")
+    .nth(0)
+    .getByRole("button", { name: "新增後續節點" })
+    .click();
+  await openMenu(page).getByText("新增通過結果", { exact: true }).click();
+  const passResult = resultNode(page, "通過");
+  await expect(passResult).toHaveCount(1);
+  await fitCanvas(page);
+  const passText = passResult.getByLabel("結果敘述");
+  await saveAfter(page, async () => {
+    await passText.fill("外觀符合規範");
+    await passText.blur();
+  });
+
+  await decision
+    .locator(".inspection-canvas-option")
+    .nth(1)
+    .getByRole("button", { name: "新增後續節點" })
+    .click();
+  await openMenu(page).getByText("新增未通過結果", { exact: true }).click();
+  const failResult = resultNode(page, "未通過");
+  await expect(failResult).toHaveCount(1);
+  await fitCanvas(page);
+  const failText = failResult.nth(0).getByLabel("結果敘述");
+  await saveAfter(page, async () => {
+    await failText.fill("外觀發現損傷");
+    await failText.blur();
+  });
+
+  // 情境二：另一條到達未通過結果的路徑。
+  await toolbar.getByRole("button", { name: "新增情境" }).click();
+  await expect(scenarioFrames).toHaveCount(2);
+  const secondFrame = scenarioFrames.nth(1);
+  await fitCanvas(page);
+  const scenarioNameTwo = secondFrame.getByLabel("情境名稱");
+  await saveAfter(page, async () => {
+    await scenarioNameTwo.fill("異常情境");
+    await scenarioNameTwo.blur();
+  });
+  await secondFrame.getByRole("button", { name: "新增第一個步驟" }).click();
+  await expect(operations).toHaveCount(2);
+  await fitCanvas(page);
+  const secondOperation = operations.nth(1);
+  const secondOperationText = secondOperation.getByLabel("操作內容");
+  await saveAfter(page, async () => {
+    await secondOperationText.fill("檢查異常狀況並記錄");
+    await secondOperationText.blur();
+  });
+  await secondOperation.getByRole("button", { name: "新增後續節點" }).click();
+  await openMenu(page).getByText("新增未通過結果", { exact: true }).click();
+  await expect(resultNode(page, "未通過")).toHaveCount(2);
+  await fitCanvas(page);
+  const secondFailText = resultNode(page, "未通過").nth(1).getByLabel("結果敘述");
+  await saveAfter(page, async () => {
+    await secondFailText.fill("異常狀況未排除");
+    await secondFailText.blur();
+  });
+
+  // 工具、期間與判定。
+  const toolsSection = page.getByRole("region", { name: "本作業使用工具" });
+  await saveAfter(page, async () => {
+    await toolsSection.getByRole("radio", { name: "使用工具", exact: true }).click();
+    await toolsSection.getByRole("checkbox", { name: "Wireshark／4.4.5" }).check();
+  });
+
+  const customPeriod = page.getByRole("checkbox", { name: "自訂期間" });
+  const nowButtons = page.getByRole("button", { name: "取得台北目前整點" });
+  await saveAfter(page, async () => {
+    await customPeriod.check();
+    await nowButtons.nth(0).click();
+    await nowButtons.nth(1).click();
+  });
+
+  const judgmentSection = page.getByRole("region", { name: "本作業判定" });
+  await expect(judgmentSection).toContainText("作業判定：未通過");
+  await saveAfter(page, () =>
+    judgmentSection.getByRole("checkbox", { name: "外觀無損傷" }).check(),
+  );
+  await expect(judgmentSection).toContainText("作業判定：通過");
+
+  // 完成作業並維持唯讀。
+  await expect(toolbar.getByRole("button", { name: "流程問題 0" })).toBeVisible();
+  await commandResponse(page, "/api/inspection-work/complete", () =>
+    toolbar.getByRole("button", { name: "完成檢測" }).click(),
+  );
+  await expect(
+    page.getByRole("alert").filter({ hasText: "完成檢測成功，本作業已鎖定" }),
+  ).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "重新開啟檢測" })).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "完成檢測" })).toHaveCount(0);
+  await expect(toolsSection.getByRole("radio", { name: "使用工具", exact: true })).toBeDisabled();
+  await expect(customPeriod).toBeDisabled();
+  await expect(judgmentSection.getByRole("checkbox", { name: "外觀無損傷" })).toBeDisabled();
+  await expect(stepText).toBeDisabled();
+  await expect(
+    page.getByText("已完成作業的期間已鎖定，須先重新開啟作業後才能修改期間。", { exact: true }),
+  ).toBeVisible();
+  const inspectionNav = page.getByRole("navigation", { name: "章節與測項導覽" });
+  await expect(inspectionNav.getByRole("button", { name: /機體盤查/ })).toContainText("UAV 已完成");
+
+  // 總覽進度依完成狀態更新。
+  await gotoSection(page, "總覽");
+  await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
+  const uavBar = page.getByRole("progressbar", { name: "UAV 進度" });
+  await expect(uavBar).toHaveAttribute("aria-valuenow", "1");
+  await expect(uavBar).toHaveAttribute("aria-valuemax", "1");
+  await expect(page.getByRole("progressbar", { name: "GCS 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "0",
+  );
+  const chapterBar = page.getByRole("progressbar", { name: "無人機系統 進度" });
+  await expect(chapterBar).toHaveAttribute("aria-valuenow", "1");
+
+  // 重新載入專案：畫布、素材、工具、判定與鎖定一致。
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
+  await expect(page.getByRole("progressbar", { name: "UAV 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "1",
+  );
+  await openWorkItem(page, "機體盤查");
+  await expect(workHeading).toBeVisible();
+  await expect(stepText).toHaveValue("確認機體外觀與銘牌");
+  await expect(scenarioNameOne).toHaveValue("正常情境");
+  await expect(scenarioFrames).toHaveCount(2);
+  await expect(question).toHaveValue("外觀是否無損傷？");
+  await expect(passText).toHaveValue("外觀符合規範");
+  await expect(failText).toHaveValue("外觀發現損傷");
+  await expect(operations.locator(".inspection-figure__image")).toHaveCount(1);
+  await expect(caption).toHaveValue("外觀檢查示意圖");
+  await expect(operations.locator(".inspection-figure-token__label")).toHaveText("圖 1");
+  await expect(toolsSection.getByRole("checkbox", { name: "Wireshark／4.4.5" })).toBeChecked();
+  await expect(customPeriod).toBeChecked();
+  await expect(judgmentSection.getByRole("checkbox", { name: "外觀無損傷" })).toBeChecked();
+  await expect(judgmentSection).toContainText("作業判定：通過");
+  await expect(judgmentSection).toContainText("正式判定：通過");
+  await expect(materials.getByText("照片_001", { exact: true })).toBeVisible();
+  await expect(materials.getByText("照片_002", { exact: true })).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "重新開啟檢測" })).toBeVisible();
+
+  // 重新開啟後可修改並回到進行中，再次完成恢復鎖定與進度。
+  await commandResponse(page, "/api/inspection-work/reopen", () =>
+    toolbar.getByRole("button", { name: "重新開啟檢測" }).click(),
+  );
+  await expect(
+    page.getByRole("alert").filter({ hasText: "已重新開啟檢測，本作業回到進行中" }),
+  ).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "完成檢測" })).toBeEnabled();
+  await expect(toolsSection.getByRole("radio", { name: "使用工具", exact: true })).toBeEnabled();
+
+  await saveAfter(page, async () => {
+    await stepText.fill("確認機體外觀與銘牌（複檢）");
+    await stepText.blur();
+  });
+  await commandResponse(page, "/api/inspection-work/complete", () =>
+    toolbar.getByRole("button", { name: "完成檢測" }).click(),
+  );
+  await expect(
+    page.getByRole("alert").filter({ hasText: "完成檢測成功，本作業已鎖定" }),
+  ).toBeVisible();
+  await expect(inspectionNav.getByRole("button", { name: /機體盤查/ })).toContainText("UAV 已完成");
+
+  await gotoSection(page, "總覽");
+  await expect(page.getByRole("progressbar", { name: "UAV 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "1",
+  );
+  await expect(page.getByRole("progressbar", { name: "無人機系統 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "1",
+  );
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});
+
+test("正式流程涵蓋 UAV／GCS 分開測項與共同作業案例並更新進度", async ({ page, request }) => {
+  test.setTimeout(300_000);
+
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-formal-joint",
+    "E2E 共同作業規範",
+    [
+      {
+        test_item_id: "6.1.2",
+        name: "地面站盤查",
+        targets: ["UAV", "GCS"],
+        purpose: "確認地面站連線能力",
+        method: "實際連線測試",
+        criteria: ["連線正常"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "正式共同作業專案");
+  await addProjectTool(request, projectPath, "6.1.2");
+
+  await gotoWorkspace(page, projectPath);
+  await openWorkItem(page, "地面站盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.2・UAV" })).toBeVisible();
+
+  // 分開檢測：UAV 與 GCS 各自一份可選擇的作業。
+  await expect(page.getByRole("radio", { name: "UAV", exact: true })).toBeChecked();
+  await expect(buttonRadioOption(page, "GCS")).toBeVisible();
+
+  await completeMinimalWork(page, "連線正常", "using");
+  const inspectionNav = page.getByRole("navigation", { name: "章節與測項導覽" });
+  await expect(inspectionNav.getByRole("button", { name: /地面站盤查/ })).toContainText(
+    "UAV 已完成",
+  );
+
+  await buttonRadioOption(page, "GCS").click();
+  await expect(page.getByRole("heading", { name: "測項 6.1.2・GCS" })).toBeVisible();
+  await completeMinimalWork(page, "連線正常", "na");
+  await expect(inspectionNav.getByRole("button", { name: /地面站盤查/ })).toContainText(
+    "GCS 已完成",
+  );
+
+  // 兩份分開作業完成後，UAV、GCS 與章節進度一起滿版。
+  await gotoSection(page, "總覽");
+  await expect(page.getByRole("progressbar", { name: "UAV 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "1",
+  );
+  await expect(page.getByRole("progressbar", { name: "GCS 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "1",
+  );
+  await expect(page.getByRole("progressbar", { name: "無人機系統 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "1",
+  );
+
+  // 切換共同作業：涉及已完成作業需再次確認，切換後只剩共同作業參與檢測。
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "地面站盤查");
+  await modeOption(page, "UAV＋GCS 共同檢測").click();
+  const switchModal = page.locator(".ant-modal").filter({ hasText: "切換檢測方式" });
+  await expect(switchModal).toBeVisible();
+  await expect(switchModal).toContainText("本次切換涉及已完成作業，請再次確認");
+  await expect(switchModal).toContainText("UAV 已完成");
+  await expect(switchModal).toContainText("GCS 已完成");
+  await expect(switchModal).toContainText("將建立空白作業");
+  await switchModal.getByRole("checkbox", { name: "我已了解切換的影響" }).check();
+  await commandResponse(page, "/api/inspection-work/mode", () =>
+    switchModal.getByRole("button", { name: "確認切換" }).click(),
+  );
+  await expect(page.getByRole("heading", { name: "測項 6.1.2・UAV＋GCS" })).toBeVisible();
+  await expect(inspectionNav.getByRole("button", { name: /地面站盤查/ })).toContainText(
+    "UAV＋GCS 未開始",
+  );
+  await expect(inspectionNav.getByRole("button", { name: /地面站盤查/ })).not.toContainText(
+    "UAV 已完成",
+  );
+
+  // 進度只計啟用作業：切換後先回退。
+  await gotoSection(page, "總覽");
+  await expect(page.getByRole("progressbar", { name: "UAV 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "0",
+  );
+  await expect(page.getByRole("progressbar", { name: "GCS 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "0",
+  );
+  await expect(page.getByRole("progressbar", { name: "無人機系統 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "0",
+  );
+
+  // 共同作業完成後，兩個對象與章節進度一起補滿。
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "地面站盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.2・UAV＋GCS" })).toBeVisible();
+  await completeMinimalWork(page, "連線正常", "na");
+  await expect(inspectionNav.getByRole("button", { name: /地面站盤查/ })).toContainText(
+    "UAV＋GCS 已完成",
+  );
+  await gotoSection(page, "總覽");
+  await expect(page.getByRole("progressbar", { name: "UAV 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "1",
+  );
+  await expect(page.getByRole("progressbar", { name: "GCS 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "1",
+  );
+  await expect(page.getByRole("progressbar", { name: "無人機系統 進度" })).toHaveAttribute(
+    "aria-valuenow",
+    "1",
+  );
+
+  // 重新載入後共同作業仍為已完成並保持鎖定。
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
+  await openWorkItem(page, "地面站盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.2・UAV＋GCS" })).toBeVisible();
+  await expect(toolbarOf(page).getByRole("button", { name: "重新開啟檢測" })).toBeVisible();
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});
