@@ -29,7 +29,7 @@
   - 新增 `InspectionDecisionOption`（`option_id` + `text`）；`InspectionCanvasNode` 增加 `question` 與 `options`（`question` 以 `default_factory` 建立，使 OpenAPI 欄位維持可選）；`InspectionConnection` 增加 `source_option_id`（判斷分支歸屬選項）；`InspectionScenario` 增加 `answers`（判斷節點 ID → 選項 ID）。
   - 新增請求模型 `InspectionScenarioOptionRequest`、`InspectionScenarioOptionDeleteRequest`、`InspectionAnswerRequest`；`InspectionScenarioNodeRequest.kind` 擴及 `decision` 並帶 `source_option_id`；`InspectionScenarioConnectionRequest` 帶 `source_option_id`。
 - `backend/src/uavshield/inspection_work/service.py`
-  - `validate_canvas`：情境節點允許 `decision`；判斷節點問題／選項僅存在於判斷節點（`questionOnlyOnDecision`／`optionsOnlyOnDecision`）、判斷不得指定結果類型；選項 ID 納入全域唯一 ID 檢查；`answers` 必須指向存在的判斷節點選項（`answerNodeInvalid`／`answerOptionInvalid`）；連線規則改為「每節點或每個選項最多一條後續」（`sourceOptionRequired`／`sourceOptionInvalid`／`sourceOptionNotAllowed`／`duplicateSuccessor`），禁止匯入判斷節點（`mergeIntoDecision`）。問題／選項的「至少兩項、非空白、不分大小寫唯一」屬完成驗證規則，保存時依 CONTEXT.md 允許暫時狀態，由畫布標示結構錯誤。
+  - `validate_canvas`：情境節點允許 `decision`；判斷節點問題／選項僅存在於判斷節點（`questionOnlyOnDecision`／`optionsOnlyOnDecision`）、判斷不得指定結果類型；選項 ID 納入全域唯一 ID 檢查；`answers` 必須指向存在的判斷節點選項（`answerNodeInvalid`／`answerOptionInvalid`）；連線規則改為「每節點或每個選項最多一條後續」（`sourceOptionRequired`／`sourceOptionInvalid`／`sourceOptionNotAllowed`／`duplicateSuccessor`），禁止匯入判斷節點（`mergeIntoDecision`）。問題／選項的「至少兩項、非空白、不分大小寫唯一」屬完成驗證規則，保存時依 GLOSSARY.md 允許暫時狀態，由畫布標示結構錯誤。
   - `wire_new_node`：`kind=decision` 建立帶兩個空白選項的節點；來源為判斷時必須指定存在的選項；追加時連接來源 → 新判斷，插入時移除原後續連線（原目標保留資料、暫時未連接），符合「插入判斷只建立來源 → 新判斷」。
   - `remove_scenario_node`：只有操作節點才自動接回；刪除判斷節點不猜測接回並清除其答案；中段操作自動接回時保留 `source_option_id`。
   - 新命令 `add_decision_option`（後端鑄造穩定選項 ID）、`delete_decision_option`（移除選項、其分支連線，答案指向該選項時一併清除，不刪除後方節點）、`answer_decision`（revision 保護下保存單選答案）。

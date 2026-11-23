@@ -15,7 +15,7 @@ Prototype A 已依一次性對帳 handoff 更新，使用者於 2026-11-17 完�
 2. 專案規則：
    `C:\Users\user\Documents\UAVShield\AGENTS.md`
 3. 已確認的產品與領域決策：
-   `C:\Users\user\Documents\UAVShield\CONTEXT.md`
+   `C:\Users\user\Documents\UAVShield\GLOSSARY.md`
 4. 訪談狀態：
    `C:\Users\user\Documents\UAVShield\.scratch\report-template-structure-prototype\interview-state.md`
 5. 前端工程規範：
@@ -96,7 +96,7 @@ git diff --check
 - `C:\Users\user\Documents\UAVShield\frontend\package.json`
 - `C:\Users\user\Documents\UAVShield\pnpm-lock.yaml`
 
-Prototype 目前仍在未提交的工作樹中；`InspectionWorkbenchPrototype.tsx` 與 CSS 尚未被 Git 追蹤。工作樹另有 `CONTEXT.md`、報告範本、自我宣告範本及 `.scratch` 等使用者既有變更，與本次 Prototype 不全然相關。不得執行 reset、clean，亦不得覆寫或刪除這些變更。
+Prototype 目前仍在未提交的工作樹中；`InspectionWorkbenchPrototype.tsx` 與 CSS 尚未被 Git 追蹤。工作樹另有 `GLOSSARY.md`、報告範本、自我宣告範本及 `.scratch` 等使用者既有變更，與本次 Prototype 不全然相關。不得執行 reset、clean，亦不得覆寫或刪除這些變更。
 
 ## 已知 Prototype 限制
 
@@ -116,7 +116,7 @@ Prototype 目前仍在未提交的工作樹中；`InspectionWorkbenchPrototype.t
 2. `/to-tickets`
 3. 每張 ticket 分別開新 context 執行 `/implement`
 
-不要把目前 Prototype 程式直接視為正式架構；正式流程應以 `CONTEXT.md`、規格與 ticket 為準。
+不要把目前 Prototype 程式直接視為正式架構；正式流程應以 `GLOSSARY.md`、規格與 ticket 為準。
 
 ## 建議 skills
 

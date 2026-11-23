@@ -15,7 +15,7 @@
 - [x] E2E 需要寫入範本檔時先複製夾具為工作複本再操作，不直接改寫共用夾具。
 - [x] 後端 pytest、Ruff、Pyright、前端 Vitest、TypeScript、ESLint、Prettier 全部通過，OpenAPI 型別已重新產生。
 - [x] 逐檔執行測試驗收，不依賴整包一次跑完。
-- [x] `CONTEXT.md` 與新增的 ADR 0031、0032、0033 保持同步，沒有過時描述。
+- [x] `GLOSSARY.md` 與新增的 ADR 0031、0032、0033 保持同步，沒有過時描述。
 
 **完成備註（2026-11-04）：**
 - 後端 pytest 300 項、Ruff、格式檢查、Pyright 全過；前端 15 個測試檔逐檔全過；14 支 E2E 全過；OpenAPI 型別重產生零差異；ESLint 全過。

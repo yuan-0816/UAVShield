@@ -171,7 +171,7 @@ describe("測項導覽章節分組", () => {
     await user.click(screen.getByRole("button", { name: "6 無人機系統" }));
     expect(screen.getByText("通行防護")).toBeInTheDocument();
 
-    // 首次進入測項：只保留目前測項所屬章節展開（CONTEXT.md:42、US11）。
+    // 首次進入測項：只保留目前測項所屬章節展開（GLOSSARY.md:42、US11）。
     await user.click(screen.getByRole("button", { name: /機體盤查/ }));
     expect(await screen.findByRole("heading", { name: "測項 6.1.1・UAV" })).toBeInTheDocument();
     expect(screen.queryByText("通行防護")).not.toBeInTheDocument();

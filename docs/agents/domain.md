@@ -4,8 +4,8 @@
 
 ## 探索前應讀取
 
-- 專案根目錄的 `CONTEXT.md`
-- 若根目錄存在 `CONTEXT-MAP.md`，則依其指引讀取與目前主題相關的各個 `CONTEXT.md`
+- 專案根目錄的 `GLOSSARY.md`
+- 若根目錄存在 `GLOSSARY-MAP.md`，則依其指引讀取與目前主題相關的各個 `GLOSSARY.md`
 - `docs/adr/` 中與目前工作範圍相關的架構決策紀錄
 - 在 multi-context 專案中，亦應檢查 `src/<context>/docs/adr/` 的領域專屬決策
 
@@ -17,31 +17,31 @@
 
 ```text
 /
-├── CONTEXT.md
+├── GLOSSARY.md
 ├── docs/adr/
 │   ├── 0001-event-sourced-orders.md
 │   └── 0002-postgres-for-write-model.md
 └── src/
 ```
 
-若未來改為 multi-context 配置，根目錄會以 `CONTEXT-MAP.md` 指向各領域的 `CONTEXT.md`：
+若未來改為 multi-context 配置，根目錄會以 `GLOSSARY-MAP.md` 指向各領域的 `GLOSSARY.md`：
 
 ```text
 /
-├── CONTEXT-MAP.md
+├── GLOSSARY-MAP.md
 ├── docs/adr/
 └── src/
     ├── ordering/
-    │   ├── CONTEXT.md
+    │   ├── GLOSSARY.md
     │   └── docs/adr/
     └── billing/
-        ├── CONTEXT.md
+        ├── GLOSSARY.md
         └── docs/adr/
 ```
 
 ## 使用詞彙表中的用語
 
-輸出內容提及領域概念時，例如議題標題、重構提案、假設或測試名稱，應使用 `CONTEXT.md` 定義的詞彙，不應改用詞彙表明確排除的同義詞。
+輸出內容提及領域概念時，例如議題標題、重構提案、假設或測試名稱，應使用 `GLOSSARY.md` 定義的詞彙，不應改用詞彙表明確排除的同義詞。
 
 若需要的概念尚未出現在詞彙表中，應重新確認是否使用了專案沒有採用的語言；若確實存在領域缺口，則記錄並交由 `/domain-modeling` 處理。
 

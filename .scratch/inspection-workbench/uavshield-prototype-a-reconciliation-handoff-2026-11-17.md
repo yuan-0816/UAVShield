@@ -18,7 +18,7 @@
 依序讀取，內容以這些檔案為準，不要從現有 Prototype 反推需求：
 
 1. `C:\Users\user\Documents\UAVShield\AGENTS.md`
-2. `C:\Users\user\Documents\UAVShield\CONTEXT.md`
+2. `C:\Users\user\Documents\UAVShield\GLOSSARY.md`
 3. `C:\Users\user\Documents\UAVShield\.scratch\report-template-structure-prototype\interview-state.md`
 4. `C:\Users\user\Documents\UAVShield\docs\engineering\frontend.md`
 5. 現有 Prototype：
@@ -35,11 +35,11 @@ Prototype 入口為：
 
 ## 需要對帳的主要差異
 
-完整規則已在 `CONTEXT.md` 與訪談狀態中；以下只列出現有 Prototype 最可能尚未反映的區域，供檢查清單使用：
+完整規則已在 `GLOSSARY.md` 與訪談狀態中；以下只列出現有 Prototype 最可能尚未反映的區域，供檢查清單使用：
 
 - 不再區分「檢測模式／流程編輯模式」，也不提供模式切換或節點位置鎖定。
 - 下方工具列須納入已確認的七組順序，以及「排列目前情境／排列全部」。
-- 自動排列的完整作用範圍、分支順序、孤立節點、復原及儲存規則以 `CONTEXT.md` 為準。
+- 自動排列的完整作用範圍、分支順序、孤立節點、復原及儲存規則以 `GLOSSARY.md` 為準。
 - 流程問題須即時標記、在工具列顯示數量，並可於右側素材區上方展開定位清單。
 - 新增情境時直接建立名稱可就地編輯、沒有節點的空白情境框；點擊「新增第一個步驟」後才建立入口操作節點。
 - 第二版沒有獨立「結果設定」。從節點「＋」直接建立通過、未通過或不適用結果節點。
@@ -67,7 +67,7 @@ Prototype 入口為：
 
 1. `/prototype`：本次工作的主要流程；以拋棄式程式一次回答整體 UI 是否成立。
 2. `frontend-design`：處理 A 方案的資訊密度、工具列分組、右側面板及節點可讀性。
-3. `/domain-modeling`：只有在 Prototype 對帳時再次遇到名詞衝突才使用；既有名詞仍以 `CONTEXT.md` 為準。
+3. `/domain-modeling`：只有在 Prototype 對帳時再次遇到名詞衝突才使用；既有名詞仍以 `GLOSSARY.md` 為準。
 
 ## 完成條件
 

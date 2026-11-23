@@ -1,6 +1,6 @@
 # 32 — 完成情境框自動擴張規則
 
-**What to build:** 依偏離報告 `.scratch/inspection-workbench/ui-review-vs-prototype.md` 票 F 規格與 CONTEXT.md:62-66、US50-US52，在票 27 的實際量測機制上補完自動擴張：
+**What to build:** 依偏離報告 `.scratch/inspection-workbench/ui-review-vs-prototype.md` 票 F 規格與 GLOSSARY.md:62-66、US50-US52，在票 27 的實際量測機制上補完自動擴張：
 
 1. 節點接近框右側或下側時框即時擴張，不自動縮小。
 2. 上方向下擴張時以固定間距推開下方情境（只動情境框位置，不動框內節點相對位置）。

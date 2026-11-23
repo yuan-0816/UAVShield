@@ -6,7 +6,7 @@
 
 ## 依據來源（依優先順序）
 
-1. `CONTEXT.md`（已確認領域決策），重點段落：專案總覽（31-66 行）。
+1. `GLOSSARY.md`（已確認領域決策），重點段落：專案總覽（31-66 行）。
 2. `C:\Users\user\AppData\Local\Temp\uavshield-prototype-a-reconciliation-handoff-2026-11-17.md`（36-52 行差異清單）。
 3. `C:\Users\user\AppData\Local\Temp\uavshield-prototype-a-validation-handoff-2026-11-17.md`（26-43 行「已完成的 Prototype A 對帳」）。
 4. `.scratch/inspection-workbench/spec.md`：工作區與導覽（264-271 行）、畫布與決策樹（283-298 行）、User Stories 1-16、33-53、58-96（29-124 行）、Further Notes（397-400 行）。
@@ -18,21 +18,21 @@
 
 | # | 區域 | handoff/spec 期望（引用出處行號） | 正式實作現況（file:line） | 嚴重度 |
 |---|------|-----------------------------------|---------------------------|--------|
-| 1 | 整體版面（A 章節導航工作台三欄） | CONTEXT.md:38-40「左側專案主導覽、測項導覽、中央決策畫布、右側素材區」；Prototype A 三欄 grid 184px / 1fr / 330px（InspectionWorkbenchPrototype.css:447-452，結構見 tsx:2140-2150） | 只有「專案主導覽＋內容」兩欄 grid（styles.css:548-557），測項導覽、作業面板、畫布、素材區全部直向堆疊（ProjectInspectionWorkTab.tsx:360-441、477-563、2413-2797），全檔無任何三欄 workbench grid | 高 |
-| 2 | 測項導覽為獨立左欄且保持展開 | CONTEXT.md:40「最左側專案主導覽預設收合，內層測項導覽維持展開」；spec.md:267-268、US7-US11（35-39 行） | 測項導覽是堆在作業區上方的一個 nav（ProjectInspectionWorkTab.tsx:362-408），無欄位化、無收合狀態、styles.css 無對應選擇器（僅有 .project-nav、.standard-editor-nav、.catalog-sidebar-nav） | 高 |
-| 3 | 測項列狀態顯示（各對象三態、可辨識） | CONTEXT.md:44「每個測項須顯示各檢測對象自己的狀態，不得只以單一圓點代表」；spec.md:268、US12（40 行） | 三段 span 直接相連：item.name（388）、item.test_item_id（389）、target 加 status（390-398），無分隔、無狀態樣式、無對象分組，實際呈現即使用者截圖的「6.2.1 身分鑑別6.2.1GCS 進行中」 | 高 |
+| 1 | 整體版面（A 章節導航工作台三欄） | GLOSSARY.md:38-40「左側專案主導覽、測項導覽、中央決策畫布、右側素材區」；Prototype A 三欄 grid 184px / 1fr / 330px（InspectionWorkbenchPrototype.css:447-452，結構見 tsx:2140-2150） | 只有「專案主導覽＋內容」兩欄 grid（styles.css:548-557），測項導覽、作業面板、畫布、素材區全部直向堆疊（ProjectInspectionWorkTab.tsx:360-441、477-563、2413-2797），全檔無任何三欄 workbench grid | 高 |
+| 2 | 測項導覽為獨立左欄且保持展開 | GLOSSARY.md:40「最左側專案主導覽預設收合，內層測項導覽維持展開」；spec.md:267-268、US7-US11（35-39 行） | 測項導覽是堆在作業區上方的一個 nav（ProjectInspectionWorkTab.tsx:362-408），無欄位化、無收合狀態、styles.css 無對應選擇器（僅有 .project-nav、.standard-editor-nav、.catalog-sidebar-nav） | 高 |
+| 3 | 測項列狀態顯示（各對象三態、可辨識） | GLOSSARY.md:44「每個測項須顯示各檢測對象自己的狀態，不得只以單一圓點代表」；spec.md:268、US12（40 行） | 三段 span 直接相連：item.name（388）、item.test_item_id（389）、target 加 status（390-398），無分隔、無狀態樣式、無對象分組，實際呈現即使用者截圖的「6.2.1 身分鑑別6.2.1GCS 進行中」 | 高 |
 | 4 | 測項列資訊重複與順序 | spec.md:268「依章節、測項陣列順序顯示」；US13（41 行）點擊整列 | 名稱在前、編號在後（ProjectInspectionWorkTab.tsx:388-389），編號與章節標題（367-375）重複出現，列內無層級區隔 | 中 |
 | 5 | 右側固定區（工具、判定、照片區、檔案室） | spec.md:271「右側區域固定屬於目前檢測對象，包含流程問題、本作業使用工具、本作業判定、照片區與檔案室」；reconciliation handoff:50；validation:40 | 工具區（ProjectInspectionWorkTab.tsx:2450）、判定區（2500）、備註（2559）、期間（2571）都在畫布（2653）之前直向堆疊，素材區 ProjectInspectionWorkMaterials 在 WorkEditor 之後（555-562），完全沒有右欄 | 高 |
 | 6 | 流程問題清單位於右側素材區上方 | reconciliation handoff:43「右側素材區上方展開定位清單」；spec.md:271；US94-US95（122-123 行） | InspectionFlowProblemList 與 InspectionCompletionProblemList 渲染在 WorkEditor 最底部（ProjectInspectionWorkTab.tsx:2784-2796），畫布之下、素材區之上 | 中 |
-| 7 | 中央畫布為工作台主體 | CONTEXT.md:38「中央為決策畫布」；US33（61 行）一張完整畫布；US34（62 行）顯示全部 | 畫布容器固定 height 480px（styles.css:723-728），置於一長串直向區塊之間，非可伸縮中央畫布 | 中 |
-| 8 | 專案身分為固定頁首 | CONTEXT.md:28「工作區固定頁首顯示專案識別碼、目前資料夾路徑及綁定規範」 | 專案識別碼／路徑／規範以內容區 dl 逐行堆疊（ProjectWorkspacePage.tsx:811-818），其後接儲存狀態 Tag（820-836）與 QR Code 區塊（838），皆隨內容捲動 | 中 |
-| 9 | 情境框自動擴張（含移動節點） | CONTEXT.md:62「新增節點、增加分支或移動節點接近邊界時自動擴張」；spec.md:293；US50-US51（78-79 行） | 框尺寸由固定常數估算（inspectionCanvasLayout.ts:227-247），計算只取已儲存 node.position，完全忽略拖曳中的 dragPositions（InspectionWorkCanvas.tsx:1481-1512 只更新位置、不重算框）；無 DOM 量測 | 高 |
+| 7 | 中央畫布為工作台主體 | GLOSSARY.md:38「中央為決策畫布」；US33（61 行）一張完整畫布；US34（62 行）顯示全部 | 畫布容器固定 height 480px（styles.css:723-728），置於一長串直向區塊之間，非可伸縮中央畫布 | 中 |
+| 8 | 專案身分為固定頁首 | GLOSSARY.md:28「工作區固定頁首顯示專案識別碼、目前資料夾路徑及綁定規範」 | 專案識別碼／路徑／規範以內容區 dl 逐行堆疊（ProjectWorkspacePage.tsx:811-818），其後接儲存狀態 Tag（820-836）與 QR Code 區塊（838），皆隨內容捲動 | 中 |
+| 9 | 情境框自動擴張（含移動節點） | GLOSSARY.md:62「新增節點、增加分支或移動節點接近邊界時自動擴張」；spec.md:293；US50-US51（78-79 行） | 框尺寸由固定常數估算（inspectionCanvasLayout.ts:227-247），計算只取已儲存 node.position，完全忽略拖曳中的 dragPositions（InspectionWorkCanvas.tsx:1481-1512 只更新位置、不重算框）；無 DOM 量測 | 高 |
 | 10 | 節點固定寬度、依內容自動增高 | US78（106 行）「同類節點維持固定寬度並依內容自動增高」；spec.md:285 | 所有節點 style.width/height 釘死為估算常數（InspectionWorkCanvas.tsx:1665-1670、1788-1790），.inspection-canvas-node 未設 overflow（styles.css:778-788），內容（textarea 3 列、按鈕、錯誤清單、圖組）實際超出盒外 | 高 |
 | 11 | 連線箭頭可見 | validation:34、37（手動連線與淡化分支都要看得見）；spec.md:286、292 | 邊線本身有建立與箭頭設定（InspectionWorkCanvas.tsx:1880-1910，markerEnd 為 MarkerType.ArrowClosed），但情境框不透明白底蓋住邊線圖層（根因四，styles.css:842） | 高 |
 | 12 | 節點文字輸入體驗（含注音組字） | US59（87 行）操作節點內直接編輯多行文字；spec.md:346「連續輸入只更新本機狀態」；validation:43 文字輸入區保留編輯用途 | 受控 textarea 每個字元都改頁面級 structure state（ProjectInspectionWorkTab.tsx:1541-1556），每鍵重繪整張畫布；存檔期間全部文字控制項 disabled（963 對應 InspectionWorkCanvas.tsx:1845、551）；全專案無任何 onCompositionStart/End 處理（grep 0 筆） | 高 |
 | 13 | 共用步驟可手動連到新情境第一個操作節點 | validation:34 與 49 行「使用者可在選取狀態下從共用步驟右側端點拖到新情境第一個操作節點」 | canConnect 要求來源與目標都在同一情境內（inspectionConnections.ts:58-68），共用步驟不屬於任何情境，一律拒絕；外層線由系統產生（inspectionCanvasLayout.ts:329-357） | 中 |
-| 14 | 檢測方式為二態滑桿 | CONTEXT.md:126「二態滑桿切換」；spec.md:269「滑桿兩端須直接顯示兩種方式名稱」 | 使用 AntD Segmented（ProjectInspectionWorkTab.tsx:219-228），兩端名稱齊全（zh-TW.ts:1150-1151）但不是滑桿控件 | 低 |
-| 15 | 章節群組首次只展開所在章節 | CONTEXT.md:42、US11（39 行） | 初始 expandedChapters 為空（ProjectInspectionWorkTab.tsx:300），點選測項時才展開所在章節（331-336）；未選測項前所有章節全收合 | 低 |
+| 14 | 檢測方式為二態滑桿 | GLOSSARY.md:126「二態滑桿切換」；spec.md:269「滑桿兩端須直接顯示兩種方式名稱」 | 使用 AntD Segmented（ProjectInspectionWorkTab.tsx:219-228），兩端名稱齊全（zh-TW.ts:1150-1151）但不是滑桿控件 | 低 |
+| 15 | 章節群組首次只展開所在章節 | GLOSSARY.md:42、US11（39 行） | 初始 expandedChapters 為空（ProjectInspectionWorkTab.tsx:300），點選測項時才展開所在章節（331-336）；未選測項前所有章節全收合 | 低 |
 | 16 | 技術性文字外露 | validation:29-31 描述的已驗證畫面未包含 revision 等內部資訊 | 作業區頂部顯示作業版本 revision（ProjectInspectionWorkTab.tsx:2428）與專案工作區的儲存狀態、QR 區塊（ProjectWorkspacePage.tsx:820-838）佔據畫面上方 | 低 |
 已核對且符合的項目（不列入偏離）：七組工具列順序與不折行（InspectionCanvasToolbar.tsx:79-216、styles.css:740-752）、完成檢測為最右側主要按鈕（InspectionCanvasToolbar.tsx:203-216）、情境就地命名與「新增第一個步驟」（InspectionWorkCanvas.tsx:720-729、765-770，zh-TW.ts:1173、1175）、節點加號直接新增五類節點（InspectionWorkCanvas.tsx:1740-1760）、拖曳把手（275-284、230-231、1646、1696）、起始／最終／情境容器不可拖曳（1633、1675、1873）、同寬與下方情境下移（inspectionCanvasLayout.ts:266-291）、情境移出與恢復入口（InspectionWorkCanvas.tsx:731-757、InspectionCanvasToolbar.tsx:174-179）、流程問題阻擋完成並自動展開（ProjectInspectionWorkTab.tsx:1138-1143）、進入作業 fitView 顯示全部（InspectionWorkCanvas.tsx:1949）、總覽進度分子分母與進行中數（ProjectWorkspaceOverview.tsx:22-47、99-110）、預設對象規則（ProjectInspectionWorkTab.tsx:137-141）。
 
@@ -114,12 +114,12 @@
 5. **票 E：頁首與導覽細節（中低，可與票 C 並行）**
    專案識別碼、路徑、規範改為固定頁首；收合主導覽改圖示按鈕；章節展開規則；revision 等技術文字收斂（偏離 8、15、16）。涉及 ProjectWorkspacePage.tsx、ProjectMainNav.tsx、i18n/zh-TW.ts。
 6. **票 F：情境框自動擴張完整規則（中，依賴票 A 的量測機制）**
-   移動節點即時擴張、推開下方情境、同寬同步（CONTEXT.md:62-66、US50-US52）。涉及 inspectionCanvasLayout.ts 與 InspectionWorkCanvas.tsx 拖曳流程。
+   移動節點即時擴張、推開下方情境、同寬同步（GLOSSARY.md:62-66、US50-US52）。涉及 inspectionCanvasLayout.ts 與 InspectionWorkCanvas.tsx 拖曳流程。
 7. **票 G：共用步驟手動連線範圍（中，需先做規格決策）**
    validation:34 與 spec.md:286 衝突（手動跨情境連線對外層線系統管理），須先確認採何者，再決定是否調整 canConnect 或維持現狀並更新驗證記錄。
    已裁決（2026-11-20）：系統管理為準，舊驗證記錄不再適用。
 8. **票 H：控件與文案收尾（低）**
-   二態滑桿替換 Segmented（CONTEXT.md:126）、測項列狀態標籤視覺、測項導覽首次展開規則（偏離 14、15）。
+   二態滑桿替換 Segmented（GLOSSARY.md:126）、測項列狀態標籤視覺、測項導覽首次展開規則（偏離 14、15）。
 
 關鍵路徑：票 A 到票 C 到票 D 到票 F；票 B、票 E 可在任何時候平行插入；票 G 需規格澄清後排入；票 H 收尾。
 

@@ -39,6 +39,7 @@ import {
   type PhotoGroupView,
   type PhotoPending,
 } from "./ProjectWorkspacePhotos";
+import { InspectionWorkbenchPrototype } from "./InspectionWorkbenchPrototype";
 
 type FieldError = { path: string; message: string };
 
@@ -148,6 +149,13 @@ export function ProjectWorkspacePage() {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const location = useLocation();
+  const showInspectionPrototype =
+    import.meta.env.DEV && searchParams.get("prototype") === "inspection";
+
+  if (showInspectionPrototype) {
+    return <InspectionWorkbenchPrototype />;
+  }
+
   const stateCreated = isProjectCreateResponse(location.state) ? location.state : null;
   const queryPath = searchParams.get("path");
   const path = queryPath ?? stateCreated?.path ?? null;

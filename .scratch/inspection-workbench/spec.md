@@ -288,7 +288,7 @@ UAVShield 第一版已能建立、開啟及維護檢測專案，管理檢測規�
 - 操作節點及單一判斷選項最多一個後續節點；只有判斷節點可透過不同選項分支；結果節點沒有後續。流程禁止循環、跨情境連線及一般中間合流，但不同路徑可以連到同一個結果節點。
 - 每個判斷節點至少需要兩個整理後非空白且在該節點內不分英文字母大小寫重複的選項。問題與選項為單行純文字，不接受欄位引用。
 - 每種結果類型在單一情境最多一個節點。結果節點有連入線時不能刪除；沒有連入線時可直接刪除。第二版以節點是否存在表示結果類型是否使用，不另存平行的結果設定。
-- 情境內新增、插入、改接與刪除遵循 CONTEXT.md 已確認的領域規則。刪除有資料的節點、選項、分支或情境前列出受影響內容與數量；刪除空結構可直接執行。刪除單一中間操作節點時，只有前後各一且可合法接回才自動接線；判斷節點不自動猜測接回方式。
+- 情境內新增、插入、改接與刪除遵循 GLOSSARY.md 已確認的領域規則。刪除有資料的節點、選項、分支或情境前列出受影響內容與數量；刪除空結構可直接執行。刪除單一中間操作節點時，只有前後各一且可合法接回才自動接線；判斷節點不自動猜測接回方式。
 - 未啟用分支完整保留且可編輯，但只有目前有效路徑參與完成檢查、判定與後續報告資料投影。答案切換先等待目前自動儲存成功，再保存新答案並切換有效路徑；失敗時維持原答案與畫面路徑。
 - 情境框自動擴張、不自動縮小；向下擴張推開後續情境，向右擴張同步同作業全部情境寬度。情境順序只有明確拖曳標題列才改變。
 - 自動排列透過獨立 layout adapter 實作，頁面與領域資料不依賴特定演算法資料形狀。正式實作應使用能處理有向分層圖、固定節點尺寸及連接埠的成熟布局函式庫，不從 Prototype 複製臨時座標演算法。
@@ -396,7 +396,7 @@ UAVShield 第一版已能建立、開啟及維護檢測專案，管理檢測規�
 
 ## Further Notes
 
-- 本規格的產品決策來源優先順序為 `CONTEXT.md`、已完成的訪談狀態、Prototype A reconciliation handoff、Prototype A validation handoff；Prototype 程式本身不是需求來源。兩份 handoff 的永久副本保存在 `.scratch/inspection-workbench/uavshield-prototype-a-reconciliation-handoff-2026-11-17.md` 與 `.scratch/inspection-workbench/uavshield-prototype-a-validation-handoff-2026-11-17.md`——審查、實作或驗收需要比對「已驗證的互動與版面決策」時讀取 repo 內副本；原 Temp 路徑可能已被系統清理，不再使用。
+- 本規格的產品決策來源優先順序為 `GLOSSARY.md`、已完成的訪談狀態、Prototype A reconciliation handoff、Prototype A validation handoff；Prototype 程式本身不是需求來源。兩份 handoff 的永久副本保存在 `.scratch/inspection-workbench/uavshield-prototype-a-reconciliation-handoff-2026-11-17.md` 與 `.scratch/inspection-workbench/uavshield-prototype-a-validation-handoff-2026-11-17.md`——審查、實作或驗收需要比對「已驗證的互動與版面決策」時讀取 repo 內副本；原 Temp 路徑可能已被系統清理，不再使用。
 - Prototype A 已驗證的核心操作包含單一畫布、七組工具列、共用步驟可省略、空白情境後建立第一步、節點「＋」新增結果、手動連線與改接、流程問題定位、未啟用分支、情境移出與恢復、右側工具與判定，以及完成檢測阻擋。正式建置需以本規格資料與 API 邊界重新實作。
 - 既有正式系統仍遵守專案身分與路徑分離、已使用規範不可變、JSON 設定、後端擁有檔案、Windows-only、React／FastAPI、OpenAPI 型別、伺服器狀態與未保存編輯狀態分離，以及專案原子寫入等 ADR。
 - 其他設備上傳造成一個必要的新網路安全邊界。它不推翻主要後端 loopback-only 決策；實作 ticket 必須先建立對應 ADR，再建置受限 ingress。

@@ -49,5 +49,5 @@ Status: resolved
 - 候選清單顯示附近可見文字與數量，依本次確認僅列 Tag。
 
 ## Further Notes
-- `CONTEXT.md` 為領域正典，本 spec 不覆寫 ADR；實作需同步更新 `CONTEXT.md` 已寫入之文句與前端 i18n 繁中資源。
+- `GLOSSARY.md` 為領域正典，本 spec 不覆寫 ADR；實作需同步更新 `GLOSSARY.md` 已寫入之文句與前端 i18n 繁中資源。
 - 同 Tag 混用純文字與日期選擇時，先不列入候選並維持未知或型別錯誤，請先在 Word 統一後再選。

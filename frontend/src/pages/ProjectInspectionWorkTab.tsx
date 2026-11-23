@@ -227,7 +227,7 @@ function ModeSwitcher({
 
   return (
     <div>
-      {/* 二態滑桿：兩端完整顯示方式名稱，不使用開關／分段按鈕語意（CONTEXT.md:126、spec 工作區與導覽）。 */}
+      {/* 二態滑桿：兩端完整顯示方式名稱，不使用開關／分段按鈕語意（GLOSSARY.md:126、spec 工作區與導覽）。 */}
       <div
         className="inspection-mode-slider"
         role="radiogroup"
@@ -354,7 +354,7 @@ export function ProjectInspectionWorkTab({
   }
 
   function selectItem(chapterId: string, item: InspectionTestItemNav): void {
-    // 首次進入測項只展開所在章節、其他章節維持收合（CONTEXT.md:42、US11）；
+    // 首次進入測項只展開所在章節、其他章節維持收合（GLOSSARY.md:42、US11）；
     // 之後切換測項只補展開所在章節，不重設使用者自行展開的章節。
     setExpandedChapters((previous) =>
       selection === null
