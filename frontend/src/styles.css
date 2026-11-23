@@ -38,6 +38,12 @@ body {
   padding: 32px 24px 64px;
 }
 
+/* 工作區（含外部上傳頁）使用可用的全部寬度，不受首頁窄欄置中限制 */
+.app-content:has(.workspace) {
+  max-width: none;
+  margin: 0;
+}
+
 .home h1,
 .workspace h1 {
   margin: 0;

@@ -90,3 +90,13 @@ describe("測項列三態狀態標籤樣式（票 34）", () => {
     }
   });
 });
+
+describe("工作區寬度樣式（驗收回饋：左右大片空白擠壓編輯區）", () => {
+  it("含工作區頁面解除 .app-content 的 880px 窄欄置中", () => {
+    const body = ruleBody(".app-content:has(.workspace)");
+
+    // 工作區三欄工作台必須吃滿可用寬度，只保留基本內距。
+    expect(body).toContain("max-width: none");
+    expect(body).toContain("margin: 0");
+  });
+});
