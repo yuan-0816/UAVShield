@@ -85,3 +85,13 @@
 - **標準軸：斷點常數**。新增 `src/layoutBreakpoints.ts` 作為 TypeScript 側唯一寫死斷點的地方，`App`、`workspacePanels`、`ProjectInspectionWorkTab` 都改引用它；CSS 的 `@media` 無法匯入常數，`styles.css` 對照處已加註同步要求（判斷性取捨）。
 - **標準軸：死分支**。`ProjectInspectionWorkCopy` 與 `ExternalUploadQr` 的非受控分支只為測試存在，生產路徑永遠受控；兩者改成必填 `open`／`onOpenChange`，`ExternalUploadQr` 的測試改用受控包裝層。
 - **不處理並說明**：`InspectionWorkbenchPrototype.tsx` 內的 `useMediaQuery` 是 Prototype 自己的副本，本票要求不再修改 Prototype，故不抽取共用。
+
+#### 第四輪雙軸審查回應（同日）
+
+- **複製入口判定不等價（標準軸，真 bug）**：`copyAvailable` 用「存在另一份目標的作業」推論，但分離模式的 UAV 與 GCS 彼此不是合法來源（只有共同作業才是），會出現點了沒反應的選單項。改成直接呼叫 `ProjectInspectionWorkCopy` export 的 `legalSources`，入口與對話框共用同一份判定，也順勢消除重複。
+- **註解失實**：`layoutBreakpoints.ts` 聲稱 `styles.css` 已加對照註解，實際沒有；已在 `styles.css` 專案模式區塊補上與該檔對照的說明（CSS 的 `@media` 無法匯入常數，900／720 改動時兩邊同步）。
+- **一個概念三個名字**：`SaveState` 在 `saveState.ts`、`ProjectInspectionWorkTab` 與 `ProjectModeHeader` 各有一份；工作台與頁首統一使用 `saveState.ts` 的 `SaveState`，刪除 `ProjectSaveState` 別名與工作台的本地型別。（`ProjectInformationPage`／`StandardEditorPage` 的本地 `SaveState` 屬既有其他頁面，不在本票範圍。）
+- **`panels?` 可選分支**：改成 `WorkspacePanelsContext`，由專案頁面提供、工作台讀取，獨立渲染時退回 context 預設值；`ProjectInspectionWorkTab` 的 props 少一項，18 個測試檔不需改動。
+- **面板覆蓋／常駐沒有斷言（規格軸）**：佈局規格補上三種 viewport 對 `data-layout`、`.material-panel` 與 `.item-navigation` 的 `position` 斷言，並斷言面板與畫布垂直重疊（不整塊移到畫布下方）。這同時讓 `data-layout` 成為有使用者的觀測點。
+- **`zh-TW` 的四個 `inspectionPrototype.*` 鍵**：屬使用者在本票之前就已修改但尚未提交的 Prototype 文字（`InspectionWorkbenchPrototype.tsx` 的對應修改同屬其未提交工作）。本票只提交共用的 i18n 檔，刻意保留這四個鍵以免破壞該未提交工作；不刪除、也不提交 Prototype 兩檔。
+- **工具列收合門檻 980 而非 Prototype 的 900（判斷性）**：量測顯示展開後列寬約 965px；若用900，1200×800 一般版在素材面板關閉時可用寬僅948px，工具列會水平溢位（驗收 7 禁止）。980 讓1600 寬度（畫布約1008px）完整展開七組、其餘收進「更多」；「選取／拖移」標為 secondary 同理（可由「更多」操作，且不屬於規格明定必須直接可用的四項：情境定位、新增情境、顯示全部、完成檢測）。

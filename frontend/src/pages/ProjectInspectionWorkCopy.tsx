@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { translateApiError } from "../api/messages";
+import { legalSources } from "./inspectionCopySources";
 import {
   copyInspectionStructure,
   fetchInspectionStructureCopyImpact,
@@ -13,19 +14,8 @@ import {
   type InspectionWorkTarget,
 } from "../api/inspectionWork";
 
-/** The two explicit directions of a structure copy: joint to one split
-  target, or one split target to joint. The two split works are never a
-  source for each other, so nothing is guessed or merged. */
-function legalSources(
-  item: InspectionTestItemNav,
-  destination: InspectionWorkTarget,
-): InspectionWorkTarget[] {
-  const existing = new Set(item.works.map((work) => work.target));
-  const candidates: InspectionWorkTarget[] =
-    destination === "UAV_GCS" ? ["UAV", "GCS"] : ["UAV_GCS"];
-  return candidates.filter((candidate) => existing.has(candidate));
-}
-
+/** 複製流程結構的確認對話框：觸發入口在頁首「更多」選單，這裡只負責對話框。
+  方向規則見 `inspectionCopySources`（只有分離 ↔ 共同成立，兩份分離互不為來源）。 */
 export function ProjectInspectionWorkCopy({
   projectPath,
   item,

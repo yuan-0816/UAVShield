@@ -74,10 +74,11 @@ import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
 import { customPeriodIssue, formatPeriod, periodEquals, type PeriodIssue } from "../period";
 import { useAutosave, type AutosaveRecovery } from "../autosave";
 import { WIDE_LAYOUT_QUERY } from "../layoutBreakpoints";
-import { saveStateTagColor } from "../saveState";
+import { saveStateTagColor, type SaveState } from "../saveState";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { useMediaQuery } from "../useMediaQuery";
 import { ProjectInspectionWorkCopy } from "./ProjectInspectionWorkCopy";
+import { legalSources } from "./inspectionCopySources";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 import { InspectionCompletionProblemList } from "./InspectionCompletionProblemList";
@@ -129,7 +130,7 @@ import { draftInputProps, useNodeTextDraft } from "./inspectionTextDraft";
 import type { FigureActions, FigureTarget } from "./inspectionFigureNumbers";
 import { InspectionImageEditor } from "./InspectionImageEditor";
 import type { EditState } from "./imageEditState";
-import { useWorkspacePanels, type WorkspacePanels } from "./workspacePanels";
+import { useWorkspacePanelsState } from "./workspacePanels";
 
 /** 規範資料的測項名稱自帶編號（例如「6.2.1 身分鑑別」），而測項列另有編號 span。
   顯示名稱去掉前導編號，同一個編號不會在列上出現兩次；章節標題不受影響。 */
@@ -139,8 +140,6 @@ function stripLeadingTestId(testItemId: string, name: string): string {
   }
   return name.startsWith(`${testItemId} `) ? name.slice(testItemId.length + 1) : name;
 }
-
-type SaveState = "unsaved" | "saving" | "saved" | "failed";
 
 type Selection = { testItemId: string; target: InspectionWorkTarget };
 
@@ -329,12 +328,9 @@ const WorkbenchHostsContext = createContext<WorkbenchHosts>({ controls: null, si
 export function ProjectInspectionWorkTab({
   projectPath,
   onSelectionChange,
-  panels: providedPanels,
 }: {
   projectPath: string;
   onSelectionChange?: (testItemId: string | null, target: InspectionWorkTarget | null) => void;
-  /** 專案層保存的面板狀態；未提供時由本元件自行保存（票 35）。 */
-  panels?: WorkspacePanels;
 }) {
   const { t } = useTranslation();
   const workspaceQuery = useQuery({
@@ -356,8 +352,7 @@ export function ProjectInspectionWorkTab({
   const [sideHost, setSideHost] = useState<HTMLElement | null>(null);
   // 頁首控制列容器：模式、對象、儲存狀態與低頻操作都收在同一列（票 35）。
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
-  const internalPanels = useWorkspacePanels();
-  const panels = providedPanels ?? internalPanels;
+  const panels = useWorkspacePanelsState();
   const wide = useMediaQuery(WIDE_LAYOUT_QUERY);
   const layoutMode = panels.compact ? "compact" : wide ? "wide" : "standard";
 
@@ -644,8 +639,9 @@ function WorkPane({
   const [copyOpen, setCopyOpen] = useState(false);
 
   const activeTargets = item.works.filter((work) => work.is_active);
-  // 只要有另一份（含已停用的）合法來源作業就提供複製，與 legalSources 同義。
-  const copyAvailable = item.works.some((work) => work.target !== target);
+  // 有沒有合法複製來源直接問 legalSources：分離的 UAV／GCS 彼此不是來源，
+  // 只有共同作業才是（反之亦然），自己推會讓選單出現點了沒反應的入口。
+  const copyAvailable = legalSources(item, target).length > 0;
 
   // 作業查詢完成前右欄不能空白：載入與失敗狀態 portal 進 sideHost，作業編輯器
   // 掛上後由它的面板接管同一個容器（code review 2 第 3 項）。

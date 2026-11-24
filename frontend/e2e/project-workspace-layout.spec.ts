@@ -324,6 +324,37 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
     expect(leftCorner.atCorner, `測項導覽按鈕位置 @${viewport.width}px`).toBe(true);
     expect(leftCorner.onTop, `測項導覽按鈕在最上層 @${viewport.width}px`).toBe(true);
 
+    // 依可用寬度切三種布局：寬版三欄常駐、一般版素材覆蓋、精簡版兩側覆蓋；
+    // 無論覆蓋或常駐，面板都在畫布旁邊而不是整塊移到畫布下方（票 35 驗收 5）。
+    const layoutMode = await page.locator(".inspection-workbench").getAttribute("data-layout");
+    const materialPosition = await page
+      .locator(".material-panel")
+      .evaluate((element) => window.getComputedStyle(element).position);
+    const navPosition = await page
+      .locator(".item-navigation")
+      .evaluate((element) => window.getComputedStyle(element).position);
+    if (viewport.width > 1320) {
+      expect(layoutMode, "寬版").toBe("wide");
+      expect(materialPosition, "素材與工具應為常駐欄").not.toBe("absolute");
+      expect(navPosition, "測項導覽應為常駐欄").not.toBe("absolute");
+    } else if (viewport.width > 900) {
+      expect(layoutMode, "一般版").toBe("standard");
+      expect(materialPosition, "素材與工具應為覆蓋面板").toBe("absolute");
+      expect(navPosition, "測項導覽應為常駐欄").not.toBe("absolute");
+    } else {
+      expect(layoutMode, "精簡版").toBe("compact");
+      expect(materialPosition, "素材與工具應為覆蓋面板").toBe("absolute");
+      expect(navPosition, "測項導覽應為覆蓋面板").toBe("absolute");
+    }
+    const shellBox = await page.locator(".inspection-canvas-shell").boundingBox();
+    const panelBox = await page.locator(".material-panel").boundingBox();
+    expect(shellBox, "畫布").not.toBeNull();
+    expect(panelBox, "素材與工具面板").not.toBeNull();
+    expect(
+      (panelBox?.y ?? Number.POSITIVE_INFINITY) < (shellBox?.y ?? 0) + (shellBox?.height ?? 0),
+      `素材與工具不得整塊移到畫布下方 @${viewport.width}px`,
+    ).toBe(true);
+
     // 底部浮動工具列：不折行、不出現水平捲軸，完成檢測維持可見。
     const toolbar = page.locator(".inspection-canvas-toolbar");
     await expect(page.getByRole("toolbar", { name: "畫布工具列" })).toBeVisible();

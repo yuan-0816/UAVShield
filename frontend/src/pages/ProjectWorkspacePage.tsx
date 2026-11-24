@@ -27,7 +27,7 @@ import { formatTaipeiDateTime } from "../format";
 import { defaultPeriodIssue } from "../period";
 import { ProjectInspectionPeriod } from "./ProjectInspectionPeriod";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
-import { useWorkspacePanels } from "./workspacePanels";
+import { useWorkspacePanels, WorkspacePanelsContext } from "./workspacePanels";
 import { ProjectToolsTab } from "./ProjectToolsTab";
 import { ProjectWorkspaceOverview } from "./ProjectWorkspaceOverview";
 import {
@@ -799,263 +799,271 @@ function ProjectForm({
   const chapters = standard.chapters ?? [];
 
   return (
-    <WorkspaceShell title={t("projectWorkspace.title")} showHeader={false}>
-      <ProjectModeHeader
-        projectId={project.project_id}
-        projectPath={project.path}
-        projectName={name}
-        standardLabel={`${standard.name || standard.standard_id} ${standard.version}`}
-        section={section}
-        onSectionChange={setSection}
-        saveState={displayState}
-        saveMessages={[
-          ...(dirty ? [t("projectWorkspace.unsavedHint")] : []),
-          ...(successMessage !== null ? [successMessage] : []),
-        ]}
-        slots={headerSlots}
-      />
-
-      <UploadRealtime
-        projectPath={project.path}
-        view={
-          section === "inspection" && currentTestItemId !== null && currentTarget !== null
-            ? { testItemId: currentTestItemId, target: currentTarget }
-            : null
-        }
-      />
-
-      {failureMessage !== null && <Alert type="error" message={failureMessage} showIcon />}
-      {issues.length > 0 && (
-        <Alert
-          type="error"
-          message={t("projectWorkspace.saveError")}
-          description={
-            <ul>
-              {issues.map((issue) => (
-                <li key={issue.path}>{issue.message}</li>
-              ))}
-            </ul>
-          }
-          showIcon
+    <WorkspacePanelsContext.Provider value={panels}>
+      <WorkspaceShell title={t("projectWorkspace.title")} showHeader={false}>
+        <ProjectModeHeader
+          projectId={project.project_id}
+          projectPath={project.path}
+          projectName={name}
+          standardLabel={`${standard.name || standard.standard_id} ${standard.version}`}
+          section={section}
+          onSectionChange={setSection}
+          saveState={displayState}
+          saveMessages={[
+            ...(dirty ? [t("projectWorkspace.unsavedHint")] : []),
+            ...(successMessage !== null ? [successMessage] : []),
+          ]}
+          slots={headerSlots}
         />
-      )}
 
-      <div className="project-layout" data-section={section}>
-        <div className="project-section">
-          {section === "overview" && (
-            <ProjectWorkspaceOverview projectPath={project.path} onNavigate={setSection} />
-          )}
-          {section === "tools" && (
-            <ProjectToolsTab projectPath={project.path} currentTestItemId={currentTestItemId} />
-          )}
-          {section === "inspection" && (
-            <ProjectInspectionWorkTab
-              projectPath={project.path}
-              panels={panels}
-              onSelectionChange={(testItemId, target) => {
-                setCurrentTestItemId(testItemId);
-                setCurrentTarget(target);
-              }}
-            />
-          )}
-          {section === "info" && (
-            <Tabs
-              activeKey={infoTab}
-              onChange={setInfoTab}
-              items={[
-                {
-                  key: "info",
-                  label: t("projectWorkspace.infoTab"),
-                  children: (
-                    <div>
-                      <div data-field-path="name">
-                        <label>
-                          {t("projectWorkspace.projectName")}
-                          <Input
-                            value={name}
-                            placeholder={t("projectWorkspace.projectNamePlaceholder")}
-                            onChange={(event) => setName(event.target.value)}
-                            status={issueByPath.has("name") ? "error" : undefined}
-                          />
-                        </label>
-                        {issueByPath.get("name") && <p role="alert">{issueByPath.get("name")}</p>}
-                      </div>
-                      <ProjectInspectionPeriod
-                        start={periodStart}
-                        end={periodEnd}
-                        onChange={(start, end) => {
-                          setPeriodStart(start);
-                          setPeriodEnd(end);
-                        }}
-                        issue={periodIssue}
-                      />
-                      <section aria-label={t("projectWorkspace.values")}>
-                        <h2>{t("projectWorkspace.values")}</h2>
-                        {incompleteCount > 0 && (
-                          <Alert
-                            type="warning"
-                            message={t("projectWorkspace.incompleteReport", {
-                              count: incompleteCount,
-                            })}
-                            showIcon
-                          />
-                        )}
-                        {displayGroups.length === 0 && <p>{t("projectWorkspace.noFields")}</p>}
-                        {displayGroups.map((group) => (
-                          <section key={group.id} aria-label={group.display_name}>
-                            <h3>{group.display_name}</h3>
-                            {group.fields.map((field) => {
-                              const fieldPath = `values.${field.id}`;
-                              const value = values[field.id] ?? "";
-                              const isLong =
-                                field.field_type === "multi_line_text" ||
-                                field.field_type === "name_list";
-                              const storedIncompatible = incompatibleByField.get(field.id) ?? false;
-                              const isIncompatible = storedIncompatible && value.trim() !== "";
-                              const missing = missingByField.get(field.id);
-                              const fieldError =
-                                issueByPath.get(fieldPath) ??
-                                (isIncompatible ? t("projectWorkspace.incompatible") : undefined) ??
-                                (missing === "required_on_create"
-                                  ? t("projectWorkspace.missingRequiredOnCreate")
-                                  : missing === "required_before_report"
-                                    ? t("projectWorkspace.missingRequiredBeforeReport")
-                                    : undefined);
-                              const hasError =
-                                issueByPath.has(fieldPath) ||
-                                isIncompatible ||
-                                missing !== undefined;
-                              return (
-                                <div key={field.id} data-field-path={fieldPath}>
-                                  <label>
-                                    <span>{field.display_name}</span>
-                                    {!field.is_active && (
-                                      <Tag color="default">{t("projectWorkspace.deactivated")}</Tag>
-                                    )}
-                                    {field.is_active &&
-                                      field.requirement === "required_on_create" && (
-                                        <Tag color="error">
-                                          {t("projectWorkspace.requiredOnCreate")}
+        <UploadRealtime
+          projectPath={project.path}
+          view={
+            section === "inspection" && currentTestItemId !== null && currentTarget !== null
+              ? { testItemId: currentTestItemId, target: currentTarget }
+              : null
+          }
+        />
+
+        {failureMessage !== null && <Alert type="error" message={failureMessage} showIcon />}
+        {issues.length > 0 && (
+          <Alert
+            type="error"
+            message={t("projectWorkspace.saveError")}
+            description={
+              <ul>
+                {issues.map((issue) => (
+                  <li key={issue.path}>{issue.message}</li>
+                ))}
+              </ul>
+            }
+            showIcon
+          />
+        )}
+
+        <div className="project-layout" data-section={section}>
+          <div className="project-section">
+            {section === "overview" && (
+              <ProjectWorkspaceOverview projectPath={project.path} onNavigate={setSection} />
+            )}
+            {section === "tools" && (
+              <ProjectToolsTab projectPath={project.path} currentTestItemId={currentTestItemId} />
+            )}
+            {section === "inspection" && (
+              <ProjectInspectionWorkTab
+                projectPath={project.path}
+                onSelectionChange={(testItemId, target) => {
+                  setCurrentTestItemId(testItemId);
+                  setCurrentTarget(target);
+                }}
+              />
+            )}
+            {section === "info" && (
+              <Tabs
+                activeKey={infoTab}
+                onChange={setInfoTab}
+                items={[
+                  {
+                    key: "info",
+                    label: t("projectWorkspace.infoTab"),
+                    children: (
+                      <div>
+                        <div data-field-path="name">
+                          <label>
+                            {t("projectWorkspace.projectName")}
+                            <Input
+                              value={name}
+                              placeholder={t("projectWorkspace.projectNamePlaceholder")}
+                              onChange={(event) => setName(event.target.value)}
+                              status={issueByPath.has("name") ? "error" : undefined}
+                            />
+                          </label>
+                          {issueByPath.get("name") && <p role="alert">{issueByPath.get("name")}</p>}
+                        </div>
+                        <ProjectInspectionPeriod
+                          start={periodStart}
+                          end={periodEnd}
+                          onChange={(start, end) => {
+                            setPeriodStart(start);
+                            setPeriodEnd(end);
+                          }}
+                          issue={periodIssue}
+                        />
+                        <section aria-label={t("projectWorkspace.values")}>
+                          <h2>{t("projectWorkspace.values")}</h2>
+                          {incompleteCount > 0 && (
+                            <Alert
+                              type="warning"
+                              message={t("projectWorkspace.incompleteReport", {
+                                count: incompleteCount,
+                              })}
+                              showIcon
+                            />
+                          )}
+                          {displayGroups.length === 0 && <p>{t("projectWorkspace.noFields")}</p>}
+                          {displayGroups.map((group) => (
+                            <section key={group.id} aria-label={group.display_name}>
+                              <h3>{group.display_name}</h3>
+                              {group.fields.map((field) => {
+                                const fieldPath = `values.${field.id}`;
+                                const value = values[field.id] ?? "";
+                                const isLong =
+                                  field.field_type === "multi_line_text" ||
+                                  field.field_type === "name_list";
+                                const storedIncompatible =
+                                  incompatibleByField.get(field.id) ?? false;
+                                const isIncompatible = storedIncompatible && value.trim() !== "";
+                                const missing = missingByField.get(field.id);
+                                const fieldError =
+                                  issueByPath.get(fieldPath) ??
+                                  (isIncompatible
+                                    ? t("projectWorkspace.incompatible")
+                                    : undefined) ??
+                                  (missing === "required_on_create"
+                                    ? t("projectWorkspace.missingRequiredOnCreate")
+                                    : missing === "required_before_report"
+                                      ? t("projectWorkspace.missingRequiredBeforeReport")
+                                      : undefined);
+                                const hasError =
+                                  issueByPath.has(fieldPath) ||
+                                  isIncompatible ||
+                                  missing !== undefined;
+                                return (
+                                  <div key={field.id} data-field-path={fieldPath}>
+                                    <label>
+                                      <span>{field.display_name}</span>
+                                      {!field.is_active && (
+                                        <Tag color="default">
+                                          {t("projectWorkspace.deactivated")}
                                         </Tag>
                                       )}
-                                    {field.is_active &&
-                                      field.requirement === "required_before_report" && (
-                                        <Tag color="warning">
-                                          {t("projectWorkspace.requiredBeforeReport")}
-                                        </Tag>
-                                      )}
-                                    {isLong ? (
-                                      <Input.TextArea
-                                        value={value}
-                                        rows={3}
-                                        placeholder={
-                                          field.field_type === "name_list"
-                                            ? t("projectWorkspace.listHint")
-                                            : undefined
-                                        }
-                                        onChange={(event) =>
-                                          setValues((prev) => ({
-                                            ...prev,
-                                            [field.id]: event.target.value,
-                                          }))
-                                        }
-                                        status={hasError ? "error" : undefined}
-                                      />
-                                    ) : (
-                                      <Input
-                                        value={value}
-                                        placeholder={
-                                          field.field_type === "date"
-                                            ? t("projectWorkspace.dateHint")
-                                            : field.field_type === "datetime_hour"
-                                              ? t("projectWorkspace.datetimeHint")
+                                      {field.is_active &&
+                                        field.requirement === "required_on_create" && (
+                                          <Tag color="error">
+                                            {t("projectWorkspace.requiredOnCreate")}
+                                          </Tag>
+                                        )}
+                                      {field.is_active &&
+                                        field.requirement === "required_before_report" && (
+                                          <Tag color="warning">
+                                            {t("projectWorkspace.requiredBeforeReport")}
+                                          </Tag>
+                                        )}
+                                      {isLong ? (
+                                        <Input.TextArea
+                                          value={value}
+                                          rows={3}
+                                          placeholder={
+                                            field.field_type === "name_list"
+                                              ? t("projectWorkspace.listHint")
                                               : undefined
-                                        }
-                                        onChange={(event) =>
-                                          setValues((prev) => ({
-                                            ...prev,
-                                            [field.id]: event.target.value,
-                                          }))
-                                        }
-                                        status={hasError ? "error" : undefined}
-                                      />
-                                    )}
-                                  </label>
-                                  {fieldError && <p role="alert">{fieldError}</p>}
-                                </div>
-                              );
-                            })}
-                            {group.photoGroups.length > 0 && (
-                              <ProjectWorkspacePhotos
-                                groups={group.photoGroups}
-                                projectPath={project.path}
-                                photoNonce={photoNonce}
-                                issueByPath={issueByPath}
-                                onSelectFile={(slotId, file) => void handleSlotFile(slotId, file)}
-                                onRemove={(slotId) => void handleRemoveSlot(slotId)}
-                                onCancelPending={handleCancelPending}
-                              />
-                            )}
-                          </section>
-                        ))}
-                      </section>
-                      <ProjectWorkspaceDeclaration
-                        projectPath={project.path}
-                        current={savedDeclaration}
-                        values={values}
-                        onApplyValues={(updates) => setValues((prev) => ({ ...prev, ...updates }))}
-                        pending={pendingDeclaration}
-                        onPendingChange={setPendingDeclaration}
-                        removalPending={removalPending}
-                        onRemovalChange={setRemovalPending}
-                      />
-                    </div>
-                  ),
-                },
-                {
-                  key: "scope",
-                  label: t("projectWorkspace.scopeTab"),
-                  children: (
-                    <div data-field-path="chapter_ids">
-                      <p>{t("projectWorkspace.scopeHint")}</p>
-                      {scopeDirty && (
-                        <Tag color="warning">{t("projectWorkspace.scopeUnsaved")}</Tag>
-                      )}
-                      <Checkbox.Group
-                        value={chapterIds}
-                        onChange={(checked) => setChapterIds(checked as string[])}
-                      >
-                        {chapters.map((chapter) => (
-                          <Checkbox key={chapter.chapter_id} value={chapter.chapter_id}>
-                            {`${chapter.chapter_id} ${chapter.name}`}
-                          </Checkbox>
-                        ))}
-                      </Checkbox.Group>
-                      {issueByPath.get("chapter_ids") && (
-                        <p role="alert">{issueByPath.get("chapter_ids")}</p>
-                      )}
-                    </div>
-                  ),
-                },
-              ]}
-            />
-          )}
+                                          }
+                                          onChange={(event) =>
+                                            setValues((prev) => ({
+                                              ...prev,
+                                              [field.id]: event.target.value,
+                                            }))
+                                          }
+                                          status={hasError ? "error" : undefined}
+                                        />
+                                      ) : (
+                                        <Input
+                                          value={value}
+                                          placeholder={
+                                            field.field_type === "date"
+                                              ? t("projectWorkspace.dateHint")
+                                              : field.field_type === "datetime_hour"
+                                                ? t("projectWorkspace.datetimeHint")
+                                                : undefined
+                                          }
+                                          onChange={(event) =>
+                                            setValues((prev) => ({
+                                              ...prev,
+                                              [field.id]: event.target.value,
+                                            }))
+                                          }
+                                          status={hasError ? "error" : undefined}
+                                        />
+                                      )}
+                                    </label>
+                                    {fieldError && <p role="alert">{fieldError}</p>}
+                                  </div>
+                                );
+                              })}
+                              {group.photoGroups.length > 0 && (
+                                <ProjectWorkspacePhotos
+                                  groups={group.photoGroups}
+                                  projectPath={project.path}
+                                  photoNonce={photoNonce}
+                                  issueByPath={issueByPath}
+                                  onSelectFile={(slotId, file) => void handleSlotFile(slotId, file)}
+                                  onRemove={(slotId) => void handleRemoveSlot(slotId)}
+                                  onCancelPending={handleCancelPending}
+                                />
+                              )}
+                            </section>
+                          ))}
+                        </section>
+                        <ProjectWorkspaceDeclaration
+                          projectPath={project.path}
+                          current={savedDeclaration}
+                          values={values}
+                          onApplyValues={(updates) =>
+                            setValues((prev) => ({ ...prev, ...updates }))
+                          }
+                          pending={pendingDeclaration}
+                          onPendingChange={setPendingDeclaration}
+                          removalPending={removalPending}
+                          onRemovalChange={setRemovalPending}
+                        />
+                      </div>
+                    ),
+                  },
+                  {
+                    key: "scope",
+                    label: t("projectWorkspace.scopeTab"),
+                    children: (
+                      <div data-field-path="chapter_ids">
+                        <p>{t("projectWorkspace.scopeHint")}</p>
+                        {scopeDirty && (
+                          <Tag color="warning">{t("projectWorkspace.scopeUnsaved")}</Tag>
+                        )}
+                        <Checkbox.Group
+                          value={chapterIds}
+                          onChange={(checked) => setChapterIds(checked as string[])}
+                        >
+                          {chapters.map((chapter) => (
+                            <Checkbox key={chapter.chapter_id} value={chapter.chapter_id}>
+                              {`${chapter.chapter_id} ${chapter.name}`}
+                            </Checkbox>
+                          ))}
+                        </Checkbox.Group>
+                        {issueByPath.get("chapter_ids") && (
+                          <p role="alert">{issueByPath.get("chapter_ids")}</p>
+                        )}
+                      </div>
+                    ),
+                  },
+                ]}
+              />
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* 檢測作業由自動儲存保存，專案表單的儲存列在作業頁只於有未儲存內容時
+        {/* 檢測作業由自動儲存保存，專案表單的儲存列在作業頁只於有未儲存內容時
           出現：既不佔用畫布高度，使用者也不會在作業頁存不了專案層修改（票 35）。 */}
-      {(section !== "inspection" || dirty || saveFailed) && (
-        <div className="project-form-actions">
-          <Button type="primary" onClick={() => void handleSave()} loading={saving}>
-            {saving ? t("projectWorkspace.saving") : t("projectWorkspace.saveProject")}
-          </Button>
-          <Button onClick={() => void handleDiscard()} disabled={!dirty && !saveFailed}>
-            {t("projectWorkspace.discardChanges")}
-          </Button>
-        </div>
-      )}
-    </WorkspaceShell>
+        {(section !== "inspection" || dirty || saveFailed) && (
+          <div className="project-form-actions">
+            <Button type="primary" onClick={() => void handleSave()} loading={saving}>
+              {saving ? t("projectWorkspace.saving") : t("projectWorkspace.saveProject")}
+            </Button>
+            <Button onClick={() => void handleDiscard()} disabled={!dirty && !saveFailed}>
+              {t("projectWorkspace.discardChanges")}
+            </Button>
+          </div>
+        )}
+      </WorkspaceShell>
+    </WorkspacePanelsContext.Provider>
   );
 }
 

@@ -9,9 +9,6 @@ import { saveStateTagColor, type SaveState } from "../saveState";
 import { ExternalUploadQr } from "./ExternalUploadQr";
 import { PROJECT_SECTIONS, type ProjectSection } from "./projectSections";
 
-/** 專案頁首使用的儲存狀態（與作業頁共用四態定義）。 */
-export type ProjectSaveState = SaveState;
-
 /** DOM slots App renders inside the single-row project header (ticket 35). */
 export type ProjectHeaderSlots = {
   context: HTMLElement | null;
@@ -26,7 +23,7 @@ type ProjectModeHeaderProps = {
   standardLabel: string;
   section: ProjectSection;
   onSectionChange: (section: ProjectSection) => void;
-  saveState: ProjectSaveState;
+  saveState: SaveState;
   saveMessages: string[];
   /** App 提供的頁首插槽；沒有 App 時（測試、載入狀態）改為就地渲染。 */
   slots?: ProjectHeaderSlots | null;

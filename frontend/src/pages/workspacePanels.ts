@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { useMediaQuery } from "../useMediaQuery";
 import { COMPACT_LAYOUT_QUERY } from "../layoutBreakpoints";
@@ -28,6 +28,16 @@ export type WorkspacePanels = {
   /** 選定測項後收起覆蓋式測項導覽，把畫布還給使用者（票 35）。 */
   onItemSelected: () => void;
 };
+
+/** 專案層的面板狀態；由專案頁面提供，工作台直接讀（票 35）。 */
+export const WorkspacePanelsContext = createContext<WorkspacePanels | null>(null);
+
+/** 沒有專案 Provider 時（例如工作台單獨渲染）退回本模組自己的狀態。 */
+export function useWorkspacePanelsState(): WorkspacePanels {
+  const provided = useContext(WorkspacePanelsContext);
+  const fallback = useWorkspacePanels();
+  return provided ?? fallback;
+}
 
 export function useWorkspacePanels(): WorkspacePanels {
   const compact = useMediaQuery(COMPACT_LAYOUT_QUERY);
