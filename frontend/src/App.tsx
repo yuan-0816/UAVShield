@@ -5,23 +5,10 @@ import { Link, Outlet, useLocation } from "react-router-dom";
 
 import { NavigationGuard } from "./components/NavigationGuard";
 import { UnsavedChangesProvider } from "./unsavedChanges";
+import { useMediaQuery } from "./useMediaQuery";
 import { managementWorkspaces } from "./workspaces";
 
-const compactHeaderQuery = "(max-width: 720px)";
 const PROJECT_WORKSPACE_PATH = "/projects/workspace";
-
-function useCompactHeader(): boolean {
-  const [compact, setCompact] = useState(() => window.matchMedia(compactHeaderQuery).matches);
-
-  useEffect(() => {
-    const mediaQuery = window.matchMedia(compactHeaderQuery);
-    const updateCompact = (event: MediaQueryListEvent) => setCompact(event.matches);
-    mediaQuery.addEventListener("change", updateCompact);
-    return () => mediaQuery.removeEventListener("change", updateCompact);
-  }, []);
-
-  return compact;
-}
 
 function matchesWorkspace(pathname: string, path: string): boolean {
   return pathname === path || pathname.startsWith(`${path}/`);
@@ -30,7 +17,7 @@ function matchesWorkspace(pathname: string, path: string): boolean {
 export function App() {
   const { t } = useTranslation();
   const location = useLocation();
-  const compactHeader = useCompactHeader();
+  const compactHeader = useMediaQuery("(max-width: 720px)");
   const activeWorkspace = managementWorkspaces.find((workspace) =>
     matchesWorkspace(location.pathname, workspace.path),
   );

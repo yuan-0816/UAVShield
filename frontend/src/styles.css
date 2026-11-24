@@ -266,6 +266,12 @@ body {
   white-space: nowrap;
 }
 
+.project-summary-error {
+  margin: 8px 0 0;
+  color: #b42318;
+  font-size: 12px;
+}
+
 .app-content {
   max-width: 880px;
   margin: 0 auto;

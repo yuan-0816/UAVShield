@@ -103,7 +103,8 @@ async function seedActiveStandard(request: APIRequestContext): Promise<string> {
   const updated = await request.put(`/api/standards/${draft.standard_version_id}`, {
     data: {
       name: "E2E 工作區佈局規範",
-      standard_id: "e2e-workspace-layout",
+      // 同一份檔案會跑兩個測試：識別碼帶時間戳避免第二次建立撞到身份衝突。
+      standard_id: `e2e-workspace-layout-${Date.now()}`,
       version: "1.0",
       // 文號與日期刻意與其他規格的種子不同，避免清單斷言撞到多列。
       release_date: "2026-03-04",
@@ -211,18 +212,19 @@ async function canvasViewport(
   });
 }
 
-/** 專案入口在 1080px 以下收進「工作區選單」，寬度足夠時直接是單列導覽。 */
+/** 專案入口在 1080px 以下收進「工作區選單」，寬度足夠時直接是單列導覽。
+  兩字中文標籤依 `docs/engineering/frontend.md` 預設用模糊比對。 */
 async function switchSection(
   page: import("@playwright/test").Page,
   section: "總覽" | "檢測作業",
 ): Promise<void> {
   const nav = page.getByRole("navigation", { name: "專案主導覽" });
   if (await nav.isVisible().catch(() => false)) {
-    await nav.getByRole("button", { name: section, exact: true }).click();
+    await nav.getByRole("button", { name: section }).click();
     return;
   }
   await page.locator(".app-workspace-trigger").click();
-  await page.getByRole("menuitem", { name: section, exact: true }).click();
+  await page.getByRole("menuitem", { name: section }).click();
 }
 
 test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台佈局", async ({ page, request }) => {
@@ -259,6 +261,16 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
     await itemNavigation.getByRole("button", { name: /機體盤查/ }).click();
     await expect(page.getByRole("heading", { name: "測項 6.1.1・UAV" })).toBeVisible();
     expectNoDocumentScroll(await documentScroll(page), viewport);
+
+    // 作業控制最多兩列：頁首格線的列數在三種視窗都不能超過兩列（票 35 驗收 8）。
+    const headerRows = await page.locator(".inspection-work-header").evaluate(
+      (element) =>
+        window
+          .getComputedStyle(element)
+          .gridTemplateRows.split(" ")
+          .filter((row) => row !== "" && row !== "none").length,
+    );
+    expect(headerRows, `頁首列數 @${viewport.width}px`).toBeLessThanOrEqual(2);
 
     // 右上角「素材與工具」固定在畫布可視區且預設展開；
     // 精簡版選定測項後測項導覽自動收起，寬版與一般版維持常駐。
@@ -321,5 +333,37 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
     await expect(materialsToggle).toHaveAttribute("aria-pressed", "true");
     expect(await canvasViewport(page)).toEqual(before);
     expectNoDocumentScroll(await documentScroll(page), viewport);
+  }
+});
+
+test("跨 viewport 切換布局模式後畫布中心點與縮放比例保持不變", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(request);
+  const projectPath = await createProject(request, standardVersionId, "佈局保留專案");
+
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
+  await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
+  await switchSection(page, "檢測作業");
+  const itemNavigation = page.getByRole("navigation", { name: "章節與測項導覽" });
+  await expect(itemNavigation).toBeVisible();
+  await itemNavigation.getByRole("button", { name: "6 無人機系統" }).click();
+  await itemNavigation.getByRole("button", { name: /機體盤查/ }).click();
+  await expect(page.getByRole("heading", { name: "測項 6.1.1・UAV" })).toBeVisible();
+
+  // 等進入時的 fitView 結束，再取基準視角。
+  await page.waitForTimeout(500);
+  const baseline = await canvasViewport(page);
+
+  // 寬版 → 一般版 → 精簡版 → 寬版：跨三種布局後仍不得重新 fit view。
+  for (const viewport of [
+    { width: 1200, height: 800 },
+    { width: 800, height: 700 },
+    { width: 1600, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.waitForTimeout(200);
+    expect(await canvasViewport(page), `畫布 viewport @${viewport.width}px`).toEqual(baseline);
   }
 });

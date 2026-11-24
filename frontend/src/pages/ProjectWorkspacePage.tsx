@@ -1043,9 +1043,9 @@ function ProjectForm({
         </div>
       </div>
 
-      {/* 檢測作業由自動儲存保存，專案表單的儲存列只出現在總覽與資訊頁，
-          讓作業畫面把頁首以下的空間全部留給工作台（票 35）。 */}
-      {section !== "inspection" && (
+      {/* 檢測作業由自動儲存保存，專案表單的儲存列在作業頁只於有未儲存內容時
+          出現：既不佔用畫布高度，使用者也不會在作業頁存不了專案層修改（票 35）。 */}
+      {(section !== "inspection" || dirty || saveFailed) && (
         <div className="project-form-actions">
           <Button type="primary" onClick={() => void handleSave()} loading={saving}>
             {saving ? t("projectWorkspace.saving") : t("projectWorkspace.saveProject")}

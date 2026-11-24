@@ -54,3 +54,12 @@
 - **驗證**：`tsc`、`eslint`、改動檔案的 `prettier --check`、`vite build` 全數通過；Vitest 逐檔執行受影響的 32 個檔案（含新的樣式合約：三欄格線、浮動控制、捲軸鎖定、工具列收合）全數通過；Playwright 全量 36/36 通過，其中新增 `e2e/project-workspace-layout.spec.ts` 於 1600×900、1200×800、800×700 驗證 document 無捲軸、單列頁首、角落按鈕位置與最上層、工具列不溢位、面板開合後畫布中心與縮放不變。
 - **測試同步**：`ProjectMainNav` 相關測試改為單列入口斷言；專案識別碼改由摘要 popover 斷言；`formal-inspection-tracer` 改以寬版視窗執行垂直流程（覆蓋行為由佈局規格負責），QR 對話框改用明確關閉按鈕；`styles.test.ts` 的 `ruleBody` 改為忽略 prettier 換行。
 - **待使用者確認**：最後一項驗收（以正式路由手動比對 Prototype A）尚未勾選。比對方式：`pnpm --dir frontend dev` 後開啟 `http://127.0.0.1:5173/projects/workspace?path=<專案路徑>` 與 `http://127.0.0.1:5173/projects/workspace?prototype=inspection&variant=A&screen=inspection`，在 1600×900、1200×800、800×700 三種視窗並排比對。
+
+### 雙軸審查回應（同日）
+
+- **Prototype 打包**：`ProjectWorkspaceRoute` 原本靜態 `import InspectionWorkbenchPrototype`，production bundle 仍會帶上 Prototype（已用 `dist` 特徵字串證實）。改為 `import.meta.env.DEV` 條件下的 `lazy(() => import(...))`，production 是死分支，打包器連 chunk 一起剔除，重建後再以 `dist` 字串複驗。
+- **票主要修改 6 提到 `InspectionWorkCanvas.tsx` 而該檔未改**：工具列浮動屬定位問題，落在 `InspectionCanvasToolbar.tsx` 的 DOM 結構與 `styles.css` 的絕對定位；`InspectionWorkCanvas.tsx` 只負責把工具列放在畫布的定位祖先內，本身不需要改動。
+- **一般版「測項導覽常駐」與左上按鈕可收合**：兩者不衝突。規格同段寫明寬版「兩側仍可由使用者收合」，而「測項導覽按鈕固定浮在左上角、面板展開後仍可用同一按鈕關閉」是全寬度的要求；因此一般版預設常駐、使用者可按左上角收合，與規格一致。
+- **作業頁的專案儲存列**：初版在作業頁一律隱藏，被審查指出「使用者在作業頁存不了專案層修改」。改為「作業頁只有在專案表單有未儲存或儲存失敗時才顯示儲存列」，其餘時間仍把空間全部留給工作台。
+- **其餘修正**：摘要複製接上「已複製」與失敗提示（`summaryCopied`、新增 `summaryCopyFailed`），移除無人使用的 `projectWorkspace.workspaceMenu`；`App` 改用共用的 `useMediaQuery`；工具列「更多」收成單一清單（外觀與動作同源）；`ProjectCreatePage.test` 抽出共用的開啟回應；e2e 兩字標籤改回模糊比對，並補上「跨 viewport 保留畫布中心與縮放」與「頁首最多兩列」兩條驗收測試。
+- **全量 e2e 追加修正**：`project-atomic-save` 的「已確認未儲存匯入」改精確比對——同區段固定渲染的提示句「同時只允許一份已確認未儲存匯入。」會被子字串比對一起命中，標籤一出現就構成 strict mode 重複，屬既有斷言的時序陷阱；`project-workspace-layout` 的規範識別碼加時間戳，避免同一份檔案的第二個測試撞到規範身份衝突。

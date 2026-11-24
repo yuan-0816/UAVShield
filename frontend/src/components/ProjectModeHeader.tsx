@@ -54,6 +54,23 @@ export function ProjectModeHeader({
   const actionsSlot = slots?.actions ?? null;
   // 窄寬度時「外部上傳」收進「更多」，兩個入口共用同一個 QR 對話框。
   const [qrOpen, setQrOpen] = useState(false);
+  // 摘要複製要有同範圍回饋：成功換成「已複製」，失敗在 popover 內顯示錯誤。
+  const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
+  const [copyFailure, setCopyFailure] = useState(false);
+
+  async function copyFact(label: string, value: string): Promise<void> {
+    setCopyFailure(false);
+    try {
+      if (!navigator.clipboard) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(value);
+      setCopiedLabel(label);
+      window.setTimeout(() => {
+        setCopiedLabel((current) => (current === label ? null : current));
+      }, 2000);
+    } catch {
+      setCopyFailure(true);
+    }
+  }
 
   const facts: Array<{ label: string; value: string }> = [
     { label: t("projectWorkspace.projectId"), value: projectId },
@@ -71,12 +88,19 @@ export function ProjectModeHeader({
             size="small"
             type="text"
             aria-label={`${t("projectWorkspace.summaryCopy")}：${fact.label}`}
-            onClick={() => void navigator.clipboard?.writeText(fact.value)}
+            onClick={() => void copyFact(fact.label, fact.value)}
           >
-            {t("projectWorkspace.summaryCopy")}
+            {copiedLabel === fact.label
+              ? t("projectWorkspace.summaryCopied")
+              : t("projectWorkspace.summaryCopy")}
           </Button>
         </div>
       ))}
+      {copyFailure && (
+        <p className="project-summary-error" role="alert">
+          {t("projectWorkspace.summaryCopyFailed")}
+        </p>
+      )}
     </div>
   );
 

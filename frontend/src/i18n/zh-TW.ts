@@ -678,8 +678,8 @@ export const zhTW = {
       summaryTitle: "專案摘要",
       summaryCopy: "複製",
       summaryCopied: "已複製",
+      summaryCopyFailed: "無法複製，請手動選取後複製",
       headerMore: "更多",
-      workspaceMenu: "工作區選單",
       mainNav: {
         label: "專案主導覽",
         sections: {

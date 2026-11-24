@@ -16,6 +16,21 @@ function errorResponse(status: number, body: unknown): Response {
   return { ok: false, status, json: async () => body } as Response;
 }
 
+/** 建立完成後的工作區開啟回應：兩支測試只差專案識別碼與規範版本。 */
+function openProjectResponse(overrides: Record<string, unknown>): Response {
+  return jsonResponse({
+    name: "測試專案",
+    path: "C:\\projects\\測試專案",
+    standard_id: "uav-security",
+    chapter_ids: ["6"],
+    values: {},
+    photos: {},
+    declaration: { current_path: null, confirmed_at: null },
+    tools: [],
+    ...overrides,
+  });
+}
+
 const catalog = {
   groups: [
     {
@@ -178,18 +193,10 @@ describe("原子建立檢測專案", () => {
       if (url === "/api/standards/11111111-1111-1111-1111-111111111111")
         return jsonResponse(standardV1);
       if (url === "/api/projects/open") {
-        return jsonResponse({
+        return openProjectResponse({
           project_id: "33333333-3333-3333-3333-333333333333",
-          name: "測試專案",
-          path: "C:\\projects\\測試專案",
-          standard_id: "uav-security",
           standard_version: "1.0",
           standard_version_id: "11111111-1111-1111-1111-111111111111",
-          chapter_ids: ["6"],
-          values: {},
-          photos: {},
-          declaration: { current_path: null, confirmed_at: null },
-          tools: [],
         });
       }
       if (url === "/api/projects" && init?.method === "POST") {
@@ -240,18 +247,10 @@ describe("原子建立檢測專案", () => {
       if (url === "/api/standards/22222222-2222-2222-2222-222222222222")
         return jsonResponse(standardV2);
       if (url === "/api/projects/open") {
-        return jsonResponse({
+        return openProjectResponse({
           project_id: "44444444-4444-4444-4444-444444444444",
-          name: "測試專案",
-          path: "C:\\projects\\測試專案",
-          standard_id: "uav-security",
           standard_version: "2.0",
           standard_version_id: "22222222-2222-2222-2222-222222222222",
-          chapter_ids: ["6"],
-          values: {},
-          photos: {},
-          declaration: { current_path: null, confirmed_at: null },
-          tools: [],
         });
       }
       if (url === "/api/projects" && init?.method === "POST") {

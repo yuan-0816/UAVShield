@@ -182,9 +182,12 @@ test("其他設備切換目的地批次部分成功，電腦端即時提示並�
     .first()
     .textContent();
   expect(uploadUrl).toMatch(/^http:\/\/.+:\d+\/upload\?token=[0-9a-f]{64}$/);
-  // 用明確的關閉按鈕收起 QR 對話框：Esc 依賴焦點，忙碌時序下會漏掉。
-  await desktopPage.getByRole("button", { name: "關閉", exact: true }).click();
-  await expect(desktopPage.getByRole("dialog", { name: "其他設備上傳" })).toBeHidden();
+  // 用對話框內的關閉按鈕收起 QR 對話框：Esc 依賴焦點，忙碌時序下會漏掉。
+  // 限定在 dialog 內再模糊比對「關閉」，才不會撞到提示列的「關閉提示」
+  //（docs/engineering/frontend.md：兩字中文標籤預設模糊比對）。
+  const qrDialog = desktopPage.getByRole("dialog", { name: "其他設備上傳" });
+  await qrDialog.getByRole("button", { name: "關閉" }).click();
+  await expect(qrDialog).toBeHidden();
 
   // 第二個 client：以同一工作階段批次上傳混合格式，部分成功。
   const external = await browser.newContext();

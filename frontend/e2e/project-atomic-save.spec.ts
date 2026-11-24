@@ -219,7 +219,7 @@ test("原子儲存提交名稱資訊範圍照片與宣告表並重開驗證", as
   await expect(page.getByText("未知 Tag")).toBeVisible();
   await expect(page.getByText("UNKNOWN-ATOMIC")).toBeVisible();
   await page.getByRole("button", { name: "確認匯入" }).click();
-  await expect(page.getByText("已確認未儲存匯入")).toBeVisible();
+  await expect(page.getByText("已確認未儲存匯入", { exact: true })).toBeVisible();
   await expect(page.getByText("customer-a.docx")).toBeVisible();
   await expect(page.getByLabel("原子委託單位")).toHaveValue("原子甲公司");
 

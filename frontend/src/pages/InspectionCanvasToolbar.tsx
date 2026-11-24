@@ -1,9 +1,14 @@
 import { useReactFlow, useStore } from "@xyflow/react";
-import { Button, Dropdown, Radio, Select } from "antd";
+import { Button, Dropdown, Radio, Select, type MenuProps } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
+
+/** 「更多」選單的一列：分隔線沒有動作，動作列沒有分隔線。 */
+type MoreEntry =
+  | { kind: "divider" }
+  | { kind: "action"; key: string; label: string; disabled?: boolean; run: () => void };
 
 /** Explicit canvas tools: select edits the graph, pan only moves the view. */
 export type CanvasTool = "select" | "pan";
@@ -68,57 +73,96 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
     props.onAutoLayout({ kind: "scenario", scenarioId: props.currentScenarioId });
   }
 
-  /** Low-frequency operations collapse into this menu when the canvas is
-    narrow; the always-visible row keeps scenario location, adding a scenario,
-    fit view and completion (ticket 35). */
-  const moreItems = [
-    { key: "select", label: t("inspectionWork.canvas.toolSelect") },
-    { key: "pan", label: t("inspectionWork.canvas.toolPan") },
-    { type: "divider" as const },
+  /** 「更多」選單的唯一清單：外觀與動作寫在一起，選單項目與處理器不會各自
+    漂移（票 35；窄畫布時把低頻操作收進來，可見列保留情境定位、新增情境、
+    顯示全部與完成檢測）。 */
+  const moreEntries: MoreEntry[] = [
     {
+      kind: "action",
+      key: "select",
+      label: t("inspectionWork.canvas.toolSelect"),
+      run: () => props.onToolChange("select"),
+    },
+    {
+      kind: "action",
+      key: "pan",
+      label: t("inspectionWork.canvas.toolPan"),
+      run: () => props.onToolChange("pan"),
+    },
+    { kind: "divider" },
+    {
+      kind: "action",
       key: "undo",
       label: t("inspectionWork.canvas.undo"),
       disabled: blocked || !props.canUndo,
+      run: props.onUndo,
     },
     {
+      kind: "action",
       key: "redo",
       label: t("inspectionWork.canvas.redo"),
       disabled: blocked || !props.canRedo,
+      run: props.onRedo,
     },
-    { type: "divider" as const },
-    { key: "zoom-out", label: t("inspectionWork.canvas.zoomOut") },
-    { key: "zoom-reset", label: t("inspectionWork.canvas.zoomReset") },
-    { key: "zoom-in", label: t("inspectionWork.canvas.zoomIn") },
-    { type: "divider" as const },
+    { kind: "divider" },
     {
+      kind: "action",
+      key: "zoom-out",
+      label: t("inspectionWork.canvas.zoomOut"),
+      run: () => changeZoom(-0.1),
+    },
+    {
+      kind: "action",
+      key: "zoom-reset",
+      label: t("inspectionWork.canvas.zoomReset"),
+      run: resetZoom,
+    },
+    {
+      kind: "action",
+      key: "zoom-in",
+      label: t("inspectionWork.canvas.zoomIn"),
+      run: () => changeZoom(0.1),
+    },
+    { kind: "divider" },
+    {
+      kind: "action",
       key: "layout-current",
       label: t("inspectionWork.canvas.layoutCurrent"),
       disabled: blocked || props.scenarioOptions.length === 0,
+      run: handleLayoutCurrent,
     },
     {
+      kind: "action",
       key: "layout-all",
       label: t("inspectionWork.canvas.layoutAll"),
       disabled: blocked || props.scenarioOptions.length === 0,
+      run: () => props.onAutoLayout({ kind: "all" }),
     },
-    { key: "removed", label: t("inspectionWork.canvas.removedScenarios") },
     {
+      kind: "action",
+      key: "removed",
+      label: t("inspectionWork.canvas.removedScenarios"),
+      run: props.onOpenRemoved,
+    },
+    {
+      kind: "action",
       key: "issues",
       label: t("inspectionWork.flow.countButton", { count: props.flowProblemsCount }),
+      run: props.onToggleFlowProblems,
     },
   ];
 
+  const moreItems: MenuProps["items"] = moreEntries.map((entry) =>
+    entry.kind === "divider"
+      ? { type: "divider" }
+      : { key: entry.key, label: entry.label, disabled: entry.disabled },
+  );
+
   function handleMore(key: string): void {
-    if (key === "select") props.onToolChange("select");
-    if (key === "pan") props.onToolChange("pan");
-    if (key === "undo") props.onUndo();
-    if (key === "redo") props.onRedo();
-    if (key === "zoom-out") changeZoom(-0.1);
-    if (key === "zoom-reset") resetZoom();
-    if (key === "zoom-in") changeZoom(0.1);
-    if (key === "layout-current") handleLayoutCurrent();
-    if (key === "layout-all") props.onAutoLayout({ kind: "all" });
-    if (key === "removed") props.onOpenRemoved();
-    if (key === "issues") props.onToggleFlowProblems();
+    const entry = moreEntries.find(
+      (candidate) => candidate.kind === "action" && candidate.key === key,
+    );
+    if (entry?.kind === "action") entry.run();
   }
 
   return (
