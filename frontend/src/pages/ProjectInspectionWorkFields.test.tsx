@@ -524,6 +524,12 @@ async function openWork(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
 }
 
+/** 「管理欄位」是低頻操作，收在頁首「更多」選單（票 35）。 */
+async function openFieldsPanel(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "作業更多操作" }));
+  await user.click(await screen.findByRole("menuitem", { name: "管理欄位" }));
+}
+
 /** Let queued timers and microtasks run so "nothing happened" is meaningful. */
 async function settle(): Promise<void> {
   await act(async () => {
@@ -763,7 +769,7 @@ describe("管理欄位面板", () => {
     renderTab();
     await openWork(user);
 
-    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    await openFieldsPanel(user);
     const panel = await screen.findByRole("dialog", { name: "管理欄位" });
     const serialValue = within(panel).getByLabelText("欄位值：序號") as HTMLInputElement;
     serialValue.focus();
@@ -789,7 +795,7 @@ describe("管理欄位面板", () => {
     renderTab();
     await openWork(user);
 
-    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    await openFieldsPanel(user);
     const panel = await screen.findByRole("dialog", { name: "管理欄位" });
 
     expect(within(panel).getByRole("heading", { name: "測項共用欄位" })).toBeInTheDocument();
@@ -819,7 +825,7 @@ describe("管理欄位面板", () => {
     await openWork(user);
 
     const before = (api.server.common_steps[0]?.text ?? "").length;
-    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    await openFieldsPanel(user);
     const panel = await screen.findByRole("dialog", { name: "管理欄位" });
 
     const rows = within(panel).getAllByRole("listitem");
@@ -850,7 +856,7 @@ describe("管理欄位面板", () => {
     renderTab();
     await openWork(user);
 
-    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    await openFieldsPanel(user);
     let panel = await screen.findByRole("dialog", { name: "管理欄位" });
 
     // 受測設備型號 still has references: the delete button stays disabled.
@@ -928,7 +934,7 @@ describe("管理欄位面板", () => {
     ] as InspectionScenario[];
     expect(scenarios[1]?.nodes?.[0]?.text).toBe(`記錄 ${token("field-1")} 與 `);
 
-    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    await openFieldsPanel(user);
     const panel = await screen.findByRole("dialog", { name: "管理欄位" });
     const sdRow = within(panel)
       .getAllByRole("listitem")
@@ -952,7 +958,7 @@ describe("管理欄位面板", () => {
     textarea.focus();
     expect(document.activeElement).toBe(textarea);
 
-    await user.click(await screen.findByRole("button", { name: "管理欄位" }));
+    await openFieldsPanel(user);
     const panel = await screen.findByRole("dialog", { name: "管理欄位" });
     await user.click(within(panel).getByRole("button", { name: "關閉" }));
 

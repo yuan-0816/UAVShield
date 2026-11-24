@@ -5,10 +5,12 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
 import { managementWorkspaces } from "../workspaces";
+import { saveStateTagColor, type SaveState } from "../saveState";
 import { ExternalUploadQr } from "./ExternalUploadQr";
 import { PROJECT_SECTIONS, type ProjectSection } from "./projectSections";
 
-export type ProjectSaveState = "saved" | "saving" | "unsaved" | "failed";
+/** 專案頁首使用的儲存狀態（與作業頁共用四態定義）。 */
+export type ProjectSaveState = SaveState;
 
 /** DOM slots App renders inside the single-row project header (ticket 35). */
 export type ProjectHeaderSlots = {
@@ -164,18 +166,7 @@ export function ProjectModeHeader({
 
   const actions = (
     <>
-      <Tag
-        className="app-header-save"
-        color={
-          saveState === "saved"
-            ? "success"
-            : saveState === "failed"
-              ? "error"
-              : saveState === "saving"
-                ? "processing"
-                : "warning"
-        }
-      >
+      <Tag className="app-header-save" color={saveStateTagColor(saveState)}>
         {t(`projectWorkspace.${saveState}`)}
       </Tag>
       {saveMessages.map((message) => (

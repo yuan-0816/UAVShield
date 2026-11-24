@@ -183,6 +183,16 @@ async function openDualItem(user: ReturnType<typeof userEvent.setup>): Promise<v
   await user.click(await screen.findByRole("button", { name: /地面站盤查/ }));
 }
 
+/** 「複製流程結構」是低頻操作，收在頁首「更多」選單（票 35）。 */
+async function openCopyMenu(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(await screen.findByRole("button", { name: "作業更多操作" }));
+}
+
+async function clickCopy(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await openCopyMenu(user);
+  await user.click(await screen.findByRole("menuitem", { name: "複製流程結構" }));
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -194,7 +204,7 @@ describe("流程結構複製", () => {
     renderTab();
     await openDualItem(user);
 
-    await user.click(await screen.findByRole("button", { name: "複製流程結構" }));
+    await clickCopy(user);
 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("來源：UAV＋GCS")).toBeInTheDocument();
@@ -224,7 +234,7 @@ describe("流程結構複製", () => {
     renderTab();
     await openDualItem(user);
 
-    await user.click(await screen.findByRole("button", { name: "複製流程結構" }));
+    await clickCopy(user);
 
     const dialog = await screen.findByRole("dialog");
     expect(
@@ -273,7 +283,7 @@ describe("流程結構複製", () => {
     renderTab();
     await openDualItem(user);
 
-    await user.click(await screen.findByRole("button", { name: "複製流程結構" }));
+    await clickCopy(user);
 
     const dialog = await screen.findByRole("dialog");
     const confirm = within(dialog).getByRole("button", { name: "複製" });
@@ -305,16 +315,19 @@ describe("流程結構複製", () => {
     renderTab();
     await openDualItem(user);
 
-    await screen.findByRole("button", { name: "複製流程結構" });
+    await screen.findByRole("button", { name: "作業更多操作" });
     await user.type(screen.getByPlaceholderText("輸入本作業的備註"), "尚未儲存的備註");
     // 備註是本地草稿，失焦才提交並排程保存，保存完成前複製保持停用。
     await user.tab();
 
-    const button = screen.getByRole("button", { name: "複製流程結構" });
-    expect(button).toBeDisabled();
     expect(
       screen.getByText("本作業有未儲存變更，請先完成儲存再複製流程結構。"),
     ).toBeInTheDocument();
+    await openCopyMenu(user);
+    await expect(screen.getByRole("menuitem", { name: "複製流程結構" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it("複製失敗時錯誤顯示在確認視窗內", async () => {
@@ -334,7 +347,7 @@ describe("流程結構複製", () => {
     renderTab();
     await openDualItem(user);
 
-    await user.click(await screen.findByRole("button", { name: "複製流程結構" }));
+    await clickCopy(user);
     const dialog = await screen.findByRole("dialog");
     // The destination fills in between opening the dialog and confirming.
     await user.click(within(dialog).getByRole("checkbox", { name: "我已了解完全覆蓋的影響" }));

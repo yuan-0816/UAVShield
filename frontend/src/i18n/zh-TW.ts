@@ -1117,6 +1117,8 @@ export const zhTW = {
       navLabel: "章節與測項導覽",
       itemNavToggle: "測項導覽",
       materialsToggle: "素材與工具",
+      headerMore: "更多",
+      headerMoreLabel: "作業更多操作",
       sidePanelLabel: "素材與作業面板",
       sidePanelHint:
         "此區將顯示目前檢測對象的流程問題、本作業使用工具、本作業判定、照片區與檔案室。",

@@ -14,6 +14,11 @@ const parentRoot = path.resolve("test-results/e2e-workspace-layout");
 
 test.afterAll(async () => {
   await fs.rm(parentRoot, { recursive: true, force: true });
+  // 還原共用目錄夾具：本檔的 seedCatalog 會補照片組，結束後讓目錄回到預設
+  //（docs/engineering/testing.md：共用夾具應保持不變）。
+  await fs.rm(path.resolve("test-results/e2e-shared-data/project-information/catalog.json"), {
+    force: true,
+  });
 });
 
 const viewports = [
@@ -262,15 +267,21 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
     await expect(page.getByRole("heading", { name: "測項 6.1.1・UAV" })).toBeVisible();
     expectNoDocumentScroll(await documentScroll(page), viewport);
 
-    // 作業控制最多兩列：頁首格線的列數在三種視窗都不能超過兩列（票 35 驗收 8）。
-    const headerRows = await page.locator(".inspection-work-header").evaluate(
-      (element) =>
-        window
-          .getComputedStyle(element)
-          .gridTemplateRows.split(" ")
-          .filter((row) => row !== "" && row !== "none").length,
-    );
-    expect(headerRows, `頁首列數 @${viewport.width}px`).toBeLessThanOrEqual(2);
+    // 作業控制最多兩列：頁首控制列的換行行數在三種視窗都不能超過兩列。
+    // 用中心點分組而不是 top：容器是 align-items:center，同一列的不同高度
+    // 元素 top 會不一樣，那不是換行。
+    const controlLines = await page
+      .locator(".inspection-work-header__controls")
+      .evaluate((element) => {
+        const rows = new Set(
+          Array.from(element.children).map((child) => {
+            const box = child.getBoundingClientRect();
+            return Math.round(box.top + box.height / 2);
+          }),
+        );
+        return rows.size;
+      });
+    expect(controlLines, `頁首控制列行數 @${viewport.width}px`).toBeLessThanOrEqual(2);
 
     // 右上角「素材與工具」固定在畫布可視區且預設展開；
     // 精簡版選定測項後測項導覽自動收起，寬版與一般版維持常駐。
@@ -295,14 +306,44 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
     expect(corner.atTopRight, `素材與工具按鈕位置 @${viewport.width}px`).toBe(true);
     expect(corner.onTop, `素材與工具按鈕在最上層 @${viewport.width}px`).toBe(true);
 
+    // 左上角「測項導覽」同樣固定在可視區角落且位在覆蓋面板之上。
+    const leftCorner = await itemsToggle.evaluate((element) => {
+      const shell = element.closest(".inspection-canvas-shell");
+      const shellBox = shell?.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      const topmost = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return {
+        atTopLeft:
+          shellBox !== undefined &&
+          Math.abs(box.left - shellBox.left) <= 12 &&
+          Math.abs(box.top - shellBox.top) <= 12,
+        onTop: topmost === element || element.contains(topmost),
+      };
+    });
+    expect(leftCorner.atTopLeft, `測項導覽按鈕位置 @${viewport.width}px`).toBe(true);
+    expect(leftCorner.onTop, `測項導覽按鈕在最上層 @${viewport.width}px`).toBe(true);
+
     // 底部浮動工具列：不折行、不出現水平捲軸，完成檢測維持可見。
     const toolbar = page.locator(".inspection-canvas-toolbar");
     await expect(page.getByRole("toolbar", { name: "畫布工具列" })).toBeVisible();
-    // 工具列按鈕可直接點擊：不被頁首、圖例或覆蓋面板遮蔽。
+    // 工具列按鈕可直接點擊：不被頁首、圖例或覆蓋面板遮蔽；
+    // 平移、縮放之後兩顆切換鈕仍在原位（位於 React Flow transform 之外）。
+    const cornerBefore = {
+      start: await itemsToggle.boundingBox(),
+      end: await materialsToggle.boundingBox(),
+    };
     await page
       .getByRole("toolbar", { name: "畫布工具列" })
       .getByRole("button", { name: "顯示全部" })
       .click({ timeout: 8000 });
+    await page.waitForTimeout(400);
+    expect(await itemsToggle.boundingBox(), `測項導覽縮放後位置 @${viewport.width}px`).toEqual(
+      cornerBefore.start,
+    );
+    expect(
+      await materialsToggle.boundingBox(),
+      `素材與工具縮放後位置 @${viewport.width}px`,
+    ).toEqual(cornerBefore.end);
     const toolbarBox = await toolbar.evaluate((element) => ({
       scrollWidth: element.scrollWidth,
       clientWidth: element.clientWidth,

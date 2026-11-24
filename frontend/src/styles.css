@@ -1014,6 +1014,13 @@ body {
   font-weight: 700;
 }
 
+.inspection-work-header__blocked {
+  max-width: 280px;
+  margin: 0;
+  color: #b42318;
+  font-size: 12px;
+}
+
 /* 三欄格線：測項導覽、畫布、素材與工具；窄寬度改為畫布內覆蓋面板。 */
 .workbench-layout-a {
   position: relative;

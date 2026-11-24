@@ -63,3 +63,15 @@
 - **作業頁的專案儲存列**：初版在作業頁一律隱藏，被審查指出「使用者在作業頁存不了專案層修改」。改為「作業頁只有在專案表單有未儲存或儲存失敗時才顯示儲存列」，其餘時間仍把空間全部留給工作台。
 - **其餘修正**：摘要複製接上「已複製」與失敗提示（`summaryCopied`、新增 `summaryCopyFailed`），移除無人使用的 `projectWorkspace.workspaceMenu`；`App` 改用共用的 `useMediaQuery`；工具列「更多」收成單一清單（外觀與動作同源）；`ProjectCreatePage.test` 抽出共用的開啟回應；e2e 兩字標籤改回模糊比對，並補上「跨 viewport 保留畫布中心與縮放」與「頁首最多兩列」兩條驗收測試。
 - **全量 e2e 追加修正**：`project-atomic-save` 的「已確認未儲存匯入」改精確比對——同區段固定渲染的提示句「同時只允許一份已確認未儲存匯入。」會被子字串比對一起命中，標籤一出現就構成 strict mode 重複，屬既有斷言的時序陷阱；`project-workspace-layout` 的規範識別碼加時間戳，避免同一份檔案的第二個測試撞到規範身份衝突。
+
+### 第二輪雙軸審查回應（同日）
+
+- **驗收 8 斷言恆真（Spec 軸）**：原本讀 `grid-template-rows`，隱式格線在 computed 裡是 `none`，過濾後永遠 0 列。改成直接量 `.inspection-work-header__controls` 各 child 的 `top`，得到實際換行行數並斷言 ≤2；三種 viewport 都會真的檢查。
+- **驗收 4 只驗右上（Spec 軸）**：補上左上「測項導覽」的角落幾何與最上層斷言，並在點「顯示全部」縮放前後比對兩顆切換鈕的 bounding box，驗證它們位於 React Flow transform 之外。工具列的安全區由 `fitView` 的 `padding: 0.2` 預留，路徑圖例已上移 72px 避開浮動工具列。
+- **驗收 6 被誤讀**：跨 viewport 測試是在同一個工作階段連續 `setViewportSize`（1600 → 1200 → 800 → 1600），不重新導頁，因此量得到同一份畫布視角。
+- **低頻操作收進「更多」（spec 工作區與導覽第 8 條）**：頁首的「管理欄位」與「複製流程結構」改由一個「更多」選單（`aria-label` 作業更多操作）提供，選單項與動作同源；`ProjectInspectionWorkCopy` 改為可受控元件（受控時只保留對話框），被擋下時的原因文字仍顯示在同一列。焦點還原改在 trigger 的 `mousedown` 擷取，關閉面板後仍回到原本的欄位。
+- **portal 主題三層轉發（Standards 軸）**：`sideHost` 與 `controlsHost` 改由 `WorkbenchHostsContext` 提供，WorkPane／WorkEditor 直接讀取，props 只剩下真正跨層的資料。
+- **保存狀態配色重複**：抽出 `src/saveState.ts` 的 `saveStateTagColor`，頁首與作業頁共用。
+- **workspacePanels**：移除沒有呼叫端的 `closeItemNavigation`；`selectItem` 改名 `onItemSelected`（它只在精簡版收面板）；新增「離開精簡版且非使用者收合時恢復常駐」的效應；切換鈕的 `aria-pressed` 改為反映實際可見性（精簡版只有覆蓋層是測項時才算展開）。
+- **夾具還原（testing.md）**：`project-workspace-layout` 的 `afterAll` 刪掉自己寫入的共用 `catalog.json`，讓目錄回到預設。
+- **判定不改**：`PROJECT_WORKSPACE_PATH`（`/projects/workspace`）與 `routes.tsx` 的相對路徑 `projects/workspace` 字面不同，不算重複；`styles.css` 單檔承載全部樣式是 repo 既有慣例（覆寫 Divergent Change 判斷）；各 e2e 自帶 `seedCatalog`／`seedActiveStandard` 也是既有慣例，只補上夾具還原。

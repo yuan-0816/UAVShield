@@ -31,6 +31,8 @@ export function ProjectInspectionWorkCopy({
   item,
   destination,
   disabled,
+  open,
+  onOpenChange,
   onCopied,
 }: {
   projectPath: string;
@@ -38,14 +40,25 @@ export function ProjectInspectionWorkCopy({
   destination: InspectionWorkTarget;
   /** The editor holds unsaved changes, so the copy must wait for a save. */
   disabled: boolean;
+  /** 被控管時由呼叫端（頁首「更多」選單）開關對話框，按鈕與訊息也由呼叫端負責。 */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onCopied: (work: InspectionWorkResponse) => void;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  // 被控管時（作業頁把按鈕收進「更多」）只保留對話框，由呼叫端負責觸發與訊息。
+  const controlled = open !== undefined;
+  const [internalOpen, setInternalOpen] = useState(false);
   const [source, setSource] = useState<InspectionWorkTarget | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+
+  const isOpen = open ?? internalOpen;
+  function changeOpen(next: boolean): void {
+    setInternalOpen(next);
+    onOpenChange?.(next);
+  }
 
   const sources = legalSources(item, destination);
   const firstSource = sources.length === 1 ? sources[0] : undefined;
@@ -69,7 +82,7 @@ export function ProjectInspectionWorkCopy({
         destination,
       );
     },
-    enabled: open && selectedSource !== null,
+    enabled: isOpen && selectedSource !== null,
     retry: false,
   });
 
@@ -83,7 +96,7 @@ export function ProjectInspectionWorkCopy({
     selectedSource !== null && impact !== undefined && (!needsOverwrite || acknowledged);
 
   function close(): void {
-    setOpen(false);
+    changeOpen(false);
     setSource(null);
     setAcknowledged(false);
     setFailure(null);
@@ -121,11 +134,13 @@ export function ProjectInspectionWorkCopy({
 
   return (
     <div>
-      <Button onClick={() => setOpen(true)} disabled={disabled}>
-        {t("inspectionWork.copy.open")}
-      </Button>
-      {disabled && <p>{t("inspectionWork.copy.blocked")}</p>}
-      {open && (
+      {!controlled && (
+        <Button onClick={() => changeOpen(true)} disabled={disabled}>
+          {t("inspectionWork.copy.open")}
+        </Button>
+      )}
+      {!controlled && disabled && <p>{t("inspectionWork.copy.blocked")}</p>}
+      {isOpen && (
         <Modal
           open
           title={t("inspectionWork.copy.title")}
