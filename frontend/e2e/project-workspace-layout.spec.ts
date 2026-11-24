@@ -24,6 +24,8 @@ test.afterAll(async () => {
 const viewports = [
   { width: 1600, height: 900 },
   { width: 1200, height: 800 },
+  // 901–965 是「素材覆蓋面板 + 極窄畫布」的帶，工具列讓位後可用寬最小。
+  { width: 940, height: 800 },
   { width: 800, height: 700 },
 ] as const;
 
@@ -394,6 +396,21 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
       toolbarBox.clientWidth,
     );
     await expect(page.getByRole("button", { name: "完成檢測" })).toBeVisible();
+
+    // 素材覆蓋面板打開時，工具列整段必須落在面板左緣之前（票 35 驗收 7）。
+    const materialPositionNow = await page
+      .locator(".material-panel")
+      .evaluate((element) => window.getComputedStyle(element).position);
+    if (materialPositionNow === "absolute") {
+      const materialBox = await page.locator(".material-panel").boundingBox();
+      const toolBoxNow = await toolbar.boundingBox();
+      expect(materialBox, "素材與工具覆蓋面板").not.toBeNull();
+      expect(
+        (toolBoxNow?.x ?? 0) + (toolBoxNow?.width ?? 0) <=
+          (materialBox?.x ?? Number.POSITIVE_INFINITY) + 1,
+        `工具列不得被素材覆蓋面板蓋住 @${viewport.width}px`,
+      ).toBe(true);
+    }
 
     // 精簡版：開啟測項導覽時，工具列不得被左側覆蓋面板遮住（票 35 驗收 7）。
     if (viewport.width <= 900) {

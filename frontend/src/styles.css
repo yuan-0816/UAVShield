@@ -2436,7 +2436,10 @@ body {
     max-width: calc(100% - 384px);
   }
 
-  /* 可用寬被面板壓縮時，低頻操作一律收進「更多」，工具列不水平捲動。 */
+  /* 可用寬被面板壓縮時，低頻操作一律收進「更多」，工具列不水平捲動。
+     901–965px 帶讓位後只剩約 305–370px：再把情境定位與按鈕壓緊，
+     讓「顯示全部＋情境定位＋新增情境＋更多＋完成檢測」五項完整放得下
+     （票 35 驗收 7）。 */
   .workbench-layout-a:not(.is-material-panel-closed)
     > .inspection-canvas-shell
     .inspection-canvas-toolbar
@@ -2457,6 +2460,20 @@ body {
     .inspection-canvas-toolbar
     .canvas-toolbar-more {
     display: inline-flex;
+  }
+
+  .workbench-layout-a:not(.is-material-panel-closed)
+    > .inspection-canvas-shell
+    .inspection-canvas-toolbar
+    .scenario-locator {
+    width: 72px;
+  }
+
+  .workbench-layout-a:not(.is-material-panel-closed)
+    > .inspection-canvas-shell
+    .inspection-canvas-toolbar
+    .ant-btn {
+    padding: 5px 4px;
   }
 }
 

@@ -666,7 +666,6 @@ export const zhTW = {
     },
     projectWorkspace: {
       title: "專案工作區",
-      headerLabel: "專案工作區頁首",
       projectId: "專案識別碼",
       path: "目前路徑",
       standard: "綁定規範",

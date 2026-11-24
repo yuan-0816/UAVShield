@@ -95,3 +95,22 @@
 - **面板覆蓋／常駐沒有斷言（規格軸）**：佈局規格補上三種 viewport 對 `data-layout`、`.material-panel` 與 `.item-navigation` 的 `position` 斷言，並斷言面板與畫布垂直重疊（不整塊移到畫布下方）。這同時讓 `data-layout` 成為有使用者的觀測點。
 - **`zh-TW` 的四個 `inspectionPrototype.*` 鍵**：屬使用者在本票之前就已修改但尚未提交的 Prototype 文字（`InspectionWorkbenchPrototype.tsx` 的對應修改同屬其未提交工作）。本票只提交共用的 i18n 檔，刻意保留這四個鍵以免破壞該未提交工作；不刪除、也不提交 Prototype 兩檔。
 - **工具列收合門檻 980 而非 Prototype 的 900（判斷性）**：量測顯示展開後列寬約 965px；若用900，1200×800 一般版在素材面板關閉時可用寬僅948px，工具列會水平溢位（驗收 7 禁止）。980 讓1600 寬度（畫布約1008px）完整展開七組、其餘收進「更多」；「選取／拖移」標為 secondary 同理（可由「更多」操作，且不屬於規格明定必須直接可用的四項：情境定位、新增情境、顯示全部、完成檢測）。
+
+#### 第五輪（終輪）雙軸審查回應（同日）
+
+- **規格軸：901–965px 帶工具列溢位（真 bug，已實測證實）**。一般版素材覆蓋面板開啟時，工具列 `max-width: calc(100% - 384px)` 在 940px 視窗只有 354px，收合後仍可見的五項內容寬 387px，右端「完成檢測」滑到面板下方（違反驗收 7）。為此在佈局規格新增 940px viewport 並補「工具列右緣不得進入素材覆蓋面板」斷言，先讓測試紅燈；再於素材面板開啟時把情境定位縮到 72px、按鈕 padding 壓到 `5px 4px`，使五項完整放得下。過程中發現 e2e 是對 `dist` 靜態檔跑（`playwright.config.ts` 的 `--static-dir dist`），CSS 改動後必須先 `vite build` 才會生效。
+- **標準軸：孤兒鍵**。`projectWorkspace.headerLabel` 已無任何引用（`.workspace-project-header` 與其 CSS 早已刪除），依 `docs/engineering/product-development.md`「直接移除過時的程式路徑」刪除。
+- **標準軸：註解失實**。`projectSections.ts` 原本宣稱頁首、專案頁、總覽「共用同一份順序」，實際只有 `ProjectModeHeader` 從 `PROJECT_SECTIONS` 渲染；改為如實描述目前的使用範圍。
+- **標準軸：驗證紀錄**。第一輪之後的修正（第 2–5 輪）沒有對應的執行紀錄，依 `docs/engineering/testing.md` 補上「驗證紀錄（第 2–5 輪）」段，逐輪列出實際執行的檢查與測試範圍。
+- **不處理並說明**：`InspectionCanvasToolbar` 的 `moreEntries` 與可見按鈕 JSX 各存一份 label／handler、剪貼簿回饋在 `ProjectModeHeader` 與 `ExternalUploadQr` 各一份、六處 `WorkspaceShell title={…} showHeader={false}` 的 `title` 不再渲染——均屬判斷性重複，改動面大於收益，維持現狀。
+
+#### 驗證紀錄（第 2–5 輪，同日）
+
+第 1 輪的驗證範圍見上方「Addendum 完成記錄」。後續四輪逐輪執行的範圍如下，皆為實際執行：
+
+- **第 2 輪**：`tsc`／`eslint`／改動檔案 `prettier --check`／`vite build` 全綠，`dist` 無 Prototype 特徵字串；Vitest 逐檔執行 6 個受影響檔案（`styles`、`App`、`ProjectWorkspaceNavigation`、`ProjectWorkspacePage`、`ProjectCreatePage`、`ProjectInspectionWorkCanvasToolbar`，共 55 個測試）全過；Playwright 全量 37/37（含新增的跨 viewport 保留畫布視角、頁首最多兩列兩條測試）。
+- **第 3 輪**：同上的靜態檢查與 build；Vitest 逐檔 24 個受影響檔案全過（含 `ProjectInspectionWorkCopy`、`ProjectInspectionWorkFields`、`ProjectInspectionWorkTab*`、`ProjectInspectionWorkSidePanel` 等）；Playwright 全量 37/37。期間 `project-workspace-layout` 的列數斷言由 `gridTemplateRows`（computed 為 `none`，恆真）改為量測控制列 child 中心點，並修正 `align-items: center` 造成的誤判。
+- **第 4 輪**：同上的靜態檢查與 build、`dist` 無 Prototype；Vitest 逐檔執行 `ProjectInspectionWorkCopy`、`ExternalUploadQr`、`ProjectInspectionWorkTab`、`ProjectInspectionWorkFields`、`ProjectInspectionWorkCanvasToolbar`、`styles` 全過；Playwright 全量 37/37。
+- **第 5 輪**：`prettier --check`（改動檔案）／`tsc`／`eslint`／`vite build` 全綠，`dist` 無 Prototype；Vitest 逐檔 `styles.test.ts`（13）、`App.test.tsx`（5）、`ProjectWorkspaceNavigation.test.tsx`（5）全過；`project-workspace-layout.spec.ts` 新增 940px viewport 後先紅燈（實測 `scrollWidth 387 > clientWidth 354`，證實規格軸發現），修正 CSS 後該檔 2/2 通過；Playwright 全量 37/37。
+
+註：e2e 是對 `dist` 靜態檔執行（`playwright.config.ts` 的 `--static-dir dist`），每次 CSS 改動後都先 `npx vite build` 再跑，避免測到過時的產物。
