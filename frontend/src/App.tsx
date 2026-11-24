@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation } from "react-router-dom";
 
 import { NavigationGuard } from "./components/NavigationGuard";
+import { COMPACT_HEADER_QUERY } from "./layoutBreakpoints";
 import { UnsavedChangesProvider } from "./unsavedChanges";
 import { useMediaQuery } from "./useMediaQuery";
 import { managementWorkspaces } from "./workspaces";
@@ -17,7 +18,7 @@ function matchesWorkspace(pathname: string, path: string): boolean {
 export function App() {
   const { t } = useTranslation();
   const location = useLocation();
-  const compactHeader = useMediaQuery("(max-width: 720px)");
+  const compactHeader = useMediaQuery(COMPACT_HEADER_QUERY);
   const activeWorkspace = managementWorkspaces.find((workspace) =>
     matchesWorkspace(location.pathname, workspace.path),
   );

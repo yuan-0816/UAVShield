@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../i18n";
@@ -16,11 +17,17 @@ function errorResponse(status: number, body: unknown): Response {
 
 const URL_UNDER_TEST = "http://192.168.50.9:8001/upload?token=deadbeef";
 
+/** 對話框是受控的：由頁首開關，測試用這個包裝層提供狀態。 */
+function QrHarness() {
+  const [open, setOpen] = useState(false);
+  return <ExternalUploadQr projectPath="C:\projects\測試專案" open={open} onOpenChange={setOpen} />;
+}
+
 function renderQr() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <ExternalUploadQr projectPath="C:\projects\測試專案" />
+      <QrHarness />
     </QueryClientProvider>,
   );
 }

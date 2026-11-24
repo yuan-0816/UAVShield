@@ -2515,6 +2515,15 @@ body {
   .workbench-layout-a > .material-panel {
     width: min(360px, calc(100% - 16px));
   }
+
+  /* 測項導覽覆蓋面板打開時，工具列往右讓開（票 35 驗收 7：不被面板遮蔽）。
+     左側覆蓋 328px（8 + 320），可用寬扣掉左側與右側 8px。 */
+  .workbench-layout-a.is-items-overlay-active:not(.is-item-navigation-closed)
+    > .inspection-canvas-shell
+    .inspection-canvas-toolbar {
+    left: calc(50% + 164px);
+    max-width: calc(100% - 344px);
+  }
 }
 
 @media (max-width: 720px) {
@@ -2557,7 +2566,7 @@ body {
     font-size: 16px;
   }
 
-  .inspection-work-header p,
+  /* 眉列可以收，測項名稱必須持續可見（票 35 驗收 8）。 */
   .inspection-work-header__eyebrow {
     display: none;
   }
@@ -2571,10 +2580,6 @@ body {
   .inspection-work-header {
     min-height: 60px;
     padding-block: 6px;
-  }
-
-  .inspection-work-header p {
-    display: none;
   }
 
   .inspection-canvas-toolbar {

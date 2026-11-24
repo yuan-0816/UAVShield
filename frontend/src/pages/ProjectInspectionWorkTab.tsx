@@ -73,6 +73,7 @@ import { translateApiError, translateApiIssues } from "../api/messages";
 import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
 import { customPeriodIssue, formatPeriod, periodEquals, type PeriodIssue } from "../period";
 import { useAutosave, type AutosaveRecovery } from "../autosave";
+import { WIDE_LAYOUT_QUERY } from "../layoutBreakpoints";
 import { saveStateTagColor } from "../saveState";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { useMediaQuery } from "../useMediaQuery";
@@ -357,7 +358,7 @@ export function ProjectInspectionWorkTab({
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
   const internalPanels = useWorkspacePanels();
   const panels = providedPanels ?? internalPanels;
-  const wide = useMediaQuery("(min-width: 1321px)");
+  const wide = useMediaQuery(WIDE_LAYOUT_QUERY);
   const layoutMode = panels.compact ? "compact" : wide ? "wide" : "standard";
 
   // 專案工具頁籤以目前測項作為新增工具的預設加入測項。
@@ -702,7 +703,6 @@ function WorkPane({
         projectPath={projectPath}
         item={item}
         destination={target}
-        disabled={editorBlocked}
         onCopied={(updated) => {
           queryClient.setQueryData(queryKey, updated);
           setCopyEpoch((epoch) => epoch + 1);

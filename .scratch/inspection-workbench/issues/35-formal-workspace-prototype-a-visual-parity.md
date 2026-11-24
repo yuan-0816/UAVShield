@@ -45,7 +45,7 @@
 - 2026-11-24：使用者確認不再修改 Prototype，要求進入規格與正式實作；正式專案畫面須照 Prototype A 一模一樣。
 - 2026-11-24：使用者追加「測項導覽」與「素材與工具」展開按鈕須像底部工具列一樣固定浮在畫布內，分別位於左上角與右上角。這項要求直接寫入規格，不回頭修改 Prototype。
 
-## Addendum 2026-11-24 完成記錄
+### Addendum 2026-11-24 完成記錄
 
 - **單列專案頁首**：`App.tsx` 以 `app-header--project` 提供三個頁首插槽，`ProjectWorkspacePage` 經 `Outlet` context 取得插槽後由 `ProjectModeHeader` portal 進去，整合專案摘要 popover（識別碼／路徑／規範＋複製）、四個專案入口、儲存狀態、外部上傳與系統管理；1320px 以下低頻操作收進「更多」、1080px 以下入口收進「工作區選單」。專案頁面不再渲染 `workspace-header`、`workspace-project-header` 與左側 `ProjectMainNav`（元件已刪除，`ProjectSection` 型別移到 `components/projectSections.ts`）。
 - **三欄工作台**：`ProjectInspectionWorkTab` 改為「作業頁首 + `workbench-layout-a`」結構，依寬度切換常駐欄與畫布內覆蓋面板（寬版 >1320、一般版 901–1320、精簡版 ≤900），面板狀態提升到專案層（`pages/workspacePanels.ts`），跨頁籤保留、換專案重設；素材與工具預設展開，精簡版選定測項後自動收起測項導覽。
@@ -55,7 +55,7 @@
 - **測試同步**：`ProjectMainNav` 相關測試改為單列入口斷言；專案識別碼改由摘要 popover 斷言；`formal-inspection-tracer` 改以寬版視窗執行垂直流程（覆蓋行為由佈局規格負責），QR 對話框改用明確關閉按鈕；`styles.test.ts` 的 `ruleBody` 改為忽略 prettier 換行。
 - **待使用者確認**：最後一項驗收（以正式路由手動比對 Prototype A）尚未勾選。比對方式：`pnpm --dir frontend dev` 後開啟 `http://127.0.0.1:5173/projects/workspace?path=<專案路徑>` 與 `http://127.0.0.1:5173/projects/workspace?prototype=inspection&variant=A&screen=inspection`，在 1600×900、1200×800、800×700 三種視窗並排比對。
 
-### 雙軸審查回應（同日）
+#### 雙軸審查回應（同日）
 
 - **Prototype 打包**：`ProjectWorkspaceRoute` 原本靜態 `import InspectionWorkbenchPrototype`，production bundle 仍會帶上 Prototype（已用 `dist` 特徵字串證實）。改為 `import.meta.env.DEV` 條件下的 `lazy(() => import(...))`，production 是死分支，打包器連 chunk 一起剔除，重建後再以 `dist` 字串複驗。
 - **票主要修改 6 提到 `InspectionWorkCanvas.tsx` 而該檔未改**：工具列浮動屬定位問題，落在 `InspectionCanvasToolbar.tsx` 的 DOM 結構與 `styles.css` 的絕對定位；`InspectionWorkCanvas.tsx` 只負責把工具列放在畫布的定位祖先內，本身不需要改動。
@@ -64,7 +64,7 @@
 - **其餘修正**：摘要複製接上「已複製」與失敗提示（`summaryCopied`、新增 `summaryCopyFailed`），移除無人使用的 `projectWorkspace.workspaceMenu`；`App` 改用共用的 `useMediaQuery`；工具列「更多」收成單一清單（外觀與動作同源）；`ProjectCreatePage.test` 抽出共用的開啟回應；e2e 兩字標籤改回模糊比對，並補上「跨 viewport 保留畫布中心與縮放」與「頁首最多兩列」兩條驗收測試。
 - **全量 e2e 追加修正**：`project-atomic-save` 的「已確認未儲存匯入」改精確比對——同區段固定渲染的提示句「同時只允許一份已確認未儲存匯入。」會被子字串比對一起命中，標籤一出現就構成 strict mode 重複，屬既有斷言的時序陷阱；`project-workspace-layout` 的規範識別碼加時間戳，避免同一份檔案的第二個測試撞到規範身份衝突。
 
-### 第二輪雙軸審查回應（同日）
+#### 第二輪雙軸審查回應（同日）
 
 - **驗收 8 斷言恆真（Spec 軸）**：原本讀 `grid-template-rows`，隱式格線在 computed 裡是 `none`，過濾後永遠 0 列。改成直接量 `.inspection-work-header__controls` 各 child 的 `top`，得到實際換行行數並斷言 ≤2；三種 viewport 都會真的檢查。
 - **驗收 4 只驗右上（Spec 軸）**：補上左上「測項導覽」的角落幾何與最上層斷言，並在點「顯示全部」縮放前後比對兩顆切換鈕的 bounding box，驗證它們位於 React Flow transform 之外。工具列的安全區由 `fitView` 的 `padding: 0.2` 預留，路徑圖例已上移 72px 避開浮動工具列。
@@ -75,3 +75,13 @@
 - **workspacePanels**：移除沒有呼叫端的 `closeItemNavigation`；`selectItem` 改名 `onItemSelected`（它只在精簡版收面板）；新增「離開精簡版且非使用者收合時恢復常駐」的效應；切換鈕的 `aria-pressed` 改為反映實際可見性（精簡版只有覆蓋層是測項時才算展開）。
 - **夾具還原（testing.md）**：`project-workspace-layout` 的 `afterAll` 刪掉自己寫入的共用 `catalog.json`，讓目錄回到預設。
 - **判定不改**：`PROJECT_WORKSPACE_PATH`（`/projects/workspace`）與 `routes.tsx` 的相對路徑 `projects/workspace` 字面不同，不算重複；`styles.css` 單檔承載全部樣式是 repo 既有慣例（覆寫 Divergent Change 判斷）；各 e2e 自帶 `seedCatalog`／`seedActiveStandard` 也是既有慣例，只補上夾具還原。
+
+#### 第三輪雙軸審查回應（同日）
+
+- **規格軸：測項名稱被收合**。`styles.css` 在 `max-height: 720px` 與 `max-width: 720px` 都把 `.inspection-work-header p` 設為 `display:none`，而那個 `p` 正是測項名稱，800×700 下違反驗收 8「項目名稱保持可見」。改為只收眉列（`__eyebrow`），名稱一律保留，並在佈局規格補「頁首含測項名稱」斷言。
+- **規格軸：開關面板後的原位斷言**。驗收 4 還要求「開關面板後仍在原位」，原本只驗縮放；補上關閉再展開後重新比對兩顆切換鈕的角落幾何與最上層。兩段角落斷言也抽成 `cornerState` helper，消除重複。
+- **規格軸：精簡版工具列被測項導覽遮住**。測項導覽覆蓋面板（左 8px、寬 320px、z-index 31）會蓋住置中的浮動工具列（z-index 8），原本只在素材面板開啟時位移。補一條精簡版規則：覆蓋層是測項導覽時工具列改 `left: calc(50% + 164px)`、`max-width: calc(100% - 344px)`，並在 e2e 斷言工具列左緣不落在面板之下。
+- **標準軸：留言區段**。`docs/agents/issue-tracker.md` 規定討論紀錄須附在 `## Comments` 區段，原本的 `## Addendum` 與兩個回應段落改為 Comments 底下的三、四級標題。
+- **標準軸：斷點常數**。新增 `src/layoutBreakpoints.ts` 作為 TypeScript 側唯一寫死斷點的地方，`App`、`workspacePanels`、`ProjectInspectionWorkTab` 都改引用它；CSS 的 `@media` 無法匯入常數，`styles.css` 對照處已加註同步要求（判斷性取捨）。
+- **標準軸：死分支**。`ProjectInspectionWorkCopy` 與 `ExternalUploadQr` 的非受控分支只為測試存在，生產路徑永遠受控；兩者改成必填 `open`／`onOpenChange`，`ExternalUploadQr` 的測試改用受控包裝層。
+- **不處理並說明**：`InspectionWorkbenchPrototype.tsx` 內的 `useMediaQuery` 是 Prototype 自己的副本，本票要求不再修改 Prototype，故不抽取共用。

@@ -8,9 +8,9 @@ import { fetchUploadSession } from "../api/projects";
 
 type ExternalUploadQrProps = {
   projectPath: string;
-  /** Controlled dialog state so the header's "更多" entry can open the same QR. */
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
+  /** 對話框由頁首（含「更多」入口）控管；按鈕只負責要求開啟。 */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 };
 
 /**
@@ -19,19 +19,12 @@ type ExternalUploadQrProps = {
  */
 export function ExternalUploadQr({ projectPath, open, onOpenChange }: ExternalUploadQrProps) {
   const { t } = useTranslation();
-  const [internalOpen, setInternalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-
-  const isOpen = open ?? internalOpen;
-  function setOpen(next: boolean): void {
-    setInternalOpen(next);
-    onOpenChange?.(next);
-  }
 
   const sessionQuery = useQuery({
     queryKey: ["upload-session", projectPath],
     queryFn: () => fetchUploadSession(projectPath),
-    enabled: isOpen,
+    enabled: open,
     retry: false,
   });
   const url = sessionQuery.data?.url ?? null;
@@ -54,12 +47,12 @@ export function ExternalUploadQr({ projectPath, open, onOpenChange }: ExternalUp
 
   return (
     <div>
-      <Button onClick={() => setOpen(true)}>{t("projectWorkspace.qrUpload.open")}</Button>
+      <Button onClick={() => onOpenChange(true)}>{t("projectWorkspace.qrUpload.open")}</Button>
       <Modal
-        open={isOpen}
+        open={open}
         title={t("projectWorkspace.qrUpload.title")}
         footer={null}
-        onCancel={() => setOpen(false)}
+        onCancel={() => onOpenChange(false)}
       >
         {sessionQuery.isPending && <Spin tip={t("projectWorkspace.qrUpload.loading")} />}
         {sessionQuery.isError && (

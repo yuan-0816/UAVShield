@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useMediaQuery } from "../useMediaQuery";
+import { COMPACT_LAYOUT_QUERY } from "../layoutBreakpoints";
 
 export type OverlayPanel = "items" | "materials";
 
@@ -28,10 +29,8 @@ export type WorkspacePanels = {
   onItemSelected: () => void;
 };
 
-const compactQuery = "(max-width: 900px)";
-
 export function useWorkspacePanels(): WorkspacePanels {
-  const compact = useMediaQuery(compactQuery);
+  const compact = useMediaQuery(COMPACT_LAYOUT_QUERY);
   const [itemNavigationOpen, setItemNavigationOpen] = useState(() => !compact);
   const [materialPanelOpen, setMaterialPanelOpen] = useState(true);
   const [activeOverlay, setActiveOverlay] = useState<OverlayPanel>("materials");

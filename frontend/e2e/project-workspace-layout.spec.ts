@@ -232,6 +232,27 @@ async function switchSection(
   await page.getByRole("menuitem", { name: section }).click();
 }
 
+/** 切換鈕是否固定在畫布可視區的指定角落，且位在覆蓋面板之上（票 35 驗收 4）。 */
+async function cornerState(
+  page: import("@playwright/test").Page,
+  name: "測項導覽" | "素材與工具",
+  side: "left" | "right",
+): Promise<{ atCorner: boolean; onTop: boolean }> {
+  return page.getByRole("button", { name }).evaluate((element, edge) => {
+    const shell = element.closest(".inspection-canvas-shell");
+    const shellBox = shell?.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    const topmost = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    const atCorner =
+      shellBox !== undefined &&
+      Math.abs(box.top - shellBox.top) <= 12 &&
+      (edge === "left"
+        ? Math.abs(box.left - shellBox.left) <= 12
+        : Math.abs(box.right - shellBox.right) <= 12);
+    return { atCorner, onTop: topmost === element || element.contains(topmost) };
+  }, side);
+}
+
 test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台佈局", async ({ page, request }) => {
   test.setTimeout(120_000);
   await seedCatalog(request);
@@ -283,44 +304,24 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
       });
     expect(controlLines, `頁首控制列行數 @${viewport.width}px`).toBeLessThanOrEqual(2);
 
-    // 右上角「素材與工具」固定在畫布可視區且預設展開；
+    // 驗收 8：測項名稱必須持續可見，矮視窗也不收（票 35）。
+    await expect(
+      page.locator(".inspection-work-header").getByText("機體盤查"),
+      `頁首測項名稱 @${viewport.width}px`,
+    ).toBeVisible();
+
+    // 兩顆切換鈕固定在畫布可視區角落且位在覆蓋面板之上；
     // 精簡版選定測項後測項導覽自動收起，寬版與一般版維持常駐。
     await expect(materialsToggle).toHaveAttribute("aria-pressed", "true");
     await expect(itemsToggle).toHaveAttribute(
       "aria-pressed",
       viewport.width <= 900 ? "false" : "true",
     );
-    const corner = await materialsToggle.evaluate((element) => {
-      const shell = element.closest(".inspection-canvas-shell");
-      const shellBox = shell?.getBoundingClientRect();
-      const box = element.getBoundingClientRect();
-      const topmost = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-      return {
-        atTopRight:
-          shellBox !== undefined &&
-          Math.abs(box.right - shellBox.right) <= 12 &&
-          Math.abs(box.top - shellBox.top) <= 12,
-        onTop: topmost === element || element.contains(topmost),
-      };
-    });
-    expect(corner.atTopRight, `素材與工具按鈕位置 @${viewport.width}px`).toBe(true);
-    expect(corner.onTop, `素材與工具按鈕在最上層 @${viewport.width}px`).toBe(true);
-
-    // 左上角「測項導覽」同樣固定在可視區角落且位在覆蓋面板之上。
-    const leftCorner = await itemsToggle.evaluate((element) => {
-      const shell = element.closest(".inspection-canvas-shell");
-      const shellBox = shell?.getBoundingClientRect();
-      const box = element.getBoundingClientRect();
-      const topmost = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-      return {
-        atTopLeft:
-          shellBox !== undefined &&
-          Math.abs(box.left - shellBox.left) <= 12 &&
-          Math.abs(box.top - shellBox.top) <= 12,
-        onTop: topmost === element || element.contains(topmost),
-      };
-    });
-    expect(leftCorner.atTopLeft, `測項導覽按鈕位置 @${viewport.width}px`).toBe(true);
+    const rightCorner = await cornerState(page, "素材與工具", "right");
+    expect(rightCorner.atCorner, `素材與工具按鈕位置 @${viewport.width}px`).toBe(true);
+    expect(rightCorner.onTop, `素材與工具按鈕在最上層 @${viewport.width}px`).toBe(true);
+    const leftCorner = await cornerState(page, "測項導覽", "left");
+    expect(leftCorner.atCorner, `測項導覽按鈕位置 @${viewport.width}px`).toBe(true);
     expect(leftCorner.onTop, `測項導覽按鈕在最上層 @${viewport.width}px`).toBe(true);
 
     // 底部浮動工具列：不折行、不出現水平捲軸，完成檢測維持可見。
@@ -363,6 +364,22 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
     );
     await expect(page.getByRole("button", { name: "完成檢測" })).toBeVisible();
 
+    // 精簡版：開啟測項導覽時，工具列不得被左側覆蓋面板遮住（票 35 驗收 7）。
+    if (viewport.width <= 900) {
+      await itemsToggle.click();
+      await expect(itemNavigation).toBeVisible();
+      const navBox = await itemNavigation.boundingBox();
+      const toolBox = await toolbar.boundingBox();
+      expect(navBox, "測項導覽面板").not.toBeNull();
+      expect(toolBox, "浮動工具列").not.toBeNull();
+      expect(
+        (toolBox?.x ?? 0) >= (navBox?.x ?? 0) + (navBox?.width ?? 0) - 1,
+        "工具列左緣不得被測項導覽覆蓋面板蓋住",
+      ).toBe(true);
+      await itemsToggle.click();
+      await expect(materialsToggle).toHaveAttribute("aria-pressed", "true");
+    }
+
     // 面板開合保留畫布中心點與縮放比例（先等「顯示全部」的動畫結束）。
     await page.waitForTimeout(400);
     const before = await canvasViewport(page);
@@ -373,6 +390,15 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
     await materialsToggle.click();
     await expect(materialsToggle).toHaveAttribute("aria-pressed", "true");
     expect(await canvasViewport(page)).toEqual(before);
+
+    // 開關面板後兩顆切換鈕仍在原本的角落且在最上層（票 35 驗收 4）。
+    const rightAfter = await cornerState(page, "素材與工具", "right");
+    expect(rightAfter.atCorner, `面板開合後素材與工具位置 @${viewport.width}px`).toBe(true);
+    expect(rightAfter.onTop, `面板開合後素材與工具在最上層 @${viewport.width}px`).toBe(true);
+    const leftAfter = await cornerState(page, "測項導覽", "left");
+    expect(leftAfter.atCorner, `面板開合後測項導覽位置 @${viewport.width}px`).toBe(true);
+    expect(leftAfter.onTop, `面板開合後測項導覽在最上層 @${viewport.width}px`).toBe(true);
+
     expectNoDocumentScroll(await documentScroll(page), viewport);
   }
 });
