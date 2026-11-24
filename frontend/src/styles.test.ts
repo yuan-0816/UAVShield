@@ -9,14 +9,19 @@ import { describe, expect, it } from "vitest";
   的邊線圖層，框內箭頭全部看不見。框底必須半透明，只保留框線。 */
 const styles = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
 
+/** 樣式檔會被 prettier 依長度換行；壓成單行空白後再比對選擇器，
+  讓合約測試只在意宣告內容，不被排版換行影響。 */
+const flatStyles = styles.replace(/\s+/g, " ");
+
 /** 取出某個選擇器的規則內容；找不到時 fail，避免斷言空字串通過。 */
 function ruleBody(selector: string): string {
-  const index = styles.indexOf(`${selector} {`);
+  const needle = `${selector.replace(/\s+/g, " ")} {`;
+  const index = flatStyles.indexOf(needle);
   if (index < 0) {
     throw new Error(`styles.css 找不到選擇器 ${selector}`);
   }
-  const end = styles.indexOf("}", index);
-  return styles.slice(index, end);
+  const end = flatStyles.indexOf("}", index);
+  return flatStyles.slice(index, end);
 }
 
 describe("檢測作業畫布樣式", () => {
@@ -37,9 +42,9 @@ describe("檢測作業畫布樣式", () => {
   });
 });
 
-describe("三欄工作台樣式（票 29）", () => {
+describe("三欄工作台樣式（票 29、票 35）", () => {
   it("工作台為導覽欄、畫布主體、右欄的三欄格線", () => {
-    const body = ruleBody(".inspection-workbench");
+    const body = ruleBody(".workbench-layout-a");
     const columns = /grid-template-columns:\s*([^;]+);/.exec(body)?.[1] ?? "";
 
     // 移除括號內容後數欄位數，避免把 minmax(0, 1fr) 誤算成多欄。
@@ -50,13 +55,71 @@ describe("三欄工作台樣式（票 29）", () => {
     expect(tokens).toHaveLength(3);
   });
 
-  it("畫布高度隨視窗伸縮，不寫死固定像素", () => {
-    const body = ruleBody(".inspection-work-canvas__flow");
-    const height = /(?:^|[^-])height:\s*([^;]+);/.exec(body)?.[1]?.trim() ?? "";
+  it("工作台填滿頁首以下的視窗且本身不捲動", () => {
+    const body = ruleBody(".inspection-workbench");
 
-    expect(height).toContain("clamp(");
-    expect(height).toContain("100vh");
-    expect(height).not.toMatch(/^\d+px$/);
+    expect(body).toContain("flex-direction: column");
+    expect(body).toContain("height: 100%");
+    expect(body).toContain("overflow: hidden");
+  });
+
+  it("畫布高度由容器伸縮，不寫死固定像素", () => {
+    const body = ruleBody(".inspection-work-canvas__flow");
+
+    expect(body).toContain("flex: 1 1 auto");
+    expect(body).not.toMatch(/height:\s*\d+px/);
+  });
+});
+
+describe("畫布角落切換鈕與浮動工具列（票 35）", () => {
+  it("切換鈕固定在畫布可視區角落且位在覆蓋面板之上", () => {
+    const body = ruleBody(".canvas-panel-toggle");
+    expect(body).toContain("position: absolute");
+    expect(body).toContain("top: 8px");
+
+    // 覆蓋面板 z-index 為 30（素材）與 31（測項導覽），按鈕必須更高。
+    const z = /z-index:\s*(\d+);/.exec(body)?.[1];
+    expect(Number(z)).toBeGreaterThan(31);
+    expect(ruleBody(".canvas-panel-toggle--start")).toContain("left: 8px");
+    expect(ruleBody(".canvas-panel-toggle--end")).toContain("right: 8px");
+  });
+
+  it("工具列浮在畫布底部中央且不折行、不出現水平捲軸", () => {
+    const body = ruleBody(".inspection-canvas-toolbar");
+
+    expect(body).toContain("position: absolute");
+    expect(body).toContain("bottom: 16px");
+    expect(body).toContain("left: 50%");
+    expect(body).toContain("white-space: nowrap");
+    expect(body).not.toContain("overflow-x");
+    expect(ruleBody(".inspection-canvas-toolbar__row")).toContain("flex-wrap: nowrap");
+  });
+
+  it("畫布不夠寬時低頻操作收進「更多」", () => {
+    const query = styles.slice(styles.indexOf("@container (max-width: 980px)"));
+    expect(query).toContain(".toolbar-secondary");
+    expect(query).toContain(".canvas-toolbar-more");
+    expect(query).toContain("display: inline-flex");
+  });
+});
+
+describe("專案模式單列頁首與捲軸鎖定（票 35）", () => {
+  it("專案模式鎖定頁面高度，document 不產生捲軸", () => {
+    const shell = ruleBody(".app-shell--project");
+
+    expect(shell).toContain("height: 100vh");
+    expect(shell).toContain("overflow: hidden");
+    expect(styles).toContain("body:has(.app-shell--project)");
+  });
+
+  it("專案頁首為單列格線並整合入口、狀態與低頻操作", () => {
+    const header = ruleBody(".app-header--project");
+
+    expect(header).toContain("display: grid");
+    expect(header).toContain("grid-template-columns");
+    expect(header).toContain("height: 58px");
+    expect(styles).toContain('[data-project-slot="nav"]');
+    expect(styles).toContain('[data-project-slot="actions"]');
   });
 });
 

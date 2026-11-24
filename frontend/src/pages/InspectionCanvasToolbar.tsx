@@ -1,5 +1,5 @@
 import { useReactFlow, useStore } from "@xyflow/react";
-import { Button, Radio, Select } from "antd";
+import { Button, Dropdown, Radio, Select } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -68,152 +68,222 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
     props.onAutoLayout({ kind: "scenario", scenarioId: props.currentScenarioId });
   }
 
+  /** Low-frequency operations collapse into this menu when the canvas is
+    narrow; the always-visible row keeps scenario location, adding a scenario,
+    fit view and completion (ticket 35). */
+  const moreItems = [
+    { key: "select", label: t("inspectionWork.canvas.toolSelect") },
+    { key: "pan", label: t("inspectionWork.canvas.toolPan") },
+    { type: "divider" as const },
+    {
+      key: "undo",
+      label: t("inspectionWork.canvas.undo"),
+      disabled: blocked || !props.canUndo,
+    },
+    {
+      key: "redo",
+      label: t("inspectionWork.canvas.redo"),
+      disabled: blocked || !props.canRedo,
+    },
+    { type: "divider" as const },
+    { key: "zoom-out", label: t("inspectionWork.canvas.zoomOut") },
+    { key: "zoom-reset", label: t("inspectionWork.canvas.zoomReset") },
+    { key: "zoom-in", label: t("inspectionWork.canvas.zoomIn") },
+    { type: "divider" as const },
+    {
+      key: "layout-current",
+      label: t("inspectionWork.canvas.layoutCurrent"),
+      disabled: blocked || props.scenarioOptions.length === 0,
+    },
+    {
+      key: "layout-all",
+      label: t("inspectionWork.canvas.layoutAll"),
+      disabled: blocked || props.scenarioOptions.length === 0,
+    },
+    { key: "removed", label: t("inspectionWork.canvas.removedScenarios") },
+    {
+      key: "issues",
+      label: t("inspectionWork.flow.countButton", { count: props.flowProblemsCount }),
+    },
+  ];
+
+  function handleMore(key: string): void {
+    if (key === "select") props.onToolChange("select");
+    if (key === "pan") props.onToolChange("pan");
+    if (key === "undo") props.onUndo();
+    if (key === "redo") props.onRedo();
+    if (key === "zoom-out") changeZoom(-0.1);
+    if (key === "zoom-reset") resetZoom();
+    if (key === "zoom-in") changeZoom(0.1);
+    if (key === "layout-current") handleLayoutCurrent();
+    if (key === "layout-all") props.onAutoLayout({ kind: "all" });
+    if (key === "removed") props.onOpenRemoved();
+    if (key === "issues") props.onToggleFlowProblems();
+  }
+
   return (
-    <>
-      <div
-        className="inspection-canvas-toolbar"
-        role="toolbar"
-        aria-label={t("inspectionWork.canvas.toolbarLabel")}
-      >
-        <div className="inspection-canvas-toolbar__row">
-          <div
-            className="inspection-canvas-toolbar__group"
-            role="group"
-            aria-label={t("inspectionWork.canvas.toolGroup")}
+    <div
+      className="inspection-canvas-toolbar"
+      role="toolbar"
+      aria-label={t("inspectionWork.canvas.toolbarLabel")}
+    >
+      <div className="inspection-canvas-toolbar__row">
+        <div
+          className="inspection-canvas-toolbar__group toolbar-secondary"
+          role="group"
+          aria-label={t("inspectionWork.canvas.toolGroup")}
+        >
+          <Radio.Group
+            name="inspection-canvas-tool"
+            value={props.tool}
+            onChange={(event) => props.onToolChange(event.target.value as CanvasTool)}
+            options={[
+              { value: "select", label: t("inspectionWork.canvas.toolSelect") },
+              { value: "pan", label: t("inspectionWork.canvas.toolPan") },
+            ]}
+          />
+        </div>
+        <div
+          className="inspection-canvas-toolbar__group toolbar-secondary"
+          role="group"
+          aria-label={t("inspectionWork.canvas.historyGroup")}
+        >
+          <Button
+            autoInsertSpace={false}
+            disabled={blocked || !props.canUndo}
+            onClick={props.onUndo}
           >
-            <Radio.Group
-              name="inspection-canvas-tool"
-              value={props.tool}
-              onChange={(event) => props.onToolChange(event.target.value as CanvasTool)}
-              options={[
-                { value: "select", label: t("inspectionWork.canvas.toolSelect") },
-                { value: "pan", label: t("inspectionWork.canvas.toolPan") },
-              ]}
-            />
-          </div>
-          <div
-            className="inspection-canvas-toolbar__group"
-            role="group"
-            aria-label={t("inspectionWork.canvas.historyGroup")}
+            {t("inspectionWork.canvas.undo")}
+          </Button>
+          <Button
+            autoInsertSpace={false}
+            disabled={blocked || !props.canRedo}
+            onClick={props.onRedo}
           >
+            {t("inspectionWork.canvas.redo")}
+          </Button>
+        </div>
+        <div
+          className="inspection-canvas-toolbar__group"
+          role="group"
+          aria-label={t("inspectionWork.canvas.zoomGroup")}
+        >
+          <Button
+            className="toolbar-zoom-secondary"
+            autoInsertSpace={false}
+            onClick={() => changeZoom(-0.1)}
+          >
+            {t("inspectionWork.canvas.zoomOut")}
+          </Button>
+          <Button
+            className="inspection-canvas-toolbar__zoom toolbar-zoom-secondary"
+            title={t("inspectionWork.canvas.zoomReset")}
+            onClick={resetZoom}
+          >
+            {percent}%
+          </Button>
+          <Button
+            className="toolbar-zoom-secondary"
+            autoInsertSpace={false}
+            onClick={() => changeZoom(0.1)}
+          >
+            {t("inspectionWork.canvas.zoomIn")}
+          </Button>
+          <Button onClick={() => void flow.fitView({ padding: 0.2, duration: 200 })}>
+            {t("inspectionWork.canvas.zoomFit")}
+          </Button>
+        </div>
+        <div
+          className="inspection-canvas-toolbar__group toolbar-secondary"
+          role="group"
+          aria-label={t("inspectionWork.canvas.layoutGroup")}
+        >
+          <Button
+            autoInsertSpace={false}
+            disabled={blocked || props.scenarioOptions.length === 0}
+            onClick={handleLayoutCurrent}
+          >
+            {t("inspectionWork.canvas.layoutCurrent")}
+          </Button>
+          <Button
+            disabled={blocked || props.scenarioOptions.length === 0}
+            onClick={() => props.onAutoLayout({ kind: "all" })}
+          >
+            {t("inspectionWork.canvas.layoutAll")}
+          </Button>
+        </div>
+        <div
+          className="inspection-canvas-toolbar__group scenario-tool-group"
+          role="group"
+          aria-label={t("inspectionWork.canvas.scenarioGroup")}
+        >
+          <Select
+            aria-label={t("inspectionWork.canvas.scenarioLocateLabel")}
+            value={props.currentScenarioId}
+            placeholder={t("inspectionWork.canvas.scenarioLocatePlaceholder")}
+            options={props.scenarioOptions}
+            // Scenario lists are short: a non-virtual list keeps every option
+            // a real listbox option for assistive tech and tests.
+            virtual={false}
+            className="scenario-locator"
+            onChange={(value: string) => {
+              setMissingScenario(false);
+              props.onLocateScenario(value);
+            }}
+          />
+          <Button disabled={blocked} onClick={props.onAddScenario}>
+            {t("inspectionWork.canvas.addScenario")}
+          </Button>
+          <Button className="toolbar-context-secondary" onClick={props.onOpenRemoved}>
+            {t("inspectionWork.canvas.removedScenarios")}
+          </Button>
+        </div>
+        <div
+          className="inspection-canvas-toolbar__group flow-issue-tool-group toolbar-secondary"
+          role="group"
+          aria-label={t("inspectionWork.flow.listTitle")}
+        >
+          <Button
+            aria-expanded={props.flowProblemsExpanded}
+            danger={props.flowProblemsCount > 0}
+            onClick={props.onToggleFlowProblems}
+          >
+            {t("inspectionWork.flow.countButton", { count: props.flowProblemsCount })}
+          </Button>
+        </div>
+        <Dropdown
+          trigger={["click"]}
+          menu={{ items: moreItems, onClick: ({ key }) => handleMore(key) }}
+        >
+          <Button
+            className="canvas-toolbar-more"
+            aria-label={t("inspectionWork.canvas.moreMenuLabel")}
+          >
+            {t("inspectionWork.canvas.moreActions")}
+          </Button>
+        </Dropdown>
+        <div
+          className="inspection-canvas-toolbar__group inspection-canvas-toolbar__complete"
+          role="group"
+          aria-label={
+            props.locked
+              ? t("inspectionWork.complete.reopenAreaLabel")
+              : t("inspectionWork.complete.areaLabel")
+          }
+        >
+          {props.locked ? (
+            <Button disabled={props.completionBlocked} onClick={props.onReopenInspection}>
+              {t("inspectionWork.complete.reopen")}
+            </Button>
+          ) : (
             <Button
-              autoInsertSpace={false}
-              disabled={blocked || !props.canUndo}
-              onClick={props.onUndo}
+              type="primary"
+              disabled={props.completionBlocked}
+              onClick={props.onCompleteInspection}
             >
-              {t("inspectionWork.canvas.undo")}
+              {t("inspectionWork.complete.button")}
             </Button>
-            <Button
-              autoInsertSpace={false}
-              disabled={blocked || !props.canRedo}
-              onClick={props.onRedo}
-            >
-              {t("inspectionWork.canvas.redo")}
-            </Button>
-          </div>
-          <div
-            className="inspection-canvas-toolbar__group"
-            role="group"
-            aria-label={t("inspectionWork.canvas.zoomGroup")}
-          >
-            <Button autoInsertSpace={false} onClick={() => changeZoom(-0.1)}>
-              {t("inspectionWork.canvas.zoomOut")}
-            </Button>
-            <Button
-              className="inspection-canvas-toolbar__zoom"
-              title={t("inspectionWork.canvas.zoomReset")}
-              onClick={resetZoom}
-            >
-              {percent}%
-            </Button>
-            <Button autoInsertSpace={false} onClick={() => changeZoom(0.1)}>
-              {t("inspectionWork.canvas.zoomIn")}
-            </Button>
-            <Button onClick={() => void flow.fitView({ padding: 0.2, duration: 200 })}>
-              {t("inspectionWork.canvas.zoomFit")}
-            </Button>
-          </div>
-          <div
-            className="inspection-canvas-toolbar__group"
-            role="group"
-            aria-label={t("inspectionWork.canvas.layoutGroup")}
-          >
-            <Button
-              autoInsertSpace={false}
-              disabled={blocked || props.scenarioOptions.length === 0}
-              onClick={handleLayoutCurrent}
-            >
-              {t("inspectionWork.canvas.layoutCurrent")}
-            </Button>
-            <Button
-              disabled={blocked || props.scenarioOptions.length === 0}
-              onClick={() => props.onAutoLayout({ kind: "all" })}
-            >
-              {t("inspectionWork.canvas.layoutAll")}
-            </Button>
-          </div>
-          <div
-            className="inspection-canvas-toolbar__group"
-            role="group"
-            aria-label={t("inspectionWork.canvas.scenarioGroup")}
-          >
-            <Select
-              aria-label={t("inspectionWork.canvas.scenarioLocateLabel")}
-              value={props.currentScenarioId}
-              placeholder={t("inspectionWork.canvas.scenarioLocatePlaceholder")}
-              options={props.scenarioOptions}
-              // Scenario lists are short: a non-virtual list keeps every option
-              // a real listbox option for assistive tech and tests.
-              virtual={false}
-              style={{ width: 200 }}
-              onChange={(value: string) => {
-                setMissingScenario(false);
-                props.onLocateScenario(value);
-              }}
-            />
-            <Button disabled={blocked} onClick={props.onAddScenario}>
-              {t("inspectionWork.canvas.addScenario")}
-            </Button>
-            <Button onClick={props.onOpenRemoved}>
-              {t("inspectionWork.canvas.removedScenarios")}
-            </Button>
-          </div>
-          <div
-            className="inspection-canvas-toolbar__group"
-            role="group"
-            aria-label={t("inspectionWork.flow.listTitle")}
-          >
-            <Button
-              aria-expanded={props.flowProblemsExpanded}
-              danger={props.flowProblemsCount > 0}
-              onClick={props.onToggleFlowProblems}
-            >
-              {t("inspectionWork.flow.countButton", { count: props.flowProblemsCount })}
-            </Button>
-          </div>
-          <div
-            className="inspection-canvas-toolbar__group"
-            role="group"
-            aria-label={
-              props.locked
-                ? t("inspectionWork.complete.reopenAreaLabel")
-                : t("inspectionWork.complete.areaLabel")
-            }
-          >
-            {props.locked ? (
-              <Button disabled={props.completionBlocked} onClick={props.onReopenInspection}>
-                {t("inspectionWork.complete.reopen")}
-              </Button>
-            ) : (
-              <Button
-                type="primary"
-                disabled={props.completionBlocked}
-                onClick={props.onCompleteInspection}
-              >
-                {t("inspectionWork.complete.button")}
-              </Button>
-            )}
-          </div>
+          )}
         </div>
       </div>
       {missingScenario && (
@@ -221,6 +291,6 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
           {t("inspectionWork.canvas.selectScenarioForLayout")}
         </p>
       )}
-    </>
+    </div>
   );
 }

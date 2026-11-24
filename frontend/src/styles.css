@@ -67,6 +67,205 @@ body {
   flex: none;
 }
 
+/* ------------------------------------------------------------------ 專案模式（票 35）------------------------------------------------------------------
+   專案工作區沿用 Prototype A 的單列頁首：深藍底、左側系統名稱與專案摘要、
+   中間四個專案入口、右側儲存狀態與低頻操作；樣式數值取自已驗收 Prototype。 */
+.app-shell--project {
+  --ink: #17222b;
+  --muted: #66747f;
+  --line: #d6dde2;
+  --paper: #f5f7f8;
+  --panel: #ffffff;
+  --navy: #173a4f;
+  --teal: #0e756d;
+  --amber: #bb6d1a;
+
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+}
+
+.app-shell--project .app-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.app-header--project {
+  position: relative;
+  z-index: 40;
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(260px, 0.9fr) minmax(430px, 1.35fr) auto;
+  align-items: center;
+  gap: 18px;
+  height: 58px;
+  min-width: 0;
+  padding: 0 14px;
+  border-bottom: 1px solid #254b5d;
+  background: linear-gradient(110deg, rgb(255 255 255 / 6%), transparent 38%), #112f40;
+  color: #fff;
+  box-shadow: 0 5px 18px rgb(17 47 64 / 18%);
+  white-space: nowrap;
+}
+
+/* 三個插槽各佔頁首一欄，內部再以彈性排列組合成單列。 */
+.app-header--project [data-project-slot="context"],
+.app-header--project [data-project-slot="nav"],
+.app-header--project [data-project-slot="actions"] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.app-header--project [data-project-slot="nav"] {
+  justify-content: center;
+  gap: 3px;
+}
+
+.app-header--project [data-project-slot="actions"] {
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+.app-brand-context {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 12px;
+}
+
+.app-header--project .app-brand {
+  flex: 0 0 auto;
+  font-family: "Bahnschrift", "Noto Sans TC", sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.app-header-divider {
+  flex: none;
+  width: 1px;
+  height: 28px;
+  background: rgb(255 255 255 / 22%);
+}
+
+.project-context {
+  display: grid;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-context span {
+  color: #94b6c6;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.project-context strong {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+
+/* 專案入口維持單列四顆；窄寬度由 CSS 收進「工作區選單」。 */
+.app-project-navigation {
+  display: flex;
+  flex-flow: row nowrap;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.app-project-navigation-link {
+  min-width: 0;
+  padding: 8px 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #dce8ee;
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.app-project-navigation-link:hover {
+  border-color: rgb(255 255 255 / 16%);
+  background: rgb(255 255 255 / 7%);
+}
+
+.app-project-navigation-link.is-active {
+  border-color: #a8d9d2;
+  background: #eaf8f5;
+  color: #11443f;
+  font-weight: 700;
+}
+
+.app-workspace-trigger,
+.app-header-more {
+  display: none;
+}
+
+.app-header-upload {
+  display: flex;
+  align-items: center;
+}
+
+.app-header-upload > div {
+  display: flex;
+  align-items: center;
+}
+
+.app-header-message {
+  max-width: 260px;
+  overflow: hidden;
+  color: #94b6c6;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.project-summary {
+  display: grid;
+  width: min(480px, calc(100vw - 48px));
+}
+
+.project-summary > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid #e4e9eb;
+}
+
+.project-summary > div:last-child {
+  border-bottom: 0;
+}
+
+.project-summary dt {
+  color: #66747f;
+  font-size: 11px;
+}
+
+.project-summary dd {
+  margin: 0;
+  overflow: hidden;
+  font-family: "Cascadia Mono", "Microsoft JhengHei", monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .app-content {
   max-width: 880px;
   margin: 0 auto;
@@ -147,61 +346,6 @@ body {
 
 .workspace-back:hover {
   text-decoration: underline;
-}
-
-/* Fixed workspace header: project identity on the left, save state and the
-   external upload entry grouped on the right so they stay readable. */
-.workspace-project-header {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  margin: 12px 0 8px;
-  padding: 8px 12px;
-  background: #ffffff;
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-}
-
-.workspace-project-identity {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  min-width: 0;
-  margin: 0;
-}
-
-.workspace-project-identity-item {
-  min-width: 0;
-}
-
-.workspace-project-identity dt {
-  font-size: 12px;
-  color: #57606a;
-}
-
-.workspace-project-identity dd {
-  margin: 0;
-  font-size: 13px;
-  color: #24292f;
-  overflow-wrap: anywhere;
-}
-
-.workspace-project-identity-technical {
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-  color: #57606a;
-}
-
-.workspace-project-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
 }
 
 .standards-toolbar {
@@ -657,79 +801,42 @@ body {
   color: #067647;
 }
 
+/* 專案工作區：頁首以下的空間全部交給內容區，捲動只發生在主內容（票 35）。 */
 .project-layout {
-  display: grid;
-  grid-template-columns: minmax(160px, 200px) minmax(0, 1fr);
-  gap: 24px;
-  margin-top: 16px;
-}
-
-.project-layout[data-nav-collapsed="true"] {
-  grid-template-columns: 72px minmax(0, 1fr);
-}
-
-.project-nav {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-right: 16px;
-  border-right: 1px solid #e5e7eb;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
-.project-nav-items {
+.app-shell--project .workspace {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin: 0;
+  height: 100%;
+  min-height: 0;
+}
+
+.project-section {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: clamp(24px, 4vw, 52px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* 檢測作業自己管理版面與捲動：測項導覽、素材面板與畫布各別捲動。 */
+.project-layout[data-section="inspection"] .project-section {
   padding: 0;
-  list-style: none;
+  overflow: hidden;
 }
 
-.project-nav-item {
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.project-nav-item:hover,
-.project-nav-item[aria-current="page"] {
-  background: #eef3fd;
-}
-
-.project-nav-collapsed .project-nav-item {
-  text-align: center;
-}
-
-.project-nav-toggle {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 auto;
-  padding: 0;
-  border: 1px solid #d0d7de;
-  border-radius: 4px;
+.project-form-actions {
+  flex: none;
+  display: flex;
+  gap: 12px;
+  padding: 12px clamp(24px, 4vw, 52px);
+  border-top: 1px solid var(--line, #e5e7eb);
   background: #ffffff;
-  color: #1f6feb;
-  font: inherit;
-  cursor: pointer;
-}
-
-.project-nav-toggle:hover {
-  background: #eef3fd;
-}
-
-.project-nav-toggle-icon {
-  display: block;
-  pointer-events: none;
 }
 
 .project-overview-entries {
@@ -843,22 +950,136 @@ body {
   color: #b42318;
 }
 
-/* 票 29：三欄工作台骨架 —— 測項導覽欄、可伸縮畫布主體、右欄面板（內容由票 30 補齊）。 */
+/* 檢測作業工作台（票 35）：對齊已驗收 Prototype A 的單列頁首、三欄骨架與浮動控制。 */
 .inspection-workbench {
-  display: grid;
-  grid-template-columns: minmax(184px, 220px) minmax(0, 1fr) minmax(240px, 330px);
-  gap: 16px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #eef2f3;
+  overflow: hidden;
 }
 
-.inspection-workbench__nav {
+.inspection-work-header {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 74px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  background: #ffffff;
+}
+
+.inspection-work-header__identity {
   min-width: 0;
-  padding-right: 12px;
-  border-right: 1px solid #e5e7eb;
+}
+
+.inspection-work-header__eyebrow {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.inspection-work-header h2 {
+  margin: 4px 0;
+  color: var(--navy);
+  font-size: 19px;
+}
+
+.inspection-work-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.inspection-work-header__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.inspection-work-header__target {
+  margin: 0;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* 三欄格線：測項導覽、畫布、素材與工具；窄寬度改為畫布內覆蓋面板。 */
+.workbench-layout-a {
+  position: relative;
+  display: grid;
+  grid-template-columns: clamp(210px, 15vw, 250px) minmax(0, 1fr) clamp(310px, 22vw, 360px);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workbench-layout-a.is-item-navigation-closed {
+  grid-template-columns: minmax(0, 1fr) clamp(310px, 22vw, 360px);
+}
+
+.workbench-layout-a.is-material-panel-closed {
+  grid-template-columns: clamp(210px, 15vw, 250px) minmax(0, 1fr);
+}
+
+.workbench-layout-a.is-item-navigation-closed.is-material-panel-closed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.workbench-layout-a.is-item-navigation-closed > .item-navigation,
+.workbench-layout-a.is-material-panel-closed > .material-panel {
+  display: none;
+}
+
+.item-navigation {
+  min-width: 0;
+  padding: 14px 10px;
+  border-right: 1px solid var(--line);
+  background: #f8fafb;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.item-navigation-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 12px;
+}
+
+.item-navigation-heading > strong {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
 }
 
 .inspection-workbench__main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
+}
+
+.inspection-workbench__main > section {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 作業編輯器是畫布欄的內容主體：必須填滿欄高，畫布才會取得確定高度。 */
+.inspection-work-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .inspection-workbench__chapter h3 {
@@ -866,145 +1087,213 @@ body {
 }
 
 .inspection-workbench__chapter h3 button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 8px;
   border: 0;
-  border-radius: 4px;
+  border-bottom: 1px solid #dce4e8;
   background: transparent;
-  color: inherit;
+  color: var(--navy);
   font: inherit;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 800;
   text-align: left;
   cursor: pointer;
 }
 
+.inspection-workbench__chapter h3 button::after {
+  content: "＋";
+  color: var(--teal);
+  font-size: 14px;
+}
+
+.inspection-workbench__chapter h3 button[aria-expanded="true"]::after {
+  content: "−";
+}
+
 .inspection-workbench__chapter h3 button:hover {
-  background: #eef3fd;
+  background: #edf3f5;
 }
 
 .inspection-workbench__items {
   margin: 0;
-  padding: 0;
+  padding: 3px 0 0;
   list-style: none;
 }
 
 /* 測項列：編號、名稱與各對象狀態標籤分段呈現，避免裸文字相連。 */
 .inspection-test-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  position: relative;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
   width: 100%;
-  padding: 8px 10px;
+  margin-bottom: 4px;
+  padding: 10px 8px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 5px;
   background: transparent;
-  color: inherit;
+  color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.inspection-test-item:hover,
+.inspection-test-item:hover {
+  background: #edf3f5;
+}
+
 .inspection-test-item[aria-pressed="true"] {
-  background: #eef3fd;
+  background: #dff2ee;
+  color: #0c554f;
+  box-shadow: inset 3px 0 var(--teal);
 }
 
 .inspection-test-item__id {
-  font-size: 12px;
-  color: #57606a;
+  color: var(--muted);
+  font-size: 10px;
 }
 
 .inspection-test-item__name {
-  font-weight: 600;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .inspection-test-item__statuses {
   display: flex;
   flex-wrap: wrap;
+  grid-column: 1 / -1;
   gap: 4px;
+  padding-left: 54px;
 }
 
 .inspection-test-item__status {
-  padding: 1px 8px;
-  border: 1px solid #d0d7de;
+  display: inline-flex;
+  gap: 3px;
+  width: auto;
+  padding: 2px 5px;
+  border: 1px solid #d9e1e5;
   border-radius: 999px;
   background: #ffffff;
-  color: #57606a;
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 8px;
+  line-height: 1.3;
+  overflow: visible;
+  white-space: nowrap;
 }
 
 /* 三態狀態標籤（票 34）：未開始、進行中、已完成各有獨立配色與邊框。 */
 .inspection-test-item__status--not_started {
-  background: #eaeef2;
-  border: 1px solid #d0d7de;
-  color: #57606a;
+  background: #ffffff;
+  border: 1px solid #d9e1e5;
+  color: var(--muted);
 }
 
 .inspection-test-item__status--in_progress {
-  background: #fff8c5;
-  border: 1px solid #e3b341;
-  color: #7d4e00;
+  background: #fff7e8;
+  border: 1px solid #edc58e;
+  color: #9d5d13;
 }
 
 .inspection-test-item__status--completed {
-  background: #dafbe1;
-  border: 1px solid #82d99a;
-  color: #067647;
+  background: #edf9f6;
+  border: 1px solid #a8dace;
+  color: #0d6c5d;
 }
 
-.inspection-workbench__side {
+/* 右側素材與工具：常駐欄與畫布內覆蓋面板共用同一份樣式，內容與順序不變。 */
+.material-panel {
   min-width: 0;
   padding: 12px;
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  background: #f6f8fa;
+  border-left: 1px solid var(--line);
+  background: #ffffff;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
-/* 窄畫面降欄：小視窗把右欄移到下方、再退化為單欄，
-   避免三欄最小寬度把畫布與工具列擠出視野（e2e 480px 窄畫面檢查）。 */
-@media (max-width: 1100px) {
-  .inspection-workbench {
-    grid-template-columns: minmax(160px, 200px) minmax(0, 1fr);
-  }
-
-  .inspection-workbench__side {
-    grid-column: 1 / -1;
-  }
-}
-
-@media (max-width: 720px) {
-  .inspection-workbench {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.inspection-workbench__side h3 {
+.material-panel h3 {
   margin: 0 0 8px;
+  color: var(--navy);
   font-size: 14px;
 }
 
-.inspection-workbench__side p {
+.material-panel h4 {
+  margin: 0 0 8px;
+  color: var(--navy);
+  font-size: 12px;
+}
+
+.material-panel p {
   margin: 0;
-  color: #57606a;
+  color: var(--muted);
   font-size: 13px;
 }
 
-/* 票 30：右欄面板依序直向排列，面板之間保留間距（佔位說明不套用）。 */
-.inspection-workbench__side > * + *:not(p) {
+/* 面板依序直向排列，面板之間保留間距（票 30）。 */
+.material-panel > * + *:not(p) {
   margin-top: 12px;
+}
+
+.material-panel section {
+  padding: 10px;
+  border: 1px solid #dbe4e7;
+  border-radius: 6px;
+  background: #f6f9fa;
+}
+
+.inspection-canvas-shell {
+  position: relative;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #e9eef0;
+}
+
+/* 「測項導覽」與「素材與工具」固定浮在畫布可視區左上、右上：
+   位於 React Flow transform 之外，且在覆蓋面板之上（票 35）。 */
+.canvas-panel-toggle {
+  position: absolute;
+  top: 8px;
+  z-index: 32;
+}
+
+.canvas-panel-toggle--start {
+  left: 8px;
+}
+
+.canvas-panel-toggle--end {
+  right: 8px;
 }
 
 .inspection-work-canvas {
   position: relative;
-  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
-/* 畫布為工作台可伸縮主體：高度隨視窗變化，440px 只是可用下限（票 29）。 */
+/* 畫布填滿頁首以下的可用高度，捲動只靠平移與縮放。 */
 .inspection-work-canvas__flow {
-  height: clamp(440px, calc(100vh - 320px), 960px);
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  background: #f6f8fa;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.inspection-canvas-shell .react-flow {
+  background:
+    linear-gradient(90deg, rgb(23 58 79 / 2%) 1px, transparent 1px),
+    linear-gradient(rgb(23 58 79 / 2%) 1px, transparent 1px), #f4f7f7;
+  background-size: 88px 88px;
+}
+
+.inspection-canvas-shell .react-flow__edge-path {
+  stroke: #56717e;
 }
 
 .inspection-work-canvas__hint {
@@ -1017,42 +1306,106 @@ body {
   pointer-events: none;
 }
 
+/* 工具列固定浮在畫布底部中央：不折行、不出現水平捲軸（票 35）。 */
 .inspection-canvas-toolbar {
-  overflow-x: auto;
-  padding: 8px 0;
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  padding: 5px;
+  border: 1px solid #bec9cf;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 96%);
+  box-shadow: 0 8px 28px rgb(23 58 79 / 18%);
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 
 .inspection-canvas-toolbar__row {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 3px;
   width: max-content;
-  margin: 0 auto;
+  max-width: 100%;
 }
 
 .inspection-canvas-toolbar__group {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex: 0 0 auto;
+  padding-right: 4px;
+  border-right: 1px solid #d9e0e4;
+  white-space: nowrap;
 }
 
-.inspection-canvas-toolbar__group + .inspection-canvas-toolbar__group {
-  padding-left: 8px;
-  border-left: 1px solid #d0d7de;
+.inspection-canvas-toolbar__group:last-child {
+  padding-right: 0;
+  border-right: 0;
+}
+
+.inspection-canvas-toolbar__group .ant-btn {
+  padding: 5px 6px;
+  font-size: 12px;
+}
+
+.inspection-canvas-toolbar__group .ant-radio-button-wrapper {
+  padding: 5px 6px;
+  font-size: 12px;
 }
 
 .inspection-canvas-toolbar__zoom {
   min-width: 56px;
 }
 
+.canvas-toolbar-more {
+  display: none;
+  flex: 0 0 auto;
+}
+
+.scenario-locator {
+  width: 108px;
+  margin-left: 3px;
+}
+
+.scenario-locator .ant-select-selector {
+  font-size: 12px !important;
+}
+
 .inspection-canvas-toolbar__hint {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
   margin: 0;
-  padding: 0 4px 8px;
+  padding: 4px 10px;
+  border: 1px dashed #afb8c1;
+  border-radius: 6px;
+  background: #ffffff;
   color: #57606a;
-  font-size: 13px;
+  font-size: 12px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* 畫布容器不夠寬時把低頻操作收進「更多」，保留情境定位、新增情境、
+   顯示全部與完成檢測（票 35）。門檻取 980px：1600 寬度的畫布約 1008px
+   可完整顯示七組，再窄就收合。 */
+@container (max-width: 980px) {
+  .inspection-canvas-toolbar .toolbar-secondary,
+  .inspection-canvas-toolbar .toolbar-zoom-secondary,
+  .inspection-canvas-toolbar .toolbar-context-secondary {
+    display: none;
+  }
+
+  .inspection-canvas-toolbar .canvas-toolbar-more {
+    display: inline-flex;
+  }
 }
 
 .inspection-canvas-node {
@@ -1984,7 +2337,8 @@ body {
   transition: transform 0.15s ease;
 }
 
-.inspection-mode-slider:has(.inspection-mode-slider__input[value="joint"]:checked) .inspection-mode-slider__thumb {
+.inspection-mode-slider:has(.inspection-mode-slider__input[value="joint"]:checked)
+  .inspection-mode-slider__thumb {
   transform: translateX(100%);
 }
 
@@ -2018,4 +2372,278 @@ body {
 .inspection-mode-slider__input:focus-visible + .inspection-mode-slider__text {
   outline: 2px solid #1f6feb;
   outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------ 專案模式響應式與視覺對齊（票 35） ------------------------------------------------------------------
+   斷點、覆蓋行為與色票直接取自已驗收 Prototype A：寬版 >1320px、一般版
+   901-1320px、精簡版 <=900px，全部依可用寬度切換而不是裝置名稱。 */
+@media (max-width: 1320px) {
+  .app-header-upload,
+  .app-header-management {
+    display: none;
+  }
+
+  .app-header-more {
+    display: inline-flex;
+  }
+
+  .workbench-layout-a {
+    grid-template-columns: clamp(200px, 19vw, 240px) minmax(0, 1fr);
+  }
+
+  .workbench-layout-a.is-item-navigation-closed,
+  .workbench-layout-a.is-item-navigation-closed.is-material-panel-closed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workbench-layout-a.is-material-panel-closed {
+    grid-template-columns: clamp(200px, 19vw, 240px) minmax(0, 1fr);
+  }
+
+  /* 一般版：素材與工具改為畫布右側覆蓋面板，不佔格線寬度。 */
+  .workbench-layout-a > .material-panel {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    bottom: 8px;
+    z-index: 30;
+    width: min(360px, calc(100% - 16px));
+    border: 1px solid #c8d2d7;
+    border-radius: 8px;
+    box-shadow: 0 18px 44px rgb(17 47 64 / 24%);
+  }
+
+  /* 覆蓋面板打開時工具列中心往左移，避免被面板遮蔽。 */
+  .workbench-layout-a:not(.is-material-panel-closed)
+    > .inspection-canvas-shell
+    .inspection-canvas-toolbar {
+    left: calc(50% - 180px);
+    max-width: calc(100% - 384px);
+  }
+
+  /* 可用寬被面板壓縮時，低頻操作一律收進「更多」，工具列不水平捲動。 */
+  .workbench-layout-a:not(.is-material-panel-closed)
+    > .inspection-canvas-shell
+    .inspection-canvas-toolbar
+    .toolbar-secondary,
+  .workbench-layout-a:not(.is-material-panel-closed)
+    > .inspection-canvas-shell
+    .inspection-canvas-toolbar
+    .toolbar-zoom-secondary,
+  .workbench-layout-a:not(.is-material-panel-closed)
+    > .inspection-canvas-shell
+    .inspection-canvas-toolbar
+    .toolbar-context-secondary {
+    display: none;
+  }
+
+  .workbench-layout-a:not(.is-material-panel-closed)
+    > .inspection-canvas-shell
+    .inspection-canvas-toolbar
+    .canvas-toolbar-more {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 1080px) {
+  .app-header--project {
+    grid-template-columns: minmax(230px, 1fr) auto auto;
+    gap: 10px;
+  }
+
+  .app-header--project [data-project-slot="nav"] .app-project-navigation {
+    display: none;
+  }
+
+  .app-workspace-trigger {
+    display: inline-flex;
+  }
+
+  .inspection-work-header {
+    grid-template-columns: minmax(240px, 1fr);
+    gap: 6px;
+  }
+
+  .inspection-work-header__controls {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 900px) {
+  .workbench-layout-a,
+  .workbench-layout-a.is-item-navigation-closed,
+  .workbench-layout-a.is-material-panel-closed,
+  .workbench-layout-a.is-item-navigation-closed.is-material-panel-closed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 精簡版：兩側都是覆蓋面板，一次只顯示一側。 */
+  .workbench-layout-a > .item-navigation {
+    position: absolute;
+    top: 8px;
+    bottom: 8px;
+    left: 8px;
+    z-index: 31;
+    display: none;
+    width: min(320px, calc(100% - 16px));
+    border: 1px solid #c8d2d7;
+    border-radius: 8px;
+    box-shadow: 0 18px 44px rgb(17 47 64 / 24%);
+  }
+
+  .workbench-layout-a.is-items-overlay-active:not(.is-item-navigation-closed) > .item-navigation {
+    display: block;
+  }
+
+  .workbench-layout-a.is-items-overlay-active > .material-panel {
+    display: none;
+  }
+
+  .workbench-layout-a > .material-panel {
+    width: min(360px, calc(100% - 16px));
+  }
+}
+
+@media (max-width: 720px) {
+  .app-header--project {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .app-brand-context {
+    gap: 7px;
+  }
+
+  .app-header--project .app-brand {
+    font-size: 13px;
+    letter-spacing: 0.04em;
+  }
+
+  .app-header-divider,
+  .project-context span {
+    display: none;
+  }
+
+  .project-context strong {
+    max-width: 118px;
+    font-size: 12px;
+  }
+
+  .app-workspace-trigger,
+  .app-header-more {
+    padding-inline: 8px;
+  }
+
+  .inspection-work-header {
+    min-height: 0;
+    padding: 7px 9px;
+  }
+
+  .inspection-work-header h2 {
+    font-size: 16px;
+  }
+
+  .inspection-work-header p,
+  .inspection-work-header__eyebrow {
+    display: none;
+  }
+}
+
+@media (max-height: 720px) {
+  .app-header--project {
+    height: 52px;
+  }
+
+  .inspection-work-header {
+    min-height: 60px;
+    padding-block: 6px;
+  }
+
+  .inspection-work-header p {
+    display: none;
+  }
+
+  .inspection-canvas-toolbar {
+    bottom: 9px;
+  }
+}
+
+/* document 鎖定無捲軸：只有測項導覽、素材工具面板、各頁主內容與對話容器
+   可以在需要時捲動（spec 工作區與導覽）。 */
+body:has(.app-shell--project) {
+  overflow: hidden;
+}
+
+/* 畫布與面板沿用 Prototype A 的節點、情境框與右欄配色。 */
+.inspection-canvas-node {
+  border-color: #a9b8c1;
+  border-radius: 7px;
+  box-shadow: 0 8px 18px rgb(25 44 55 / 12%);
+  font-size: 12px;
+}
+
+.inspection-canvas-node--start,
+.inspection-canvas-node--final {
+  border-color: var(--navy);
+  background: #eaf0f3;
+}
+
+.inspection-canvas-scenario {
+  border: 1px solid #9cb2bc;
+  border-radius: 10px;
+  background: rgb(233 241 243 / 56%);
+  box-shadow: inset 0 0 0 3px rgb(255 255 255 / 56%);
+}
+
+.inspection-canvas-scenario__bar {
+  min-height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid #b9c8cf;
+  border-radius: 10px 10px 0 0;
+  background: rgb(255 255 255 / 90%);
+}
+
+.inspection-canvas-node__textarea {
+  border-color: #a9b8c1;
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.inspection-field-token,
+.inspection-figure-token {
+  border-color: var(--teal);
+  background: #e5f2ef;
+}
+
+.inspection-field-token__name,
+.inspection-figure-token__label {
+  color: var(--teal);
+}
+
+.inspection-figure__number {
+  background: #e5f2ef;
+  color: var(--teal);
+}
+
+.inspection-mode-slider__input:checked + .inspection-mode-slider__text {
+  color: #0b5e56;
+}
+
+.inspection-mode-slider__input:focus-visible + .inspection-mode-slider__text {
+  outline-color: var(--teal);
+}
+
+/* 浮動工具列改為底部置中後，路徑圖例上移一層，兩者不再重疊（票 35）。 */
+.inspection-work-canvas__legend.react-flow__panel.bottom {
+  bottom: 72px;
+}
+
+.project-overview-bar-fill {
+  background: var(--teal);
+}
+
+.project-overview-entries button:hover {
+  border-color: var(--teal);
+  color: var(--teal);
 }

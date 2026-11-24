@@ -145,7 +145,7 @@ test("選擇儲存位置與規範版本可原子建立專案並鎖定規範", as
   await expect(page.getByText("規範將永久鎖定")).toBeVisible();
   await page.getByRole("button", { name: "確認建立" }).click();
 
-  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
   await expect(page.getByText("E2E 委託單位")).not.toBeVisible();
 
   const locked = await request.get(`/api/standards/${standard.standard_version_id}`);
@@ -160,7 +160,7 @@ test("選擇儲存位置與規範版本可原子建立專案並鎖定規範", as
   await page.getByText("6 無人機系統").click();
   await page.getByLabel(/委託單位/).fill("E2E 委託單位");
   await page.getByRole("button", { name: "建立專案" }).click();
-  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
 });
 
 test("既有目標資料夾永不覆寫", async ({ page, request }) => {
@@ -178,7 +178,7 @@ test("既有目標資料夾永不覆寫", async ({ page, request }) => {
   await page.getByLabel(/委託單位/).fill("單位");
   await page.getByRole("button", { name: "建立專案" }).click();
   await page.getByRole("button", { name: "確認建立" }).click();
-  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
 
   await page.goto("/projects/new");
   await page.getByPlaceholder("請選擇或輸入上層資料夾完整路徑").fill(parentRoot);

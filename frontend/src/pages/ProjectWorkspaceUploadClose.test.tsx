@@ -72,7 +72,7 @@ describe("離開專案撤銷外部上傳工作階段", () => {
     });
 
     const view = renderWorkspace();
-    expect(await screen.findByText("33333333-3333-3333-3333-333333333333")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /測試專案/ })).toBeInTheDocument();
 
     view.unmount();
 

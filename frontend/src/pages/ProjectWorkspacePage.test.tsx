@@ -115,10 +115,13 @@ describe("開啟編輯及儲存專案核心", () => {
     mockHappy();
     renderWorkspace(projectPath);
 
+    const context = await screen.findByRole("button", { name: /測試專案/ });
+    // 專案識別碼、路徑與綁定規範改放摘要 popover（票 35）。
+    await userEvent.click(context);
     expect(await screen.findByText("33333333-3333-3333-3333-333333333333")).toBeInTheDocument();
+    expect(screen.getByText("無人機資安規範 1.0")).toBeInTheDocument();
     await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
     expect(await screen.findByDisplayValue("測試專案")).toBeInTheDocument();
-    expect(screen.getByText("無人機資安規範 1.0")).toBeInTheDocument();
     expect(screen.getByText("一般")).toBeInTheDocument();
     expect(screen.getByDisplayValue("委託單位")).toBeInTheDocument();
 
@@ -133,7 +136,7 @@ describe("開啟編輯及儲存專案核心", () => {
   it("專案資訊區保留專案資訊與檢測範圍頁籤且沒有報告頁籤", async () => {
     mockHappy();
     renderWorkspace(projectPath);
-    await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await screen.findByRole("button", { name: /測試專案/ });
     await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
     expect(await screen.findByRole("tab", { name: "專案資訊" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "檢測範圍" })).toBeInTheDocument();
@@ -144,7 +147,7 @@ describe("開啟編輯及儲存專案核心", () => {
     mockHappy();
     const user = userEvent.setup();
     renderWorkspace(projectPath);
-    await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await screen.findByRole("button", { name: /測試專案/ });
     await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     await user.clear(screen.getByDisplayValue("測試專案"));
@@ -172,7 +175,7 @@ describe("開啟編輯及儲存專案核心", () => {
     });
     const user = userEvent.setup();
     renderWorkspace(projectPath);
-    await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await screen.findByRole("button", { name: /測試專案/ });
     await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     await user.clear(screen.getByLabelText(/專案名稱/));
@@ -200,7 +203,7 @@ describe("開啟編輯及儲存專案核心", () => {
     mockHappy();
     const user = userEvent.setup();
     renderWorkspace(projectPath);
-    await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await screen.findByRole("button", { name: /測試專案/ });
     await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     await user.click(screen.getByRole("tab", { name: "檢測範圍" }));
@@ -236,7 +239,7 @@ describe("開啟編輯及儲存專案核心", () => {
     });
     const user = userEvent.setup();
     renderWorkspace(projectPath);
-    await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await screen.findByRole("button", { name: /測試專案/ });
     await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     await user.type(screen.getByLabelText(/檢測日期/), "2026/10/28");
@@ -265,7 +268,7 @@ describe("開啟編輯及儲存專案核心", () => {
     });
     const user = userEvent.setup();
     renderWorkspace(projectPath);
-    await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await screen.findByRole("button", { name: /測試專案/ });
     await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
 
     await user.clear(screen.getByLabelText(/專案名稱/));
@@ -391,7 +394,7 @@ describe("開啟編輯及儲存專案核心", () => {
   it("狀態同時使用顏色與文字", async () => {
     mockHappy();
     renderWorkspace(projectPath);
-    await screen.findByText("33333333-3333-3333-3333-333333333333");
+    await screen.findByRole("button", { name: /測試專案/ });
     const tag = within(screen.getByText("已儲存").closest(".ant-tag") ?? document.body).getByText(
       "已儲存",
     );

@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { expect, test } from "@playwright/test";
 
-import { openProjectInformation } from "./workspace-helpers";
+import { clickManagementEntry, openProjectInformation } from "./workspace-helpers";
 
 const parentRoot = path.resolve("test-results/e2e-guard-projects");
 const sharedDataRoot = path.resolve("test-results/e2e-shared-data");
@@ -134,20 +134,20 @@ test("專案工作區有未儲存變更時頁內導覽先提醒", async ({ page,
   const created = await createProject(request, standard.standard_version_id, "E2E 守門專案");
 
   await page.goto(`/projects/workspace?path=${encodeURIComponent(created.path)}`);
-  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
 
   await openProjectInformation(page);
   await page.getByLabel("專案名稱").fill("E2E 守門改名");
   await expect(page.getByText("未儲存", { exact: true })).toBeVisible();
 
-  await page.getByRole("link", { name: "檢測規範管理" }).click();
+  await clickManagementEntry(page, "檢測規範管理");
   await expect(page.getByText("尚有未儲存的變更", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "繼續編輯" }).click();
   await expect(page.getByText("尚有未儲存的變更", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("專案名稱")).toHaveValue("E2E 守門改名");
 
-  await page.getByRole("link", { name: "檢測規範管理" }).click();
+  await clickManagementEntry(page, "檢測規範管理");
   await expect(page.getByText("尚有未儲存的變更", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "放棄變更並離開" }).click();
   await expect(page.getByRole("heading", { name: "檢測規範管理" })).toBeVisible();

@@ -1,0 +1,325 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+import { expect, test, type APIRequestContext } from "@playwright/test";
+
+/**
+ * 票 35 佈局驗收：正式專案工作區在 1600×900、1200×800、800×700 三種 viewport
+ * 下 document 沒有水平或垂直捲軸、專案頁首維持單列、兩側面板依規格常駐或
+ * 覆蓋、素材與工具預設展開、畫布左右上角切換按鈕固定在可視區且位在覆蓋面板
+ * 之上、底部浮動工具列不折行也不出現水平捲軸，面板開合後畫布中心點與縮放
+ * 比例保持不變。全部只操作正式路由與正式 API。
+ */
+const parentRoot = path.resolve("test-results/e2e-workspace-layout");
+
+test.afterAll(async () => {
+  await fs.rm(parentRoot, { recursive: true, force: true });
+});
+
+const viewports = [
+  { width: 1600, height: 900 },
+  { width: 1200, height: 800 },
+  { width: 800, height: 700 },
+] as const;
+
+/** 目錄必須先有固定照片組才允許建立專案；只新增缺少的分組，不覆寫共用種子。 */
+async function seedCatalog(request: APIRequestContext): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const current = await request.get("/api/project-information/catalog");
+    expect(current.ok()).toBeTruthy();
+    const existing = (await current.json()) as {
+      groups: Array<{
+        id: string;
+        display_name: string;
+        fields: Array<{ id: string; [key: string]: unknown }>;
+      }>;
+    };
+    if (existing.groups.some((group) => group.id === "e2e.layout.general")) return;
+
+    const photoGroupIds = new Set<string>();
+    for (const group of existing.groups ?? []) {
+      for (const field of group.fields ?? []) {
+        if (["uav.photos", "gcs.photos", "environment.photos"].includes(field.id)) {
+          photoGroupIds.add(field.id);
+        }
+      }
+    }
+
+    const groups = [...existing.groups];
+    groups.push({
+      id: "e2e.layout.general",
+      display_name: "E2E 佈局一般",
+      fields: [
+        {
+          id: "e2e.layout.client",
+          display_name: "E2E 佈局委託單位",
+          field_type: "single_line_text",
+        },
+      ] as Array<{ id: string; [key: string]: unknown }>,
+    });
+    if (photoGroupIds.size === 0) {
+      groups.push({
+        id: "e2e.layout.photos",
+        display_name: "照片",
+        fields: [
+          {
+            id: "uav.photos",
+            display_name: "UAV 照片",
+            field_type: "photo_group",
+            photo_slots: [{ id: "uav.front", display_name: "UAV 正面", requirement: "optional" }],
+          },
+          {
+            id: "gcs.photos",
+            display_name: "GCS 照片",
+            field_type: "photo_group",
+            photo_slots: [{ id: "gcs.front", display_name: "GCS 正面", requirement: "optional" }],
+          },
+          {
+            id: "environment.photos",
+            display_name: "環境照片",
+            field_type: "photo_group",
+            photo_slots: [
+              {
+                id: "environment.overview",
+                display_name: "檢測環境總覽",
+                requirement: "optional",
+              },
+            ],
+          },
+        ] as Array<{ id: string; [key: string]: unknown }>,
+      });
+    }
+
+    const response = await request.put("/api/project-information/catalog", { data: { groups } });
+    if (response.ok()) return;
+  }
+  throw new Error("seedCatalog failed after retries");
+}
+
+async function seedActiveStandard(request: APIRequestContext): Promise<string> {
+  const created = await request.post("/api/standards");
+  expect(created.ok()).toBeTruthy();
+  const draft = (await created.json()) as { standard_version_id: string };
+  const updated = await request.put(`/api/standards/${draft.standard_version_id}`, {
+    data: {
+      name: "E2E 工作區佈局規範",
+      standard_id: "e2e-workspace-layout",
+      version: "1.0",
+      // 文號與日期刻意與其他規格的種子不同，避免清單斷言撞到多列。
+      release_date: "2026-03-04",
+      doc_moda_no: "數位韌性字第11600000001號",
+      doc_motc_no: "交航字第11600000001號",
+      chapters: [
+        {
+          chapter_id: "6",
+          name: "無人機系統",
+          test_items: [
+            {
+              test_item_id: "6.1.1",
+              name: "機體盤查",
+              targets: ["UAV"],
+              purpose: "目的",
+              method: "方法",
+              criteria: ["條件"],
+              criteria_logic: "AND",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  expect(updated.ok()).toBeTruthy();
+  const activated = await request.post(`/api/standards/${draft.standard_version_id}/activate`);
+  expect(activated.ok()).toBeTruthy();
+  return draft.standard_version_id;
+}
+
+/** 建立專案時補齊目前目錄中所有「建立時必填」欄位，不改寫共用目錄內容，
+  讓其他規格的種子資料保持原樣。 */
+async function createProject(
+  request: APIRequestContext,
+  standardVersionId: string,
+  name: string,
+): Promise<string> {
+  const catalogResponse = await request.get("/api/project-information/catalog");
+  expect(catalogResponse.ok()).toBeTruthy();
+  const catalog = (await catalogResponse.json()) as {
+    groups: Array<{ fields: Array<{ id: string; field_type: string; requirement?: string }> }>;
+  };
+  const values: Record<string, string> = {};
+  for (const group of catalog.groups ?? []) {
+    for (const field of group.fields ?? []) {
+      if (field.field_type === "photo_group") continue;
+      if (field.requirement === "required_on_create") values[field.id] = "E2E";
+    }
+  }
+
+  const parent = path.join(parentRoot, "projects");
+  await fs.mkdir(parent, { recursive: true });
+  const created = await request.post("/api/projects", {
+    data: {
+      name,
+      parent_path: parent,
+      standard_version_id: standardVersionId,
+      chapter_ids: ["6"],
+      values,
+    },
+  });
+  if (!created.ok()) {
+    throw new Error(`project create failed: ${created.status()} ${await created.text()}`);
+  }
+  const body = (await created.json()) as { path: string };
+  const opened = await request.post("/api/projects/open", { data: { path: body.path } });
+  expect(opened.ok()).toBeTruthy();
+  return body.path;
+}
+
+type DocumentScroll = {
+  scrollWidth: number;
+  clientWidth: number;
+  scrollHeight: number;
+  clientHeight: number;
+};
+
+async function documentScroll(page: import("@playwright/test").Page): Promise<DocumentScroll> {
+  return page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+    scrollHeight: document.documentElement.scrollHeight,
+    clientHeight: document.documentElement.clientHeight,
+  }));
+}
+
+function expectNoDocumentScroll(scroll: DocumentScroll, viewport: { width: number }): void {
+  expect(scroll.scrollWidth, `水平捲軸 @${viewport.width}px`).toBeLessThanOrEqual(
+    scroll.clientWidth,
+  );
+  expect(scroll.scrollHeight, `垂直捲軸 @${viewport.width}px`).toBeLessThanOrEqual(
+    scroll.clientHeight,
+  );
+}
+
+/** 畫布 viewport 的平移與縮放，面板開合後必須保持一致。 */
+async function canvasViewport(
+  page: import("@playwright/test").Page,
+): Promise<{ x: number; y: number; zoom: number }> {
+  return page.locator(".react-flow__viewport").evaluate((element) => {
+    const style = window.getComputedStyle(element);
+    const match = /matrix\(([^)]+)\)/.exec(style.transform);
+    const parts = (match?.[1] ?? "1,0,0,1,0,0").split(",").map((value) => Number(value.trim()));
+    return { x: parts[4] ?? 0, y: parts[5] ?? 0, zoom: parts[0] ?? 1 };
+  });
+}
+
+/** 專案入口在 1080px 以下收進「工作區選單」，寬度足夠時直接是單列導覽。 */
+async function switchSection(
+  page: import("@playwright/test").Page,
+  section: "總覽" | "檢測作業",
+): Promise<void> {
+  const nav = page.getByRole("navigation", { name: "專案主導覽" });
+  if (await nav.isVisible().catch(() => false)) {
+    await nav.getByRole("button", { name: section, exact: true }).click();
+    return;
+  }
+  await page.locator(".app-workspace-trigger").click();
+  await page.getByRole("menuitem", { name: section, exact: true }).click();
+}
+
+test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台佈局", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(request);
+  const projectPath = await createProject(request, standardVersionId, "佈局驗收專案");
+
+  for (const viewport of viewports) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
+    await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
+    expectNoDocumentScroll(await documentScroll(page), viewport);
+
+    // 專案模式只有單列 app-header：沒有 workspace-header、workspace-project-header
+    // 與左側專案主導覽。
+    await expect(page.locator(".workspace-header")).toHaveCount(0);
+    await expect(page.locator(".workspace-project-header")).toHaveCount(0);
+    await expect(page.locator(".project-nav")).toHaveCount(0);
+    await expect(page.locator(".app-header")).toHaveCount(1);
+
+    // 檢測作業：測項導覽、素材與工具與畫布在同一容器內，畫面不產生捲軸。
+    await switchSection(page, "檢測作業");
+    const itemsToggle = page.getByRole("button", { name: "測項導覽" });
+    const materialsToggle = page.getByRole("button", { name: "素材與工具" });
+    await expect(itemsToggle).toBeVisible();
+    const itemNavigation = page.getByRole("navigation", { name: "章節與測項導覽" });
+    // 精簡版（<=900px）兩側都是覆蓋面板且測項導覽預設收起，先展開再選測項。
+    if (viewport.width <= 900) {
+      await itemsToggle.click();
+    }
+    await expect(itemNavigation).toBeVisible();
+    await itemNavigation.getByRole("button", { name: "6 無人機系統" }).click();
+    await itemNavigation.getByRole("button", { name: /機體盤查/ }).click();
+    await expect(page.getByRole("heading", { name: "測項 6.1.1・UAV" })).toBeVisible();
+    expectNoDocumentScroll(await documentScroll(page), viewport);
+
+    // 右上角「素材與工具」固定在畫布可視區且預設展開；
+    // 精簡版選定測項後測項導覽自動收起，寬版與一般版維持常駐。
+    await expect(materialsToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(itemsToggle).toHaveAttribute(
+      "aria-pressed",
+      viewport.width <= 900 ? "false" : "true",
+    );
+    const corner = await materialsToggle.evaluate((element) => {
+      const shell = element.closest(".inspection-canvas-shell");
+      const shellBox = shell?.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      const topmost = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return {
+        atTopRight:
+          shellBox !== undefined &&
+          Math.abs(box.right - shellBox.right) <= 12 &&
+          Math.abs(box.top - shellBox.top) <= 12,
+        onTop: topmost === element || element.contains(topmost),
+      };
+    });
+    expect(corner.atTopRight, `素材與工具按鈕位置 @${viewport.width}px`).toBe(true);
+    expect(corner.onTop, `素材與工具按鈕在最上層 @${viewport.width}px`).toBe(true);
+
+    // 底部浮動工具列：不折行、不出現水平捲軸，完成檢測維持可見。
+    const toolbar = page.locator(".inspection-canvas-toolbar");
+    await expect(page.getByRole("toolbar", { name: "畫布工具列" })).toBeVisible();
+    // 工具列按鈕可直接點擊：不被頁首、圖例或覆蓋面板遮蔽。
+    await page
+      .getByRole("toolbar", { name: "畫布工具列" })
+      .getByRole("button", { name: "顯示全部" })
+      .click({ timeout: 8000 });
+    const toolbarBox = await toolbar.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+      wrap: window.getComputedStyle(element.querySelector(".inspection-canvas-toolbar__row")!)
+        .flexWrap,
+      overflowX: window.getComputedStyle(element).overflowX,
+      position: window.getComputedStyle(element).position,
+    }));
+    // 畫布必須真的吃到欄高（0 高度會讓工具列跑到頁首上方）。
+    const flowBox = await page.locator(".inspection-work-canvas__flow").boundingBox();
+    expect(flowBox?.height ?? 0, `畫布高度 @${viewport.width}px`).toBeGreaterThan(300);
+    expect(toolbarBox.position).toBe("absolute");
+    expect(toolbarBox.wrap).toBe("nowrap");
+    expect(toolbarBox.overflowX).not.toBe("auto");
+    expect(toolbarBox.scrollWidth, `工具列水平溢位 @${viewport.width}px`).toBeLessThanOrEqual(
+      toolbarBox.clientWidth,
+    );
+    await expect(page.getByRole("button", { name: "完成檢測" })).toBeVisible();
+
+    // 面板開合保留畫布中心點與縮放比例（先等「顯示全部」的動畫結束）。
+    await page.waitForTimeout(400);
+    const before = await canvasViewport(page);
+    await materialsToggle.click();
+    await expect(materialsToggle).toHaveAttribute("aria-pressed", "false");
+    const closed = await canvasViewport(page);
+    expect(closed).toEqual(before);
+    await materialsToggle.click();
+    await expect(materialsToggle).toHaveAttribute("aria-pressed", "true");
+    expect(await canvasViewport(page)).toEqual(before);
+    expectNoDocumentScroll(await documentScroll(page), viewport);
+  }
+});

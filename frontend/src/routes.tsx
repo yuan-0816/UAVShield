@@ -6,7 +6,7 @@ import { HomePage } from "./pages/HomePage";
 import { InspectionToolsPage } from "./pages/InspectionToolsPage";
 import { ProjectCreatePage } from "./pages/ProjectCreatePage";
 import { ProjectInformationPage } from "./pages/ProjectInformationPage";
-import { ProjectWorkspacePage } from "./pages/ProjectWorkspacePage";
+import { ProjectWorkspaceRoute } from "./pages/ProjectWorkspaceRoute";
 import { StandardEditorPage } from "./pages/StandardEditorPage";
 import { StandardsPage } from "./pages/StandardsPage";
 import { NotFoundPage } from "./pages/WorkspacePage";
@@ -26,7 +26,7 @@ export const appRoutes: RouteObject[] = [
       { path: "inspection-tools", element: <InspectionToolsPage /> },
       { path: "settings/project-information", element: <ProjectInformationPage /> },
       { path: "projects/new", element: <ProjectCreatePage /> },
-      { path: "projects/workspace", element: <ProjectWorkspacePage /> },
+      { path: "projects/workspace", element: <ProjectWorkspaceRoute /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

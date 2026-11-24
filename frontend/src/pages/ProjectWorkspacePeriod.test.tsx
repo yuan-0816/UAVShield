@@ -91,7 +91,7 @@ function renderWorkspace() {
 }
 
 async function openInfoTab(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await screen.findByText("33333333-3333-3333-3333-333333333333");
+  await screen.findByRole("button", { name: /測試專案/ });
   await user.click(await screen.findByRole("button", { name: "專案資訊" }));
   await screen.findByText("專案預設檢測期間");
 }

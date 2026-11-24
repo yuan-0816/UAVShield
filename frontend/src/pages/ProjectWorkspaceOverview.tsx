@@ -3,7 +3,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
 import { fetchInspectionWorkspace } from "../api/inspectionWork";
-import type { ProjectSection } from "../components/ProjectMainNav";
+import type { ProjectSection } from "../components/projectSections";
 
 type ProjectWorkspaceOverviewProps = {
   projectPath: string;

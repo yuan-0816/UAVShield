@@ -1,0 +1,56 @@
+# 35 — 正式專案工作區完整對齊已驗收 Prototype A
+
+**What to build:** 將正式專案工作區的介面、布局、顏色與風格一對一對齊 2026-11-24 已驗收的 Prototype A，同時保留正式 API、持久化、驗證與錯誤處理。這不是把 Prototype 元件換成正式路由，而是以正式元件重現相同的使用者可觀察結果。唯一明確的視覺調整是依使用者追加決策，把「測項導覽」與「素材與工具」切換按鈕移到畫布左上角與右上角；Prototype 本身不再修改。
+
+視覺驗收基準：
+
+- URL：`http://127.0.0.1:5173/projects/workspace?prototype=inspection&variant=A&screen=inspection`
+- 應用程式內路徑：`/projects/workspace?prototype=inspection&variant=A&screen=inspection`
+- 畫面來源：`frontend/src/pages/InspectionWorkbenchPrototype.tsx`
+- 樣式來源：`frontend/src/pages/InspectionWorkbenchPrototype.css`
+- 文字來源：`frontend/src/i18n/zh-TW.ts`
+
+主要修改：
+
+1. `frontend/src/App.tsx`：讓既有 `app-header` 支援單列專案模式，整合系統名稱、專案名稱與摘要、總覽、專案資訊、檢測工具、檢測作業、儲存狀態、外部上傳及系統管理；窄寬度只把低頻操作收進選單。
+2. `frontend/src/components/WorkspaceShell.tsx`、`frontend/src/pages/ProjectWorkspacePage.tsx`：正式專案工作區不再渲染 `workspace-header`、`workspace-project-header` 或左側 `ProjectMainNav`；專案識別碼、路徑及規範改放摘要 popover 並提供複製。
+3. `frontend/src/components/ProjectMainNav.tsx`：確認沒有其他使用者後，從正式專案布局退役或移除；同步更新依賴它的測試及選取器。
+4. `frontend/src/pages/ProjectInspectionWorkTab.tsx`：把檢測作業改成占滿頁首以下視窗的自適應工作台。寬版兩側常駐；一般版右側覆蓋且預設開啟；精簡版兩側覆蓋、一次只顯示一側，選定測項後按先前狀態恢復素材工具。兩側不得移到畫布下方。
+5. 在畫布可視區左上角加入固定浮動「測項導覽」按鈕，右上角加入固定浮動「素材與工具」按鈕。兩者位於 React Flow transform 之外、不占版面高度、位於覆蓋面板之上，並提供可存取名稱及展開狀態。
+6. `frontend/src/pages/InspectionWorkCanvas.tsx`、`frontend/src/pages/InspectionCanvasToolbar.tsx`：將工具列固定浮在畫布內底部中央；不得折行或水平捲動，窄寬度以圖示或「更多」收納低頻操作，直接保留情境定位、新增情境、顯示全部及完成檢測。
+7. `frontend/src/styles.css`：依 Prototype A 對齊正式工作區的布局、色彩、字體、間距、圓角、邊框、陰影及層級；鎖定 document 無捲軸，只有測項導覽、素材工具面板、各頁主內容與對話容器能在需要時捲動。
+8. `frontend/src/i18n/zh-TW.ts`：補齊新控制項與選單的繁體中文可及名稱，不在元件寫死顯示文字。
+9. 正式功能不得匯入 `InspectionWorkbenchPrototype`，不得使用 Prototype 假資料或記憶體保存。可以抽取純設計 token 或重現已驗收的樣式數值。
+
+**驗收標準:**
+
+- [x] 正式專案工作區只顯示單列專案模式 `app-header`，沒有 `workspace-header`、`workspace-project-header` 或左側專案主導覽
+- [x] 正式路由在 1600×900、1200×800、800×700 的介面、布局、顏色與風格一對一符合已驗收 Prototype A
+- [x] 三種 viewport 的 document 都沒有水平或垂直捲軸；只有規格指定的內容區能捲動
+- [x] 「測項導覽」固定浮在畫布左上角，「素材與工具」固定浮在畫布右上角；平移、縮放及開關面板後仍在原位且狀態可由輔助技術辨識
+- [x] 素材與工具預設展開，面板內操作不會自動收合；一般與精簡寬度以覆蓋面板呈現且不移到畫布下方
+- [x] 面板開合及 viewport 跨布局模式後保留畫布中心點與縮放比例
+- [x] 畫布工具列固定浮在底部中央，無換行或水平捲軸，且不被左右面板遮蔽
+- [x] 項目名稱、目前檢測對象與儲存狀態保持可見，作業控制最多兩列，低頻操作收進「更多」
+- [x] 正式畫面繼續使用真實 API、專案資料與自動儲存；沒有匯入 Prototype 元件、假資料或記憶體資料模型
+- [x] 更新受影響的 App、ProjectWorkspace、ProjectInspectionWork、SidePanel、CanvasToolbar、樣式合約及正式 E2E 測試；相關 Vitest、typecheck、lint、build 與定向 Playwright 全部通過
+- [ ] 使用者以正式路由手動確認畫面與 Prototype A 一致（本機自查截圖已比對，待使用者最終確認）
+
+**Blocked by:** None — can start immediately.
+
+**Status:** resolved
+
+## Comments
+
+- 2026-11-24：使用者確認不再修改 Prototype，要求進入規格與正式實作；正式專案畫面須照 Prototype A 一模一樣。
+- 2026-11-24：使用者追加「測項導覽」與「素材與工具」展開按鈕須像底部工具列一樣固定浮在畫布內，分別位於左上角與右上角。這項要求直接寫入規格，不回頭修改 Prototype。
+
+## Addendum 2026-11-24 完成記錄
+
+- **單列專案頁首**：`App.tsx` 以 `app-header--project` 提供三個頁首插槽，`ProjectWorkspacePage` 經 `Outlet` context 取得插槽後由 `ProjectModeHeader` portal 進去，整合專案摘要 popover（識別碼／路徑／規範＋複製）、四個專案入口、儲存狀態、外部上傳與系統管理；1320px 以下低頻操作收進「更多」、1080px 以下入口收進「工作區選單」。專案頁面不再渲染 `workspace-header`、`workspace-project-header` 與左側 `ProjectMainNav`（元件已刪除，`ProjectSection` 型別移到 `components/projectSections.ts`）。
+- **三欄工作台**：`ProjectInspectionWorkTab` 改為「作業頁首 + `workbench-layout-a`」結構，依寬度切換常駐欄與畫布內覆蓋面板（寬版 >1320、一般版 901–1320、精簡版 ≤900），面板狀態提升到專案層（`pages/workspacePanels.ts`），跨頁籤保留、換專案重設；素材與工具預設展開，精簡版選定測項後自動收起測項導覽。
+- **浮動控制**：「測項導覽」「素材與工具」以 `.canvas-panel-toggle` 固定在畫布可視區左上／右上（`z-index: 32`，高於覆蓋面板的 30／31），提供 `aria-pressed`；工具列改為底部置中的絕對定位，容器查詢 `@container (max-width: 980px)` 把低頻操作收進「更多」，一般版覆蓋面板打開時額外收合，保證不折行也不水平捲動；路徑圖例上移 72px 避開浮動工具列。
+- **樣式與文字**：`styles.css` 以 Prototype A 的色票、字體、間距、圓角與陰影重現正式畫面，並鎖定 `.app-shell--project` 高度與 `body` 捲軸；新控制項文字全部由 `zh-TW.ts` 提供（`itemNavToggle`、`materialsToggle`、`moreActions`、摘要與複製等），Prototype 預覽掛載移到 `pages/ProjectWorkspaceRoute.tsx`，正式頁面不再匯入 Prototype 元件。
+- **驗證**：`tsc`、`eslint`、改動檔案的 `prettier --check`、`vite build` 全數通過；Vitest 逐檔執行受影響的 32 個檔案（含新的樣式合約：三欄格線、浮動控制、捲軸鎖定、工具列收合）全數通過；Playwright 全量 36/36 通過，其中新增 `e2e/project-workspace-layout.spec.ts` 於 1600×900、1200×800、800×700 驗證 document 無捲軸、單列頁首、角落按鈕位置與最上層、工具列不溢位、面板開合後畫布中心與縮放不變。
+- **測試同步**：`ProjectMainNav` 相關測試改為單列入口斷言；專案識別碼改由摘要 popover 斷言；`formal-inspection-tracer` 改以寬版視窗執行垂直流程（覆蓋行為由佈局規格負責），QR 對話框改用明確關閉按鈕；`styles.test.ts` 的 `ruleBody` 改為忽略 prettier 換行。
+- **待使用者確認**：最後一項驗收（以正式路由手動比對 Prototype A）尚未勾選。比對方式：`pnpm --dir frontend dev` 後開啟 `http://127.0.0.1:5173/projects/workspace?path=<專案路徑>` 與 `http://127.0.0.1:5173/projects/workspace?prototype=inspection&variant=A&screen=inspection`，在 1600×900、1200×800、800×700 三種視窗並排比對。

@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { expect, test } from "@playwright/test";
 
+import { openExternalUpload } from "./workspace-helpers";
+
 const parentRoot = path.resolve("test-results/e2e-upload-ingress");
 const sharedDataRoot = path.resolve("test-results/e2e-shared-data");
 
@@ -155,8 +157,7 @@ test("其他設備以 QR 工作階段上傳素材並在正式專案讀回，關�
   const desktop = await browser.newContext();
   const desktopPage = await desktop.newPage();
   await desktopPage.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
-  await expect(desktopPage.getByRole("button", { name: "外部上傳" })).toBeVisible();
-  await desktopPage.getByRole("button", { name: "外部上傳" }).click();
+  await openExternalUpload(desktopPage);
   const uploadUrl = await desktopPage
     .getByText(/\/upload\?token=/)
     .first()

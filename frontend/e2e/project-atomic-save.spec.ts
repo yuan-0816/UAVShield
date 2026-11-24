@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { expect, test } from "@playwright/test";
 
-import { openProjectInformation } from "./workspace-helpers";
+import { openProjectInformation, openProjectSummary } from "./workspace-helpers";
 
 const parentRoot = path.resolve("test-results/e2e-atomic-projects");
 const customerRoot = path.resolve("test-results/e2e-atomic-customers");
@@ -181,8 +181,9 @@ test("原子儲存提交名稱資訊範圍照片與宣告表並重開驗證", as
 
   // 工作區：改名、改值、加範圍、暫存照片、匯入宣告表，一次儲存。
   await page.goto(`/projects/workspace?path=${encodeURIComponent(created.path)}`);
-  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
-  await expect(page.getByText(created.project_id)).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
+  const summary = await openProjectSummary(page);
+  await expect(summary.getByText(created.project_id)).toBeVisible();
 
   await openProjectInformation(page);
   await page.getByLabel("專案名稱").fill("E2E 原子改名");
@@ -239,7 +240,7 @@ test("原子儲存提交名稱資訊範圍照片與宣告表並重開驗證", as
 
   // 重開驗證：名稱、值、範圍、照片、宣告表皆持久。
   await page.reload();
-  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
   await openProjectInformation(page);
   await expect(page.getByLabel("專案名稱")).toHaveValue("E2E 原子改名");
   await expect(page.getByLabel("原子委託單位")).toHaveValue("原子甲公司");
@@ -304,7 +305,7 @@ test("儲存失敗回滾並保留畫面編輯供重試", async ({ page, request 
   );
   await page.goto(`/projects/workspace?path=${encodeURIComponent(created.path)}`);
   await workspaceLoaded;
-  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
   await openProjectInformation(page);
 
   await page.getByLabel("專案名稱").fill("E2E 回滾改名");

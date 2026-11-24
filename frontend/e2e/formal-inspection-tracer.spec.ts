@@ -207,9 +207,9 @@ function toolbarOf(page: Page): Locator {
   return page.getByRole("toolbar", { name: "畫布工具列" });
 }
 
-function workArea(page: Page): Locator {
-  // 工作區頁首另有專案本身的「已儲存」標籤，狀態一律限定在作業區。
-  return page.getByRole("region", { name: "檢測對象作業", exact: true });
+/** 作業儲存狀態與低頻操作固定在頁首控制列（票 35）。 */
+function workHeader(page: Page): Locator {
+  return page.locator(".inspection-work-header");
 }
 
 /** 動作會排程一次自動存檔：先註冊回應監聽再執行動作，等到那次 PUT 抵達。
@@ -225,7 +225,7 @@ async function saveAfter(page: Page, action: () => Promise<void>): Promise<void>
   await action();
   const response = await savedResponse;
   expect(response.ok(), `自動存檔失敗（HTTP ${response.status()}）`).toBeTruthy();
-  await expect(workArea(page).getByText("已儲存", { exact: true })).toBeVisible();
+  await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();
 }
 
 /** 新節點畫在畫布視窗外時點不到；顯示全部把整張流程收回可見範圍。 */
@@ -347,6 +347,9 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   request,
 }) => {
   test.setTimeout(300_000);
+  // 寬版視窗：素材與工具是常駐欄而不是畫布覆蓋面板，畫布內容完整可見
+  //（三種 viewport 的覆蓋行為由 project-workspace-layout.spec.ts 驗證）。
+  await page.setViewportSize({ width: 1920, height: 1080 });
 
   await seedCatalog(request);
   const standardVersionId = await seedActiveStandard(
@@ -388,10 +391,11 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   ).toBeVisible();
   await expect(page.getByText("尚未設定有效的作業期間", { exact: true })).toBeVisible();
 
-  // 窄畫面：工具列可水平捲動且不折行；桌面一樣不折行。
+  // 窄畫面（精簡版，800px）：工具列不折行、不出現水平捲軸，
+  // 低頻操作收進「更多」但情境定位、新增情境、顯示全部與完成檢測維持直接可用（票 35）。
   const strip = page.locator(".inspection-canvas-toolbar");
   const row = page.locator(".inspection-canvas-toolbar__row");
-  await page.setViewportSize({ width: 480, height: 800 });
+  await page.setViewportSize({ width: 800, height: 700 });
   const narrow = await strip.evaluate((element) => {
     const style = window.getComputedStyle(element);
     return {
@@ -400,18 +404,13 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
       clientWidth: element.clientWidth,
     };
   });
-  expect(narrow.overflowX).toBe("auto");
-  expect(narrow.scrollWidth).toBeGreaterThan(narrow.clientWidth);
+  expect(narrow.overflowX).not.toBe("auto");
+  expect(narrow.scrollWidth).toBeLessThanOrEqual(narrow.clientWidth);
   expect(await row.evaluate((element) => window.getComputedStyle(element).flexWrap)).toBe("nowrap");
-  await strip.evaluate((element) => {
-    element.scrollLeft = element.scrollWidth;
-  });
+  await expect(toolbar.getByRole("button", { name: "畫布更多操作" })).toBeVisible();
   await expect(toolbar.getByRole("button", { name: "完成檢測" })).toBeInViewport();
-  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.setViewportSize({ width: 1920, height: 1080 });
   expect(await row.evaluate((element) => window.getComputedStyle(element).flexWrap)).toBe("nowrap");
-  await strip.evaluate((element) => {
-    element.scrollLeft = 0;
-  });
   await fitCanvas(page);
 
   // 共用步驟（畫布上的入口節點）。
@@ -707,6 +706,8 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
 
 test("正式流程涵蓋 UAV／GCS 分開測項與共同作業案例並更新進度", async ({ page, request }) => {
   test.setTimeout(300_000);
+  // 與上一個測試相同：以寬版視窗讓素材面板常駐，畫布內容完整可見。
+  await page.setViewportSize({ width: 1920, height: 1080 });
 
   await seedCatalog(request);
   const standardVersionId = await seedActiveStandard(

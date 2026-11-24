@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Input, Spin, Tabs, Tag } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { useLocation, useOutletContext, useSearchParams } from "react-router-dom";
 
 import { ApiRequestError, type ApiIssue } from "../api/client";
 import type { InspectionPeriod } from "../api/inspectionWork";
@@ -18,8 +18,8 @@ import {
 import type { PhotoChange, ProjectCreateResponse, ProjectOpenResponse } from "../api/projects";
 import { discardStagedDeclaration } from "../api/declarations";
 import { fetchStandard } from "../api/standards";
-import { ExternalUploadQr } from "../components/ExternalUploadQr";
-import { ProjectMainNav, type ProjectSection } from "../components/ProjectMainNav";
+import { ProjectModeHeader, type ProjectHeaderSlots } from "../components/ProjectModeHeader";
+import type { ProjectSection } from "../components/projectSections";
 import { UploadRealtime } from "../components/UploadRealtime";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { useUnsavedChanges } from "../useUnsavedChanges";
@@ -27,6 +27,7 @@ import { formatTaipeiDateTime } from "../format";
 import { defaultPeriodIssue } from "../period";
 import { ProjectInspectionPeriod } from "./ProjectInspectionPeriod";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
+import { useWorkspacePanels } from "./workspacePanels";
 import { ProjectToolsTab } from "./ProjectToolsTab";
 import { ProjectWorkspaceOverview } from "./ProjectWorkspaceOverview";
 import {
@@ -39,7 +40,6 @@ import {
   type PhotoGroupView,
   type PhotoPending,
 } from "./ProjectWorkspacePhotos";
-import { InspectionWorkbenchPrototype } from "./InspectionWorkbenchPrototype";
 
 type FieldError = { path: string; message: string };
 
@@ -149,12 +149,6 @@ export function ProjectWorkspacePage() {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const location = useLocation();
-  const showInspectionPrototype =
-    import.meta.env.DEV && searchParams.get("prototype") === "inspection";
-
-  if (showInspectionPrototype) {
-    return <InspectionWorkbenchPrototype />;
-  }
 
   const stateCreated = isProjectCreateResponse(location.state) ? location.state : null;
   const queryPath = searchParams.get("path");
@@ -162,7 +156,7 @@ export function ProjectWorkspacePage() {
 
   if (path === null) {
     return (
-      <WorkspaceShell title={t("projectWorkspace.title")}>
+      <WorkspaceShell title={t("projectWorkspace.title")} showHeader={false}>
         <p>{t("projectWorkspace.missingPath")}</p>
       </WorkspaceShell>
     );
@@ -229,7 +223,7 @@ function WorkspaceLoader({
 
   if (openQuery.isPending) {
     return (
-      <WorkspaceShell title={t("projectWorkspace.title")}>
+      <WorkspaceShell title={t("projectWorkspace.title")} showHeader={false}>
         <Spin tip={t("projectWorkspace.loading")} />
       </WorkspaceShell>
     );
@@ -237,7 +231,7 @@ function WorkspaceLoader({
 
   if (openQuery.isError) {
     return (
-      <WorkspaceShell title={t("projectWorkspace.title")}>
+      <WorkspaceShell title={t("projectWorkspace.title")} showHeader={false}>
         <p>{t("projectWorkspace.openFailed")}</p>
         <p>{translateApiError(t, openQuery.error)}</p>
       </WorkspaceShell>
@@ -262,7 +256,7 @@ function WorkspaceEditor({ project }: { project: ProjectOpenResponse }) {
 
   if (catalogQuery.isPending || standardQuery.isPending) {
     return (
-      <WorkspaceShell title={t("projectWorkspace.title")}>
+      <WorkspaceShell title={t("projectWorkspace.title")} showHeader={false}>
         <Spin tip={t("projectWorkspace.loading")} />
       </WorkspaceShell>
     );
@@ -270,7 +264,7 @@ function WorkspaceEditor({ project }: { project: ProjectOpenResponse }) {
 
   if (catalogQuery.isError || standardQuery.isError) {
     return (
-      <WorkspaceShell title={t("projectWorkspace.title")}>
+      <WorkspaceShell title={t("projectWorkspace.title")} showHeader={false}>
         <p>{t("projectWorkspace.loadFailed")}</p>
         <p>{translateApiError(t, catalogQuery.error ?? standardQuery.error)}</p>
       </WorkspaceShell>
@@ -295,6 +289,10 @@ function ProjectForm({
   standard: Standard;
 }) {
   const { t } = useTranslation();
+  // App 透過 Outlet context 提供單列頁首的插槽；沒有 App 時改為就地渲染。
+  const headerSlots = useOutletContext<ProjectHeaderSlots | null>();
+  // 面板狀態放在專案層：切換頁籤回來保留手動收合結果，換專案時隨本元件重建。
+  const panels = useWorkspacePanels();
 
   const fieldById = useMemo(() => {
     const map = new Map<
@@ -376,15 +374,9 @@ function ProjectForm({
   const [saveFailed, setSaveFailed] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [section, setSection] = useState<ProjectSection>("overview");
-  const [navCollapsed, setNavCollapsed] = useState(false);
   const [infoTab, setInfoTab] = useState("info");
   const [currentTestItemId, setCurrentTestItemId] = useState<string | null>(null);
   const [currentTarget, setCurrentTarget] = useState<string | null>(null);
-
-  function handleSectionChange(next: ProjectSection): void {
-    setSection(next);
-    setNavCollapsed(next === "inspection");
-  }
 
   const displayGroups = useMemo(() => {
     const groups: Array<{
@@ -807,46 +799,21 @@ function ProjectForm({
   const chapters = standard.chapters ?? [];
 
   return (
-    <WorkspaceShell title={t("projectWorkspace.title")}>
-      <header className="workspace-project-header" aria-label={t("projectWorkspace.headerLabel")}>
-        <dl className="workspace-project-identity">
-          <div className="workspace-project-identity-item">
-            <dt>{t("projectWorkspace.projectId")}</dt>
-            <dd className="workspace-project-identity-technical" title={project.project_id}>
-              {project.project_id}
-            </dd>
-          </div>
-          <div className="workspace-project-identity-item">
-            <dt>{t("projectWorkspace.path")}</dt>
-            <dd title={project.path}>{project.path}</dd>
-          </div>
-          <div className="workspace-project-identity-item">
-            <dt>{t("projectWorkspace.standard")}</dt>
-            <dd
-              title={`${standard.name || standard.standard_id} ${standard.version}`}
-            >{`${standard.name || standard.standard_id} ${standard.version}`}</dd>
-          </div>
-        </dl>
-
-        <div className="workspace-project-status">
-          <Tag
-            color={
-              displayState === "saved"
-                ? "success"
-                : displayState === "failed"
-                  ? "error"
-                  : displayState === "saving"
-                    ? "processing"
-                    : "warning"
-            }
-          >
-            {t(`projectWorkspace.${displayState}`)}
-          </Tag>
-          {dirty && <span>{t("projectWorkspace.unsavedHint")}</span>}
-          {successMessage && <span>{successMessage}</span>}
-          <ExternalUploadQr projectPath={project.path} />
-        </div>
-      </header>
+    <WorkspaceShell title={t("projectWorkspace.title")} showHeader={false}>
+      <ProjectModeHeader
+        projectId={project.project_id}
+        projectPath={project.path}
+        projectName={name}
+        standardLabel={`${standard.name || standard.standard_id} ${standard.version}`}
+        section={section}
+        onSectionChange={setSection}
+        saveState={displayState}
+        saveMessages={[
+          ...(dirty ? [t("projectWorkspace.unsavedHint")] : []),
+          ...(successMessage !== null ? [successMessage] : []),
+        ]}
+        slots={headerSlots}
+      />
 
       <UploadRealtime
         projectPath={project.path}
@@ -873,16 +840,10 @@ function ProjectForm({
         />
       )}
 
-      <div className="project-layout" data-nav-collapsed={navCollapsed ? "true" : "false"}>
-        <ProjectMainNav
-          section={section}
-          collapsed={navCollapsed}
-          onSectionChange={handleSectionChange}
-          onCollapsedChange={setNavCollapsed}
-        />
+      <div className="project-layout" data-section={section}>
         <div className="project-section">
           {section === "overview" && (
-            <ProjectWorkspaceOverview projectPath={project.path} onNavigate={handleSectionChange} />
+            <ProjectWorkspaceOverview projectPath={project.path} onNavigate={setSection} />
           )}
           {section === "tools" && (
             <ProjectToolsTab projectPath={project.path} currentTestItemId={currentTestItemId} />
@@ -890,6 +851,7 @@ function ProjectForm({
           {section === "inspection" && (
             <ProjectInspectionWorkTab
               projectPath={project.path}
+              panels={panels}
               onSelectionChange={(testItemId, target) => {
                 setCurrentTestItemId(testItemId);
                 setCurrentTarget(target);
@@ -1081,14 +1043,18 @@ function ProjectForm({
         </div>
       </div>
 
-      <div>
-        <Button type="primary" onClick={() => void handleSave()} loading={saving}>
-          {saving ? t("projectWorkspace.saving") : t("projectWorkspace.saveProject")}
-        </Button>
-        <Button onClick={() => void handleDiscard()} disabled={!dirty && !saveFailed}>
-          {t("projectWorkspace.discardChanges")}
-        </Button>
-      </div>
+      {/* 檢測作業由自動儲存保存，專案表單的儲存列只出現在總覽與資訊頁，
+          讓作業畫面把頁首以下的空間全部留給工作台（票 35）。 */}
+      {section !== "inspection" && (
+        <div className="project-form-actions">
+          <Button type="primary" onClick={() => void handleSave()} loading={saving}>
+            {saving ? t("projectWorkspace.saving") : t("projectWorkspace.saveProject")}
+          </Button>
+          <Button onClick={() => void handleDiscard()} disabled={!dirty && !saveFailed}>
+            {t("projectWorkspace.discardChanges")}
+          </Button>
+        </div>
+      )}
     </WorkspaceShell>
   );
 }

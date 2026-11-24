@@ -324,7 +324,7 @@ test("綁定專案即時顯示勘誤文字", async ({ page, request }) => {
   const { path: projectPath } = (await project.json()) as { path: string };
 
   await page.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
-  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
   await openProjectInformation(page);
   await page.getByRole("tab", { name: "檢測範圍" }).click();
   await expect(page.getByText("6 無人機系統")).toBeVisible();
@@ -337,7 +337,7 @@ test("綁定專案即時顯示勘誤文字", async ({ page, request }) => {
   expect(corrected.ok()).toBeTruthy();
 
   await page.reload();
-  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
   await openProjectInformation(page);
   await page.getByRole("tab", { name: "檢測範圍" }).click();
   await expect(page.getByText("6 無人機系統修正")).toBeVisible();
@@ -511,7 +511,7 @@ test("日期匯入有效值套用、無效值列型別錯誤並跳過", async ({
   const { path: projectPath } = (await project.json()) as { path: string };
 
   await page.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
-  await expect(page.getByRole("heading", { name: "專案工作區" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
   await openProjectInformation(page);
 
   const customer = path.resolve("e2e/fixtures/date-customer.docx");

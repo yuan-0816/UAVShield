@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { expect, test } from "@playwright/test";
 
+import { openExternalUpload } from "./workspace-helpers";
+
 const parentRoot = path.resolve("test-results/e2e-external-batch");
 const sharedDataRoot = path.resolve("test-results/e2e-shared-data");
 
@@ -174,13 +176,15 @@ test("其他設備切換目的地批次部分成功，電腦端即時提示並�
   });
   await desktopPage.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
   await expect(desktopPage.getByRole("heading", { name: "專案總覽" })).toBeVisible();
-  await desktopPage.getByRole("button", { name: "外部上傳" }).click();
+  await openExternalUpload(desktopPage);
   const uploadUrl = await desktopPage
     .getByText(/\/upload\?token=/)
     .first()
     .textContent();
   expect(uploadUrl).toMatch(/^http:\/\/.+:\d+\/upload\?token=[0-9a-f]{64}$/);
-  await desktopPage.keyboard.press("Escape");
+  // 用明確的關閉按鈕收起 QR 對話框：Esc 依賴焦點，忙碌時序下會漏掉。
+  await desktopPage.getByRole("button", { name: "關閉", exact: true }).click();
+  await expect(desktopPage.getByRole("dialog", { name: "其他設備上傳" })).toBeHidden();
 
   // 第二個 client：以同一工作階段批次上傳混合格式，部分成功。
   const external = await browser.newContext();

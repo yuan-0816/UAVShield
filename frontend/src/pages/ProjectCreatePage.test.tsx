@@ -177,6 +177,21 @@ describe("原子建立檢測專案", () => {
       if (url === "/api/standards") return jsonResponse(standardsCatalog);
       if (url === "/api/standards/11111111-1111-1111-1111-111111111111")
         return jsonResponse(standardV1);
+      if (url === "/api/projects/open") {
+        return jsonResponse({
+          project_id: "33333333-3333-3333-3333-333333333333",
+          name: "測試專案",
+          path: "C:\\projects\\測試專案",
+          standard_id: "uav-security",
+          standard_version: "1.0",
+          standard_version_id: "11111111-1111-1111-1111-111111111111",
+          chapter_ids: ["6"],
+          values: {},
+          photos: {},
+          declaration: { current_path: null, confirmed_at: null },
+          tools: [],
+        });
+      }
       if (url === "/api/projects" && init?.method === "POST") {
         return jsonResponse({
           project_id: "33333333-3333-3333-3333-333333333333",
@@ -207,8 +222,10 @@ describe("原子建立檢測專案", () => {
     expect(await screen.findByText("規範將永久鎖定")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "確認建立" }));
 
-    expect(await screen.findByText("專案工作區")).toBeInTheDocument();
-    expect(screen.getByText("33333333-3333-3333-3333-333333333333")).toBeInTheDocument();
+    // 建立後直接進入專案工作區，預設落在專案總覽（識別碼放在摘要 popover）。
+    expect(await screen.findByRole("heading", { name: "專案總覽" })).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /測試專案/ }));
+    expect(await screen.findByText("33333333-3333-3333-3333-333333333333")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects",
       expect.objectContaining({ method: "POST" }),
@@ -222,6 +239,21 @@ describe("原子建立檢測專案", () => {
       if (url === "/api/standards") return jsonResponse(standardsCatalog);
       if (url === "/api/standards/22222222-2222-2222-2222-222222222222")
         return jsonResponse(standardV2);
+      if (url === "/api/projects/open") {
+        return jsonResponse({
+          project_id: "44444444-4444-4444-4444-444444444444",
+          name: "測試專案",
+          path: "C:\\projects\\測試專案",
+          standard_id: "uav-security",
+          standard_version: "2.0",
+          standard_version_id: "22222222-2222-2222-2222-222222222222",
+          chapter_ids: ["6"],
+          values: {},
+          photos: {},
+          declaration: { current_path: null, confirmed_at: null },
+          tools: [],
+        });
+      }
       if (url === "/api/projects" && init?.method === "POST") {
         return jsonResponse({
           project_id: "44444444-4444-4444-4444-444444444444",
@@ -249,7 +281,7 @@ describe("原子建立檢測專案", () => {
     await user.type(screen.getByLabelText(/委託單位/), "委託單位");
     await user.click(screen.getByRole("button", { name: "建立專案" }));
 
-    expect(await screen.findByText("專案工作區")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "專案總覽" })).toBeInTheDocument();
     expect(screen.queryByText("規範將永久鎖定")).not.toBeInTheDocument();
   });
 

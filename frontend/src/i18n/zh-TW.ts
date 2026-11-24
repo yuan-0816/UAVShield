@@ -486,6 +486,9 @@ export const zhTW = {
       variantC: "檢測佇列",
       projectLabel: "檢測專案",
       projectName: "智飛高階檢測",
+      projectSummary: "專案摘要",
+      workspaceMenu: "工作區選單",
+      headerMore: "更多",
       standardName: "遙控無人機資安檢測規範 2.0",
       inspectionMode: "檢測方式",
       separate: "分開檢測",
@@ -498,6 +501,7 @@ export const zhTW = {
         confirm: "確認切換",
       },
       itemNavigation: "測項導覽",
+      materialsAndTools: "素材與工具",
       item811: "衛星定位系統強化能力",
       item821: "數據儲存安全",
       chapter6: "第 6 章",
@@ -670,6 +674,12 @@ export const zhTW = {
       scopeTab: "檢測範圍",
       inspectionTab: "檢測作業",
       toolsPending: "檢測工具功能尚未完成",
+      projectLabel: "檢測專案",
+      summaryTitle: "專案摘要",
+      summaryCopy: "複製",
+      summaryCopied: "已複製",
+      headerMore: "更多",
+      workspaceMenu: "工作區選單",
       mainNav: {
         label: "專案主導覽",
         sections: {
@@ -678,14 +688,6 @@ export const zhTW = {
           tools: "檢測工具",
           inspection: "檢測作業",
         },
-        short: {
-          overview: "總覽",
-          info: "資訊",
-          tools: "工具",
-          inspection: "作業",
-        },
-        collapse: "收合主導覽",
-        expand: "展開主導覽",
       },
       overview: {
         title: "專案總覽",
@@ -1113,6 +1115,8 @@ export const zhTW = {
     inspectionWork: {
       title: "檢測作業",
       navLabel: "章節與測項導覽",
+      itemNavToggle: "測項導覽",
+      materialsToggle: "素材與工具",
       sidePanelLabel: "素材與作業面板",
       sidePanelHint:
         "此區將顯示目前檢測對象的流程問題、本作業使用工具、本作業判定、照片區與檔案室。",
@@ -1244,6 +1248,8 @@ export const zhTW = {
         pathLegendInactive: "未啟用（非目前答案，資料保留）",
         pathLegendError: "結構錯誤",
         toolbarLabel: "畫布工具列",
+        moreActions: "更多",
+        moreMenuLabel: "畫布更多操作",
         toolGroup: "選取與拖移",
         toolSelect: "選取",
         toolPan: "拖移",

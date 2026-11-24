@@ -8,21 +8,30 @@ import { fetchUploadSession } from "../api/projects";
 
 type ExternalUploadQrProps = {
   projectPath: string;
+  /** Controlled dialog state so the header's "更多" entry can open the same QR. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 /**
  * Publishes the upload link of the current project session: the QR code and
  * the copy button always carry the same URL, valid until the project closes.
  */
-export function ExternalUploadQr({ projectPath }: ExternalUploadQrProps) {
+export function ExternalUploadQr({ projectPath, open, onOpenChange }: ExternalUploadQrProps) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const isOpen = open ?? internalOpen;
+  function setOpen(next: boolean): void {
+    setInternalOpen(next);
+    onOpenChange?.(next);
+  }
 
   const sessionQuery = useQuery({
     queryKey: ["upload-session", projectPath],
     queryFn: () => fetchUploadSession(projectPath),
-    enabled: open,
+    enabled: isOpen,
     retry: false,
   });
   const url = sessionQuery.data?.url ?? null;
@@ -47,7 +56,7 @@ export function ExternalUploadQr({ projectPath }: ExternalUploadQrProps) {
     <div>
       <Button onClick={() => setOpen(true)}>{t("projectWorkspace.qrUpload.open")}</Button>
       <Modal
-        open={open}
+        open={isOpen}
         title={t("projectWorkspace.qrUpload.title")}
         footer={null}
         onCancel={() => setOpen(false)}

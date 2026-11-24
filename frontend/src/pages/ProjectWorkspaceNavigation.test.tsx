@@ -93,7 +93,7 @@ describe("專案總覽預設入口", () => {
     expect(urls.some((url) => url.includes("/api/inspection-work/work?"))).toBe(false);
   });
 
-  it("專案主導覽包含四個入口並維持專案識別資訊", async () => {
+  it("單列專案入口包含四個入口並標示目前位置", async () => {
     trackFetch();
     renderWorkspace();
 
@@ -102,24 +102,43 @@ describe("專案總覽預設入口", () => {
     expect(within(nav).getByRole("button", { name: "專案資訊" })).toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "檢測工具" })).toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "檢測作業" })).toBeInTheDocument();
-    expect(screen.getByText("33333333-3333-3333-3333-333333333333")).toBeInTheDocument();
-    expect(screen.getByText(projectPath)).toBeInTheDocument();
-    expect(screen.getByText("無人機資安規範 1.0")).toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: "總覽" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    // 專案模式不再渲染左側主導覽與獨立工作區頁首（票 35）。
+    expect(document.querySelector(".workspace-project-header")).toBeNull();
+    expect(document.querySelector(".project-nav")).toBeNull();
   });
 
-  it("專案識別碼、路徑與綁定規範固定顯示於工作區頁首", async () => {
+  it("專案識別碼、路徑與綁定規範放在摘要 popover 並可複製", async () => {
     trackFetch();
+    const user = userEvent.setup();
+    // userEvent 會替換 navigator.clipboard，先 setup 再接上我們的觀察器。
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
     renderWorkspace();
 
-    const header = await screen.findByLabelText("專案工作區頁首");
-    expect(within(header).getByText(project.project_id)).toBeInTheDocument();
-    expect(within(header).getByText(projectPath)).toBeInTheDocument();
-    expect(within(header).getByText("無人機資安規範 1.0")).toBeInTheDocument();
-    // 儲存狀態與外部上傳入口固定在頁首狀態區，且不混入識別資訊清單。
-    expect(within(header).getByRole("button", { name: "外部上傳" })).toBeInTheDocument();
-    const saveTag = within(header).getByText("已儲存");
-    expect(saveTag).toBeInTheDocument();
-    expect(saveTag.closest("dl")).toBeNull();
+    const trigger = await screen.findByRole("button", { name: /檢測專案/ });
+    await user.click(trigger);
+
+    await screen.findByText("專案摘要");
+    const summary = document.querySelector(".project-summary");
+    expect(summary).not.toBeNull();
+    expect(within(summary as HTMLElement).getByText(project.project_id)).toBeInTheDocument();
+    expect(within(summary as HTMLElement).getByText(projectPath)).toBeInTheDocument();
+    expect(within(summary as HTMLElement).getByText("無人機資安規範 1.0")).toBeInTheDocument();
+
+    await user.click(
+      within(summary as HTMLElement).getByRole("button", { name: "複製：專案識別碼" }),
+    );
+    expect(writeText).toHaveBeenCalledWith(project.project_id);
+    // 儲存狀態與外部上傳入口仍在同一列頁首。
+    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "外部上傳" })).toBeInTheDocument();
   });
 
   it("由總覽入口分別進入專案資訊與檢測作業", async () => {
@@ -153,64 +172,6 @@ describe("專案總覽預設入口", () => {
     expect(within(nav).getByRole("button", { name: "檢測工具" })).toHaveAttribute(
       "aria-current",
       "page",
-    );
-  });
-});
-
-describe("專案主導覽收合", () => {
-  it("收合切換以圖示按鈕呈現且保留完整名稱", async () => {
-    trackFetch();
-    const user = userEvent.setup();
-    renderWorkspace();
-
-    const collapseToggle = await screen.findByRole("button", { name: "收合主導覽" });
-    expect(collapseToggle.querySelector("svg")).not.toBeNull();
-    expect(collapseToggle.textContent).toBe("");
-    expect(collapseToggle).toHaveAttribute("aria-expanded", "true");
-
-    await user.click(collapseToggle);
-    const expandToggle = await screen.findByRole("button", { name: "展開主導覽" });
-    expect(expandToggle.querySelector("svg")).not.toBeNull();
-    expect(expandToggle.textContent).toBe("");
-    expect(expandToggle).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("進入檢測作業預設收合、離開後恢復展開且可手動控制", async () => {
-    trackFetch();
-    const user = userEvent.setup();
-    renderWorkspace();
-
-    expect(await screen.findByRole("button", { name: "收合主導覽" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-
-    await user.click(screen.getByRole("button", { name: "前往檢測作業" }));
-
-    const expandToggle = await screen.findByRole("button", { name: "展開主導覽" });
-    expect(expandToggle).toHaveAttribute("aria-expanded", "false");
-    let nav = screen.getByRole("navigation", { name: "專案主導覽" });
-    expect(within(nav).getByText("作業")).toBeInTheDocument();
-    expect(within(nav).queryByText("檢測作業")).not.toBeInTheDocument();
-
-    await user.click(expandToggle);
-    expect(screen.getByRole("button", { name: "收合主導覽" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-    nav = screen.getByRole("navigation", { name: "專案主導覽" });
-    expect(within(nav).getByText("檢測作業")).toBeInTheDocument();
-
-    await user.click(within(nav).getByRole("button", { name: "總覽" }));
-    expect(await screen.findByRole("button", { name: "收合主導覽" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-
-    await user.click(screen.getByRole("button", { name: "前往檢測作業" }));
-    expect(await screen.findByRole("button", { name: "展開主導覽" })).toHaveAttribute(
-      "aria-expanded",
-      "false",
     );
   });
 });

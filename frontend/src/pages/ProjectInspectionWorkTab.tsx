@@ -63,6 +63,7 @@ import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
 import { customPeriodIssue, formatPeriod, periodEquals, type PeriodIssue } from "../period";
 import { useAutosave, type AutosaveRecovery } from "../autosave";
 import { useUnsavedChanges } from "../useUnsavedChanges";
+import { useMediaQuery } from "../useMediaQuery";
 import { ProjectInspectionWorkCopy } from "./ProjectInspectionWorkCopy";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
@@ -115,6 +116,7 @@ import { draftInputProps, useNodeTextDraft } from "./inspectionTextDraft";
 import type { FigureActions, FigureTarget } from "./inspectionFigureNumbers";
 import { InspectionImageEditor } from "./InspectionImageEditor";
 import type { EditState } from "./imageEditState";
+import { useWorkspacePanels, type WorkspacePanels } from "./workspacePanels";
 
 /** 規範資料的測項名稱自帶編號（例如「6.2.1 身分鑑別」），而測項列另有編號 span。
   顯示名稱去掉前導編號，同一個編號不會在列上出現兩次；章節標題不受影響。 */
@@ -303,9 +305,12 @@ function ModeSwitcher({
 export function ProjectInspectionWorkTab({
   projectPath,
   onSelectionChange,
+  panels: providedPanels,
 }: {
   projectPath: string;
   onSelectionChange?: (testItemId: string | null, target: InspectionWorkTarget | null) => void;
+  /** 專案層保存的面板狀態；未提供時由本元件自行保存（票 35）。 */
+  panels?: WorkspacePanels;
 }) {
   const { t } = useTranslation();
   const workspaceQuery = useQuery({
@@ -325,6 +330,12 @@ export function ProjectInspectionWorkTab({
   // 右欄容器由工作台層渲染，作業編輯器把面板內容 portal 進去，
   // 讓流程問題、工具、判定、備註、期間與素材固定在畫布右側。
   const [sideHost, setSideHost] = useState<HTMLElement | null>(null);
+  // 頁首控制列容器：模式、對象、儲存狀態與低頻操作都收在同一列（票 35）。
+  const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
+  const internalPanels = useWorkspacePanels();
+  const panels = providedPanels ?? internalPanels;
+  const wide = useMediaQuery("(min-width: 1321px)");
+  const layoutMode = panels.compact ? "compact" : wide ? "wide" : "standard";
 
   // 專案工具頁籤以目前測項作為新增工具的預設加入測項。
   // 即時外部上傳提示也依此判斷目前是否停留在目的素材區。
@@ -363,6 +374,8 @@ export function ProjectInspectionWorkTab({
           ? previous
           : new Set(previous).add(chapterId),
     );
+    // 精簡版選定測項後收起覆蓋式測項導覽，把畫布還給使用者（票 35）。
+    panels.selectItem();
     requestSelection({ testItemId: item.test_item_id, target: defaultTarget(item) });
   }
 
@@ -388,111 +401,169 @@ export function ProjectInspectionWorkTab({
         .find((item) => item.test_item_id === selection.testItemId) ?? null)
     : null;
 
+  const workOpen = selectedItem !== null && selection !== null;
+  const itemDisplayName =
+    selectedItem === null ? "" : stripLeadingTestId(selectedItem.test_item_id, selectedItem.name);
+  const layoutClassName = [
+    "workbench-layout-a",
+    panels.itemNavigationOpen ? "" : " is-item-navigation-closed",
+    panels.materialPanelOpen ? "" : " is-material-panel-closed",
+    panels.activeOverlay === "items" ? " is-items-overlay-active" : "",
+  ].join("");
+
   return (
-    <div className="inspection-workbench">
-      <nav className="inspection-workbench__nav" aria-label={t("inspectionWork.navLabel")}>
-        {workspace.chapters.length === 0 && <p>{t("inspectionWork.emptyScope")}</p>}
-        {workspace.chapters.map((chapter) => {
-          const expanded = expandedChapters.has(chapter.chapter_id);
-          return (
-            <section
-              key={chapter.chapter_id}
-              className="inspection-workbench__chapter"
-              aria-label={`${chapter.chapter_id} ${chapter.name}`}
-            >
-              <h3>
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  onClick={() => toggleChapter(chapter.chapter_id)}
-                >
-                  {`${chapter.chapter_id} ${chapter.name}`}
-                </button>
-              </h3>
-              {expanded && (
-                <ul className="inspection-workbench__items">
-                  {chapter.test_items.map((item) => {
-                    const selected = selectedItem?.test_item_id === item.test_item_id;
-                    const statuses = item.works
-                      .filter((work) => work.is_active)
-                      .map((work) => ({
-                        target: work.target,
-                        status: work.status,
-                        label: `${t(`inspectionWork.targets.${work.target}`)} ${t(
-                          `inspectionWork.status.${work.status}`,
-                        )}`,
-                      }));
-                    const displayName = stripLeadingTestId(item.test_item_id, item.name);
-                    const rowLabel = [
-                      item.test_item_id,
-                      displayName,
-                      ...statuses.map((entry) => entry.label),
-                    ]
-                      .filter((part) => part !== "")
-                      .join(" ");
-                    return (
-                      <li key={item.test_item_id}>
-                        <button
-                          type="button"
-                          className="inspection-test-item"
-                          aria-pressed={selected}
-                          aria-label={rowLabel}
-                          onClick={() => selectItem(chapter.chapter_id, item)}
-                        >
-                          <span className="inspection-test-item__id">{item.test_item_id}</span>
-                          <span className="inspection-test-item__name">{displayName}</span>
-                          <span className="inspection-test-item__statuses">
-                            {statuses.map((entry) => (
-                              <span
-                                key={entry.target}
-                                className={`inspection-test-item__status inspection-test-item__status--${entry.status}`}
-                              >
-                                {entry.label}
-                              </span>
-                            ))}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-          );
-        })}
-      </nav>
+    <div className="inspection-workbench" data-layout={layoutMode}>
+      {workOpen && selectedItem !== null && selection !== null && (
+        <header className="inspection-work-header">
+          <div className="inspection-work-header__identity">
+            <span className="inspection-work-header__eyebrow">{t("inspectionWork.title")}</span>
+            <h2>
+              {t("inspectionWork.workTitle", {
+                testItemId: selectedItem.test_item_id,
+                target: t(`inspectionWork.targets.${selection.target}`),
+              })}
+            </h2>
+            {itemDisplayName !== "" && <p>{itemDisplayName}</p>}
+          </div>
+          {/* 模式、對象、儲存狀態與低頻操作由作業層 portal 進這一列。 */}
+          <div className="inspection-work-header__controls" ref={setControlsHost} />
+        </header>
+      )}
 
-      <div className="inspection-workbench__main">
-        {selectedItem === null || selection === null ? (
-          <p>{t("inspectionWork.selectHint")}</p>
-        ) : (
-          <WorkPane
-            projectPath={projectPath}
-            item={selectedItem}
-            target={selection.target}
-            projectTools={projectToolsQuery.data?.tools ?? []}
-            toolsLoadFailed={projectToolsQuery.isError}
-            sideHost={sideHost}
-            onTargetChange={(target) =>
-              requestSelection({ testItemId: selectedItem.test_item_id, target })
-            }
-            onBlockedChange={setBlocked}
-          />
-        )}
+      <div className={layoutClassName}>
+        <nav className="item-navigation" aria-label={t("inspectionWork.navLabel")}>
+          <div className="item-navigation-heading">
+            <strong>{t("inspectionWork.itemNavToggle")}</strong>
+          </div>
+          {workspace.chapters.length === 0 && <p>{t("inspectionWork.emptyScope")}</p>}
+          {workspace.chapters.map((chapter) => {
+            const expanded = expandedChapters.has(chapter.chapter_id);
+            return (
+              <section
+                key={chapter.chapter_id}
+                className="inspection-workbench__chapter"
+                aria-label={`${chapter.chapter_id} ${chapter.name}`}
+              >
+                <h3>
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    onClick={() => toggleChapter(chapter.chapter_id)}
+                  >
+                    {`${chapter.chapter_id} ${chapter.name}`}
+                  </button>
+                </h3>
+                {expanded && (
+                  <ul className="inspection-workbench__items">
+                    {chapter.test_items.map((item) => {
+                      const selected = selectedItem?.test_item_id === item.test_item_id;
+                      const statuses = item.works
+                        .filter((work) => work.is_active)
+                        .map((work) => ({
+                          target: work.target,
+                          status: work.status,
+                          label: `${t(`inspectionWork.targets.${work.target}`)} ${t(
+                            `inspectionWork.status.${work.status}`,
+                          )}`,
+                        }));
+                      const displayName = stripLeadingTestId(item.test_item_id, item.name);
+                      const rowLabel = [
+                        item.test_item_id,
+                        displayName,
+                        ...statuses.map((entry) => entry.label),
+                      ]
+                        .filter((part) => part !== "")
+                        .join(" ");
+                      return (
+                        <li key={item.test_item_id}>
+                          <button
+                            type="button"
+                            className="inspection-test-item"
+                            aria-pressed={selected}
+                            aria-label={rowLabel}
+                            onClick={() => selectItem(chapter.chapter_id, item)}
+                          >
+                            <span className="inspection-test-item__id">{item.test_item_id}</span>
+                            <span className="inspection-test-item__name">{displayName}</span>
+                            <span className="inspection-test-item__statuses">
+                              {statuses.map((entry) => (
+                                <span
+                                  key={entry.target}
+                                  className={`inspection-test-item__status inspection-test-item__status--${entry.status}`}
+                                >
+                                  {entry.label}
+                                </span>
+                              ))}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            );
+          })}
+        </nav>
+
+        <div className="inspection-canvas-shell">
+          {/* 兩顆切換鈕固定浮在畫布可視區角落，位於 React Flow transform 之外，
+              覆蓋面板展開時仍在最上層，可用同一顆按鈕關閉（票 35）。 */}
+          <Button
+            size="small"
+            type={panels.itemNavigationOpen ? "primary" : "default"}
+            aria-pressed={panels.itemNavigationOpen}
+            aria-label={t("inspectionWork.itemNavToggle")}
+            className="canvas-panel-toggle canvas-panel-toggle--start"
+            onClick={panels.toggleItemNavigation}
+          >
+            {t("inspectionWork.itemNavToggle")}
+          </Button>
+          <Button
+            size="small"
+            type={panels.materialPanelOpen ? "primary" : "default"}
+            aria-pressed={panels.materialPanelOpen}
+            aria-label={t("inspectionWork.materialsToggle")}
+            className="canvas-panel-toggle canvas-panel-toggle--end"
+            onClick={panels.toggleMaterialPanel}
+          >
+            {t("inspectionWork.materialsToggle")}
+          </Button>
+
+          <div className="inspection-workbench__main">
+            {selectedItem === null || selection === null ? (
+              <p>{t("inspectionWork.selectHint")}</p>
+            ) : (
+              <WorkPane
+                projectPath={projectPath}
+                item={selectedItem}
+                target={selection.target}
+                projectTools={projectToolsQuery.data?.tools ?? []}
+                toolsLoadFailed={projectToolsQuery.isError}
+                sideHost={sideHost}
+                controlsHost={controlsHost}
+                onTargetChange={(target) =>
+                  requestSelection({ testItemId: selectedItem.test_item_id, target })
+                }
+                onBlockedChange={setBlocked}
+              />
+            )}
+          </div>
+        </div>
+
+        <aside
+          className="material-panel"
+          aria-label={t("inspectionWork.sidePanelLabel")}
+          ref={setSideHost}
+        >
+          {selectedItem === null || selection === null ? (
+            <>
+              <h3>{t("inspectionWork.sidePanelLabel")}</h3>
+              <p>{t("inspectionWork.sidePanelHint")}</p>
+            </>
+          ) : null}
+        </aside>
       </div>
-
-      <aside
-        className="inspection-workbench__side"
-        aria-label={t("inspectionWork.sidePanelLabel")}
-        ref={setSideHost}
-      >
-        {selectedItem === null || selection === null ? (
-          <>
-            <h3>{t("inspectionWork.sidePanelLabel")}</h3>
-            <p>{t("inspectionWork.sidePanelHint")}</p>
-          </>
-        ) : null}
-      </aside>
       {pendingSelection !== null && (
         <Modal
           open
@@ -520,6 +591,7 @@ function WorkPane({
   projectTools,
   toolsLoadFailed,
   sideHost,
+  controlsHost,
   onTargetChange,
   onBlockedChange,
 }: {
@@ -529,6 +601,7 @@ function WorkPane({
   projectTools: ProjectTool[];
   toolsLoadFailed: boolean;
   sideHost: HTMLElement | null;
+  controlsHost: HTMLElement | null;
   onTargetChange: (target: InspectionWorkTarget) => void;
   onBlockedChange: (blocked: boolean) => void;
 }) {
@@ -560,14 +633,9 @@ function WorkPane({
     />
   ) : null;
 
-  return (
-    <section aria-label={t("inspectionWork.workLabel")}>
-      <h3>
-        {t("inspectionWork.workTitle", {
-          testItemId: item.test_item_id,
-          target: t(`inspectionWork.targets.${target}`),
-        })}
-      </h3>
+  // 模式、對象與低頻的流程複製集中在頁首控制列；測項標題已由工作台頁首顯示。
+  const controls = (
+    <>
       {item.targets.length > 1 && (
         <ModeSwitcher
           projectPath={projectPath}
@@ -587,7 +655,7 @@ function WorkPane({
           aria-label={t("inspectionWork.targetLabel")}
         />
       ) : (
-        <p>{t(`inspectionWork.targets.${target}`)}</p>
+        <p className="inspection-work-header__target">{t(`inspectionWork.targets.${target}`)}</p>
       )}
 
       <ProjectInspectionWorkCopy
@@ -609,9 +677,14 @@ function WorkPane({
           });
         }}
       />
+    </>
+  );
 
-      {sideStatus !== null &&
-        (sideHost !== null ? createPortal(sideStatus, sideHost) : sideStatus)}
+  return (
+    <section aria-label={t("inspectionWork.workLabel")}>
+      {controlsHost !== null ? createPortal(controls, controlsHost) : controls}
+
+      {sideStatus !== null && (sideHost !== null ? createPortal(sideStatus, sideHost) : sideStatus)}
       {workQuery.isSuccess && (
         <WorkEditor
           key={`${workQuery.data.work_id}-${copyEpoch}`}
@@ -620,6 +693,7 @@ function WorkPane({
           projectTools={projectTools}
           toolsLoadFailed={toolsLoadFailed}
           sideHost={sideHost}
+          controlsHost={controlsHost}
           copyTargets={activeTargets
             .map((work) => work.target)
             .filter((workTarget) => workTarget !== target)}
@@ -859,6 +933,7 @@ function WorkEditor({
   projectTools,
   toolsLoadFailed,
   sideHost,
+  controlsHost,
   copyTargets,
   onSaved,
   onBlockedChange,
@@ -868,6 +943,7 @@ function WorkEditor({
   projectTools: ProjectTool[];
   toolsLoadFailed: boolean;
   sideHost: HTMLElement | null;
+  controlsHost: HTMLElement | null;
   copyTargets: InspectionWorkTarget[];
   onSaved: (work: InspectionWorkResponse) => void;
   onBlockedChange: (blocked: boolean) => void;
@@ -1436,14 +1512,7 @@ function WorkEditor({
     blur inside an open IME composition has to wait for compositionend. */
   function scheduleNoteValue(committed: string): void {
     if (committed !== work.note) {
-      scheduleSnapshot(
-        committed,
-        structureRef.current,
-        toolsState,
-        toolIds,
-        draftPeriod,
-        judgment,
-      );
+      scheduleSnapshot(committed, structureRef.current, toolsState, toolIds, draftPeriod, judgment);
     }
   }
 
@@ -2529,8 +2598,9 @@ function WorkEditor({
     scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, nextJudgment);
   }
 
-  return (
-    <div>
+  // 儲存狀態與管理欄位入口固定在頁首控制列，畫布上方不再另占一列（票 35）。
+  const headerControls = (
+    <>
       <Tag
         color={
           displayState === "saved"
@@ -2545,6 +2615,22 @@ function WorkEditor({
       >
         {t(`inspectionWork.saveState.${displayState}`)}
       </Tag>
+      <Button
+        onMouseDown={() => {
+          // Captured before the click moves focus into the trigger itself.
+          panelTriggerRef.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onClick={() => setFieldPanelOpen(true)}
+      >
+        {t("inspectionWork.fields.manage")}
+      </Button>
+    </>
+  );
+
+  return (
+    <div className="inspection-work-editor">
+      {controlsHost !== null ? createPortal(headerControls, controlsHost) : headerControls}
       {phase === "failed" && error !== null && (
         <Alert
           type="error"
@@ -2566,16 +2652,6 @@ function WorkEditor({
           }
         />
       )}
-      <Button
-        onMouseDown={() => {
-          // Captured before the click moves focus into the trigger itself.
-          panelTriggerRef.current =
-            document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        }}
-        onClick={() => setFieldPanelOpen(true)}
-      >
-        {t("inspectionWork.fields.manage")}
-      </Button>
       <ProjectInspectionWorkFields
         open={fieldPanelOpen}
         onClose={() => {
