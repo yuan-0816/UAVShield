@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { TOOLBAR_COLLAPSE_CONTAINER_PX } from "./layoutBreakpoints";
+
 /** 畫布樣式的回歸防護：jsdom 無法呈現真實幾何，這裡直接驗證樣式來源。
 
   根因四（ui-review-vs-prototype.md 第二節）：情境框不透明白底蓋住 React Flow
@@ -96,7 +98,9 @@ describe("畫布角落切換鈕與浮動工具列（票 35）", () => {
   });
 
   it("畫布不夠寬時低頻操作收進「更多」", () => {
-    const query = styles.slice(styles.indexOf("@container (max-width: 980px)"));
+    const at = styles.indexOf(`@container (max-width: ${TOOLBAR_COLLAPSE_CONTAINER_PX}px)`);
+    expect(at, "工具列收合的 @container 門檻應與 layoutBreakpoints 一致").toBeGreaterThanOrEqual(0);
+    const query = styles.slice(at);
     expect(query).toContain(".toolbar-secondary");
     expect(query).toContain(".canvas-toolbar-more");
     expect(query).toContain("display: inline-flex");

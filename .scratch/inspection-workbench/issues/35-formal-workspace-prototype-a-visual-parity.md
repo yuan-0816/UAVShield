@@ -114,3 +114,11 @@
 - **第 5 輪**：`prettier --check`（改動檔案）／`tsc`／`eslint`／`vite build` 全綠，`dist` 無 Prototype；Vitest 逐檔 `styles.test.ts`（13）、`App.test.tsx`（5）、`ProjectWorkspaceNavigation.test.tsx`（5）全過；`project-workspace-layout.spec.ts` 新增 940px viewport 後先紅燈（實測 `scrollWidth 387 > clientWidth 354`，證實規格軸發現），修正 CSS 後該檔 2/2 通過；Playwright 全量 37/37。
 
 註：e2e 是對 `dist` 靜態檔執行（`playwright.config.ts` 的 `--static-dir dist`），每次 CSS 改動後都先 `npx vite build` 再跑，避免測到過時的產物。
+
+#### 第六輪（確認輪）雙軸審查回應（同日）
+
+- **規格軸零發現**：缺失／不對與 scope creep 兩類皆無，逐條對照票 1–9 與驗收 1、3、5、9 均成立。
+- **標準軸：`layoutBreakpoints.ts` 註解再次失實**。原稱「TypeScript 側只在這裡寫死數字」，但 e2e 與 `styles.test.ts` 也各自寫死。改成把常數改為可匯入的數值（`COMPACT_HEADER_PX`／`COMPACT_LAYOUT_PX`／`WIDE_LAYOUT_PX`／`TOOLBAR_COLLAPSE_CONTAINER_PX`，查詢字串由數值組成），e2e 佈局規格與 `styles.test.ts` 的 `@container` 門檻都改引用這些常數，註解改為「`src` 生產碼只在這裡寫死數字」。
+- **標準軸：`workspace-helpers` 用 `/更多/` 模糊比對再 `.first()`**，可能誤中工具列的「畫布更多操作」。改為直接定位頁首的 `.app-header-more`（兩處：外部上傳入口與系統管理入口）。
+- **判定不改**：`useWorkspacePanelsState` 在 context 已提供時仍執行一次 fallback hook，是 Rules of Hooks 的必然（hook 必須無條件呼叫），狀態不會被使用。
+- **第六輪驗證**：`prettier --check`／`tsc`／`eslint`／`vite build` 全綠；`styles.test.ts` 13/13；Playwright 全量 37/37（佈局規格標題同步改為「四種 viewport」）。

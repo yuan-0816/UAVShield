@@ -3,12 +3,14 @@ import path from "node:path";
 
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
+import { COMPACT_LAYOUT_PX, WIDE_LAYOUT_PX } from "../src/layoutBreakpoints";
+
 /**
- * 票 35 佈局驗收：正式專案工作區在 1600×900、1200×800、800×700 三種 viewport
- * 下 document 沒有水平或垂直捲軸、專案頁首維持單列、兩側面板依規格常駐或
- * 覆蓋、素材與工具預設展開、畫布左右上角切換按鈕固定在可視區且位在覆蓋面板
- * 之上、底部浮動工具列不折行也不出現水平捲軸，面板開合後畫布中心點與縮放
- * 比例保持不變。全部只操作正式路由與正式 API。
+ * 票 35 佈局驗收：正式專案工作區在 1600×900、1200×800、940×800 與 800×700
+ * 四種 viewport 下 document 沒有水平或垂直捲軸、專案頁首維持單列、兩側面板
+ * 依規格常駐或覆蓋、素材與工具預設展開、畫布左右上角切換按鈕固定在可視區且
+ * 位在覆蓋面板之上、底部浮動工具列不折行也不出現水平捲軸，面板開合後畫布
+ * 中心點與縮放比例保持不變。全部只操作正式路由與正式 API。
  */
 const parentRoot = path.resolve("test-results/e2e-workspace-layout");
 
@@ -255,7 +257,7 @@ async function cornerState(
   }, side);
 }
 
-test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台佈局", async ({ page, request }) => {
+test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台佈局", async ({ page, request }) => {
   test.setTimeout(120_000);
   await seedCatalog(request);
   const standardVersionId = await seedActiveStandard(request);
@@ -281,7 +283,7 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
     await expect(itemsToggle).toBeVisible();
     const itemNavigation = page.getByRole("navigation", { name: "章節與測項導覽" });
     // 精簡版（<=900px）兩側都是覆蓋面板且測項導覽預設收起，先展開再選測項。
-    if (viewport.width <= 900) {
+    if (viewport.width <= COMPACT_LAYOUT_PX) {
       await itemsToggle.click();
     }
     await expect(itemNavigation).toBeVisible();
@@ -317,7 +319,7 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
     await expect(materialsToggle).toHaveAttribute("aria-pressed", "true");
     await expect(itemsToggle).toHaveAttribute(
       "aria-pressed",
-      viewport.width <= 900 ? "false" : "true",
+      viewport.width <= COMPACT_LAYOUT_PX ? "false" : "true",
     );
     const rightCorner = await cornerState(page, "素材與工具", "right");
     expect(rightCorner.atCorner, `素材與工具按鈕位置 @${viewport.width}px`).toBe(true);
@@ -335,11 +337,11 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
     const navPosition = await page
       .locator(".item-navigation")
       .evaluate((element) => window.getComputedStyle(element).position);
-    if (viewport.width > 1320) {
+    if (viewport.width >= WIDE_LAYOUT_PX) {
       expect(layoutMode, "寬版").toBe("wide");
       expect(materialPosition, "素材與工具應為常駐欄").not.toBe("absolute");
       expect(navPosition, "測項導覽應為常駐欄").not.toBe("absolute");
-    } else if (viewport.width > 900) {
+    } else if (viewport.width > COMPACT_LAYOUT_PX) {
       expect(layoutMode, "一般版").toBe("standard");
       expect(materialPosition, "素材與工具應為覆蓋面板").toBe("absolute");
       expect(navPosition, "測項導覽應為常駐欄").not.toBe("absolute");
@@ -413,7 +415,7 @@ test("專案工作區在三種 viewport 下符合單列頁首與浮動工作台�
     }
 
     // 精簡版：開啟測項導覽時，工具列不得被左側覆蓋面板遮住（票 35 驗收 7）。
-    if (viewport.width <= 900) {
+    if (viewport.width <= COMPACT_LAYOUT_PX) {
       await itemsToggle.click();
       await expect(itemNavigation).toBeVisible();
       const navBox = await itemNavigation.boundingBox();

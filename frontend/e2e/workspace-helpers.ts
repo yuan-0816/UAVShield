@@ -31,7 +31,7 @@ export async function openExternalUpload(page: Page): Promise<void> {
     await direct.first().click();
     return;
   }
-  await page.getByRole("button", { name: /更多/ }).first().click();
+  await page.locator(".app-header-more").click();
   await page.getByRole("menuitem", { name: "外部上傳" }).click();
 }
 
@@ -60,7 +60,7 @@ export async function clickManagementEntry(page: Page, name: string): Promise<vo
   const trigger = page.getByRole("button", { name: "系統管理", exact: true });
   const entry = (await trigger.isVisible().catch(() => false))
     ? trigger
-    : page.getByRole("button", { name: /更多/ }).first();
+    : page.locator(".app-header-more");
   await entry.click();
   await page.locator(".ant-dropdown-menu:visible").getByText(name, { exact: true }).click();
 }
