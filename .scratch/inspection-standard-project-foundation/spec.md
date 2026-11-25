@@ -332,7 +332,7 @@ Status: resolved
 
 ## Further Notes
 
-- `GLOSSARY.md` is the canonical domain vocabulary and detailed behavior source. The ADR set is authoritative for irreversible architecture and persistence choices; this spec does not override them.
+- `GLOSSARY.md` is the canonical domain vocabulary. This spec is the detailed behavior source for this milestone, while the ADR set remains authoritative for irreversible architecture and persistence choices.
 - The technology baseline and both 2026-10-28 validation records are primary engineering inputs. The OOXML and native-picker results are proven constraints, not suggestions to re-evaluate during ordinary implementation.
 - The repository currently contains planning documents but no formal frontend or backend application. Ticket breakdown should therefore begin with the smallest runnable vertical foundation and then deliver demonstrable end-to-end behavior rather than separate backend-only and frontend-only phases.
 - Actual customer field definitions, current Tags, self-declaration template content, and inspection-standard content are administrator-managed data. Development and automated testing use controlled fixtures rather than hard-coding one customer form into the product.

@@ -20,7 +20,7 @@
 2026-11-04：
 
 - 由 `.scratch/tracker-and-doc-reconciliation/issues/01-reconcile-resolved-tickets-and-docs.md` 稽核發現。
-- `GLOSSARY.md` 要求維護者可展開查看每個實際控制項；現行前端只彙總標題並顯示第一筆非空附近文字，掃描 API 則已保留完整 `controls` 資料。
+- 本功能規格要求維護者可展開查看每個實際控制項；現行前端只彙總標題並顯示第一筆非空附近文字，掃描 API 則已保留完整 `controls` 資料。
 
 2026-11-05（實作完成）：
 
