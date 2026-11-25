@@ -2074,7 +2074,7 @@ function CanvasFlow({
       : null;
 
   return (
-    <div className="inspection-work-canvas">
+    <div className="inspection-work-canvas" data-panning={ctrlHeld ? "true" : "false"}>
       <div className="inspection-work-canvas__flow">
         <ReactFlow
           nodes={nodes}
@@ -2095,6 +2095,7 @@ function CanvasFlow({
           selectionOnDrag={!ctrlHeld}
           selectionKeyCode={null}
           panOnDrag={ctrlHeld}
+          panActivationKeyCode="Control"
           fitView
           minZoom={0.2}
           deleteKeyCode={null}

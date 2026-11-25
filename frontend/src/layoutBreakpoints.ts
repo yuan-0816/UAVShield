@@ -16,6 +16,3 @@ export const COMPACT_LAYOUT_QUERY = `(max-width: ${COMPACT_LAYOUT_PX}px)`;
 /** 檢測作業切到寬版（三欄常駐）的寬度；介於兩者之間是一般版。 */
 export const WIDE_LAYOUT_PX = 1321;
 export const WIDE_LAYOUT_QUERY = `(min-width: ${WIDE_LAYOUT_PX}px)`;
-
-/** 畫布容器窄到此值時，工具列把低頻操作收進「更多」（CSS 的 @container 門檻）。 */
-export const TOOLBAR_COLLAPSE_CONTAINER_PX = 980;

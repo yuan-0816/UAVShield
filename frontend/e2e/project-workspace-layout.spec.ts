@@ -9,7 +9,7 @@ import { COMPACT_LAYOUT_PX, WIDE_LAYOUT_PX } from "../src/layoutBreakpoints";
  * 票 35 佈局驗收：正式專案工作區在 1600×900、1200×800、940×800 與 800×700
  * 四種 viewport 下 document 沒有水平或垂直捲軸、專案頁首維持單列、兩側面板
  * 依規格常駐或覆蓋、素材與工具預設展開、畫布左右上角切換按鈕固定在可視區且
- * 位在覆蓋面板之上、底部浮動工具列不折行也不出現水平捲軸，面板開合後畫布
+ * 位在覆蓋面板之上、底部浮動工具列群組可換列但不水平捲動，面板開合後畫布
  * 中心點與縮放比例保持不變。全部只操作正式路由與正式 API。
  */
 const parentRoot = path.resolve("test-results/e2e-workspace-layout");
@@ -289,8 +289,27 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
     await expect(itemNavigation).toBeVisible();
     await itemNavigation.getByRole("button", { name: "6 無人機系統" }).click();
     await itemNavigation.getByRole("button", { name: /機體盤查/ }).click();
-    await expect(page.getByRole("heading", { name: "測項 6.1.1・UAV" })).toBeVisible();
+    const workTitle = "測項 6.1.1 機體盤查・UAV";
+    await expect(page.getByRole("heading", { name: workTitle })).toBeVisible();
+    const headerTitle = page.locator(".inspection-work-header__title");
+    await expect(headerTitle).toHaveText(workTitle);
+    await expect(headerTitle).toHaveAttribute("title", workTitle);
     expectNoDocumentScroll(await documentScroll(page), viewport);
+
+    // 標題維持單行、完整名稱可取得，頁首不再保留三層文字的 74px 固定高度。
+    const titleMetrics = await headerTitle.evaluate((element) => ({
+      whiteSpace: window.getComputedStyle(element).whiteSpace,
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+    }));
+    expect(titleMetrics.whiteSpace, `標題單行 @${viewport.width}px`).toBe("nowrap");
+    expect(titleMetrics.scrollHeight, `標題換行 @${viewport.width}px`).toBeLessThanOrEqual(
+      titleMetrics.clientHeight + 1,
+    );
+    const headerBox = await page.locator(".inspection-work-header").boundingBox();
+    expect(headerBox?.height ?? 0, `頁首高度 @${viewport.width}px`).toBeLessThan(
+      viewport.width >= 1200 ? 60 : 100,
+    );
 
     // 作業控制最多兩列：頁首控制列的換行行數在四種視窗都不能超過兩列。
     // 用中心點分組而不是 top：容器是 align-items:center，同一列的不同高度
@@ -307,6 +326,21 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
         return rows.size;
       });
     expect(controlLines, `頁首控制列行數 @${viewport.width}px`).toBeLessThanOrEqual(2);
+
+    if (viewport.width >= 1200) {
+      const headerRows = await page.locator(".inspection-work-header").evaluate((element) => {
+        const title = element.querySelector(".inspection-work-header__title");
+        const controls = element.querySelector(".inspection-work-header__controls");
+        const centerOf = (node: Element): number => {
+          const box = node.getBoundingClientRect();
+          return box.top + box.height / 2;
+        };
+        return title !== null && controls !== null
+          ? Math.abs(centerOf(title) - centerOf(controls))
+          : Number.POSITIVE_INFINITY;
+      });
+      expect(headerRows, `身分與控制同列 @${viewport.width}px`).toBeLessThan(6);
+    }
 
     // 驗收 8：測項名稱必須持續可見，矮視窗也不收（票 35）。
     await expect(
@@ -359,7 +393,7 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
       `素材與工具不得整塊移到畫布下方 @${viewport.width}px`,
     ).toBe(true);
 
-    // 底部浮動工具列：不折行、不出現水平捲軸，完成檢測維持可見。
+    // 底部浮動工具列：群組可換成第二列、不出現水平捲軸，完成檢測維持可見。
     const toolbar = page.locator(".inspection-canvas-toolbar");
     await expect(page.getByRole("toolbar", { name: "畫布工具列" })).toBeVisible();
     // 工具列按鈕可直接點擊：不被頁首、圖例或覆蓋面板遮蔽；
@@ -380,24 +414,68 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
       await materialsToggle.boundingBox(),
       `素材與工具縮放後位置 @${viewport.width}px`,
     ).toEqual(cornerBefore.end);
-    const toolbarBox = await toolbar.evaluate((element) => ({
-      scrollWidth: element.scrollWidth,
-      clientWidth: element.clientWidth,
-      wrap: window.getComputedStyle(element.querySelector(".inspection-canvas-toolbar__row")!)
-        .flexWrap,
-      overflowX: window.getComputedStyle(element).overflowX,
-      position: window.getComputedStyle(element).position,
-    }));
+    const toolbarBox = await toolbar.evaluate((element) => {
+      const rows = new Set(
+        Array.from(element.querySelectorAll(".inspection-canvas-toolbar__group")).map((group) => {
+          const box = group.getBoundingClientRect();
+          return Math.round(box.top + box.height / 2);
+        }),
+      );
+      return {
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+        rows: rows.size,
+        wrap: window.getComputedStyle(element.querySelector(".inspection-canvas-toolbar__row")!)
+          .flexWrap,
+        overflowX: window.getComputedStyle(element).overflowX,
+        position: window.getComputedStyle(element).position,
+      };
+    });
     // 畫布必須真的吃到欄高（0 高度會讓工具列跑到頁首上方）。
     const flowBox = await page.locator(".inspection-work-canvas__flow").boundingBox();
     expect(flowBox?.height ?? 0, `畫布高度 @${viewport.width}px`).toBeGreaterThan(300);
     expect(toolbarBox.position).toBe("absolute");
-    expect(toolbarBox.wrap).toBe("nowrap");
+    expect(toolbarBox.wrap).toBe("wrap");
+    expect(toolbarBox.rows, `工具列列數 @${viewport.width}px`).toBeLessThanOrEqual(2);
+    if (viewport.width >= 1200) {
+      expect(toolbarBox.rows, `寬畫布工具列單列 @${viewport.width}px`).toBe(1);
+    }
     expect(toolbarBox.overflowX).not.toBe("auto");
     expect(toolbarBox.scrollWidth, `工具列水平溢位 @${viewport.width}px`).toBeLessThanOrEqual(
       toolbarBox.clientWidth,
     );
+    // 所有命令直接可見，沒有「更多」、沒有被隱藏的命令。
+    for (const command of [
+      "復原",
+      "重做",
+      "縮小",
+      "放大",
+      "顯示全部",
+      "自動排列目前情境",
+      "自動排列全部",
+      "新增情境",
+      "已移除情境",
+      "完成檢測",
+    ]) {
+      await expect(
+        toolbar.getByRole("button", { name: command }),
+        `${command} @${viewport.width}px`,
+      ).toBeVisible();
+    }
+    await expect(toolbar.getByRole("combobox", { name: "情境定位" })).toBeVisible();
+    await expect(toolbar.getByRole("button", { name: /流程問題/ })).toBeVisible();
+    await expect(toolbar.getByRole("button", { name: "畫布更多操作" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "完成檢測" })).toBeVisible();
+
+    // 圖示按鈕的提示同時支援滑鼠懸浮與鍵盤聚焦（只在寬版驗一次）。
+    if (viewport.width === 1600) {
+      const zoomIn = toolbar.getByRole("button", { name: "放大" });
+      await zoomIn.hover();
+      await expect(page.getByRole("tooltip").filter({ hasText: "放大" })).toBeVisible();
+      await page.mouse.move(0, 0);
+      await zoomIn.focus();
+      await expect(page.getByRole("tooltip").filter({ hasText: "放大" })).toBeVisible();
+    }
 
     // 素材覆蓋面板打開時，工具列整段必須落在面板左緣之前（票 35 驗收 7）。
     const materialPositionNow = await page
@@ -467,7 +545,7 @@ test("跨 viewport 切換布局模式後畫布中心點與縮放比例保持不�
   await expect(itemNavigation).toBeVisible();
   await itemNavigation.getByRole("button", { name: "6 無人機系統" }).click();
   await itemNavigation.getByRole("button", { name: /機體盤查/ }).click();
-  await expect(page.getByRole("heading", { name: "測項 6.1.1・UAV" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
 
   // 等進入時的 fitView 結束，再取基準視角。
   await page.waitForTimeout(500);

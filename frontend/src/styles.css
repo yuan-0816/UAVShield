@@ -1314,7 +1314,7 @@ body {
   pointer-events: none;
 }
 
-/* 工具列固定浮在畫布底部中央：不折行、不出現水平捲軸（票 35）。 */
+/* 工具列固定浮在畫布底部中央：群組可換成第二列，但不出現水平捲軸（票 05）。 */
 .inspection-canvas-toolbar {
   position: absolute;
   bottom: 16px;
