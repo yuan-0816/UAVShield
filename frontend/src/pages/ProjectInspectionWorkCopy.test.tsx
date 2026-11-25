@@ -224,7 +224,7 @@ describe("流程結構複製", () => {
       destination_target: "UAV",
       overwrite: false,
     });
-    expect(await screen.findByText("測項 6.1.2・UAV")).toBeInTheDocument();
+    expect(await screen.findByText("測項 6.1.2 地面站盤查・UAV")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -271,7 +271,7 @@ describe("流程結構複製", () => {
       destination_target: "UAV",
       overwrite: true,
     });
-    expect(await screen.findByText("測項 6.1.2・UAV")).toBeInTheDocument();
+    expect(await screen.findByText("測項 6.1.2 地面站盤查・UAV")).toBeInTheDocument();
   });
 
   it("複製到共同作業時必須明確選擇 UAV 或 GCS 其中一份作為來源", async () => {

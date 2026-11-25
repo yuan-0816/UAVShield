@@ -99,7 +99,7 @@ function renderTab() {
 async function openWork(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
   await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
-  await screen.findByRole("heading", { name: "測項 6.1.1・UAV" });
+  await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" });
 }
 
 afterEach(() => {

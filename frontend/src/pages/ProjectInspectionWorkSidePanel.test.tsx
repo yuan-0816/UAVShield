@@ -275,7 +275,7 @@ describe("右側素材與作業面板", () => {
     const gcsRadio = screen.getByRole("radio", { name: "GCS" });
     await user.click(gcsRadio.closest("label") ?? gcsRadio);
 
-    await screen.findByRole("heading", { name: "測項 6.1.1・GCS" });
+    await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・GCS" });
     const gcsTools = await within(aside).findByRole("region", { name: "本作業使用工具" });
     expect(await within(gcsTools).findByRole("radio", { name: "未使用工具（N/A）" })).toBeChecked();
     const gcsJudgment = await within(aside).findByRole("region", { name: "本作業判定" });

@@ -180,6 +180,37 @@ describe("檢測作業頁籤", () => {
     expect(screen.getByText("請選擇一個測項以載入檢測作業")).toBeInTheDocument();
   });
 
+  it("頁首以單一標題呈現測項編號、名稱與對象，不再顯示眉列或獨立名稱", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/workspace")) {
+        return jsonResponse(workspaceBody);
+      }
+      if (url.includes("/api/inspection-work/work")) {
+        return jsonResponse(workBody({ note: "", revision: 3 }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    renderTab();
+
+    await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
+    await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+
+    const header = document.querySelector(".inspection-work-header");
+    expect(header).toBeInstanceOf(HTMLElement);
+    if (!(header instanceof HTMLElement)) return;
+    const heading = within(header).getByRole("heading", { level: 2 });
+    expect(heading).toHaveTextContent("測項 6.1.1 機體盤查・UAV");
+    expect(heading).toHaveAttribute("title", "測項 6.1.1 機體盤查・UAV");
+    expect(header.querySelector(".inspection-work-header__eyebrow")).toBeNull();
+    expect(within(header).queryByText("檢測作業")).toBeNull();
+    expect(within(header).getAllByText(/機體盤查/)).toHaveLength(1);
+    expect(header.querySelectorAll("p").length).toBeLessThanOrEqual(3);
+    expect(within(header).getByText("已儲存")).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "作業更多操作" })).toBeInTheDocument();
+  });
+
   it("選擇測項後載入作業並修改備註送出保存", async () => {
     const putBodies: Record<string, unknown>[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -407,18 +438,18 @@ describe("檢測作業頁籤", () => {
     await user.click(screen.getByRole("button", { name: /地面站盤查/ }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("尚有未儲存的變更")).toBeInTheDocument();
-    expect(screen.getByText("測項 6.1.1・UAV")).toBeInTheDocument();
+    expect(screen.getByText("測項 6.1.1 機體盤查・UAV")).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("button", { name: "繼續編輯" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByText("測項 6.1.1・UAV")).toBeInTheDocument();
+    expect(screen.getByText("測項 6.1.1 機體盤查・UAV")).toBeInTheDocument();
     expect(input).toHaveValue("尚未儲存的內容");
 
     await user.click(screen.getByRole("button", { name: /地面站盤查/ }));
     const secondDialog = await screen.findByRole("dialog");
     await user.click(within(secondDialog).getByRole("button", { name: "放棄變更並離開" }));
 
-    expect(await screen.findByText("測項 6.1.2・UAV")).toBeInTheDocument();
+    expect(await screen.findByText("測項 6.1.2 地面站盤查・UAV")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -865,7 +896,7 @@ describe("作業工具選擇", () => {
     expect(onSelectionChange).toHaveBeenCalledWith(null, null);
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
-    expect(await screen.findByRole("heading", { name: "測項 6.1.1・UAV" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeInTheDocument();
     expect(onSelectionChange).toHaveBeenLastCalledWith("6.1.1", "UAV");
   });
 });

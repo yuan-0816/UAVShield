@@ -218,7 +218,7 @@ describe("檢測方式二態滑桿", () => {
       mode: "joint",
     });
 
-    expect(await screen.findByText("測項 6.1.2・UAV＋GCS")).toBeInTheDocument();
+    expect(await screen.findByText("測項 6.1.2 地面站盤查・UAV＋GCS")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "UAV＋GCS 共同檢測" })).toBeChecked();
   });
@@ -231,7 +231,7 @@ describe("檢測方式二態滑桿", () => {
 
     await user.click(await screen.findByRole("button", { name: /地面站盤查/ }));
 
-    expect(await screen.findByText("測項 6.1.2・UAV＋GCS")).toBeInTheDocument();
+    expect(await screen.findByText("測項 6.1.2 地面站盤查・UAV＋GCS")).toBeInTheDocument();
     expect(workGets.some((url) => url.includes("target=UAV_GCS"))).toBe(true);
     expect(screen.queryByRole("radio", { name: "GCS" })).not.toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "UAV＋GCS 共同檢測" })).toBeChecked();
@@ -245,7 +245,7 @@ describe("檢測方式二態滑桿", () => {
 
     await user.click(await screen.findByRole("button", { name: /地面站盤查/ }));
 
-    expect(await screen.findByText("測項 6.1.2・UAV")).toBeInTheDocument();
+    expect(await screen.findByText("測項 6.1.2 地面站盤查・UAV")).toBeInTheDocument();
     expect(workGets.some((url) => url.includes("target=UAV"))).toBe(true);
   });
 
@@ -276,7 +276,7 @@ describe("檢測方式二態滑桿", () => {
     await user.click(within(dialog).getByRole("button", { name: "確認切換" }));
     expect(modeCalls).toHaveLength(1);
     expect(modeCalls[0]).toMatchObject({ test_item_id: "6.1.2", mode: "separate" });
-    expect(await screen.findByText("測項 6.1.2・UAV")).toBeInTheDocument();
+    expect(await screen.findByText("測項 6.1.2 地面站盤查・UAV")).toBeInTheDocument();
   });
 
   it("切換失敗時錯誤顯示在確認視窗內且保留原方式", async () => {

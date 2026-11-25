@@ -431,22 +431,30 @@ export function ProjectInspectionWorkTab({
   ].join("");
 
   const hosts: WorkbenchHosts = { controls: controlsHost, side: sideHost };
+  const targetLabel =
+    selection === null ? "" : t(`inspectionWork.targets.${selection.target}`);
+  const heading =
+    selectedItem === null
+      ? ""
+      : itemDisplayName === ""
+        ? t("inspectionWork.workHeadingWithoutName", {
+            testItemId: selectedItem.test_item_id,
+            target: targetLabel,
+          })
+        : t("inspectionWork.workHeading", {
+            testItemId: selectedItem.test_item_id,
+            name: itemDisplayName,
+            target: targetLabel,
+          });
 
   return (
     <WorkbenchHostsContext.Provider value={hosts}>
       <div className="inspection-workbench" data-layout={layoutMode}>
         {workOpen && selectedItem !== null && selection !== null && (
           <header className="inspection-work-header">
-            <div className="inspection-work-header__identity">
-              <span className="inspection-work-header__eyebrow">{t("inspectionWork.title")}</span>
-              <h2>
-                {t("inspectionWork.workTitle", {
-                  testItemId: selectedItem.test_item_id,
-                  target: t(`inspectionWork.targets.${selection.target}`),
-                })}
-              </h2>
-              {itemDisplayName !== "" && <p>{itemDisplayName}</p>}
-            </div>
+            <h2 className="inspection-work-header__title" title={heading}>
+              {heading}
+            </h2>
             {/* 模式、對象、儲存狀態與低頻操作由作業層 portal 進這一列。 */}
             <div className="inspection-work-header__controls" ref={setControlsHost} />
           </header>
