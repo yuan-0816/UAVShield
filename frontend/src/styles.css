@@ -79,6 +79,7 @@ body {
   --navy: #173a4f;
   --teal: #0e756d;
   --amber: #bb6d1a;
+  --canvas-selection: #1677ff;
 
   height: 100vh;
   display: flex;
@@ -2017,9 +2018,16 @@ body {
    與既有的有效、待選、錯誤樣式並存。React Flow 只為內建節點型別提供
    `.selected` 樣式，自訂節點型別需要這裡補上。 */
 .react-flow__node.selectable.selected .inspection-canvas-node {
-  outline: 2px solid #1677ff;
+  outline: 2px solid var(--canvas-selection);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgb(22 119 255 / 16%), 0 8px 18px rgb(22 119 255 / 20%);
+  box-shadow:
+    0 0 0 4px rgb(22 119 255 / 16%),
+    0 8px 18px rgb(22 119 255 / 20%);
+}
+
+/* 已選取的有效路徑節點保留原本的路徑陰影，不被選取陰影蓋掉。 */
+.react-flow__node.selectable.selected.inspection-path--active .inspection-canvas-node {
+  box-shadow: 0 0 0 1px var(--inspection-path-active);
 }
 
 .react-flow__node.inspection-path--active .inspection-canvas-node {

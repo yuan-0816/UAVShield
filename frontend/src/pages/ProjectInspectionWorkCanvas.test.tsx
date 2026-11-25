@@ -919,10 +919,12 @@ describe("檢測作業畫布操作與結果節點", () => {
     expect(document.querySelectorAll(".inspection-canvas-node__drag")).toHaveLength(0);
 
     const entryNode = nodeOf("node-2");
-    expect(entryNode.querySelector(".inspection-canvas-node__actions")?.classList).toContain("nodrag");
-    expect(
-      within(entryNode).getByRole("button", { name: "插入欄位" }).classList,
-    ).toContain("nodrag");
+    expect(entryNode.querySelector(".inspection-canvas-node__actions")?.classList).toContain(
+      "nodrag",
+    );
+    expect(within(entryNode).getByRole("button", { name: "插入欄位" }).classList).toContain(
+      "nodrag",
+    );
     expect(entryNode.querySelector(".inspection-figures")?.classList).toContain("nodrag");
     expect(entryNode.querySelectorAll(".react-flow__handle").length).toBeGreaterThan(0);
 

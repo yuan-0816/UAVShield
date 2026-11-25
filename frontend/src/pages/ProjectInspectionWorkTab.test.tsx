@@ -206,7 +206,7 @@ describe("檢測作業頁籤", () => {
     expect(header.querySelector(".inspection-work-header__eyebrow")).toBeNull();
     expect(within(header).queryByText("檢測作業")).toBeNull();
     expect(within(header).getAllByText(/機體盤查/)).toHaveLength(1);
-    expect(header.querySelectorAll("p").length).toBeLessThanOrEqual(3);
+    expect(within(header).queryByText("機體盤查", { selector: "p" })).toBeNull();
     expect(within(header).getByText("已儲存")).toBeInTheDocument();
     expect(within(header).getByRole("button", { name: "作業更多操作" })).toBeInTheDocument();
   });
@@ -896,7 +896,9 @@ describe("作業工具選擇", () => {
     expect(onSelectionChange).toHaveBeenCalledWith(null, null);
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
-    expect(await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" }),
+    ).toBeInTheDocument();
     expect(onSelectionChange).toHaveBeenLastCalledWith("6.1.1", "UAV");
   });
 });

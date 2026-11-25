@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 畫布不再保存或切換選取／拖移工具狀態，工具列與既有窄版選單不再提供這兩個控制。
 - [x] 點擊節點會立即單選，Ctrl 點擊可加入或移出多選，點擊空白處或按 Esc 可清除選取。

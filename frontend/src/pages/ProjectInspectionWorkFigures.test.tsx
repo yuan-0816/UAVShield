@@ -436,7 +436,9 @@ describe("報告圖組", () => {
 
     fireEvent.compositionEnd(captionInput);
     await waitFor(() => expect(api.putBodies).toHaveLength(saved + 1));
-    const steps = api.putBodies[api.putBodies.length - 1]?.["common_steps"] as InspectionCanvasNode[];
+    const steps = api.putBodies[api.putBodies.length - 1]?.[
+      "common_steps"
+    ] as InspectionCanvasNode[];
     expect(steps[0]?.figure_groups?.[0]?.caption).toBe("中");
   });
 

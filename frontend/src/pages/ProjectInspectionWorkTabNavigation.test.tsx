@@ -173,7 +173,9 @@ describe("測項導覽章節分組", () => {
 
     // 首次進入測項：只保留目前測項所屬章節展開（GLOSSARY.md:42、US11）。
     await user.click(screen.getByRole("button", { name: /機體盤查/ }));
-    expect(await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("通行防護")).not.toBeInTheDocument();
 
     // 使用者之後自行展開的章節不被重設。
@@ -182,7 +184,9 @@ describe("測項導覽章節分組", () => {
 
     // 切換測項只補展開所在章節，不收合其他章節。
     await user.click(screen.getByRole("button", { name: /通行防護/ }));
-    expect(await screen.findByRole("heading", { name: "測項 8.1.1 通行防護・GCS" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "測項 8.1.1 通行防護・GCS" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("機體盤查")).toBeInTheDocument();
   });
 
@@ -193,13 +197,17 @@ describe("測項導覽章節分組", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(screen.getByRole("button", { name: /機體盤查/ }));
-    expect(await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("通行防護")).not.toBeInTheDocument();
     expect(screen.queryByText("進階驗證")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "8.1 一般安全" }));
     await user.click(screen.getByRole("button", { name: /通行防護/ }));
-    expect(await screen.findByRole("heading", { name: "測項 8.1.1 通行防護・GCS" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "測項 8.1.1 通行防護・GCS" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("機體盤查")).toBeInTheDocument();
   });
 
@@ -295,7 +303,9 @@ describe("測項狀態呈現與預設選擇", () => {
     expect(status).toHaveClass("inspection-test-item__status--not_started");
 
     await user.click(row);
-    expect(await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" }),
+    ).toBeInTheDocument();
     // 單一對象測項不顯示對象切換 radio（工具狀態 radio 不屬於對象切換）。
     expect(screen.queryByRole("radio", { name: "UAV" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "GCS" })).not.toBeInTheDocument();
@@ -311,7 +321,9 @@ describe("測項狀態呈現與預設選擇", () => {
     expect(within(row).getByText("GCS 未開始")).toBeInTheDocument();
 
     await user.click(row);
-    expect(await screen.findByRole("heading", { name: "測項 8.1.1 通行防護・GCS" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "測項 8.1.1 通行防護・GCS" }),
+    ).toBeInTheDocument();
     // 單一對象測項不顯示對象切換 radio（工具狀態 radio 不屬於對象切換）。
     expect(screen.queryByRole("radio", { name: "GCS" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "UAV" })).not.toBeInTheDocument();
@@ -329,7 +341,9 @@ describe("測項狀態呈現與預設選擇", () => {
     expect(within(row).queryByText("UAV＋GCS 已完成")).not.toBeInTheDocument();
 
     await user.click(within(row).getByText("GCS 進行中"));
-    expect(await screen.findByRole("heading", { name: "測項 6.1.2 地面站盤查・UAV" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "測項 6.1.2 地面站盤查・UAV" }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "UAV" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "GCS" })).toBeInTheDocument();
   });

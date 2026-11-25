@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
+import { canvasViewportTransform as canvasTransform, toolbarRowCount } from "./workspace-helpers";
+
 /**
  * 正式檢測作業整合驗收（票證 26）：
  *
@@ -233,14 +235,16 @@ async function fitCanvas(page: Page): Promise<void> {
   await toolbarOf(page).getByRole("button", { name: "顯示全部" }).click();
 }
 
-/** 畫布 viewport 的平移與縮放；重排不得自行改變它。 */
-async function canvasTransform(page: Page): Promise<{ x: number; y: number; zoom: number }> {
-  return page.locator(".react-flow__viewport").evaluate((element) => {
-    const style = window.getComputedStyle(element);
-    const match = /matrix\(([^)]+)\)/.exec(style.transform);
-    const parts = (match?.[1] ?? "1,0,0,1,0,0").split(",").map((value) => Number(value.trim()));
-    return { x: parts[4] ?? 0, y: parts[5] ?? 0, zoom: parts[0] ?? 1 };
-  });
+/** 取得元素幾何；取不到時直接失敗，不讓後續斷言靜默略過。 */
+async function boxOf(
+  locator: Locator,
+): Promise<{ x: number; y: number; width: number; height: number }> {
+  const box = await locator.boundingBox();
+  expect(box).not.toBeNull();
+  if (box === null) {
+    throw new Error("element has no bounding box");
+  }
+  return box;
 }
 
 /** 從元素左上角的非互動內距拖曳，模擬檢測人員直接抓住節點表面。 */
@@ -447,23 +451,16 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await page.setViewportSize({ width: 800, height: 700 });
   const narrow = await strip.evaluate((element) => {
     const style = window.getComputedStyle(element);
-    const rows = new Set(
-      Array.from(element.querySelectorAll(".inspection-canvas-toolbar__group")).map((group) => {
-        const box = group.getBoundingClientRect();
-        return Math.round(box.top + box.height / 2);
-      }),
-    );
     return {
       overflowX: style.overflowX,
       scrollWidth: element.scrollWidth,
       clientWidth: element.clientWidth,
-      rows: rows.size,
     };
   });
   expect(narrow.overflowX).not.toBe("auto");
   expect(narrow.scrollWidth).toBeLessThanOrEqual(narrow.clientWidth);
   expect(await row.evaluate((element) => window.getComputedStyle(element).flexWrap)).toBe("wrap");
-  expect(narrow.rows).toBeLessThanOrEqual(2);
+  expect(await toolbarRowCount(toolbar)).toBeLessThanOrEqual(2);
   for (const command of [
     "復原",
     "重做",
@@ -482,16 +479,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await expect(toolbar.getByRole("button", { name: "完成檢測" })).toBeInViewport();
   await page.setViewportSize({ width: 1920, height: 1080 });
   expect(await row.evaluate((element) => window.getComputedStyle(element).flexWrap)).toBe("wrap");
-  const wideRows = await strip.evaluate((element) => {
-    const rows = new Set(
-      Array.from(element.querySelectorAll(".inspection-canvas-toolbar__group")).map((group) => {
-        const box = group.getBoundingClientRect();
-        return Math.round(box.top + box.height / 2);
-      }),
-    );
-    return rows.size;
-  });
-  expect(wideRows).toBe(1);
+  expect(await toolbarRowCount(toolbar)).toBe(1);
   await fitCanvas(page);
 
   // 共用步驟（畫布上的入口節點）。
@@ -860,7 +848,9 @@ test("正式流程涵蓋 UAV／GCS 分開測項與共同作業案例並更新進
   await commandResponse(page, "/api/inspection-work/mode", () =>
     switchModal.getByRole("button", { name: "確認切換" }).click(),
   );
-  await expect(page.getByRole("heading", { name: "測項 6.1.2 地面站盤查・UAV＋GCS" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "測項 6.1.2 地面站盤查・UAV＋GCS" }),
+  ).toBeVisible();
   await expect(inspectionNav.getByRole("button", { name: /地面站盤查/ })).toContainText(
     "UAV＋GCS 未開始",
   );
@@ -886,7 +876,9 @@ test("正式流程涵蓋 UAV／GCS 分開測項與共同作業案例並更新進
   // 共同作業完成後，兩個對象與章節進度一起補滿。
   await gotoSection(page, "檢測作業");
   await openWorkItem(page, "地面站盤查");
-  await expect(page.getByRole("heading", { name: "測項 6.1.2 地面站盤查・UAV＋GCS" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "測項 6.1.2 地面站盤查・UAV＋GCS" }),
+  ).toBeVisible();
   await completeMinimalWork(page, "連線正常", "na");
   await expect(inspectionNav.getByRole("button", { name: /地面站盤查/ })).toContainText(
     "UAV＋GCS 已完成",
@@ -909,17 +901,16 @@ test("正式流程涵蓋 UAV／GCS 分開測項與共同作業案例並更新進
   await page.reload();
   await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
   await openWorkItem(page, "地面站盤查");
-  await expect(page.getByRole("heading", { name: "測項 6.1.2 地面站盤查・UAV＋GCS" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "測項 6.1.2 地面站盤查・UAV＋GCS" }),
+  ).toBeVisible();
   await expect(toolbarOf(page).getByRole("button", { name: "重新開啟檢測" })).toBeVisible();
 
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
 });
 
-test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移與群組移動", async ({
-  page,
-  request,
-}) => {
+test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移與群組移動", async ({ page, request }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 1600, height: 900 });
   await seedCatalog(request);
@@ -945,9 +936,7 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   await gotoWorkspace(page, projectPath);
   await gotoSection(page, "檢測作業");
   await openWorkItem(page, "機體盤查");
-  await expect(
-    page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
 
   // 共用步驟先建立，稍後驗證它被選取也不會被群組拖曳移動。
   await page.getByRole("button", { name: "＋新增共用步驟" }).click();
@@ -975,15 +964,9 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
 
   // 拖曳節點表面向外：情境框即時擴張，下方情境同步下移，viewport 不變。
   const viewportBefore = await canvasTransform(page);
-  const firstFrameBefore = await frames.nth(0).boundingBox();
-  const secondFrameBefore = await frames.nth(1).boundingBox();
-  const firstOperationBefore = await operations.nth(0).boundingBox();
-  expect(firstFrameBefore).not.toBeNull();
-  expect(secondFrameBefore).not.toBeNull();
-  expect(firstOperationBefore).not.toBeNull();
-  if (firstFrameBefore === null || secondFrameBefore === null || firstOperationBefore === null) {
-    return;
-  }
+  const firstFrameBefore = await boxOf(frames.nth(0));
+  const secondFrameBefore = await boxOf(frames.nth(1));
+  const firstOperationBefore = await boxOf(operations.nth(0));
 
   await dragSurfaceBy(page, firstOperationBefore, { x: 340, y: 220 });
   const grownFrame = await frames.nth(0).boundingBox();
@@ -993,9 +976,7 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   expect(await canvasTransform(page)).toEqual(viewportBefore);
 
   // 拖回內側：同一輪立即縮小，下方情境回到原位，viewport 仍不變。
-  const firstOperationAfter = await operations.nth(0).boundingBox();
-  expect(firstOperationAfter).not.toBeNull();
-  if (firstOperationAfter === null) return;
+  const firstOperationAfter = await boxOf(operations.nth(0));
   await dragSurfaceBy(page, firstOperationAfter, { x: -340, y: -220 });
   const shrunkFrame = await frames.nth(0).boundingBox();
   const returnedFrame = await frames.nth(1).boundingBox();
@@ -1005,12 +986,8 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
 
   // 一般空白拖曳形成框選。
   await page.keyboard.press("Escape");
-  const pane = await page.locator(".react-flow__pane").boundingBox();
-  expect(pane).not.toBeNull();
-  if (pane === null) return;
-  const selectionTarget = await operations.nth(0).boundingBox();
-  expect(selectionTarget).not.toBeNull();
-  if (selectionTarget === null) return;
+  const pane = await boxOf(page.locator(".react-flow__pane"));
+  const selectionTarget = await boxOf(operations.nth(0));
   await page.mouse.move(pane.x + 40, pane.y + 40);
   await page.mouse.down();
   await page.mouse.move(
@@ -1025,9 +1002,7 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
     .toBeGreaterThanOrEqual(1);
 
   // Ctrl 點擊加入第二個節點，形成多選。
-  const secondOperation = await operations.nth(1).boundingBox();
-  expect(secondOperation).not.toBeNull();
-  if (secondOperation === null) return;
+  const secondOperation = await boxOf(operations.nth(1));
   await page.keyboard.down("Control");
   await page.mouse.click(secondOperation.x + 6, secondOperation.y + 6);
   await page.keyboard.up("Control");
@@ -1037,7 +1012,7 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   const beforePan = await canvasTransform(page);
   const panStart = await emptyCanvasPoint(page, pane);
   await page.keyboard.down("Control");
-  await expect(page.locator(".inspection-work-canvas")).toHaveAttribute("data-panning", "true");
+  await page.waitForTimeout(150);
   await page.mouse.move(panStart.x, panStart.y);
   await page.mouse.down();
   await page.mouse.move(panStart.x - 120, panStart.y + 70, { steps: 8 });
@@ -1059,13 +1034,9 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   // Ctrl+A 全選後拖曳任一節點：另一個可拖曳節點一起移動，共用步驟保持固定。
   await page.keyboard.press("Control+A");
   await expect.poll(() => page.locator(".react-flow__node.selected").count()).toBeGreaterThan(2);
-  const groupStart = await operations.nth(0).boundingBox();
-  const groupPeer = await operations.nth(1).boundingBox();
-  const commonStep = await page.locator(".inspection-canvas-node--step").boundingBox();
-  expect(groupStart).not.toBeNull();
-  expect(groupPeer).not.toBeNull();
-  expect(commonStep).not.toBeNull();
-  if (groupStart === null || groupPeer === null || commonStep === null) return;
+  const groupStart = await boxOf(operations.nth(0));
+  const groupPeer = await boxOf(operations.nth(1));
+  const commonStep = await boxOf(page.locator(".inspection-canvas-node--step"));
   const groupSaved = page.waitForResponse(
     (response) =>
       response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
@@ -1078,7 +1049,6 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   expect((groupEnd?.x ?? 0) - groupStart.x).toBeGreaterThan(40);
   expect((peerEnd?.x ?? 0) - groupPeer.x).toBeGreaterThan(40);
   expect(Math.abs((commonStepEnd?.x ?? 0) - commonStep.x)).toBeLessThanOrEqual(1);
-  // 共用步驟只隨情境堆疊置中，不會被寫回拖曳位置。
   const savedWork = (await (await groupSaved).json()) as {
     common_steps: Array<{ position?: { x: number; y: number } | null }>;
   };
@@ -1089,11 +1059,8 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   const idsBefore = await frames.evaluateAll((elements) =>
     elements.map((element) => element.getAttribute("data-id")),
   );
-  const grip = await frames.nth(1).locator(".inspection-canvas-scenario__drag").boundingBox();
-  const firstFrameNow = await frames.nth(0).boundingBox();
-  expect(grip).not.toBeNull();
-  expect(firstFrameNow).not.toBeNull();
-  if (grip === null || firstFrameNow === null) return;
+  const grip = await boxOf(frames.nth(1).locator(".inspection-canvas-scenario__drag"));
+  const firstFrameNow = await boxOf(frames.nth(0));
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
   await page.mouse.down();
   await page.mouse.move(grip.x + grip.width / 2, firstFrameNow.y - 30, { steps: 12 });

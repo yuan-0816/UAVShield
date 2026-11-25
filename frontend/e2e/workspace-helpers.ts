@@ -1,5 +1,32 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
+/** 畫布 viewport 的平移與縮放；重排不得自行改變它。 */
+export async function canvasViewportTransform(
+  page: Page,
+): Promise<{ x: number; y: number; zoom: number }> {
+  return page.locator(".react-flow__viewport").evaluate((element) => {
+    const match = /matrix\(([^)]+)\)/.exec(window.getComputedStyle(element).transform);
+    if (match === null) {
+      throw new Error("畫布 viewport 沒有 matrix transform");
+    }
+    const parts = (match[1] ?? "1,0,0,1,0,0").split(",").map((value) => Number(value.trim()));
+    return { x: parts[4] ?? 0, y: parts[5] ?? 0, zoom: parts[0] ?? 1 };
+  });
+}
+
+/** 工具列實際佔用的列數：以各操作群組的中心 y 座標分組。 */
+export async function toolbarRowCount(toolbar: Locator): Promise<number> {
+  return toolbar.evaluate((element) => {
+    const centers = new Set(
+      Array.from(element.querySelectorAll(".inspection-canvas-toolbar__group")).map((group) => {
+        const box = group.getBoundingClientRect();
+        return Math.round(box.top + box.height / 2);
+      }),
+    );
+    return centers.size;
+  });
+}
+
 /**
  * 專案開啟後預設落在專案總覽（spec：工作區與導覽）。需要操作專案資訊
  * 欄位、照片、宣告表或檢測範圍的測試，先經由專案主導覽進入專案資訊。

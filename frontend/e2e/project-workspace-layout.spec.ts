@@ -4,6 +4,7 @@ import path from "node:path";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
 import { COMPACT_LAYOUT_PX, WIDE_LAYOUT_PX } from "../src/layoutBreakpoints";
+import { canvasViewportTransform, toolbarRowCount } from "./workspace-helpers";
 
 /**
  * 票 35 佈局驗收：正式專案工作區在 1600×900、1200×800、940×800 與 800×700
@@ -209,18 +210,6 @@ function expectNoDocumentScroll(scroll: DocumentScroll, viewport: { width: numbe
   );
 }
 
-/** 畫布 viewport 的平移與縮放，面板開合後必須保持一致。 */
-async function canvasViewport(
-  page: import("@playwright/test").Page,
-): Promise<{ x: number; y: number; zoom: number }> {
-  return page.locator(".react-flow__viewport").evaluate((element) => {
-    const style = window.getComputedStyle(element);
-    const match = /matrix\(([^)]+)\)/.exec(style.transform);
-    const parts = (match?.[1] ?? "1,0,0,1,0,0").split(",").map((value) => Number(value.trim()));
-    return { x: parts[4] ?? 0, y: parts[5] ?? 0, zoom: parts[0] ?? 1 };
-  });
-}
-
 /** 專案入口在 1080px 以下收進「工作區選單」，寬度足夠時直接是單列導覽。
   兩字中文標籤依 `docs/engineering/frontend.md` 預設用模糊比對。 */
 async function switchSection(
@@ -308,7 +297,7 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
     );
     const headerBox = await page.locator(".inspection-work-header").boundingBox();
     expect(headerBox?.height ?? 0, `頁首高度 @${viewport.width}px`).toBeLessThan(
-      viewport.width >= 1200 ? 60 : 100,
+      viewport.width >= 1200 ? 52 : 100,
     );
 
     // 作業控制最多兩列：頁首控制列的換行行數在四種視窗都不能超過兩列。
@@ -339,7 +328,7 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
           ? Math.abs(centerOf(title) - centerOf(controls))
           : Number.POSITIVE_INFINITY;
       });
-      expect(headerRows, `身分與控制同列 @${viewport.width}px`).toBeLessThan(6);
+      expect(headerRows, `身分與控制同列 @${viewport.width}px`).toBeLessThan(2);
     }
 
     // 驗收 8：測項名稱必須持續可見，矮視窗也不收（票 35）。
@@ -414,31 +403,23 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
       await materialsToggle.boundingBox(),
       `素材與工具縮放後位置 @${viewport.width}px`,
     ).toEqual(cornerBefore.end);
-    const toolbarBox = await toolbar.evaluate((element) => {
-      const rows = new Set(
-        Array.from(element.querySelectorAll(".inspection-canvas-toolbar__group")).map((group) => {
-          const box = group.getBoundingClientRect();
-          return Math.round(box.top + box.height / 2);
-        }),
-      );
-      return {
-        scrollWidth: element.scrollWidth,
-        clientWidth: element.clientWidth,
-        rows: rows.size,
-        wrap: window.getComputedStyle(element.querySelector(".inspection-canvas-toolbar__row")!)
-          .flexWrap,
-        overflowX: window.getComputedStyle(element).overflowX,
-        position: window.getComputedStyle(element).position,
-      };
-    });
+    const toolbarBox = await toolbar.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+      wrap: window.getComputedStyle(element.querySelector(".inspection-canvas-toolbar__row")!)
+        .flexWrap,
+      overflowX: window.getComputedStyle(element).overflowX,
+      position: window.getComputedStyle(element).position,
+    }));
+    const toolbarRows = await toolbarRowCount(toolbar);
     // 畫布必須真的吃到欄高（0 高度會讓工具列跑到頁首上方）。
     const flowBox = await page.locator(".inspection-work-canvas__flow").boundingBox();
     expect(flowBox?.height ?? 0, `畫布高度 @${viewport.width}px`).toBeGreaterThan(300);
     expect(toolbarBox.position).toBe("absolute");
     expect(toolbarBox.wrap).toBe("wrap");
-    expect(toolbarBox.rows, `工具列列數 @${viewport.width}px`).toBeLessThanOrEqual(2);
+    expect(toolbarRows, `工具列列數 @${viewport.width}px`).toBeLessThanOrEqual(2);
     if (viewport.width >= 1200) {
-      expect(toolbarBox.rows, `寬畫布工具列單列 @${viewport.width}px`).toBe(1);
+      expect(toolbarRows, `寬畫布工具列單列 @${viewport.width}px`).toBe(1);
     }
     expect(toolbarBox.overflowX).not.toBe("auto");
     expect(toolbarBox.scrollWidth, `工具列水平溢位 @${viewport.width}px`).toBeLessThanOrEqual(
@@ -510,14 +491,14 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
 
     // 面板開合保留畫布中心點與縮放比例（先等「顯示全部」的動畫結束）。
     await page.waitForTimeout(400);
-    const before = await canvasViewport(page);
+    const before = await canvasViewportTransform(page);
     await materialsToggle.click();
     await expect(materialsToggle).toHaveAttribute("aria-pressed", "false");
-    const closed = await canvasViewport(page);
+    const closed = await canvasViewportTransform(page);
     expect(closed).toEqual(before);
     await materialsToggle.click();
     await expect(materialsToggle).toHaveAttribute("aria-pressed", "true");
-    expect(await canvasViewport(page)).toEqual(before);
+    expect(await canvasViewportTransform(page)).toEqual(before);
 
     // 開關面板後兩顆切換鈕仍在原本的角落且在最上層（票 35 驗收 4）。
     const rightAfter = await cornerState(page, "素材與工具", "right");
@@ -549,7 +530,7 @@ test("跨 viewport 切換布局模式後畫布中心點與縮放比例保持不�
 
   // 等進入時的 fitView 結束，再取基準視角。
   await page.waitForTimeout(500);
-  const baseline = await canvasViewport(page);
+  const baseline = await canvasViewportTransform(page);
 
   // 寬版 → 一般版 → 精簡版 → 寬版：跨三種布局後仍不得重新 fit view。
   for (const viewport of [
@@ -559,6 +540,8 @@ test("跨 viewport 切換布局模式後畫布中心點與縮放比例保持不�
   ]) {
     await page.setViewportSize(viewport);
     await page.waitForTimeout(200);
-    expect(await canvasViewport(page), `畫布 viewport @${viewport.width}px`).toEqual(baseline);
+    expect(await canvasViewportTransform(page), `畫布 viewport @${viewport.width}px`).toEqual(
+      baseline,
+    );
   }
 });

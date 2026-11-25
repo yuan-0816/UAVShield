@@ -395,9 +395,7 @@ describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", (
       width: CANVAS_LAYOUT.scenario.width,
       height: CANVAS_LAYOUT.scenario.height,
     });
-    expect(back.scenarios["s2"]?.y).toBe(
-      CANVAS_LAYOUT.scenario.height + CANVAS_LAYOUT.scenarioGap,
-    );
+    expect(back.scenarios["s2"]?.y).toBe(CANVAS_LAYOUT.scenario.height + CANVAS_LAYOUT.scenarioGap);
   });
 
   it("刪除節點後情境框、後續情境與外層節點立即收斂", () => {
@@ -456,9 +454,7 @@ describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", (
         scenarios: [scenario("s1", "", place({ x: 16, y: 64 }))],
       }),
     );
-    expect(shrunk.start.y).toBe(
-      CANVAS_LAYOUT.scenario.height / 2 - CANVAS_LAYOUT.start.height / 2,
-    );
+    expect(shrunk.start.y).toBe(CANVAS_LAYOUT.scenario.height / 2 - CANVAS_LAYOUT.start.height / 2);
     expect(shrunk.steps["step-1"]?.y).toBe(
       CANVAS_LAYOUT.scenario.height / 2 - CANVAS_LAYOUT.step.height / 2,
     );
@@ -509,9 +505,7 @@ describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", (
     });
 
     expect(layout.scenarioSizes["s1"]).toEqual(base.scenarioSizes["s1"]);
-    expect(layout.operations["entry-1"]?.y).toBe(
-      (layout.scenarios["s1"]?.y ?? 0) + saved.y,
-    );
+    expect(layout.operations["entry-1"]?.y).toBe((layout.scenarios["s1"]?.y ?? 0) + saved.y);
   });
 
   it("版面重算只回傳版面資料，不含視窗或縮放狀態", () => {
@@ -544,10 +538,7 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03）", () => {
   function routedStructure(connections: NonNullable<InspectionScenario["connections"]>) {
     return normalizeWorkStructure({
       common_steps: [],
-      scenarios: [
-        scenario("s1", "", routed, connections),
-        scenario("s2"),
-      ],
+      scenarios: [scenario("s1", "", routed, connections), scenario("s2")],
     });
   }
 
@@ -595,7 +586,11 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03）", () => {
     });
 
     expect(measured.scenarioSizes["s1"]?.height).toBe(
-      400 + 500 + CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance + CANVAS_LAYOUT.scenarioPadding,
+      400 +
+        500 +
+        CANVAS_LAYOUT.edgeRouteOffset +
+        CANVAS_LAYOUT.edgeArrowAllowance +
+        CANVAS_LAYOUT.scenarioPadding,
     );
     expect(shrunk.scenarioSizes["s1"]?.height).toBeLessThan(
       measured.scenarioSizes["s1"]?.height ?? 0,
@@ -612,16 +607,21 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03）", () => {
       position: { x: 500, y: 64 },
     };
     const bounds = innerEdgeBounds(
-      scenario("s1", "", [decisionNode], [
-        {
-          connection_id: "conn-option",
-          source_node_id: "decision-1",
-          source_option_id: "option-1",
-          target_node_id: "decision-1",
-          source_handle: "right",
-          target_handle: "bottom",
-        },
-      ]),
+      scenario(
+        "s1",
+        "",
+        [decisionNode],
+        [
+          {
+            connection_id: "conn-option",
+            source_node_id: "decision-1",
+            source_option_id: "option-1",
+            target_node_id: "decision-1",
+            source_handle: "right",
+            target_handle: "bottom",
+          },
+        ],
+      ),
       {
         "decision-1": {
           position: { x: 500, y: 64 },
@@ -631,7 +631,10 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03）", () => {
     );
 
     expect(bounds.right).toBe(
-      500 + nodeSize("decision", 1).width + CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance,
+      500 +
+        nodeSize("decision", 1).width +
+        CANVAS_LAYOUT.edgeRouteOffset +
+        CANVAS_LAYOUT.edgeArrowAllowance,
     );
   });
 

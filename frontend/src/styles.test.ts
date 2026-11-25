@@ -47,22 +47,28 @@ describe("檢測作業畫布樣式", () => {
     // 換邊框顏色：錯誤與待選狀態的邊框色必須保持可見。
     const body = ruleBody(".react-flow__node.selectable.selected .inspection-canvas-node");
 
-    expect(body).toContain("outline: 2px solid #1677ff");
+    expect(body).toContain("outline: 2px solid var(--canvas-selection)");
     expect(body).toContain("outline-offset: 2px");
     expect(body).toContain("box-shadow: 0 0 0 4px rgb(22 119 255 / 16%)");
     expect(body).toContain("0 8px 18px rgb(22 119 255 / 20%)");
     expect(body).not.toContain("border-color");
+    expect(ruleBody(".app-shell--project")).toContain("--canvas-selection: #1677ff");
 
-    // 錯誤與有效路徑仍各自宣告邊框，不由選取樣式取代。
+    // 錯誤與有效路徑仍各自宣告邊框，且已選取的有效路徑保留自己的陰影。
     expect(ruleBody(".inspection-canvas-node--error")).toContain(
       "border-color: var(--inspection-path-error)",
     );
-    expect(
-      ruleBody(".react-flow__node.inspection-path--active .inspection-canvas-node"),
-    ).toContain("border-color: var(--inspection-path-active)");
-    expect(ruleBody(".react-flow__node.inspection-path--pending .inspection-canvas-node")).toContain(
-      "border-style: dashed",
+    expect(ruleBody(".react-flow__node.inspection-path--active .inspection-canvas-node")).toContain(
+      "border-color: var(--inspection-path-active)",
     );
+    expect(
+      ruleBody(
+        ".react-flow__node.selectable.selected.inspection-path--active .inspection-canvas-node",
+      ),
+    ).toContain("box-shadow: 0 0 0 1px var(--inspection-path-active)");
+    expect(
+      ruleBody(".react-flow__node.inspection-path--pending .inspection-canvas-node"),
+    ).toContain("border-style: dashed");
   });
 });
 

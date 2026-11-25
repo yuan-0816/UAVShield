@@ -246,7 +246,9 @@ test("其他設備切換目的地批次部分成功，電腦端即時提示並�
   const inspectionNav = desktopPage.getByRole("navigation", { name: "章節與測項導覽" });
   await inspectionNav.getByRole("button", { name: "6 無人機系統" }).click();
   await inspectionNav.getByRole("button", { name: /機體盤查/ }).click();
-  await expect(desktopPage.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+  await expect(
+    desktopPage.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" }),
+  ).toBeVisible();
   const materials = desktopPage.getByRole("region", { name: "素材區" });
   await expect(materials.getByText("照片_001")).toBeVisible();
   await expect(materials.getByText("檔案_001")).toBeVisible();

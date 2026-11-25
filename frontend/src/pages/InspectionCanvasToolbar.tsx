@@ -252,17 +252,21 @@ function ToolButton({
   expanded?: boolean;
   onClick: () => void;
 }) {
+  const button = (
+    <Button
+      className="inspection-canvas-toolbar__icon"
+      aria-label={label}
+      aria-expanded={expanded}
+      title={label}
+      danger={danger}
+      disabled={disabled}
+      icon={icon}
+      onClick={onClick}
+    />
+  );
   return (
     <Tooltip title={label} trigger={["hover", "focus"]}>
-      <Button
-        className="inspection-canvas-toolbar__icon"
-        aria-label={label}
-        aria-expanded={expanded}
-        danger={danger}
-        disabled={disabled}
-        icon={icon}
-        onClick={onClick}
-      />
+      {button}
     </Tooltip>
   );
 }

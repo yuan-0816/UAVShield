@@ -332,9 +332,9 @@ describe("節點文字輸入體驗", () => {
     fireEvent.blur(question);
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
     const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
-    expect(
-      scenarios[0]?.nodes?.find((node) => node.node_id === "decision-1")?.question,
-    ).toBe("裝置處於哪種模式");
+    expect(scenarios[0]?.nodes?.find((node) => node.node_id === "decision-1")?.question).toBe(
+      "裝置處於哪種模式",
+    );
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
   });
 

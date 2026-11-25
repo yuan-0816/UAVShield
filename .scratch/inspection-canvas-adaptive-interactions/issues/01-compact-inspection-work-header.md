@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 頁首不再顯示獨立的「檢測作業」眉列或獨立測項名稱段落，專案主導覽中的「檢測作業」名稱不受影響。
 - [x] 目前作業使用單一可存取 heading，格式為「測項 {編號} {名稱}・{檢測對象}」，並正確支援 UAV、GCS 與 UAV＋GCS。

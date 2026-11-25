@@ -4,7 +4,7 @@
 
 **Blocked by:** 01「精簡檢測作業頁首」、03「讓連線與已提交內容共同決定情境框」、05「將畫布工具列改為全功能緊湊圖示列」。
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 正式瀏覽器流程以實際指標事件把節點向外再向內拖曳，情境框連續擴張及縮小、後續情境同步移動、外層節點保持置中。
 - [x] 同一流程證明拖曳重排不改變 viewport transform，不會自動平移、縮放、顯示全部或重新置中。
@@ -41,3 +41,9 @@
 ## Comments
 
 票 01 至 05 的紅燈證據保留在各自票面；本票只新增跨功能整合與實際指標事件的瀏覽器驗收。
+
+Code review 後補強：
+- `canvasViewportTransform` 與 `toolbarRowCount` 抽到 `e2e/workspace-helpers.ts`，兩支 spec 共用，移除重複的列數計算與 transform 解析；transform 不是 matrix 時直接拋錯，不再靜默回退假值。
+- 新流程改用 `boxOf` 取得幾何，取不到時立即失敗，移除靜默 `return` 的略過路徑。
+- Ctrl 只認 `Control`（移除 `Meta` 的額外語意）；`panActivationKeyCode="Control"` 保留，因為 React Flow 的 d3 filter 會拒絕 Ctrl 修飾的拖曳。
+- 選取陰影改為 `--canvas-selection` token，並補「已選取的有效路徑保留原路徑陰影」規則與樣式測試。

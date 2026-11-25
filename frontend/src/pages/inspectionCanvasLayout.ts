@@ -264,7 +264,11 @@ const HANDLE_OUTWARD: Record<InspectionHandleSide, CanvasPoint> = {
 };
 
 /** Point on a node's border where a handle sits, in frame-relative coordinates. */
-function handlePoint(position: CanvasPoint, size: CanvasSize, side: InspectionHandleSide): CanvasPoint {
+function handlePoint(
+  position: CanvasPoint,
+  size: CanvasSize,
+  side: InspectionHandleSide,
+): CanvasPoint {
   if (side === "top") {
     return { x: position.x + size.width / 2, y: position.y };
   }
@@ -365,7 +369,8 @@ function placeScenario(
   const edge = innerEdgeBounds(scenario, rects);
   contentRight = Math.max(contentRight, edge.right);
   contentBottom = Math.max(contentBottom, edge.bottom);
-  return { origin, size: frameSizeFor(contentRight, contentBottom), nodes };}
+  return { origin, size: frameSizeFor(contentRight, contentBottom), nodes };
+}
 
 export function buildCanvasLayout(
   structure: WorkStructure,

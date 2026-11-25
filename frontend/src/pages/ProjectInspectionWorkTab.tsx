@@ -431,8 +431,7 @@ export function ProjectInspectionWorkTab({
   ].join("");
 
   const hosts: WorkbenchHosts = { controls: controlsHost, side: sideHost };
-  const targetLabel =
-    selection === null ? "" : t(`inspectionWork.targets.${selection.target}`);
+  const targetLabel = selection === null ? "" : t(`inspectionWork.targets.${selection.target}`);
   const heading =
     selectedItem === null
       ? ""

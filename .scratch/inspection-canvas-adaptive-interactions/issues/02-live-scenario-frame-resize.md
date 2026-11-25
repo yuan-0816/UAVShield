@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 情境框不再把本次頁面工作階段曾到達的最大尺寸永久當作下限。
 - [x] 節點向右或向下拖曳時，所屬情境框在拖曳過程中立即擴張，不裁切節點。

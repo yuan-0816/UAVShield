@@ -72,10 +72,7 @@ import {
 } from "./inspectionFigureNumbers";
 import { NodeFigures } from "./InspectionNodeFigures";
 import { locateTargets, type FlowProblem, type ProblemLike } from "./inspectionFlowProblems";
-import {
-  InspectionCanvasToolbar,
-  type ToolbarScenarioOption,
-} from "./InspectionCanvasToolbar";
+import { InspectionCanvasToolbar, type ToolbarScenarioOption } from "./InspectionCanvasToolbar";
 import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
 
 type StartData = Record<string, never>;
@@ -256,7 +253,8 @@ const RESULT_ORDER = [
 ] as const satisfies readonly InspectionResultType[];
 
 /** Text-entry controls keep their own browser shortcuts (US92). */
-function isTextEntryElement(element: Element | null): boolean {  if (!(element instanceof HTMLElement)) {
+function isTextEntryElement(element: Element | null): boolean {
+  if (!(element instanceof HTMLElement)) {
     return false;
   }
   if (element.isContentEditable || element.tagName === "TEXTAREA") {
@@ -286,12 +284,12 @@ function useCtrlHeld(): boolean {
   const [ctrlHeld, setCtrlHeld] = useState(false);
   useEffect(() => {
     const down = (event: KeyboardEvent): void => {
-      if (event.key === "Control" || event.key === "Meta") {
+      if (event.key === "Control") {
         setCtrlHeld(true);
       }
     };
     const up = (event: KeyboardEvent): void => {
-      if (event.key === "Control" || event.key === "Meta") {
+      if (event.key === "Control") {
         setCtrlHeld(false);
       }
     };
@@ -2074,7 +2072,7 @@ function CanvasFlow({
       : null;
 
   return (
-    <div className="inspection-work-canvas" data-panning={ctrlHeld ? "true" : "false"}>
+    <div className="inspection-work-canvas">
       <div className="inspection-work-canvas__flow">
         <ReactFlow
           nodes={nodes}
