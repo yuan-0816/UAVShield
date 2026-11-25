@@ -27,6 +27,7 @@ import {
   Dropdown,
   Input,
   Modal,
+  Popover,
   Progress,
   QRCode,
   Segmented,
@@ -39,8 +40,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
-import { WorkspaceShell } from "../components/WorkspaceShell";
-
 import "@xyflow/react/dist/style.css";
 import "./InspectionWorkbenchPrototype.css";
 
@@ -48,6 +47,20 @@ type ScreenKey = "overview" | "information" | "tools" | "inspection";
 type TargetKey = "UAV" | "GCS" | "UAV＋GCS";
 type CanvasMode = "select" | "pan";
 type AddableNodeKind = "operation" | "decision" | "pass" | "fail" | "na";
+type OverlayPanel = "items" | "materials";
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia(query);
+    const update = (event: MediaQueryListEvent) => setMatches(event.matches);
+    mediaQuery.addEventListener("change", update);
+    return () => mediaQuery.removeEventListener("change", update);
+  }, [query]);
+
+  return matches;
+}
 
 type FlowIssue = {
   id: string;
@@ -701,23 +714,29 @@ function CanvasToolbar({
           {t("inspectionPrototype.toolbar.pan")}
         </button>
       </div>
-      <div className="canvas-tool-group">
+      <div className="canvas-tool-group toolbar-secondary">
         <button type="button">{t("inspectionPrototype.toolbar.undo")}</button>
         <button type="button">{t("inspectionPrototype.toolbar.redo")}</button>
       </div>
       <div className="canvas-tool-group compact">
         <button
           type="button"
+          className="toolbar-zoom-secondary"
           onClick={() => void zoomOut()}
           aria-label={t("inspectionPrototype.toolbar.zoomOut")}
         >
           −
         </button>
-        <button type="button" onClick={() => void setViewport({ x: 0, y: 0, zoom: 1 })}>
+        <button
+          type="button"
+          className="toolbar-zoom-secondary"
+          onClick={() => void setViewport({ x: 0, y: 0, zoom: 1 })}
+        >
           100%
         </button>
         <button
           type="button"
+          className="toolbar-zoom-secondary"
           onClick={() => void zoomIn()}
           aria-label={t("inspectionPrototype.toolbar.zoomIn")}
         >
@@ -727,7 +746,7 @@ function CanvasToolbar({
           {t("inspectionPrototype.toolbar.fit")}
         </button>
       </div>
-      <div className="canvas-tool-group">
+      <div className="canvas-tool-group toolbar-secondary">
         <button type="button" onClick={onArrangeCurrent}>
           {t("inspectionPrototype.toolbar.arrangeCurrent")}
         </button>
@@ -763,13 +782,17 @@ function CanvasToolbar({
         <button type="button" onClick={onAddScenario}>
           {t("inspectionPrototype.toolbar.addScenario")}
         </button>
-        <button type="button" onClick={onOpenRemovedScenarios}>
+        <button
+          type="button"
+          className="toolbar-context-secondary"
+          onClick={onOpenRemovedScenarios}
+        >
           {t("inspectionPrototype.toolbar.removedScenarios", {
             count: removedScenarioCount,
           })}
         </button>
       </div>
-      <div className="canvas-tool-group flow-issue-tool-group">
+      <div className="canvas-tool-group flow-issue-tool-group toolbar-secondary">
         <button
           type="button"
           className={flowIssueCount > 0 ? "has-issues" : ""}
@@ -778,6 +801,41 @@ function CanvasToolbar({
           {t("inspectionPrototype.toolbar.flowIssues", { count: flowIssueCount })}
         </button>
       </div>
+      <Dropdown
+        trigger={["click"]}
+        menu={{
+          items: [
+            { key: "select", label: t("inspectionPrototype.toolbar.select") },
+            { key: "pan", label: t("inspectionPrototype.toolbar.pan") },
+            { key: "undo", label: t("inspectionPrototype.toolbar.undo") },
+            { key: "redo", label: t("inspectionPrototype.toolbar.redo") },
+            { key: "arrange-current", label: t("inspectionPrototype.toolbar.arrangeCurrent") },
+            { key: "arrange-all", label: t("inspectionPrototype.toolbar.arrangeAll") },
+            {
+              key: "removed",
+              label: t("inspectionPrototype.toolbar.removedScenarios", {
+                count: removedScenarioCount,
+              }),
+            },
+            {
+              key: "issues",
+              label: t("inspectionPrototype.toolbar.flowIssues", { count: flowIssueCount }),
+            },
+          ],
+          onClick: ({ key }) => {
+            if (key === "select") onModeChange("select");
+            if (key === "pan") onModeChange("pan");
+            if (key === "arrange-current") onArrangeCurrent();
+            if (key === "arrange-all") onArrangeAll();
+            if (key === "removed") onOpenRemovedScenarios();
+            if (key === "issues") onOpenIssues();
+          },
+        }}
+      >
+        <button type="button" className="canvas-toolbar-more">
+          {t("inspectionPrototype.canvas.moreActions")}
+        </button>
+      </Dropdown>
       <Button type="primary" size="small" onClick={onComplete}>
         {t("inspectionPrototype.completeInspection")}
       </Button>
@@ -1424,12 +1482,14 @@ function MaterialPanel({
   flowIssues,
   issuesOpen,
   onIssuesOpenChange,
+  onClose,
 }: {
   placement?: "side" | "bottom";
   target: TargetKey;
   flowIssues: FlowIssue[];
   issuesOpen: boolean;
   onIssuesOpenChange: (open: boolean) => void;
+  onClose?: () => void;
 }) {
   const { t } = useTranslation();
   const { fitView, getNode, setNodes } = useReactFlow();
@@ -1448,9 +1508,16 @@ function MaterialPanel({
           <span>{t("inspectionPrototype.currentDestination")}</span>
           <strong>6.2.3／{target}</strong>
         </div>
-        <Button size="small" onClick={() => setQrOpen(true)}>
-          {t("inspectionPrototype.otherDeviceUpload")}
-        </Button>
+        <div className="material-panel-heading-actions">
+          <Button size="small" onClick={() => setQrOpen(true)}>
+            {t("inspectionPrototype.otherDeviceUpload")}
+          </Button>
+          {onClose && (
+            <Button size="small" onClick={onClose}>
+              {t("inspectionPrototype.flowIssues.collapse")}
+            </Button>
+          )}
+        </div>
       </div>
       {issuesOpen && (
         <section className="flow-issues-panel">
@@ -1674,6 +1741,7 @@ function ProjectNavigation({
   ];
   return (
     <nav
+      aria-label={t("projectWorkspace.mainNav.label")}
       className={`project-navigation${compact ? " is-compact" : ""}${
         collapsed ? " is-collapsed" : ""
       }`}
@@ -1700,6 +1768,7 @@ function ProjectNavigation({
         <button
           type="button"
           key={entry.key}
+          aria-label={entry.label}
           className={screen === entry.key ? "is-active" : ""}
           onClick={() => onScreenChange(entry.key)}
         >
@@ -1712,7 +1781,17 @@ function ProjectNavigation({
   );
 }
 
-function ItemNavigation({ horizontal = false, joint }: { horizontal?: boolean; joint: boolean }) {
+function ItemNavigation({
+  horizontal = false,
+  joint,
+  onClose,
+  onSelectItem,
+}: {
+  horizontal?: boolean;
+  joint: boolean;
+  onClose?: () => void;
+  onSelectItem?: () => void;
+}) {
   const { t } = useTranslation();
   const [expandedChapters, setExpandedChapters] = useState(() => new Set(["6"]));
   const groups = [
@@ -1817,6 +1896,7 @@ function ItemNavigation({ horizontal = false, joint }: { horizontal?: boolean; j
       key={row.id}
       type="button"
       className={`item-entry${row.status === "active" ? " is-active" : ""}`}
+      onClick={onSelectItem}
     >
       <small>{row.id}</small>
       <span>{row.name}</span>
@@ -1841,7 +1921,14 @@ function ItemNavigation({ horizontal = false, joint }: { horizontal?: boolean; j
 
   return (
     <nav className="item-navigation">
-      <strong>{t("inspectionPrototype.itemNavigation")}</strong>
+      <div className="item-navigation-heading">
+        <strong>{t("inspectionPrototype.itemNavigation")}</strong>
+        {onClose && (
+          <button type="button" onClick={onClose}>
+            {t("inspectionPrototype.flowIssues.collapse")}
+          </button>
+        )}
+      </div>
       {groups.map((group) => {
         const expanded = expandedChapters.has(group.id);
         return (
@@ -2047,11 +2134,21 @@ function InspectionHeader({
   onJointChange,
   target,
   onTargetChange,
+  itemNavigationOpen,
+  materialPanelOpen,
+  onToggleItemNavigation,
+  onToggleMaterialPanel,
+  showPanelControls,
 }: {
   joint: boolean;
   onJointChange: (joint: boolean) => void;
   target: TargetKey;
   onTargetChange: (target: TargetKey) => void;
+  itemNavigationOpen: boolean;
+  materialPanelOpen: boolean;
+  onToggleItemNavigation: () => void;
+  onToggleMaterialPanel: () => void;
+  showPanelControls: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -2061,6 +2158,26 @@ function InspectionHeader({
         <h2>6.2.3 {t("inspectionPrototype.itemTitle")}</h2>
         <p>{t("inspectionPrototype.itemDescription")}</p>
       </div>
+      {showPanelControls && (
+        <div className="inspection-panel-controls">
+          <Button
+            size="small"
+            type={itemNavigationOpen ? "primary" : "default"}
+            aria-pressed={itemNavigationOpen}
+            onClick={onToggleItemNavigation}
+          >
+            {t("inspectionPrototype.itemNavigation")}
+          </Button>
+          <Button
+            size="small"
+            type={materialPanelOpen ? "primary" : "default"}
+            aria-pressed={materialPanelOpen}
+            onClick={onToggleMaterialPanel}
+          >
+            {t("inspectionPrototype.materialsAndTools")}
+          </Button>
+        </div>
+      )}
       <div className="inspection-mode-controls">
         <div className="inspection-mode-choice">
           <strong>{t("inspectionPrototype.inspectionMode")}</strong>
@@ -2087,13 +2204,32 @@ function InspectionHeader({
   );
 }
 
-function InspectionWorkspace({ variant }: { variant: "A" | "B" | "C" }) {
+type WorkspacePanelState = {
+  activeOverlay: OverlayPanel;
+  itemNavigationOpen: boolean;
+  materialPanelOpen: boolean;
+  closeItemNavigation: () => void;
+  closeMaterialPanel: () => void;
+  selectItem: () => void;
+  toggleItemNavigation: () => void;
+  toggleMaterialPanel: () => void;
+};
+
+function InspectionWorkspace({
+  variant,
+  panelState,
+}: {
+  variant: "A" | "B" | "C";
+  panelState?: WorkspacePanelState;
+}) {
   const { t } = useTranslation();
   const [joint, setJoint] = useState(false);
   const [target, setTarget] = useState<TargetKey>("UAV");
   const [completedTargets, setCompletedTargets] = useState<Set<TargetKey>>(() => new Set());
   const [flowIssues, setFlowIssues] = useState<FlowIssue[]>([]);
   const [issuesOpen, setIssuesOpen] = useState(false);
+  const itemNavigationOpen = panelState?.itemNavigationOpen ?? true;
+  const materialPanelOpen = panelState?.materialPanelOpen ?? true;
   const changeJoint = (next: boolean) => {
     const applyChange = () => {
       setJoint(next);
@@ -2133,16 +2269,32 @@ function InspectionWorkspace({ variant }: { variant: "A" | "B" | "C" }) {
           onJointChange={changeJoint}
           target={target}
           onTargetChange={setTarget}
+          itemNavigationOpen={itemNavigationOpen}
+          materialPanelOpen={materialPanelOpen}
+          onToggleItemNavigation={panelState?.toggleItemNavigation ?? (() => undefined)}
+          onToggleMaterialPanel={panelState?.toggleMaterialPanel ?? (() => undefined)}
+          showPanelControls={variant === "A"}
         />
         {variant === "A" && (
-          <div className="workbench-layout-a">
-            <ItemNavigation joint={joint} />
+          <div
+            className={`workbench-layout-a${
+              itemNavigationOpen ? "" : " is-item-navigation-closed"
+            }${materialPanelOpen ? "" : " is-material-panel-closed"}${
+              panelState?.activeOverlay === "items" ? " is-items-overlay-active" : ""
+            }`}
+          >
+            <ItemNavigation
+              joint={joint}
+              onClose={panelState?.closeItemNavigation}
+              onSelectItem={panelState?.selectItem}
+            />
             {canvas}
             <MaterialPanel
               target={target}
               flowIssues={flowIssues}
               issuesOpen={issuesOpen}
               onIssuesOpenChange={setIssuesOpen}
+              onClose={panelState?.closeMaterialPanel}
             />
           </div>
         )}
@@ -2201,27 +2353,198 @@ function ScreenContent({
 
 type VariantProps = { screen: ScreenKey; onScreenChange: (screen: ScreenKey) => void };
 
+function PrototypeAppHeader({ screen, onScreenChange }: VariantProps) {
+  const { t } = useTranslation();
+  const [qrOpen, setQrOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const uploadUrl = "http://192.168.1.12:5173/upload/prototype-session";
+  const entries: Array<{ key: ScreenKey; label: string }> = [
+    { key: "overview", label: t("inspectionPrototype.navigation.overview") },
+    { key: "information", label: t("inspectionPrototype.navigation.information") },
+    { key: "tools", label: t("inspectionPrototype.navigation.tools") },
+    { key: "inspection", label: t("inspectionPrototype.navigation.inspection") },
+  ];
+  const activeEntry = entries.find((entry) => entry.key === screen) ?? entries[0];
+  const projectFacts: Array<readonly [string, string]> = [
+    [t("projectWorkspace.projectId"), "7f21464b-b437-42cd-a6bb-320974db53d4"],
+    [t("projectWorkspace.path"), "C:\\UAVShield\\projects\\智飛高階檢測"],
+    [t("projectWorkspace.standard"), t("inspectionPrototype.standardName")],
+  ];
+  const projectSummary = (
+    <div className="prototype-project-summary">
+      {projectFacts.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd title={value}>{value}</dd>
+          <Button
+            size="small"
+            type="text"
+            onClick={() => void navigator.clipboard?.writeText(value)}
+          >
+            {t("inspectionPrototype.qr.copy")}
+          </Button>
+        </div>
+      ))}
+    </div>
+  );
+  const systemItems = [
+    t("workspaces.standards"),
+    t("workspaces.projectInformation"),
+    t("workspaces.inspectionTools"),
+  ].map((label) => ({ key: label, label }));
+
+  return (
+    <header className="prototype-app-header">
+      <div className="prototype-brand-context">
+        <button
+          type="button"
+          className="prototype-brand"
+          onClick={() => onScreenChange("overview")}
+        >
+          {t("app.name")}
+        </button>
+        <span className="prototype-header-divider" aria-hidden="true" />
+        <Popover
+          placement="bottomLeft"
+          trigger="click"
+          title={t("inspectionPrototype.projectSummary")}
+          content={projectSummary}
+        >
+          <button type="button" className="prototype-project-context">
+            <span>{t("inspectionPrototype.projectLabel")}</span>
+            <strong>{t("inspectionPrototype.projectName")}</strong>
+          </button>
+        </Popover>
+      </div>
+
+      <ProjectNavigation compact screen={screen} onScreenChange={onScreenChange} />
+
+      <Dropdown
+        trigger={["click"]}
+        menu={{
+          selectedKeys: [screen],
+          items: entries.map((entry) => ({ key: entry.key, label: entry.label })),
+          onClick: ({ key }) => onScreenChange(key as ScreenKey),
+        }}
+      >
+        <Button className="prototype-workspace-trigger">
+          {activeEntry?.label ?? t("inspectionPrototype.workspaceMenu")}
+        </Button>
+      </Dropdown>
+
+      <div className="prototype-header-actions">
+        <Tag color="success">{t("projectWorkspace.saved")}</Tag>
+        <Button className="prototype-header-upload" onClick={() => setQrOpen(true)}>
+          {t("projectWorkspace.qrUpload.open")}
+        </Button>
+        <Dropdown trigger={["click"]} menu={{ items: systemItems }}>
+          <Button className="prototype-header-management">{t("app.systemManagement")}</Button>
+        </Dropdown>
+        <Dropdown
+          trigger={["click"]}
+          menu={{
+            items: [
+              { key: "upload", label: t("projectWorkspace.qrUpload.open") },
+              { type: "divider" },
+              ...systemItems,
+            ],
+            onClick: ({ key }) => {
+              if (key === "upload") setQrOpen(true);
+            },
+          }}
+        >
+          <Button className="prototype-header-more">{t("inspectionPrototype.headerMore")}</Button>
+        </Dropdown>
+        <Tag color="warning" className="prototype-header-tag">
+          {t("inspectionPrototype.prototypeTag")}
+        </Tag>
+      </div>
+
+      <Modal
+        open={qrOpen}
+        title={t("inspectionPrototype.qr.title")}
+        onCancel={() => setQrOpen(false)}
+        footer={null}
+      >
+        <div className="qr-upload-modal">
+          <QRCode value={uploadUrl} size={210} />
+          <p>{t("inspectionPrototype.qr.validity")}</p>
+          <Input value={uploadUrl} readOnly />
+          <Button
+            type="primary"
+            onClick={() => {
+              void navigator.clipboard?.writeText(uploadUrl);
+              setCopied(true);
+            }}
+          >
+            {copied ? t("inspectionPrototype.qr.copied") : t("inspectionPrototype.qr.copy")}
+          </Button>
+        </div>
+      </Modal>
+    </header>
+  );
+}
+
 function VariantA({ screen, onScreenChange }: VariantProps) {
-  const [navCollapsed, setNavCollapsed] = useState(screen === "inspection");
-  const handleScreenChange = (nextScreen: ScreenKey) => {
-    setNavCollapsed(nextScreen === "inspection");
-    onScreenChange(nextScreen);
+  const compact = useMediaQuery("(max-width: 900px)");
+  const [itemNavigationOpen, setItemNavigationOpen] = useState(() => !compact);
+  const [materialPanelOpen, setMaterialPanelOpen] = useState(true);
+  const [activeOverlay, setActiveOverlay] = useState<OverlayPanel>("materials");
+  const restoreMaterialAfterItemNavigation = useRef(true);
+
+  const openItemNavigation = () => {
+    if (compact) {
+      restoreMaterialAfterItemNavigation.current = materialPanelOpen;
+      setMaterialPanelOpen(false);
+      setActiveOverlay("items");
+    }
+    setItemNavigationOpen(true);
+  };
+  const closeItemNavigation = () => {
+    setItemNavigationOpen(false);
+    if (compact && restoreMaterialAfterItemNavigation.current) {
+      setMaterialPanelOpen(true);
+      setActiveOverlay("materials");
+    }
+  };
+  const toggleItemNavigation = () => {
+    if (itemNavigationOpen && (!compact || activeOverlay === "items")) {
+      closeItemNavigation();
+      return;
+    }
+    openItemNavigation();
+  };
+  const toggleMaterialPanel = () => {
+    if (materialPanelOpen) {
+      setMaterialPanelOpen(false);
+      return;
+    }
+    if (compact) setItemNavigationOpen(false);
+    setActiveOverlay("materials");
+    setMaterialPanelOpen(true);
+  };
+  const panelState: WorkspacePanelState = {
+    activeOverlay,
+    itemNavigationOpen,
+    materialPanelOpen,
+    closeItemNavigation,
+    closeMaterialPanel: () => setMaterialPanelOpen(false),
+    selectItem: () => {
+      if (compact) closeItemNavigation();
+    },
+    toggleItemNavigation,
+    toggleMaterialPanel,
   };
 
   return (
-    <div
-      className={`integrated-prototype integrated-variant-a${
-        navCollapsed ? " is-nav-collapsed" : ""
-      }`}
-    >
-      <ProjectNavigation
-        screen={screen}
-        onScreenChange={handleScreenChange}
-        collapsed={navCollapsed}
-        onCollapsedChange={setNavCollapsed}
-      />
+    <div className="integrated-prototype integrated-variant-a">
+      <PrototypeAppHeader screen={screen} onScreenChange={onScreenChange} />
       <main>
-        <ScreenContent screen={screen} variant="A" onScreenChange={handleScreenChange} />
+        {screen === "inspection" ? (
+          <InspectionWorkspace variant="A" panelState={panelState} />
+        ) : (
+          <ScreenContent screen={screen} variant="A" onScreenChange={onScreenChange} />
+        )}
       </main>
     </div>
   );
@@ -2268,6 +2591,12 @@ type VariantKey = (typeof variants)[number];
 
 function isVariant(value: string | null): value is VariantKey {
   return value === "A" || value === "B" || value === "C";
+}
+
+function isScreenKey(value: string | null): value is ScreenKey {
+  return (
+    value === "overview" || value === "information" || value === "tools" || value === "inspection"
+  );
 }
 
 function PrototypeSwitcher({ variant }: { variant: VariantKey }) {
@@ -2324,19 +2653,26 @@ export function InspectionWorkbenchPrototype() {
   const [searchParams] = useSearchParams();
   const variantParam = searchParams.get("variant");
   const currentVariant: VariantKey = isVariant(variantParam) ? variantParam : "A";
-  const [screen, setScreen] = useState<ScreenKey>("overview");
+  const screenParam = searchParams.get("screen");
+  const [screen, setScreen] = useState<ScreenKey>(
+    isScreenKey(screenParam) ? screenParam : "overview",
+  );
   return (
-    <WorkspaceShell title={t("inspectionPrototype.pageTitle")}>
+    <div className="inspection-prototype-viewport">
       <div className="inspection-prototype-wide">
-        <div className="prototype-notice">
-          <Tag color="warning">{t("inspectionPrototype.prototypeTag")}</Tag>
-          <span>{t("inspectionPrototype.prototypeNotice")}</span>
-        </div>
+        {currentVariant !== "A" && (
+          <div className="prototype-notice">
+            <Tag color="warning">{t("inspectionPrototype.prototypeTag")}</Tag>
+            <span>{t("inspectionPrototype.prototypeNotice")}</span>
+          </div>
+        )}
         {currentVariant === "A" && <VariantA screen={screen} onScreenChange={setScreen} />}
         {currentVariant === "B" && <VariantB screen={screen} onScreenChange={setScreen} />}
         {currentVariant === "C" && <VariantC screen={screen} onScreenChange={setScreen} />}
       </div>
-      {import.meta.env.DEV && <PrototypeSwitcher variant={currentVariant} />}
-    </WorkspaceShell>
+      {import.meta.env.DEV && currentVariant !== "A" && (
+        <PrototypeSwitcher variant={currentVariant} />
+      )}
+    </div>
   );
 }
