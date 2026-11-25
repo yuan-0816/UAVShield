@@ -45,11 +45,13 @@ describe("檢測作業畫布樣式", () => {
 
   it("自訂節點被選取時有看得出來的框線（US76）", () => {
     // React Flow 只為內建節點型別提供 .selected 樣式；自訂型別少了這條
-    // 規則時，點擊雖然有選取狀態，畫面卻完全沒有回饋。
+    // 規則時，點擊雖然有選取狀態，畫面卻完全沒有回饋。用外框（線寬＋位移）
+    // 而非只換邊框顏色：錯誤與待選狀態的邊框色必須保持可見。
     const body = ruleBody(".react-flow__node.selectable.selected .inspection-canvas-node");
 
-    expect(body).toContain("outline: 2px solid");
-    expect(body).toContain("outline-offset");
+    expect(body).toContain("outline: 2px solid var(--teal)");
+    expect(body).toContain("outline-offset: 2px");
+    expect(body).not.toContain("border-color");
   });
 });
 

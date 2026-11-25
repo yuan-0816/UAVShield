@@ -2047,7 +2047,6 @@ body {
    與既有的有效、待選、錯誤樣式並存。React Flow 只為內建節點型別提供
    `.selected` 樣式，自訂節點型別需要這裡補上。 */
 .react-flow__node.selectable.selected .inspection-canvas-node {
-  border-color: var(--teal);
   outline: 2px solid var(--teal);
   outline-offset: 2px;
 }

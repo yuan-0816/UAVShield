@@ -1585,9 +1585,9 @@ function CanvasFlow({
   }
 
   function handleNodesChange(changes: NodeChange<CanvasFlowNode>[]): void {
-    // Only scenario content moves: common steps form a fixed linear row and the
-    // start/result entries have layout-owned positions, so recording their drag
-    // would persist a position the layout ignores.
+    // Only scenario content moves. Common steps form a fixed linear row, and the
+    // start, add-entry and final result nodes are layout-owned, so recording
+    // their drags would persist positions the layout ignores.
     const movableIds = new Set<string>();
     for (const scenario of structure.scenarios) {
       if (scenario.excluded) continue;
@@ -1779,7 +1779,6 @@ function CanvasFlow({
       type: "commonStep",
       position: dragPositions[id] ?? layout.steps[id] ?? { x: 0, y: 0 },
       selected: selectedIds.has(id),
-      dragHandle: DRAG_HANDLE_SELECTOR,
       data: {
         index,
         text: step.text,
