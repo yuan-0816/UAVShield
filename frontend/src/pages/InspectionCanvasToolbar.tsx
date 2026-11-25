@@ -1,5 +1,5 @@
 import { useReactFlow, useStore } from "@xyflow/react";
-import { Button, Dropdown, Radio, Select, type MenuProps } from "antd";
+import { Button, Dropdown, Select, type MenuProps } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,14 +10,9 @@ type MoreEntry =
   | { kind: "divider" }
   | { kind: "action"; key: string; label: string; disabled?: boolean; run: () => void };
 
-/** Explicit canvas tools: select edits the graph, pan only moves the view. */
-export type CanvasTool = "select" | "pan";
-
 export type ToolbarScenarioOption = { value: string; label: string };
 
 export type InspectionCanvasToolbarProps = {
-  tool: CanvasTool;
-  onToolChange: (tool: CanvasTool) => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -77,19 +72,6 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
     漂移（票 35；窄畫布時把低頻操作收進來，可見列保留情境定位、新增情境、
     顯示全部與完成檢測）。 */
   const moreEntries: MoreEntry[] = [
-    {
-      kind: "action",
-      key: "select",
-      label: t("inspectionWork.canvas.toolSelect"),
-      run: () => props.onToolChange("select"),
-    },
-    {
-      kind: "action",
-      key: "pan",
-      label: t("inspectionWork.canvas.toolPan"),
-      run: () => props.onToolChange("pan"),
-    },
-    { kind: "divider" },
     {
       kind: "action",
       key: "undo",
@@ -172,21 +154,6 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
       aria-label={t("inspectionWork.canvas.toolbarLabel")}
     >
       <div className="inspection-canvas-toolbar__row">
-        <div
-          className="inspection-canvas-toolbar__group toolbar-secondary"
-          role="group"
-          aria-label={t("inspectionWork.canvas.toolGroup")}
-        >
-          <Radio.Group
-            name="inspection-canvas-tool"
-            value={props.tool}
-            onChange={(event) => props.onToolChange(event.target.value as CanvasTool)}
-            options={[
-              { value: "select", label: t("inspectionWork.canvas.toolSelect") },
-              { value: "pan", label: t("inspectionWork.canvas.toolPan") },
-            ]}
-          />
-        </div>
         <div
           className="inspection-canvas-toolbar__group toolbar-secondary"
           role="group"

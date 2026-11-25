@@ -43,15 +43,28 @@ describe("檢測作業畫布樣式", () => {
     expect(body).toContain("overflow-wrap: anywhere");
   });
 
-  it("自訂節點被選取時有看得出來的框線（US76）", () => {
+  it("自訂節點被選取時以藍框與陰影回饋，且不覆蓋既有狀態語意（US76、票 04）", () => {
     // React Flow 只為內建節點型別提供 .selected 樣式；自訂型別少了這條
-    // 規則時，點擊雖然有選取狀態，畫面卻完全沒有回饋。用外框（線寬＋位移）
-    // 而非只換邊框顏色：錯誤與待選狀態的邊框色必須保持可見。
+    // 規則時，點擊雖然有選取狀態，畫面卻完全沒有回饋。用外框與陰影而非
+    // 換邊框顏色：錯誤與待選狀態的邊框色必須保持可見。
     const body = ruleBody(".react-flow__node.selectable.selected .inspection-canvas-node");
 
-    expect(body).toContain("outline: 2px solid var(--teal)");
+    expect(body).toContain("outline: 2px solid #1677ff");
     expect(body).toContain("outline-offset: 2px");
+    expect(body).toContain("box-shadow: 0 0 0 4px rgb(22 119 255 / 16%)");
+    expect(body).toContain("0 8px 18px rgb(22 119 255 / 20%)");
     expect(body).not.toContain("border-color");
+
+    // 錯誤與有效路徑仍各自宣告邊框，不由選取樣式取代。
+    expect(ruleBody(".inspection-canvas-node--error")).toContain(
+      "border-color: var(--inspection-path-error)",
+    );
+    expect(
+      ruleBody(".react-flow__node.inspection-path--active .inspection-canvas-node"),
+    ).toContain("border-color: var(--inspection-path-active)");
+    expect(ruleBody(".react-flow__node.inspection-path--pending .inspection-canvas-node")).toContain(
+      "border-style: dashed",
+    );
   });
 });
 

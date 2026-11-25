@@ -415,7 +415,6 @@ describe("畫布工具列", () => {
       group.getAttribute("aria-label"),
     );
     expect(labels).toEqual([
-      "選取與拖移",
       "復原與重做",
       "縮放與顯示全部",
       "自動排列",
@@ -433,7 +432,7 @@ describe("畫布工具列", () => {
     expect(within(groupOf("復原與重做")).getByRole("button", { name: "重做" })).toBeDisabled();
   });
 
-  it("選取與拖移切換左鍵拖曳、連線與選取行為", async () => {
+  it("固定單一互動：空白拖曳框選，按住 Ctrl 暫時平移，放開立即恢復", async () => {
     mockInspectionApi();
     const user = userEvent.setup();
     renderTab();
@@ -442,19 +441,23 @@ describe("畫布工具列", () => {
     expect(capturedFlow.current?.selectionOnDrag).toBe(true);
     expect(capturedFlow.current?.panOnDrag).toBe(false);
     expect(capturedFlow.current?.nodesDraggable).toBe(true);
-
-    await user.click(screen.getByRole("radio", { name: "拖移" }));
-    await waitFor(() => expect(capturedFlow.current?.panOnDrag).toBe(true));
-    expect(capturedFlow.current?.nodesDraggable).toBe(false);
-    expect(capturedFlow.current?.selectionOnDrag).toBe(false);
-    expect(capturedFlow.current?.nodesConnectable).toBe(false);
-    expect(capturedFlow.current?.selectionKeyCode).toBeNull();
-
-    await user.click(screen.getByRole("radio", { name: "選取" }));
-    await waitFor(() => expect(capturedFlow.current?.selectionOnDrag).toBe(true));
-    expect(capturedFlow.current?.panOnDrag).toBe(false);
-    expect(capturedFlow.current?.nodesDraggable).toBe(true);
     expect(capturedFlow.current?.nodesConnectable).toBe(true);
+    expect(capturedFlow.current?.selectionKeyCode).toBeNull();
+    expect(screen.queryByRole("radio", { name: "拖移" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "選取" })).toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Control" }));
+    });
+    await waitFor(() => expect(capturedFlow.current?.panOnDrag).toBe(true));
+    expect(capturedFlow.current?.selectionOnDrag).toBe(false);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+    });
+    await waitFor(() => expect(capturedFlow.current?.panOnDrag).toBe(false));
+    expect(capturedFlow.current?.selectionOnDrag).toBe(true);
+    expect(capturedFlow.current?.nodesDraggable).toBe(true);
   });
 
   it("縮小與放大改變比例，點擊比例回到 100%", async () => {
@@ -671,6 +674,38 @@ describe("畫布工具列", () => {
     const mid = nodeInPut(0, api.putBodies, "mid");
     expect(entry?.position).not.toEqual({ x: 600, y: 80 });
     expect(mid?.position).not.toEqual({ x: 300, y: 80 });
+    expect(api.putBodies).toHaveLength(1);
+  });
+
+  it("專案共用步驟可被選取，但群組拖曳不會寫回位置", async () => {
+    const api = mockInspectionApi({ scenarios: reversedScenario() });
+    api.server.common_steps = [{ node_id: "step-1", kind: "operation", text: "共用" }];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    expect(nodeElement("step-1")).toBeInTheDocument();
+    driveChanges([
+      { type: "select", id: "entry", selected: true },
+      { type: "select", id: "step-1", selected: true },
+    ]);
+    expect(flowNodeProps("entry")?.selected).toBe(true);
+    expect(flowNodeProps("step-1")?.selected).toBe(true);
+
+    driveChanges([
+      { type: "position", id: "entry", position: { x: 700, y: 120 }, dragging: true },
+      { type: "position", id: "step-1", position: { x: 900, y: 0 }, dragging: true },
+    ]);
+    const onNodeDragStop = capturedFlow.current?.onNodeDragStop as
+      ((event: unknown, node: { id: string }) => void) | undefined;
+    act(() => {
+      onNodeDragStop?.(null, { id: "entry" });
+    });
+
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const savedSteps = api.putBodies[0]?.["common_steps"] as InspectionCanvasNode[];
+    expect(savedSteps[0]?.position ?? null).toBeNull();
+    expect(nodeInPut(0, api.putBodies, "entry")?.position).not.toEqual({ x: 600, y: 80 });
     expect(api.putBodies).toHaveLength(1);
   });
 

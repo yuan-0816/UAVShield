@@ -74,7 +74,6 @@ import { NodeFigures } from "./InspectionNodeFigures";
 import { locateTargets, type FlowProblem, type ProblemLike } from "./inspectionFlowProblems";
 import {
   InspectionCanvasToolbar,
-  type CanvasTool,
   type ToolbarScenarioOption,
 } from "./InspectionCanvasToolbar";
 import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
@@ -237,7 +236,6 @@ export type CanvasNodeMove = {
   scenarioId: string | null;
 };
 
-const DRAG_HANDLE_SELECTOR = ".inspection-canvas-node__drag";
 const SCENARIO_DRAG_SELECTOR = ".inspection-canvas-scenario__drag";
 const HANDLE_POSITIONS = {
   top: Position.Top,
@@ -258,8 +256,7 @@ const RESULT_ORDER = [
 ] as const satisfies readonly InspectionResultType[];
 
 /** Text-entry controls keep their own browser shortcuts (US92). */
-function isTextEntryElement(element: Element | null): boolean {
-  if (!(element instanceof HTMLElement)) {
+function isTextEntryElement(element: Element | null): boolean {  if (!(element instanceof HTMLElement)) {
     return false;
   }
   if (element.isContentEditable || element.tagName === "TEXTAREA") {
@@ -282,15 +279,33 @@ function isTextEntryElement(element: Element | null): boolean {
   return false;
 }
 
-function DragGrip() {
-  const { t } = useTranslation();
-  return (
-    <div
-      className="inspection-canvas-node__drag"
-      aria-hidden="true"
-      title={t("inspectionWork.canvas.dragHandle")}
-    />
-  );
+/** Ctrl is a temporary modifier, not a mode: while it is held an empty canvas
+  drag pans the view, and releasing it (or leaving the window) immediately
+  restores marquee selection. */
+function useCtrlHeld(): boolean {
+  const [ctrlHeld, setCtrlHeld] = useState(false);
+  useEffect(() => {
+    const down = (event: KeyboardEvent): void => {
+      if (event.key === "Control" || event.key === "Meta") {
+        setCtrlHeld(true);
+      }
+    };
+    const up = (event: KeyboardEvent): void => {
+      if (event.key === "Control" || event.key === "Meta") {
+        setCtrlHeld(false);
+      }
+    };
+    const clear = (): void => setCtrlHeld(false);
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", clear);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", clear);
+    };
+  }, []);
+  return ctrlHeld;
 }
 
 function PathPendingBadge() {
@@ -776,7 +791,7 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
         groups={data.figureGroups}
         context={data.figureContext}
       />
-      <div className="inspection-canvas-node__actions">
+      <div className="inspection-canvas-node__actions nodrag">
         <Button size="small" disabled={data.blocked} onClick={data.onAddNext}>
           {t("inspectionWork.canvas.addNextCommonStep")}
         </Button>
@@ -867,7 +882,6 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
   const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
   return (
     <div className={`inspection-canvas-node inspection-canvas-node--operation${errorClass}`}>
-      <DragGrip />
       {data.pathState === "pending" && <PathPendingBadge />}
       <NodeTextArea
         text={data.text}
@@ -888,7 +902,7 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
         groups={data.figureGroups}
         context={data.figureContext}
       />
-      <div className="inspection-canvas-node__actions">
+      <div className="inspection-canvas-node__actions nodrag">
         <Dropdown
           trigger={["click"]}
           disabled={data.blocked}
@@ -924,7 +938,6 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
   const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
   return (
     <div className={`inspection-canvas-node inspection-canvas-node--result${errorClass}`}>
-      <DragGrip />
       {data.pathState === "pending" && <PathPendingBadge />}
       <span className="inspection-canvas-node__label">{resultLabel}</span>
       <NodeTextArea
@@ -940,7 +953,7 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
         onFieldValueCommit={data.onFieldValueCommit}
         onCreateField={data.onCreateField}
       />
-      <div className="inspection-canvas-node__actions">
+      <div className="inspection-canvas-node__actions nodrag">
         <Button
           size="small"
           danger
@@ -962,8 +975,7 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
 
   const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
   return (
-    <div className={`inspection-canvas-node inspection-canvas-node--decision nodrag${errorClass}`}>
-      <DragGrip />
+    <div className={`inspection-canvas-node inspection-canvas-node--decision${errorClass}`}>
       {data.pathState === "pending" && <PathPendingBadge />}
       <span className="inspection-canvas-node__label">
         {t("inspectionWork.canvas.decisionQuestionLabel")}
@@ -1062,7 +1074,7 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
           </div>
         ))}
       </div>
-      <div className="inspection-canvas-node__actions">
+      <div className="inspection-canvas-node__actions nodrag">
         <Button size="small" disabled={data.blocked} onClick={data.onAddOption}>
           {t("inspectionWork.canvas.addOption")}
         </Button>
@@ -1309,8 +1321,10 @@ function CanvasFlow({
   const [reconnectId, setReconnectId] = useState<string | null>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
   // Session view state: never persisted, reset on every mount (ticket 09).
-  const [tool, setTool] = useState<CanvasTool>("select");
   const [currentScenarioId, setCurrentScenarioId] = useState<string | null>(null);
+  // Ctrl temporarily turns an empty-canvas drag into panning; there is no
+  // stored select/pan tool mode any more.
+  const ctrlHeld = useCtrlHeld();
 
   const pathByScenario = new Map(
     structure.scenarios.map((scenario) => [scenario.scenario_id, computeScenarioPath(scenario)]),
@@ -1822,7 +1836,7 @@ function CanvasFlow({
       type: "scenarioFrame",
       position: dragPositions[scenarioId] ?? layout.scenarios[scenarioId] ?? { x: 0, y: 0 },
       dragHandle: SCENARIO_DRAG_SELECTOR,
-      draggable: tool === "select" && !commandsBlocked,
+      draggable: !commandsBlocked,
       selectable: false,
       data: {
         index,
@@ -1911,7 +1925,6 @@ function CanvasFlow({
         id,
         position: dragPositions[id] ?? layout.operations[id] ?? { x: 0, y: 0 },
         selected: selectedIds.has(id),
-        dragHandle: DRAG_HANDLE_SELECTOR,
         className: `inspection-path--${pathState}`,
         zIndex: 1,
         // US78: 固定寬度、高度依內容增高。寬度寫死，高度只在量測前用
@@ -2038,7 +2051,7 @@ function CanvasFlow({
         type: "scenarioFlow",
         className: `inspection-path--${scenarioPath.edges[id] ?? "inactive"}${hasProblem ? " inspection-path--error" : ""}`,
         selected: selectedIds.has(id),
-        reconnectable: tool === "select",
+        reconnectable: !commandsBlocked,
         markerEnd: { type: MarkerType.ArrowClosed },
         data: { onDelete: () => onDeleteConnection(scenario.scenario_id, id), hasProblem },
       });
@@ -2077,11 +2090,11 @@ function CanvasFlow({
           onReconnect={handleReconnect}
           onReconnectStart={(_event, edge) => setReconnectId(edge.id)}
           onReconnectEnd={() => setReconnectId(null)}
-          nodesDraggable={tool === "select"}
-          nodesConnectable={tool === "select"}
-          selectionOnDrag={tool === "select"}
-          selectionKeyCode={tool === "select" ? "Shift" : null}
-          panOnDrag={tool === "pan"}
+          nodesDraggable={!commandsBlocked}
+          nodesConnectable={!commandsBlocked}
+          selectionOnDrag={!ctrlHeld}
+          selectionKeyCode={null}
+          panOnDrag={ctrlHeld}
           fitView
           minZoom={0.2}
           deleteKeyCode={null}
@@ -2130,8 +2143,6 @@ function CanvasFlow({
         </ReactFlow>
       </div>
       <InspectionCanvasToolbar
-        tool={tool}
-        onToolChange={setTool}
         canUndo={canUndo}
         canRedo={canRedo}
         onUndo={onUndo}
