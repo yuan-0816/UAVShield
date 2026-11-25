@@ -42,3 +42,8 @@
 - `prettier --check --end-of-line auto`（本票 7 個檔案）→ 全部符合程式碼風格。
 - 合併 `integration/inspection-workbench`（dd6e369，含票 33）→ 無衝突，合併後重跑受影響測試全數通過。
 - E2E 定向執行（未跑全套 `pnpm test:e2e`）：project-open-save 3、unsaved-navigation-guard 2、upload-ingress 1、external-batch-upload 1、formal-inspection-tracer 2，共 9 passed。工作區相關 e2e 選取器（專案主導覽、外部上傳按鈕、已儲存標籤、章節與測項導覽）行為不變，未修改任何 e2e spec。
+
+## Addendum — 2026-11-24 視覺規格覆蓋
+
+- 本票新增的 `workspace-project-header` 與左側專案主導覽已由 `spec.md` 與票 35 覆蓋，正式工作區不再渲染兩者。
+- 專案名稱、四個專案入口、儲存狀態與外部上傳整合至既有單列 `app-header`；識別碼、路徑及規範改放專案摘要 popover，不另占固定頁首。

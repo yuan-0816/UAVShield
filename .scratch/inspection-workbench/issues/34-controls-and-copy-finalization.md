@@ -27,3 +27,7 @@
 - **測試**：受影響檔逐檔執行全綠 —— ProjectInspectionWorkMode 6、ProjectInspectionWorkTabNavigation 9、ProjectInspectionWorkTab 15、styles 6、ProjectInspectionWorkCopy 5、ProjectInspectionWorkPeriod 4、ProjectInspectionWorkImageEditor 8，另有 Canvas／CanvasToolbar／Completion／Decision／Fields／Figures／FlowProblems／Judgment／ScenarioLifecycle／TextInput 同批通過；整批平行跑曾出現已知 5 秒逾時 flake（並波及下一測試），逐檔複驗皆綠。`pnpm typecheck`（pyright＋tsc）通過、`eslint` 通過；`format:check` 在本 worktree 因 `core.autocrlf=true` 導致全倉庫檔案皆 CRLF 而全數不通過，屬既有環境問題，未以重排整檔處理。
 - **E2E**：僅調整 `formal-inspection-tracer.spec.ts` 的 `segmentedOption` 為 `modeOption`（改點 `.inspection-mode-slider__option` 標籤），原因是控件刻意由 Segmented 換成滑桿、原選擇器已不存在；未跑全量 e2e，單檔執行 2/2 通過（含切換共同作業流程）。i18n 未新增任何非繁體字串（沿用既有 `inspectionWork.mode.*`）。
 - **整合**：`git merge integration/inspection-workbench`（tip 71c275b，含票 32）無衝突，合併後重跑受影響測試與 `pnpm typecheck` 皆通過。
+
+## Addendum — 2026-11-24 視覺規格覆蓋
+
+- 二態滑桿、測項狀態標籤及章節展開規則維持有效；它們在正式畫面的位置、外層間距與色彩須依已驗收 Prototype A 及票 35 一對一調整。

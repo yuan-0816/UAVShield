@@ -33,3 +33,8 @@
 
 - **右欄不再有空白窗口**：`aside` 永遠渲染，空白區間出現在「已選定測項」到「`workQuery` 成功」之間——此時未選測項的 `sidePanelLabel`／`sidePanelHint` 佔位已被隱藏，而 `WorkEditor` 尚未掛載、沒有任何面板 portal 進來。`WorkPane` 改為在 `workQuery.isPending`／`isError` 時把載入（`Spin tip`／`inspectionWork.loading`）與失敗（`Alert`／`inspectionWork.loadFailed` ＋ `translateApiError` 說明）狀態以 `createPortal` 送進 `sideHost`；`workQuery.isSuccess` 的同一個渲染裡 `WorkEditor` 面板接管同一個 `aside`，主欄只保留測項標題、對象切換與複製作業。`sideHost` 意外為 `null` 時退回主欄原位渲染，未選測項的佔位與 `WorkEditor` 內部 `sideHost !== null` 的 portal 閘條件都不變。
 - **測試**：`ProjectInspectionWorkSidePanel.test.tsx` 的 `mockSidePanelApi` 增加 `holdWork`（以 gate 卡住 work GET）與 `workError`（work GET 回 500）兩個選項，新增兩例：載入期間 `aside` 內可見「載入檢測作業中」且沒有工具面板、release 後換成完整面板且載入文字消失；失敗時 `aside` 內可見「無法載入檢測作業」與可理解原因，主欄仍保留「檢測對象作業」區。兩例在修正前為紅。
+
+## Addendum — 2026-11-24 視覺規格覆蓋
+
+- 右側面板的內容、順序及目前檢測對象脈絡仍有效；其外層位置與響應式行為改依 `spec.md` 與票 35。
+- 素材與工具預設展開；一般與精簡寬度使用畫布右側覆蓋面板，不得移到畫布下方，面板內操作不得自動收合。
