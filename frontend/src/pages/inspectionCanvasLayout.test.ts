@@ -6,9 +6,7 @@ import {
   buildCanvasLayout,
   buildInnerEdges,
   CANVAS_LAYOUT,
-  growFrameSize,
   normalizeWorkStructure,
-  retainFrameSizes,
   type CanvasScenario,
 } from "./inspectionCanvasLayout";
 
@@ -368,7 +366,7 @@ describe("檢測作業畫布實際量測與拖曳位置", () => {
   });
 });
 
-describe("檢測作業畫布情境框只擴張不縮小（票 32）", () => {
+describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", () => {
   function twoScenarios(nodes: InspectionCanvasNode[]) {
     return normalizeWorkStructure({
       common_steps: [],
@@ -376,115 +374,102 @@ describe("檢測作業畫布情境框只擴張不縮小（票 32）", () => {
     });
   }
 
-  it("內容縮回後情境框維持已達尺寸，並以固定間距推開下方情境", () => {
-    const far: InspectionCanvasNode[] = [
-      { node_id: "entry-1", kind: "operation", text: "", position: { x: 700, y: 400 } },
-    ];
-    const grown = buildCanvasLayout(twoScenarios(far));
-    const retained = grown.scenarioSizes;
-    expect(retained["s1"]?.width).toBeGreaterThan(CANVAS_LAYOUT.scenario.width);
+  function place(point: { x: number; y: number }): InspectionCanvasNode[] {
+    return [{ node_id: "entry-1", kind: "operation", text: "", position: point }];
+  }
 
-    const near: InspectionCanvasNode[] = [
-      { node_id: "entry-1", kind: "operation", text: "", position: { x: 16, y: 64 } },
-    ];
-    const layout = buildCanvasLayout(twoScenarios(near), { frameSizes: retained });
+  it("節點向外拖曳時框立即擴張，拖回內側時同一輪立即縮小並拉近下方情境", () => {
+    const out = buildCanvasLayout(twoScenarios(place({ x: 700, y: 400 })));
+    expect(out.scenarioSizes["s1"]).toEqual({
+      width: 700 + CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.scenarioPadding,
+      height: 400 + CANVAS_LAYOUT.operation.height + CANVAS_LAYOUT.scenarioPadding,
+    });
+    expect(out.scenarios["s2"]?.y).toBe(
+      (out.scenarioSizes["s1"]?.height ?? 0) + CANVAS_LAYOUT.scenarioGap,
+    );
 
-    expect(layout.scenarioSizes["s1"]).toEqual(retained["s1"]);
-    expect(layout.scenarioSizes["s2"]?.width).toBe(retained["s1"]?.width);
-    expect(layout.scenarios["s2"]?.y).toBe(
-      (layout.scenarios["s1"]?.y ?? 0) + (retained["s1"]?.height ?? 0) + CANVAS_LAYOUT.scenarioGap,
+    const back = buildCanvasLayout(twoScenarios(place({ x: 16, y: 64 })));
+    expect(back.scenarioSizes["s1"]).toEqual({
+      width: CANVAS_LAYOUT.scenario.width,
+      height: CANVAS_LAYOUT.scenario.height,
+    });
+    expect(back.scenarios["s2"]?.y).toBe(
+      CANVAS_LAYOUT.scenario.height + CANVAS_LAYOUT.scenarioGap,
     );
   });
 
-  it("拖曳節點使上方情境框向下擴張時，下方情境以固定間距被推開且框內節點相對位置不變", () => {
-    const structure = twoScenarios([{ node_id: "entry-1", kind: "operation", text: "" }]);
-    const withNode = normalizeWorkStructure({
-      common_steps: [],
-      scenarios: [
-        scenario("s1", "", [{ node_id: "entry-1", kind: "operation", text: "" }]),
-        scenario("s2", "", [{ node_id: "entry-2", kind: "operation", text: "" }]),
-      ],
-    });
-    const base = buildCanvasLayout(withNode);
-    const origin = base.scenarios["s1"];
-    expect(origin).toBeDefined();
+  it("刪除節點後情境框、後續情境與外層節點立即收斂", () => {
+    const before = buildCanvasLayout(twoScenarios(place({ x: 700, y: 400 })));
+    const after = buildCanvasLayout(twoScenarios([]));
 
-    const layout = buildCanvasLayout(withNode, {
-      dragPositions: { "entry-1": { x: (origin?.x ?? 0) + 16, y: (origin?.y ?? 0) + 600 } },
+    expect(before.scenarioSizes["s1"]?.height).toBeGreaterThan(CANVAS_LAYOUT.scenario.height);
+    expect(after.scenarioSizes["s1"]).toEqual({
+      width: CANVAS_LAYOUT.scenario.width,
+      height: CANVAS_LAYOUT.scenario.height,
+    });
+    expect(after.scenarios["s2"]).toEqual({
+      x: after.scenarios["s1"]?.x,
+      y: CANVAS_LAYOUT.scenario.height + CANVAS_LAYOUT.scenarioGap,
+    });
+    const stackHeight = CANVAS_LAYOUT.scenario.height * 2 + CANVAS_LAYOUT.scenarioGap;
+    expect(after.start.y).toBe(stackHeight / 2 - CANVAS_LAYOUT.start.height / 2);
+  });
+
+  it("空情境與只有單一節點的情境維持最小尺寸與固定內距", () => {
+    const empty = buildCanvasLayout(twoScenarios([])).scenarioSizes["s1"];
+    expect(empty).toEqual({
+      width: CANVAS_LAYOUT.scenario.width,
+      height: CANVAS_LAYOUT.scenario.height,
     });
 
-    const first = layout.scenarioSizes["s1"];
-    expect(first).toBeDefined();
-    expect(layout.scenarios["s2"]?.y).toBe(
-      (layout.scenarios["s1"]?.y ?? 0) + (first?.height ?? 0) + CANVAS_LAYOUT.scenarioGap,
+    const single = buildCanvasLayout(twoScenarios(place({ x: 16, y: 64 })));
+    expect(single.scenarioSizes["s1"]).toEqual(empty);
+  });
+
+  it("最寬情境縮回時所有情境同步變窄，情境順序不變", () => {
+    const wide = buildCanvasLayout(twoScenarios(place({ x: 900, y: 64 })));
+    expect(wide.scenarioSizes["s1"]?.width).toBeGreaterThan(CANVAS_LAYOUT.scenario.width);
+    expect(wide.scenarioSizes["s2"]?.width).toBe(wide.scenarioSizes["s1"]?.width);
+
+    const narrow = buildCanvasLayout(twoScenarios(place({ x: 16, y: 64 })));
+    expect(narrow.scenarioSizes["s1"]?.width).toBe(CANVAS_LAYOUT.scenario.width);
+    expect(narrow.scenarioSizes["s2"]?.width).toBe(CANVAS_LAYOUT.scenario.width);
+    expect(Object.keys(narrow.scenarios)).toEqual(["s1", "s2"]);
+  });
+
+  it("起始點、專案共用步驟與最終結果依目前堆疊高度置中", () => {
+    const structure = normalizeWorkStructure({
+      common_steps: [step("step-1")],
+      scenarios: [scenario("s1", "", place({ x: 700, y: 400 }))],
+    });
+    const grown = buildCanvasLayout(structure);
+    const height = grown.scenarioSizes["s1"]?.height ?? 0;
+    expect(grown.start.y).toBe(height / 2 - CANVAS_LAYOUT.start.height / 2);
+    expect(grown.final.y).toBe(height / 2 - CANVAS_LAYOUT.final.height / 2);
+    expect(grown.steps["step-1"]?.y).toBe(height / 2 - CANVAS_LAYOUT.step.height / 2);
+
+    const shrunk = buildCanvasLayout(
+      normalizeWorkStructure({
+        common_steps: [step("step-1")],
+        scenarios: [scenario("s1", "", place({ x: 16, y: 64 }))],
+      }),
     );
-    const relativeBefore =
-      (base.operations["entry-2"]?.y ?? 0) - (base.scenarios["s2"]?.y ?? 0);
-    const relativeAfter =
-      (layout.operations["entry-2"]?.y ?? 0) - (layout.scenarios["s2"]?.y ?? 0);
-    expect(relativeAfter).toBe(relativeBefore);
-    expect(structure.scenarios).toHaveLength(2);
+    expect(shrunk.start.y).toBe(
+      CANVAS_LAYOUT.scenario.height / 2 - CANVAS_LAYOUT.start.height / 2,
+    );
+    expect(shrunk.steps["step-1"]?.y).toBe(
+      CANVAS_LAYOUT.scenario.height / 2 - CANVAS_LAYOUT.step.height / 2,
+    );
   });
 
-  it("retainFrameSizes 未成長時回傳原物件，避免渲染迴圈", () => {
-    const previous = { s1: { width: 480, height: 220 } };
-    const same = { s1: { width: 480, height: 220 } };
-    expect(retainFrameSizes(previous, same)).toBe(previous);
-    expect(retainFrameSizes(previous, { s1: { width: 400, height: 200 } })).toBe(previous);
-
-    const grown = retainFrameSizes(previous, { s1: { width: 480, height: 300 } });
-    expect(grown).not.toBe(previous);
-    expect(grown["s1"]).toEqual({ width: 480, height: 300 });
-    expect(retainFrameSizes(previous, { s2: { width: 500, height: 260 } })["s2"]).toEqual({
-      width: 500,
-      height: 260,
-    });
-  });
-
-  it("growFrameSize 只擴張不縮小，未成長時回傳原物件", () => {
-    expect(growFrameSize(undefined, { width: 480, height: 240 })).toEqual({
-      width: 480,
-      height: 240,
-    });
-
-    const reached = { width: 480, height: 240 };
-    // 兩維都未成長：連物件都不換，呼叫端可以用同一性比較。
-    expect(growFrameSize(reached, { width: 480, height: 240 })).toBe(reached);
-    expect(growFrameSize(reached, { width: 400, height: 200 })).toBe(reached);
-    // 只有單維成長：另一維維持已達尺寸。
-    expect(growFrameSize(reached, { width: 520, height: 200 })).toEqual({
-      width: 520,
-      height: 240,
-    });
-  });
-
-  it("版面輸出不低於已達尺寸，且與保留合併使用同一條成長規則", () => {
-    const far: InspectionCanvasNode[] = [
-      { node_id: "entry-1", kind: "operation", text: "", position: { x: 700, y: 400 } },
-    ];
-    const retained = buildCanvasLayout(twoScenarios(far)).scenarioSizes;
-
-    const near: InspectionCanvasNode[] = [
-      { node_id: "entry-1", kind: "operation", text: "", position: { x: 16, y: 64 } },
-    ];
-    const layout = buildCanvasLayout(twoScenarios(near), { frameSizes: retained });
-
-    // 版面輸出的每一維都不低於該框已達尺寸（與 retainFrameSizes 的判斷同源）。
-    for (const [id, size] of Object.entries(layout.scenarioSizes)) {
-      const known = retained[id];
-      expect(known, id).toBeDefined();
-      expect(size.width).toBeGreaterThanOrEqual(known?.width ?? 0);
-      expect(size.height).toBeGreaterThanOrEqual(known?.height ?? 0);
-    }
-    // 內容縮回後把輸出併回保留尺寸，結果仍是原物件（不觸發重繪迴圈）。
-    expect(retainFrameSizes(retained, layout.scenarioSizes)).toBe(retained);
-  });
-
-  it("拖曳節點向右擴張時全部情境同步同寬", () => {    const structure = normalizeWorkStructure({
+  it("同時拖曳多個已選節點時框包住最外側內容", () => {
+    const structure = normalizeWorkStructure({
       common_steps: [],
       scenarios: [
-        scenario("s1", "", [{ node_id: "entry-1", kind: "operation", text: "" }]),
-        scenario("s2"),
+        scenario("s1", "", [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "entry-2", kind: "operation", text: "" },
+        ]),
       ],
     });
     const base = buildCanvasLayout(structure);
@@ -492,14 +477,51 @@ describe("檢測作業畫布情境框只擴張不縮小（票 32）", () => {
     expect(origin).toBeDefined();
 
     const layout = buildCanvasLayout(structure, {
-      dragPositions: { "entry-1": { x: (origin?.x ?? 0) + 900, y: (origin?.y ?? 0) + 64 } },
+      dragPositions: {
+        "entry-1": { x: (origin?.x ?? 0) + 300, y: (origin?.y ?? 0) + 64 },
+        "entry-2": { x: (origin?.x ?? 0) + 640, y: (origin?.y ?? 0) + 64 },
+      },
     });
 
-    const first = layout.scenarioSizes["s1"];
-    const second = layout.scenarioSizes["s2"];
-    expect(first).toBeDefined();
-    expect(second).toBeDefined();
-    expect(first?.width).toBeGreaterThan(CANVAS_LAYOUT.scenario.width);
-    expect(second?.width).toBe(first?.width);
+    expect(layout.scenarioSizes["s1"]?.width).toBe(
+      640 + CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.scenarioPadding,
+    );
+  });
+
+  it("拖曳整個情境框時框尺寸與內部相對位置不變", () => {
+    const structure = twoScenarios(place({ x: 16, y: 64 }));
+    const base = buildCanvasLayout(structure);
+    const origin = base.scenarios["s1"];
+    expect(origin).toBeDefined();
+    const saved = { x: CANVAS_LAYOUT.scenarioPadding, y: 64 };
+    const delta = { x: 40, y: 60 };
+
+    const layout = buildCanvasLayout(structure, {
+      dragPositions: {
+        s1: { x: (origin?.x ?? 0) + delta.x, y: (origin?.y ?? 0) + delta.y },
+        "entry-1": {
+          x: (origin?.x ?? 0) + saved.x + delta.x,
+          y: (origin?.y ?? 0) + saved.y + delta.y,
+        },
+      },
+    });
+
+    expect(layout.scenarioSizes["s1"]).toEqual(base.scenarioSizes["s1"]);
+    expect(layout.operations["entry-1"]?.y).toBe(
+      (layout.scenarios["s1"]?.y ?? 0) + saved.y,
+    );
+  });
+
+  it("版面重算只回傳版面資料，不含視窗或縮放狀態", () => {
+    const layout = buildCanvasLayout(twoScenarios(place({ x: 700, y: 400 })));
+    expect(Object.keys(layout).sort()).toEqual([
+      "addCommonStep",
+      "final",
+      "operations",
+      "scenarioSizes",
+      "scenarios",
+      "start",
+      "steps",
+    ]);
   });
 });

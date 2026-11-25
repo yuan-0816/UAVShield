@@ -16,8 +16,10 @@ import type {
 
   Frame bounds prefer real measurements over the estimated constants: the caller
   passes React Flow's measured node sizes (`nodeSizes`) and the absolute
-  positions of an in-progress drag (`dragPositions`), so a frame always covers
-  its content while it is being dragged instead of snapping only after drop.
+  positions of an in-progress drag (`dragPositions`), so a frame covers its
+  content while it is being dragged instead of snapping only after drop.
+  The bounds follow the current content in both directions: dragging a node back
+  inside, deleting it or shrinking it shrinks the frame in the same pass.
 */
 
 export type WorkStructure = {
@@ -110,14 +112,13 @@ export type CanvasSize = { width: number; height: number };
   `nodeSizes` carries React Flow's measured node sizes so frames size themselves
   from real content instead of the estimated constants; `dragPositions` carries
   the absolute positions of an in-progress drag so a frame already covers its
-  content while it is being dragged, not only after the drop; `frameSizes`
-  carries the sizes each frame has already reached so a frame only ever grows
-  and never shrinks back when content moves away from an edge (ticket 32).
+  content while it is being dragged, not only after the drop. Frame sizes are
+  derived from the current content only: moving content back inside or deleting
+  it shrinks the frame in the same pass.
   */
 export type CanvasLayoutOptions = {
   nodeSizes?: Record<string, CanvasSize>;
   dragPositions?: Record<string, CanvasPoint>;
-  frameSizes?: Record<string, CanvasSize>;
 };
 
 export const CANVAS_LAYOUT = {
@@ -237,18 +238,14 @@ export type CanvasLayout = {
   final: CanvasPoint;
 };
 
-/** One frame's grown size: a frame never shrinks below the size it already
-  reached, so content moving away from an edge (or a node being deleted) keeps
-  the grown size. Returns `reached` itself when nothing grew, so callers can
-  compare by identity. This is the single place that owns the growth rule;
-  both the placement pass and the retention merge build on it. */
-export function growFrameSize(reached: CanvasSize | undefined, next: CanvasSize): CanvasSize {
-  if (reached === undefined) {
-    return next;
-  }
-  const width = Math.max(reached.width, next.width);
-  const height = Math.max(reached.height, next.height);
-  return width === reached.width && height === reached.height ? reached : { width, height };
+/** One frame's size: the minimum frame size, or the content extent plus the
+  fixed padding, whichever is larger. Both width and height follow the current
+  content in both directions — there is no retained historical lower bound. */
+function frameSizeFor(contentRight: number, contentBottom: number): CanvasSize {
+  return {
+    width: Math.max(CANVAS_LAYOUT.scenario.width, contentRight + CANVAS_LAYOUT.scenarioPadding),
+    height: Math.max(CANVAS_LAYOUT.scenario.height, contentBottom + CANVAS_LAYOUT.scenarioPadding),
+  };
 }
 
 type ScenarioPlacement = {
@@ -266,9 +263,8 @@ type ScenarioPlacement = {
   inner relative positions — and therefore its size — unchanged while moving.
   Node sizes come from the caller's measurements when available and fall back
   to the estimated constants only before React Flow has measured them.
-  The frame never shrinks below a size it has already reached: the caller
-  passes those retained sizes in `frameSizes` and `growFrameSize` applies the
-  growth rule to the size this pass just computed.
+  The size this pass computes is final: a node moved back inside the frame (or
+  removed) shrinks the frame immediately.
   */
 function placeScenario(
   scenario: CanvasScenario,
@@ -294,35 +290,7 @@ function placeScenario(
     contentRight = Math.max(contentRight, point.x + size.width);
     contentBottom = Math.max(contentBottom, point.y + size.height);
   }
-  const retained = options.frameSizes?.[scenario.scenario_id];
-  const size = growFrameSize(retained, {
-    width: Math.max(CANVAS_LAYOUT.scenario.width, contentRight + CANVAS_LAYOUT.scenarioPadding),
-    height: Math.max(CANVAS_LAYOUT.scenario.height, contentBottom + CANVAS_LAYOUT.scenarioPadding),
-  });
-  return { origin, size, nodes };
-}
-
-/** Merge the sizes a layout just produced into the sizes already reached.
-
-  Frames only ever grow (see `growFrameSize`): the returned record is
-  `previous` itself when nothing grew, so callers can compare by identity to
-  detect a change; otherwise it is a new record holding the per-frame growth
-  of both inputs.
-  */
-export function retainFrameSizes(
-  previous: Record<string, CanvasSize>,
-  current: Record<string, CanvasSize>,
-): Record<string, CanvasSize> {
-  let changed = false;
-  const next = { ...previous };
-  for (const [id, size] of Object.entries(current)) {
-    const grown = growFrameSize(previous[id], size);
-    if (grown !== previous[id]) {
-      next[id] = grown;
-      changed = true;
-    }
-  }
-  return changed ? next : previous;
+  return { origin, size: frameSizeFor(contentRight, contentBottom), nodes };
 }
 
 export function buildCanvasLayout(

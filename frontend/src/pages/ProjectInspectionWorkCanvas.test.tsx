@@ -1014,7 +1014,7 @@ describe("檢測作業畫布實際量測與溢出（ticket 27）", () => {
   });
 });
 
-describe("檢測作業畫布情境框只擴張不縮小（票 32）", () => {
+describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", () => {
   type CapturedFlow = {
     nodes?: Array<Record<string, unknown>>;
     onNodesChange?: (changes: unknown[]) => void;
@@ -1028,7 +1028,7 @@ describe("檢測作業畫布情境框只擴張不縮小（票 32）", () => {
     return flow as CapturedFlow;
   }
 
-  it("節點實測縮回後情境框維持已擴張尺寸", async () => {
+  it("節點實測縮回後情境框立即縮小，不保留先前的擴張尺寸", async () => {
     const api = mockInspectionApi();
     const user = userEvent.setup();
     renderTab();
@@ -1042,12 +1042,11 @@ describe("檢測作業畫布情境框只擴張不縮小（票 32）", () => {
     });
     await waitFor(() => expect(frameOf("scenario-1").style.height).toBe("480px"));
 
-    // 內容縮回（文字變短、節點移回或刪除）時框不得跟著縮小。
     act(() => {
       captured().onNodesChange?.([
         { type: "dimensions", id: "node-2", dimensions: { width: 200, height: 132 } },
       ]);
     });
-    await waitFor(() => expect(frameOf("scenario-1").style.height).toBe("480px"));
+    await waitFor(() => expect(frameOf("scenario-1").style.height).toBe("220px"));
   });
 });
