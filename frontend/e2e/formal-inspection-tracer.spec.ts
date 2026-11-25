@@ -348,7 +348,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
 }) => {
   test.setTimeout(300_000);
   // 寬版視窗：素材與工具是常駐欄而不是畫布覆蓋面板，畫布內容完整可見
-  //（三種 viewport 的覆蓋行為由 project-workspace-layout.spec.ts 驗證）。
+  //（各 viewport 的覆蓋行為由 project-workspace-layout.spec.ts 驗證）。
   await page.setViewportSize({ width: 1920, height: 1080 });
 
   await seedCatalog(request);

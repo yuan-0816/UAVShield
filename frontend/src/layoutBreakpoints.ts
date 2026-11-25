@@ -4,7 +4,8 @@
   `styles.css` 的同名斷點必須與此處同步（該檔的專案模式區塊已加註對照）。
   e2e 與 `styles.test.ts` 也引用這裡的常數，避免第四份拷貝。 */
 
-/** 頁首收成「工作區選單」trigger 的寬度。 */
+/** 非專案模式頁首把系統管理收成下拉選單的寬度（專案模式的四個入口
+  在 1080px 收進「工作區選單」，由 styles.css 的 @media 控制）。 */
 export const COMPACT_HEADER_PX = 720;
 export const COMPACT_HEADER_QUERY = `(max-width: ${COMPACT_HEADER_PX}px)`;
 

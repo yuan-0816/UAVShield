@@ -292,7 +292,7 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
     await expect(page.getByRole("heading", { name: "測項 6.1.1・UAV" })).toBeVisible();
     expectNoDocumentScroll(await documentScroll(page), viewport);
 
-    // 作業控制最多兩列：頁首控制列的換行行數在三種視窗都不能超過兩列。
+    // 作業控制最多兩列：頁首控制列的換行行數在四種視窗都不能超過兩列。
     // 用中心點分組而不是 top：容器是 align-items:center，同一列的不同高度
     // 元素 top 會不一樣，那不是換行。
     const controlLines = await page

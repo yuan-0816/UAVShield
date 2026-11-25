@@ -122,3 +122,12 @@
 - **標準軸：`workspace-helpers` 用 `/更多/` 模糊比對再 `.first()`**，可能誤中工具列的「畫布更多操作」。改為直接定位頁首的 `.app-header-more`（兩處：外部上傳入口與系統管理入口）。
 - **判定不改**：`useWorkspacePanelsState` 在 context 已提供時仍執行一次 fallback hook，是 Rules of Hooks 的必然（hook 必須無條件呼叫），狀態不會被使用。
 - **第六輪驗證**：`prettier --check`／`tsc`／`eslint`／`vite build` 全綠；`styles.test.ts` 13/13；Playwright 全量 37/37（佈局規格標題同步改為「四種 viewport」）。
+
+#### 第七輪（收尾）雙軸審查回應（同日）
+
+- **規格軸零發現**：缺失／不對與 scope creep 兩類皆無；驗收 11（使用者手動比對）仍未勾選，屬票面已載明的待辦。
+- **標準軸硬性違規：無**。剩兩則註解失實已修正：
+  1. `layoutBreakpoints.ts` 把 720 說成「工作區選單」trigger 寬度——實際專案四入口在 1080px 收合（`styles.css` 的 `@media (max-width: 1080px)`），720 在 TS 只驅動非專案模式的系統管理下拉（`App.tsx`）。註解改為如實描述，並註明 1080 由 CSS 控制。
+  2. 佈局規格的列數註解仍寫「三種視窗」而迴圈已跑四種（第六輪只改了測試標題）；`formal-inspection-tracer` 的「三種 viewport」註解一併改為「各 viewport」。
+- **判定不改**：`ProjectWorkspaceNavigation.test.tsx` 對原生 button 的精確比對與既有同型斷言一致（非 AntD，不會撞模糊比對慣例）。
+- **第七輪驗證**：`prettier --check`／`tsc`／`eslint`／`vite build` 全綠；Playwright 全量 37/37（首跑 `external-batch-upload` 因上傳計數時序 flake 失敗一次，單獨重跑與第二次全量皆通過，與本輪僅改註解的變更無關）。
