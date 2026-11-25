@@ -42,6 +42,15 @@ describe("檢測作業畫布樣式", () => {
     // US78：寬度固定、內容自動增高；長字串必须可斷行才不會壓過框線。
     expect(body).toContain("overflow-wrap: anywhere");
   });
+
+  it("自訂節點被選取時有看得出來的框線（US76）", () => {
+    // React Flow 只為內建節點型別提供 .selected 樣式；自訂型別少了這條
+    // 規則時，點擊雖然有選取狀態，畫面卻完全沒有回饋。
+    const body = ruleBody(".react-flow__node.selectable.selected .inspection-canvas-node");
+
+    expect(body).toContain("outline: 2px solid");
+    expect(body).toContain("outline-offset");
+  });
 });
 
 describe("三欄工作台樣式（票 29、票 35）", () => {

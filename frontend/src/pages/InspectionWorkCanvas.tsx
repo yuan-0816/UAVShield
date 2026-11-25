@@ -755,7 +755,6 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
     <div
       className={`inspection-canvas-node inspection-canvas-node--step nodrag nopan${errorClass}`}
     >
-      <DragGrip />
       <span className="inspection-canvas-node__label">
         {`${t("inspectionWork.canvas.commonStep")} ${data.index + 1}`}
       </span>
@@ -1586,10 +1585,23 @@ function CanvasFlow({
   }
 
   function handleNodesChange(changes: NodeChange<CanvasFlowNode>[]): void {
+    // Only scenario content moves: common steps form a fixed linear row and the
+    // start/result entries have layout-owned positions, so recording their drag
+    // would persist a position the layout ignores.
+    const movableIds = new Set<string>();
+    for (const scenario of structure.scenarios) {
+      if (scenario.excluded) continue;
+      movableIds.add(scenario.scenario_id);
+      for (const node of scenario.nodes) movableIds.add(node.node_id);
+    }
     const positions: Record<string, CanvasPoint> = {};
     const sizes: Record<string, CanvasSize> = {};
     for (const change of changes) {
-      if (change.type === "position" && change.position !== undefined) {
+      if (
+        change.type === "position" &&
+        change.position !== undefined &&
+        movableIds.has(change.id)
+      ) {
         positions[change.id] = change.position;
       }
       if (change.type === "dimensions" && change.dimensions !== undefined) {
@@ -1677,8 +1689,6 @@ function CanvasFlow({
           position: { x: position.x - origin.x, y: position.y - origin.y },
           scenarioId: scenario.scenario_id,
         });
-      } else if (structure.common_steps.some((step) => step.node_id === id)) {
-        moves.push({ nodeId: id, position, scenarioId: null });
       }
     }
     if (moves.length > 0) {
@@ -1790,6 +1800,9 @@ function CanvasFlow({
       },
       zIndex: 1,
       width: CANVAS_LAYOUT.step.width,
+      // 共用步驟排成固定線性列，位置由 buildCanvasLayout 依順序算出；拖曳
+      // 只會讓節點暫時移動後又回首，因此不提供拖曳（票 35 後續回報）。
+      draggable: false,
       // US78: 固定寬度、高度依內容增高。initialHeight 只是量測前的預估值，
       // React Flow 量測到實際高度後會以 dimension change 回報（ticket 27）。
       initialHeight: CANVAS_LAYOUT.step.height + figureBlockHeight(step),

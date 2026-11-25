@@ -568,6 +568,36 @@ function nodeOf(nodeId: string): HTMLElement {
   return node;
 }
 
+describe("檢測作業畫布選取", () => {
+  it("點一下共用步驟節點即選取，不必拖曳握把", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [{ node_id: "step-1", kind: "operation", text: "" }];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const step = nodeOf("step-1");
+    expect(step.classList).not.toContain("selected");
+    await user.click(within(step).getByPlaceholderText("尚未填寫操作內容"));
+    await waitFor(() => expect(step.classList).toContain("selected"));
+  });
+
+  it("共用步驟節點不提供拖曳握把（外層流程由系統排列）", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [{ node_id: "step-1", kind: "operation", text: "" }];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const step = nodeOf("step-1");
+    expect(step.querySelector(".inspection-canvas-node__drag")).toBeNull();
+    const nodes = (capturedFlow.current as { nodes?: Array<Record<string, unknown>> } | null)
+      ?.nodes;
+    const node = nodes?.find((entry) => entry["id"] === "step-1");
+    expect(node?.["draggable"]).toBe(false);
+  });
+});
+
 async function addScenarioAndEntry(
   user: ReturnType<typeof userEvent.setup>,
   api: ReturnType<typeof mockInspectionApi>,
@@ -979,11 +1009,8 @@ describe("檢測作業畫布實際量測與溢出（ticket 27）", () => {
       ]);
     });
 
-    const expected =
-      600 + CANVAS_LAYOUT.operation.height + CANVAS_LAYOUT.scenarioPadding;
-    await waitFor(() =>
-      expect(frameOf("scenario-1").style.height).toBe(`${expected}px`),
-    );
+    const expected = 600 + CANVAS_LAYOUT.operation.height + CANVAS_LAYOUT.scenarioPadding;
+    await waitFor(() => expect(frameOf("scenario-1").style.height).toBe(`${expected}px`));
   });
 });
 

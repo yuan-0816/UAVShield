@@ -2043,6 +2043,15 @@ body {
   line-height: 16px;
 }
 
+/* 選取狀態必須看得出來（US76：不只依賴顏色）：外框加粗並外推，
+   與既有的有效、待選、錯誤樣式並存。React Flow 只為內建節點型別提供
+   `.selected` 樣式，自訂節點型別需要這裡補上。 */
+.react-flow__node.selectable.selected .inspection-canvas-node {
+  border-color: var(--teal);
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
 .react-flow__node.inspection-path--active .inspection-canvas-node {
   border-color: var(--inspection-path-active);
   box-shadow: 0 0 0 1px var(--inspection-path-active);
