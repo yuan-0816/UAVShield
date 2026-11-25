@@ -2,6 +2,7 @@ import type {
   InspectionCanvasNode,
   InspectionConnection,
   InspectionFieldDefinition,
+  InspectionHandleSide,
   InspectionScenario,
 } from "../api/inspectionWork";
 
@@ -138,6 +139,11 @@ export const CANVAS_LAYOUT = {
   decisionFooter: 64,
   nodeGap: 48,
   final: { width: 160, height: 96 },
+  // Inner connection routing: smooth-step stubs leave each handle outwards,
+  // and the closed arrow marker sits at the target. Both are added to the
+  // content bounds so a frame covers the drawn line and arrow, not just nodes.
+  edgeRouteOffset: 20,
+  edgeArrowAllowance: 12,
   // Report figure blocks inside an operation node or shared step (ticket 17).
   figureGroupHeader: 26,
   figureThumbnailRow: 60,
@@ -248,6 +254,70 @@ function frameSizeFor(contentRight: number, contentBottom: number): CanvasSize {
   };
 }
 
+const HANDLE_SIDES: readonly InspectionHandleSide[] = ["top", "bottom", "left", "right"];
+
+const HANDLE_OUTWARD: Record<InspectionHandleSide, CanvasPoint> = {
+  top: { x: 0, y: -1 },
+  bottom: { x: 0, y: 1 },
+  left: { x: -1, y: 0 },
+  right: { x: 1, y: 0 },
+};
+
+/** Point on a node's border where a handle sits, in frame-relative coordinates. */
+function handlePoint(position: CanvasPoint, size: CanvasSize, side: InspectionHandleSide): CanvasPoint {
+  if (side === "top") {
+    return { x: position.x + size.width / 2, y: position.y };
+  }
+  if (side === "bottom") {
+    return { x: position.x + size.width / 2, y: position.y + size.height };
+  }
+  if (side === "left") {
+    return { x: position.x, y: position.y + size.height / 2 };
+  }
+  return { x: position.x + size.width, y: position.y + size.height / 2 };
+}
+
+/** Deterministic geometric extent of one scenario's visible connections.
+
+  Each connection is drawn from a source handle to a target handle with a
+  smooth-step stub leaving each handle outwards; the closed arrow marker sits at
+  the target. The extent therefore unions both handle points plus a stub of
+  `edgeRouteOffset + edgeArrowAllowance` in the handle's outward direction. No
+  SVG DOM is measured, so the result is testable and stable across renders.
+  */
+export function innerEdgeBounds(
+  scenario: CanvasScenario,
+  nodeLayout: Record<string, { position: CanvasPoint; size: CanvasSize }>,
+): { right: number; bottom: number } {
+  let right = 0;
+  let bottom = 0;
+  for (const connection of scenario.connections) {
+    const source = nodeLayout[connection.source_node_id];
+    const target = nodeLayout[connection.target_node_id];
+    if (source === undefined || target === undefined) {
+      continue;
+    }
+    const sourceSide: InspectionHandleSide =
+      connection.source_option_id !== null && connection.source_option_id !== undefined
+        ? "right"
+        : connection.source_handle;
+    const targetSide: InspectionHandleSide = connection.target_handle;
+    if (!HANDLE_SIDES.includes(sourceSide) || !HANDLE_SIDES.includes(targetSide)) {
+      continue;
+    }
+    const reach = CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance;
+    for (const [point, side] of [
+      [handlePoint(source.position, source.size, sourceSide), sourceSide],
+      [handlePoint(target.position, target.size, targetSide), targetSide],
+    ] as const) {
+      const outward = HANDLE_OUTWARD[side];
+      right = Math.max(right, point.x + outward.x * reach);
+      bottom = Math.max(bottom, point.y + outward.y * reach);
+    }
+  }
+  return { right, bottom };
+}
+
 type ScenarioPlacement = {
   origin: CanvasPoint;
   size: CanvasSize;
@@ -277,6 +347,7 @@ function placeScenario(
   const reference = draggedFrame ?? origin;
   let contentRight = 0;
   let contentBottom = 0;
+  const rects: Record<string, { position: CanvasPoint; size: CanvasSize }> = {};
   for (const node of scenario.nodes) {
     const dragged = drag[node.node_id];
     const point =
@@ -287,11 +358,14 @@ function placeScenario(
     const size =
       options.nodeSizes?.[node.node_id] ??
       nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node));
+    rects[node.node_id] = { position: point, size };
     contentRight = Math.max(contentRight, point.x + size.width);
     contentBottom = Math.max(contentBottom, point.y + size.height);
   }
-  return { origin, size: frameSizeFor(contentRight, contentBottom), nodes };
-}
+  const edge = innerEdgeBounds(scenario, rects);
+  contentRight = Math.max(contentRight, edge.right);
+  contentBottom = Math.max(contentBottom, edge.bottom);
+  return { origin, size: frameSizeFor(contentRight, contentBottom), nodes };}
 
 export function buildCanvasLayout(
   structure: WorkStructure,

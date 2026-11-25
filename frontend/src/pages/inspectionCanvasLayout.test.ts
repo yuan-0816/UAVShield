@@ -6,6 +6,8 @@ import {
   buildCanvasLayout,
   buildInnerEdges,
   CANVAS_LAYOUT,
+  innerEdgeBounds,
+  nodeSize,
   normalizeWorkStructure,
   type CanvasScenario,
 } from "./inspectionCanvasLayout";
@@ -523,5 +525,136 @@ describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", (
       "start",
       "steps",
     ]);
+  });
+});
+
+describe("檢測作業畫布連線參與情境框尺寸（票 03）", () => {
+  const routed = [
+    { node_id: "entry-1", kind: "operation" as const, text: "", position: { x: 16, y: 400 } },
+    { node_id: "entry-2", kind: "operation" as const, text: "", position: { x: 16, y: 100 } },
+  ];
+  const connection: NonNullable<InspectionScenario["connections"]>[number] = {
+    connection_id: "conn-1",
+    source_node_id: "entry-1",
+    target_node_id: "entry-2",
+    source_handle: "bottom",
+    target_handle: "top",
+  };
+
+  function routedStructure(connections: NonNullable<InspectionScenario["connections"]>) {
+    return normalizeWorkStructure({
+      common_steps: [],
+      scenarios: [
+        scenario("s1", "", routed, connections),
+        scenario("s2"),
+      ],
+    });
+  }
+
+  it("連線繞行超出節點下緣時，框同時包住線路、箭頭與固定內距", () => {
+    const layout = buildCanvasLayout(routedStructure([connection]));
+    const nodeBottom = 400 + CANVAS_LAYOUT.operation.height;
+    const edgeBottom =
+      nodeBottom + CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance;
+
+    expect(layout.scenarioSizes["s1"]?.height).toBe(edgeBottom + CANVAS_LAYOUT.scenarioPadding);
+    expect(layout.scenarioSizes["s1"]?.height).toBeGreaterThan(
+      nodeBottom + CANVAS_LAYOUT.scenarioPadding,
+    );
+    expect(layout.scenarios["s2"]?.y).toBe(
+      (layout.scenarioSizes["s1"]?.height ?? 0) + CANVAS_LAYOUT.scenarioGap,
+    );
+  });
+
+  it("刪除連線後框依節點邊界收斂，順序與統一寬度不變", () => {
+    const withEdge = buildCanvasLayout(routedStructure([connection]));
+    const withoutEdge = buildCanvasLayout(routedStructure([]));
+
+    expect(withoutEdge.scenarioSizes["s1"]?.height).toBe(
+      400 + CANVAS_LAYOUT.operation.height + CANVAS_LAYOUT.scenarioPadding,
+    );
+    expect(withoutEdge.scenarioSizes["s1"]?.height).toBeLessThan(
+      withEdge.scenarioSizes["s1"]?.height ?? 0,
+    );
+    expect(Object.keys(withoutEdge.scenarios)).toEqual(["s1", "s2"]);
+    expect(withoutEdge.scenarioSizes["s2"]?.width).toBe(withoutEdge.scenarioSizes["s1"]?.width);
+  });
+
+  it("節點高度降低後框依新的量測與連線範圍縮小", () => {
+    const measured = buildCanvasLayout(routedStructure([connection]), {
+      nodeSizes: {
+        "entry-1": { width: 200, height: 500 },
+        "entry-2": { width: 200, height: 100 },
+      },
+    });
+    const shrunk = buildCanvasLayout(routedStructure([connection]), {
+      nodeSizes: {
+        "entry-1": { width: 200, height: 132 },
+        "entry-2": { width: 200, height: 100 },
+      },
+    });
+
+    expect(measured.scenarioSizes["s1"]?.height).toBe(
+      400 + 500 + CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance + CANVAS_LAYOUT.scenarioPadding,
+    );
+    expect(shrunk.scenarioSizes["s1"]?.height).toBeLessThan(
+      measured.scenarioSizes["s1"]?.height ?? 0,
+    );
+  });
+
+  it("決策選項連線自節點右緣計算，端點不超出統一框寬", () => {
+    const decisionNode = {
+      node_id: "decision-1",
+      kind: "decision" as const,
+      text: "",
+      question: "",
+      options: [{ option_id: "option-1", text: "" }],
+      position: { x: 500, y: 64 },
+    };
+    const bounds = innerEdgeBounds(
+      scenario("s1", "", [decisionNode], [
+        {
+          connection_id: "conn-option",
+          source_node_id: "decision-1",
+          source_option_id: "option-1",
+          target_node_id: "decision-1",
+          source_handle: "right",
+          target_handle: "bottom",
+        },
+      ]),
+      {
+        "decision-1": {
+          position: { x: 500, y: 64 },
+          size: nodeSize("decision", 1),
+        },
+      },
+    );
+
+    expect(bounds.right).toBe(
+      500 + nodeSize("decision", 1).width + CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance,
+    );
+  });
+
+  it("無連線、單節點與空情境仍維持最小尺寸與一致內距", () => {
+    const noEdges = buildCanvasLayout(routedStructure([])).scenarioSizes["s1"];
+    expect(noEdges?.height).toBe(
+      400 + CANVAS_LAYOUT.operation.height + CANVAS_LAYOUT.scenarioPadding,
+    );
+
+    const single = buildCanvasLayout(
+      normalizeWorkStructure({
+        common_steps: [],
+        scenarios: [scenario("s1", "", [{ node_id: "single", kind: "operation", text: "" }], [])],
+      }),
+    ).scenarioSizes["s1"];
+    const empty = buildCanvasLayout(
+      normalizeWorkStructure({ common_steps: [], scenarios: [scenario("s1")] }),
+    ).scenarioSizes["s1"];
+
+    expect(single).toEqual({
+      width: CANVAS_LAYOUT.scenario.width,
+      height: CANVAS_LAYOUT.scenario.height,
+    });
+    expect(empty).toEqual(single);
   });
 });

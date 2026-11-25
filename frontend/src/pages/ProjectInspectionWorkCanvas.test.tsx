@@ -1050,3 +1050,84 @@ describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", (
     await waitFor(() => expect(frameOf("scenario-1").style.height).toBe("220px"));
   });
 });
+
+describe("檢測作業畫布連線與已提交內容（票 03）", () => {
+  type CapturedFlow = {
+    nodes?: Array<Record<string, unknown>>;
+    onNodesChange?: (changes: unknown[]) => void;
+  };
+
+  function captured(): CapturedFlow {
+    const flow = capturedFlow.current;
+    if (flow === null) {
+      throw new Error("ReactFlow props 尚未被攔截");
+    }
+    return flow as CapturedFlow;
+  }
+
+  it("連線繞行超出節點下緣時，情境框一併涵蓋線路、箭頭與內距", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      {
+        scenario_id: "scenario-1",
+        name: "",
+        nodes: [
+          {
+            node_id: "entry-1",
+            kind: "operation",
+            text: "",
+            position: { x: 16, y: 400 },
+          },
+          {
+            node_id: "entry-2",
+            kind: "operation",
+            text: "",
+            position: { x: 16, y: 100 },
+          },
+        ],
+        connections: [
+          {
+            connection_id: "conn-1",
+            source_node_id: "entry-1",
+            target_node_id: "entry-2",
+            source_handle: "bottom",
+            target_handle: "top",
+          },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const nodeBottom = 400 + CANVAS_LAYOUT.operation.height;
+    const expected =
+      nodeBottom +
+      CANVAS_LAYOUT.edgeRouteOffset +
+      CANVAS_LAYOUT.edgeArrowAllowance +
+      CANVAS_LAYOUT.scenarioPadding;
+    expect(frameOf("scenario-1").style.height).toBe(`${expected}px`);
+  });
+
+  it("文字輸入逐鍵不重排，提交後才依量測結果更新框", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    const textarea = within(nodeOf("node-2")).getByPlaceholderText("尚未填寫操作內容");
+    await user.type(textarea, "打字中的草稿");
+    expect(frameOf("scenario-1").style.height).toBe("220px");
+
+    await user.tab();
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+
+    act(() => {
+      captured().onNodesChange?.([
+        { type: "dimensions", id: "node-2", dimensions: { width: 200, height: 400 } },
+      ]);
+    });
+    await waitFor(() => expect(frameOf("scenario-1").style.height).toBe("480px"));
+  });
+});
