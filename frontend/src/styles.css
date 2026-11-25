@@ -1340,8 +1340,9 @@ body {
 
 .inspection-canvas-toolbar__row {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 3px;
   width: max-content;
   max-width: 100%;
@@ -1368,18 +1369,19 @@ body {
   font-size: 12px;
 }
 
-.inspection-canvas-toolbar__group .ant-radio-button-wrapper {
-  padding: 5px 6px;
-  font-size: 12px;
+.inspection-canvas-toolbar__group .inspection-canvas-toolbar__icon.ant-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: 16px;
 }
 
 .inspection-canvas-toolbar__zoom {
   min-width: 56px;
-}
-
-.canvas-toolbar-more {
-  display: none;
-  flex: 0 0 auto;
 }
 
 .scenario-locator {
@@ -1406,21 +1408,8 @@ body {
   pointer-events: none;
 }
 
-/* 畫布容器不夠寬時把低頻操作收進「更多」，保留情境定位、新增情境、
-   顯示全部與完成檢測（票 35）。門檻取 980px：1600 寬度的畫布約 1008px
-   可完整顯示七組，再窄就收合。 */
-@container (max-width: 980px) {
-  .inspection-canvas-toolbar .toolbar-secondary,
-  .inspection-canvas-toolbar .toolbar-zoom-secondary,
-  .inspection-canvas-toolbar .toolbar-context-secondary {
-    display: none;
-  }
-
-  .inspection-canvas-toolbar .canvas-toolbar-more {
-    display: inline-flex;
-  }
-}
-
+/* 窄畫布時由操作群組整體換到第二列，所有命令保持直接可見；不使用「更多」、
+   不隱藏命令，也不產生水平捲軸（票 05）。 */
 .inspection-canvas-node {
   box-sizing: border-box;
   display: flex;
@@ -1541,20 +1530,6 @@ body {
 
 .inspection-canvas-node--operation {
   background: #f6f8fa;
-}
-
-/* Drag grip: the only element that moves a node; text and figure areas use
-   .nodrag so editing never drags the node. */
-.inspection-canvas-node__drag {
-  flex: none;
-  height: 10px;
-  margin: -4px 0 2px;
-  cursor: grab;
-  border-radius: 4px;
-  background-image: radial-gradient(#afb8c1 1.2px, transparent 1.2px);
-  background-size: 7px 7px;
-  background-position: center;
-  background-repeat: repeat-x;
 }
 
 .inspection-canvas-node__textarea {
@@ -2445,32 +2420,8 @@ body {
     max-width: calc(100% - 384px);
   }
 
-  /* 可用寬被面板壓縮時，低頻操作一律收進「更多」，工具列不水平捲動。
-     901–965px 帶讓位後只剩約 305–370px：再把情境定位與按鈕壓緊，
-     讓「顯示全部＋情境定位＋新增情境＋更多＋完成檢測」五項完整放得下
-     （票 35 驗收 7）。 */
-  .workbench-layout-a:not(.is-material-panel-closed)
-    > .inspection-canvas-shell
-    .inspection-canvas-toolbar
-    .toolbar-secondary,
-  .workbench-layout-a:not(.is-material-panel-closed)
-    > .inspection-canvas-shell
-    .inspection-canvas-toolbar
-    .toolbar-zoom-secondary,
-  .workbench-layout-a:not(.is-material-panel-closed)
-    > .inspection-canvas-shell
-    .inspection-canvas-toolbar
-    .toolbar-context-secondary {
-    display: none;
-  }
-
-  .workbench-layout-a:not(.is-material-panel-closed)
-    > .inspection-canvas-shell
-    .inspection-canvas-toolbar
-    .canvas-toolbar-more {
-    display: inline-flex;
-  }
-
+  /* 可用寬被面板壓縮時工具列群組換成兩列；不隱藏命令、不顯示「更多」，
+     也不水平捲動（票 05）。 */
   .workbench-layout-a:not(.is-material-panel-closed)
     > .inspection-canvas-shell
     .inspection-canvas-toolbar

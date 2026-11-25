@@ -1,14 +1,21 @@
+import {
+  ApartmentOutlined,
+  DeleteOutlined,
+  ExpandOutlined,
+  PartitionOutlined,
+  PlusOutlined,
+  RedoOutlined,
+  UndoOutlined,
+  WarningOutlined,
+  ZoomInOutlined,
+  ZoomOutOutlined,
+} from "@ant-design/icons";
 import { useReactFlow, useStore } from "@xyflow/react";
-import { Button, Dropdown, Select, type MenuProps } from "antd";
-import { useState } from "react";
+import { Badge, Button, Select, Tooltip } from "antd";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
-
-/** 「更多」選單的一列：分隔線沒有動作，動作列沒有分隔線。 */
-type MoreEntry =
-  | { kind: "divider" }
-  | { kind: "action"; key: string; label: string; disabled?: boolean; run: () => void };
 
 export type ToolbarScenarioOption = { value: string; label: string };
 
@@ -35,12 +42,13 @@ export type InspectionCanvasToolbarProps = {
   onReopenInspection: () => void;
 };
 
-/** Fixed seven-group toolbar below the canvas (ticket 09).
+/** Compact toolbar with every canvas command directly visible (ticket 05).
 
-  Groups render in the spec order and stay on one line: the row keeps its
-  natural width and the outer strip scrolls horizontally when space runs out.
-  The completion button is always the rightmost primary text button. Zoom reads
-  the viewport store directly so panning never re-renders the canvas itself.
+  Every frequent command is an icon button with a translated accessible name
+  and a tooltip on hover and keyboard focus. Only the scenario locator, the
+  zoom percentage and the completion action keep text or numbers. Groups stay
+  intact and wrap into at most two rows when the canvas is narrow; nothing is
+  hidden behind a "more" menu and the strip never scrolls horizontally.
 */
 export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
   const { t } = useTranslation();
@@ -68,85 +76,6 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
     props.onAutoLayout({ kind: "scenario", scenarioId: props.currentScenarioId });
   }
 
-  /** 「更多」選單的唯一清單：外觀與動作寫在一起，選單項目與處理器不會各自
-    漂移（票 35；窄畫布時把低頻操作收進來，可見列保留情境定位、新增情境、
-    顯示全部與完成檢測）。 */
-  const moreEntries: MoreEntry[] = [
-    {
-      kind: "action",
-      key: "undo",
-      label: t("inspectionWork.canvas.undo"),
-      disabled: blocked || !props.canUndo,
-      run: props.onUndo,
-    },
-    {
-      kind: "action",
-      key: "redo",
-      label: t("inspectionWork.canvas.redo"),
-      disabled: blocked || !props.canRedo,
-      run: props.onRedo,
-    },
-    { kind: "divider" },
-    {
-      kind: "action",
-      key: "zoom-out",
-      label: t("inspectionWork.canvas.zoomOut"),
-      run: () => changeZoom(-0.1),
-    },
-    {
-      kind: "action",
-      key: "zoom-reset",
-      label: t("inspectionWork.canvas.zoomReset"),
-      run: resetZoom,
-    },
-    {
-      kind: "action",
-      key: "zoom-in",
-      label: t("inspectionWork.canvas.zoomIn"),
-      run: () => changeZoom(0.1),
-    },
-    { kind: "divider" },
-    {
-      kind: "action",
-      key: "layout-current",
-      label: t("inspectionWork.canvas.layoutCurrent"),
-      disabled: blocked || props.scenarioOptions.length === 0,
-      run: handleLayoutCurrent,
-    },
-    {
-      kind: "action",
-      key: "layout-all",
-      label: t("inspectionWork.canvas.layoutAll"),
-      disabled: blocked || props.scenarioOptions.length === 0,
-      run: () => props.onAutoLayout({ kind: "all" }),
-    },
-    {
-      kind: "action",
-      key: "removed",
-      label: t("inspectionWork.canvas.removedScenarios"),
-      run: props.onOpenRemoved,
-    },
-    {
-      kind: "action",
-      key: "issues",
-      label: t("inspectionWork.flow.countButton", { count: props.flowProblemsCount }),
-      run: props.onToggleFlowProblems,
-    },
-  ];
-
-  const moreItems: MenuProps["items"] = moreEntries.map((entry) =>
-    entry.kind === "divider"
-      ? { type: "divider" }
-      : { key: entry.key, label: entry.label, disabled: entry.disabled },
-  );
-
-  function handleMore(key: string): void {
-    const entry = moreEntries.find(
-      (candidate) => candidate.kind === "action" && candidate.key === key,
-    );
-    if (entry?.kind === "action") entry.run();
-  }
-
   return (
     <div
       className="inspection-canvas-toolbar"
@@ -155,73 +84,70 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
     >
       <div className="inspection-canvas-toolbar__row">
         <div
-          className="inspection-canvas-toolbar__group toolbar-secondary"
+          className="inspection-canvas-toolbar__group"
           role="group"
           aria-label={t("inspectionWork.canvas.historyGroup")}
         >
-          <Button
-            autoInsertSpace={false}
+          <ToolButton
+            label={t("inspectionWork.canvas.undo")}
+            icon={<UndoOutlined />}
             disabled={blocked || !props.canUndo}
             onClick={props.onUndo}
-          >
-            {t("inspectionWork.canvas.undo")}
-          </Button>
-          <Button
-            autoInsertSpace={false}
+          />
+          <ToolButton
+            label={t("inspectionWork.canvas.redo")}
+            icon={<RedoOutlined />}
             disabled={blocked || !props.canRedo}
             onClick={props.onRedo}
-          >
-            {t("inspectionWork.canvas.redo")}
-          </Button>
+          />
         </div>
         <div
           className="inspection-canvas-toolbar__group"
           role="group"
           aria-label={t("inspectionWork.canvas.zoomGroup")}
         >
-          <Button
-            className="toolbar-zoom-secondary"
-            autoInsertSpace={false}
+          <ToolButton
+            label={t("inspectionWork.canvas.zoomOut")}
+            icon={<ZoomOutOutlined />}
             onClick={() => changeZoom(-0.1)}
-          >
-            {t("inspectionWork.canvas.zoomOut")}
-          </Button>
-          <Button
-            className="inspection-canvas-toolbar__zoom toolbar-zoom-secondary"
-            title={t("inspectionWork.canvas.zoomReset")}
-            onClick={resetZoom}
-          >
-            {percent}%
-          </Button>
-          <Button
-            className="toolbar-zoom-secondary"
-            autoInsertSpace={false}
+          />
+          <Tooltip title={t("inspectionWork.canvas.zoomReset")} trigger={["hover", "focus"]}>
+            <Button
+              className="inspection-canvas-toolbar__zoom"
+              aria-label={t("inspectionWork.canvas.zoomPercent", { percent })}
+              onClick={resetZoom}
+            >
+              {percent}%
+            </Button>
+          </Tooltip>
+          <ToolButton
+            label={t("inspectionWork.canvas.zoomIn")}
+            icon={<ZoomInOutlined />}
             onClick={() => changeZoom(0.1)}
-          >
-            {t("inspectionWork.canvas.zoomIn")}
-          </Button>
-          <Button onClick={() => void flow.fitView({ padding: 0.2, duration: 200 })}>
-            {t("inspectionWork.canvas.zoomFit")}
-          </Button>
+          />
+          <ToolButton
+            label={t("inspectionWork.canvas.zoomFit")}
+            icon={<ExpandOutlined />}
+            onClick={() => void flow.fitView({ padding: 0.2, duration: 200 })}
+          />
         </div>
         <div
-          className="inspection-canvas-toolbar__group toolbar-secondary"
+          className="inspection-canvas-toolbar__group"
           role="group"
           aria-label={t("inspectionWork.canvas.layoutGroup")}
         >
-          <Button
-            autoInsertSpace={false}
+          <ToolButton
+            label={t("inspectionWork.canvas.layoutCurrent")}
+            icon={<ApartmentOutlined />}
             disabled={blocked || props.scenarioOptions.length === 0}
             onClick={handleLayoutCurrent}
-          >
-            {t("inspectionWork.canvas.layoutCurrent")}
-          </Button>
-          <Button
+          />
+          <ToolButton
+            label={t("inspectionWork.canvas.layoutAll")}
+            icon={<PartitionOutlined />}
             disabled={blocked || props.scenarioOptions.length === 0}
             onClick={() => props.onAutoLayout({ kind: "all" })}
-          >
-            {t("inspectionWork.canvas.layoutAll")}
-          </Button>
+          />
         </div>
         <div
           className="inspection-canvas-toolbar__group scenario-tool-group"
@@ -236,43 +162,46 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
             // Scenario lists are short: a non-virtual list keeps every option
             // a real listbox option for assistive tech and tests.
             virtual={false}
+            popupMatchSelectWidth={false}
             className="scenario-locator"
             onChange={(value: string) => {
               setMissingScenario(false);
               props.onLocateScenario(value);
             }}
           />
-          <Button disabled={blocked} onClick={props.onAddScenario}>
-            {t("inspectionWork.canvas.addScenario")}
-          </Button>
-          <Button className="toolbar-context-secondary" onClick={props.onOpenRemoved}>
-            {t("inspectionWork.canvas.removedScenarios")}
-          </Button>
+          <ToolButton
+            label={t("inspectionWork.canvas.addScenario")}
+            icon={<PlusOutlined />}
+            disabled={blocked}
+            onClick={props.onAddScenario}
+          />
+          <ToolButton
+            label={t("inspectionWork.canvas.removedScenarios")}
+            icon={<DeleteOutlined />}
+            onClick={props.onOpenRemoved}
+          />
         </div>
         <div
-          className="inspection-canvas-toolbar__group flow-issue-tool-group toolbar-secondary"
+          className="inspection-canvas-toolbar__group flow-issue-tool-group"
           role="group"
           aria-label={t("inspectionWork.flow.listTitle")}
         >
-          <Button
-            aria-expanded={props.flowProblemsExpanded}
-            danger={props.flowProblemsCount > 0}
-            onClick={props.onToggleFlowProblems}
+          <Badge
+            count={props.flowProblemsCount}
+            size="small"
+            showZero
+            offset={[6, -6]}
+            color={props.flowProblemsCount > 0 ? "#cf1322" : "#8c8c8c"}
           >
-            {t("inspectionWork.flow.countButton", { count: props.flowProblemsCount })}
-          </Button>
+            <ToolButton
+              label={t("inspectionWork.flow.countButton", { count: props.flowProblemsCount })}
+              icon={<WarningOutlined />}
+              danger={props.flowProblemsCount > 0}
+              expanded={props.flowProblemsExpanded}
+              onClick={props.onToggleFlowProblems}
+            />
+          </Badge>
         </div>
-        <Dropdown
-          trigger={["click"]}
-          menu={{ items: moreItems, onClick: ({ key }) => handleMore(key) }}
-        >
-          <Button
-            className="canvas-toolbar-more"
-            aria-label={t("inspectionWork.canvas.moreMenuLabel")}
-          >
-            {t("inspectionWork.canvas.moreActions")}
-          </Button>
-        </Dropdown>
         <div
           className="inspection-canvas-toolbar__group inspection-canvas-toolbar__complete"
           role="group"
@@ -303,5 +232,37 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
         </p>
       )}
     </div>
+  );
+}
+
+/** One icon-only command: tooltip on hover and keyboard focus plus the same
+  text as its accessible name. */
+function ToolButton({
+  label,
+  icon,
+  disabled,
+  danger,
+  expanded,
+  onClick,
+}: {
+  label: string;
+  icon: ReactNode;
+  disabled?: boolean;
+  danger?: boolean;
+  expanded?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip title={label} trigger={["hover", "focus"]}>
+      <Button
+        className="inspection-canvas-toolbar__icon"
+        aria-label={label}
+        aria-expanded={expanded}
+        danger={danger}
+        disabled={disabled}
+        icon={icon}
+        onClick={onClick}
+      />
+    </Tooltip>
   );
 }

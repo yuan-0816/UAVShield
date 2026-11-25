@@ -432,6 +432,44 @@ describe("畫布工具列", () => {
     expect(within(groupOf("復原與重做")).getByRole("button", { name: "重做" })).toBeDisabled();
   });
 
+  it("所有命令直接可見沒有「更多」，圖示按鈕具無障礙名稱與懸浮、聚焦提示", async () => {
+    mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const toolbar = toolbarOf();
+    expect(within(toolbar).queryByRole("button", { name: "畫布更多操作" })).toBeNull();
+    for (const name of [
+      "復原",
+      "重做",
+      "縮小",
+      "放大",
+      "顯示全部",
+      "自動排列目前情境",
+      "自動排列全部",
+      "新增情境",
+      "已移除情境",
+    ]) {
+      expect(within(toolbar).getByRole("button", { name })).toBeInTheDocument();
+    }
+    expect(within(toolbar).getByRole("combobox", { name: "情境定位" })).toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: /流程問題/ })).toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: "完成檢測" })).toBeInTheDocument();
+
+    const zoomIn = within(groupOf("縮放與顯示全部")).getByRole("button", { name: "放大" });
+    await user.hover(zoomIn);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("放大");
+
+    const add = within(groupOf("情境定位與管理")).getByRole("button", { name: "新增情境" });
+    add.focus();
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("tooltip").some((tooltip) => tooltip.textContent === "新增情境"),
+      ).toBe(true),
+    );
+  });
+
   it("固定單一互動：空白拖曳框選，按住 Ctrl 暫時平移，放開立即恢復", async () => {
     mockInspectionApi();
     const user = userEvent.setup();
@@ -469,7 +507,7 @@ describe("畫布工具列", () => {
     expect(capturedFlow.current?.fitView).toBe(true);
 
     const zoomGroup = groupOf("縮放與顯示全部");
-    const percentButton = within(zoomGroup).getByTitle("點擊回到 100%");
+    const percentButton = within(zoomGroup).getByRole("button", { name: /縮放比例/ });
     expect(percentButton).toHaveTextContent("100%");
 
     await user.click(within(zoomGroup).getByRole("button", { name: "縮小" }));
@@ -489,7 +527,7 @@ describe("畫布工具列", () => {
     renderTab();
     await openWork(user);
 
-    await user.click(within(groupOf("自動排列")).getByRole("button", { name: "自動排列" }));
+    await user.click(within(groupOf("自動排列")).getByRole("button", { name: "自動排列目前情境" }));
     expect(
       await screen.findByText("尚未選擇目前情境，請先在情境定位選擇要排列的情境。"),
     ).toBeInTheDocument();
@@ -513,7 +551,7 @@ describe("畫布工具列", () => {
     expect(api.putBodies).toHaveLength(0);
 
     // 排列：一次保存，入口到結果由左至右。
-    await user.click(within(groupOf("自動排列")).getByRole("button", { name: "自動排列" }));
+    await user.click(within(groupOf("自動排列")).getByRole("button", { name: "自動排列目前情境" }));
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
     const laid = nodesOfPut(0, api.putBodies);
     const entry = laid.find((node) => node.node_id === "entry");
@@ -760,8 +798,7 @@ describe("畫布工具列", () => {
     await openWork(user);
 
     const toolbar = toolbarOf();
-    const countButton = within(toolbar).getByRole("button", { name: /流程問題/ });
-    expect(countButton).toHaveTextContent("流程問題 0");
+    expect(within(groupOf("流程問題")).getByText("0")).toBeInTheDocument();
     await user.click(within(toolbar).getByRole("button", { name: "完成檢測" }));
 
     expect(await screen.findByText("完成檢測成功，本作業已鎖定")).toBeInTheDocument();

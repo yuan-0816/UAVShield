@@ -3,8 +3,6 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { TOOLBAR_COLLAPSE_CONTAINER_PX } from "./layoutBreakpoints";
-
 /** 畫布樣式的回歸防護：jsdom 無法呈現真實幾何，這裡直接驗證樣式來源。
 
   根因四（ui-review-vs-prototype.md 第二節）：情境框不透明白底蓋住 React Flow
@@ -110,24 +108,28 @@ describe("畫布角落切換鈕與浮動工具列（票 35）", () => {
     expect(ruleBody(".canvas-panel-toggle--end")).toContain("right: 8px");
   });
 
-  it("工具列浮在畫布底部中央且不折行、不出現水平捲軸", () => {
+  it("工具列浮在畫布底部中央，群組可換成第二列且不出現水平捲軸", () => {
     const body = ruleBody(".inspection-canvas-toolbar");
 
     expect(body).toContain("position: absolute");
     expect(body).toContain("bottom: 16px");
     expect(body).toContain("left: 50%");
-    expect(body).toContain("white-space: nowrap");
     expect(body).not.toContain("overflow-x");
-    expect(ruleBody(".inspection-canvas-toolbar__row")).toContain("flex-wrap: nowrap");
+    expect(ruleBody(".inspection-canvas-toolbar__row")).toContain("flex-wrap: wrap");
+    expect(ruleBody(".inspection-canvas-toolbar__group")).toContain("flex-wrap: nowrap");
   });
 
-  it("畫布不夠寬時低頻操作收進「更多」", () => {
-    const at = styles.indexOf(`@container (max-width: ${TOOLBAR_COLLAPSE_CONTAINER_PX}px)`);
-    expect(at, "工具列收合的 @container 門檻應與 layoutBreakpoints 一致").toBeGreaterThanOrEqual(0);
-    const query = styles.slice(at);
-    expect(query).toContain(".toolbar-secondary");
-    expect(query).toContain(".canvas-toolbar-more");
-    expect(query).toContain("display: inline-flex");
+  it("工具列不依寬度隱藏命令、不使用「更多」，圖示按鈕為 32px 點擊區", () => {
+    expect(styles).not.toContain(".canvas-toolbar-more");
+    expect(styles).not.toContain(".toolbar-secondary");
+    expect(styles).not.toContain("@container (max-width: 980px)");
+
+    const icon = ruleBody(
+      ".inspection-canvas-toolbar__group .inspection-canvas-toolbar__icon.ant-btn",
+    );
+    expect(icon).toContain("width: 32px");
+    expect(icon).toContain("height: 32px");
+    expect(icon).toContain("padding: 0");
   });
 });
 
