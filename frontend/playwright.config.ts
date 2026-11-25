@@ -16,8 +16,10 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
+    // ensure-dist 先確認 dist 比 src 新；過舊就重建，避免 E2E 對著舊畫面
+    // 給出與目前程式碼無關的結果。
     command:
-      "node e2e/reset-data.mjs && uv run --project ../backend python -m uavshield --port 8123 --static-dir dist",
+      "node e2e/ensure-dist.mjs && node e2e/reset-data.mjs && uv run --project ../backend python -m uavshield --port 8123 --static-dir dist",
     url: "http://127.0.0.1:8123/api/health",
     reuseExistingServer: false,
     timeout: 60_000,
