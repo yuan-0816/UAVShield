@@ -47,9 +47,11 @@ import {
   buildCanvasLayout,
   buildInnerEdges,
   CANVAS_LAYOUT,
+  clampScenarioNodeX,
   figureBlockHeight,
   nodeSize,
   participatingScenarios,
+  scenarioColumnShift,
   scenarioOrderAfterDrag,
   SYSTEM_FINAL_ID,
   SYSTEM_START_ID,
@@ -1325,10 +1327,29 @@ function CanvasFlow({
   // React Flow reports real node sizes through dimension changes; frames are
   // sized from these instead of the estimated constants (ticket 27).
   const [measuredSizes, setMeasuredSizes] = useState<Record<string, CanvasSize>>({});
+  // Session-only column origin shift: while a node is dragged the live pointer
+  // position drives it, and after the drop the final shift is kept so the frame
+  // does not snap back to its old left/top edge (ticket 08).
+  const [columnShift, setColumnShift] = useState<{ left: number; top: number }>({
+    left: 0,
+    top: 0,
+  });
   const layout = buildCanvasLayout(structure, {
     nodeSizes: measuredSizes,
     dragPositions,
+    columnShift,
   });
+  // Adding, deleting or reordering scenarios/nodes invalidates a kept shift;
+  // moving existing nodes only changes positions, so the shift survives a save.
+  const structureSignature = [
+    ...structure.common_steps.map((step) => `c:${step.node_id}`),
+    ...structure.scenarios.map(
+      (scenario) => `s:${scenario.scenario_id}:${scenario.nodes.map((node) => node.node_id).join(",")}`,
+    ),
+  ].join("|");
+  useEffect(() => {
+    setColumnShift({ left: 0, top: 0 });
+  }, [structureSignature]);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [reconnectId, setReconnectId] = useState<string | null>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
@@ -1729,10 +1750,14 @@ function CanvasFlow({
     // start, add-entry and final result nodes are layout-owned, so recording
     // their drags would persist positions the layout ignores.
     const movableIds = new Set<string>();
+    const scenarioNodeIds = new Set<string>();
     for (const scenario of structure.scenarios) {
       if (scenario.excluded) continue;
       movableIds.add(scenario.scenario_id);
-      for (const node of scenario.nodes) movableIds.add(node.node_id);
+      for (const node of scenario.nodes) {
+        movableIds.add(node.node_id);
+        scenarioNodeIds.add(node.node_id);
+      }
     }
     const positions: Record<string, CanvasPoint> = {};
     const sizes: Record<string, CanvasSize> = {};
@@ -1742,7 +1767,13 @@ function CanvasFlow({
         change.position !== undefined &&
         movableIds.has(change.id)
       ) {
-        positions[change.id] = change.position;
+        // A node may use the gap left of the scenario column, but stops at the
+        // frame padding once that gap is exhausted (ticket 08). Storing the
+        // clamped position keeps the drag under the pointer while there is
+        // room and makes the saved relative position stay inside the frame.
+        positions[change.id] = scenarioNodeIds.has(change.id)
+          ? { x: clampScenarioNodeX(structure, change.position.x), y: change.position.y }
+          : change.position;
       }
       if (change.type === "dimensions" && change.dimensions !== undefined) {
         sizes[change.id] = change.dimensions;
@@ -1819,6 +1850,14 @@ function CanvasFlow({
     if (appliedPositions[node.id] === undefined) {
       appliedPositions[node.id] = node.position;
     }
+    // Keep the frame at the same left/top edge after release; the live drag
+    // shift is recomputed from the final absolute positions (ticket 08).
+    setColumnShift(
+      scenarioColumnShift(structure, {
+        nodeSizes: measuredSizes,
+        dragPositions: appliedPositions,
+      }),
+    );
     const moves: CanvasNodeMove[] = [];
     for (const [id, position] of Object.entries(appliedPositions)) {
       const scenario = scenarioOfNode(structure, id);
@@ -2234,6 +2273,7 @@ function CanvasFlow({
           onReconnectEnd={() => setReconnectId(null)}
           nodesDraggable={!commandsBlocked && !ctrlHeld}
           nodesConnectable={!commandsBlocked && !ctrlHeld}
+          autoPanOnNodeDrag={false}
           selectionOnDrag={!ctrlHeld}
           selectionKeyCode={null}
           panOnDrag={false}
@@ -2293,7 +2333,10 @@ function CanvasFlow({
         currentScenarioId={activeScenarioId}
         scenarioOptions={scenarioOptions}
         onLocateScenario={locateScenario}
-        onAutoLayout={onAutoLayout}
+        onAutoLayout={(scope) => {
+          setColumnShift({ left: 0, top: 0 });
+          onAutoLayout(scope);
+        }}
         onAddScenario={onAddScenario}
         onOpenRemoved={() => setRemovedOpen(true)}
         flowProblemsCount={flowProblems.length}

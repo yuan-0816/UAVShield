@@ -1208,6 +1208,130 @@ describe("檢測作業畫布 Ctrl 平移（票 07）", () => {
   });
 });
 
+/** 讀出 React Flow 節點或情境框的畫布座標（inline transform）。 */
+function elementTranslate(element: HTMLElement): { x: number; y: number } {
+  const match = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(element.style.transform);
+  if (match === null) {
+    throw new Error(`元素沒有平移 transform：${element.style.transform}`);
+  }
+  return { x: Number(match[1]), y: Number(match[2]) };
+}
+
+describe("檢測作業畫布情境框往左與往上成長（票 08）", () => {
+  type GrowthFlow = {
+    onNodesChange?: (changes: unknown[]) => void;
+    onNodeDragStop?: (
+      event: unknown,
+      node: { id: string; position: { x: number; y: number } },
+    ) => void;
+  };
+
+  function capturedGrowth(): GrowthFlow {
+    const flow = capturedFlow.current;
+    if (flow === null) {
+      throw new Error("ReactFlow props 尚未被攔截");
+    }
+    return flow as GrowthFlow;
+  }
+
+  it("節點拖到左側空間用盡時整欄左移，節點停在固定內距並保存相對位置", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+    await user.click(await screen.findByRole("button", { name: "新增情境" }));
+    await waitFor(() => expect(frameOf("scenario-3")).toBeDefined());
+
+    const frame = frameOf("scenario-1");
+    const node = nodeOf("node-2");
+    const frameBefore = elementTranslate(frame);
+    const nodeBefore = elementTranslate(node);
+    const secondFrameBefore = elementTranslate(frameOf("scenario-3"));
+    const viewportBefore = viewportPosition();
+
+    act(() => {
+      capturedGrowth().onNodesChange?.([
+        {
+          type: "position",
+          id: "node-2",
+          position: { x: frameBefore.x - CANVAS_LAYOUT.columnGap - 300, y: nodeBefore.y },
+          dragging: true,
+        },
+      ]);
+    });
+
+    await waitFor(() => expect(elementTranslate(frame).x).toBeLessThan(frameBefore.x));
+    const frameAfter = elementTranslate(frame);
+    const nodeAfter = elementTranslate(node);
+    // 欄位最多使用左側一份 columnGap，節點停在框的固定內距。
+    expect(frameBefore.x - frameAfter.x).toBe(CANVAS_LAYOUT.columnGap);
+    expect(nodeAfter.x).toBe(frameAfter.x + CANVAS_LAYOUT.scenarioPadding);
+    expect(elementTranslate(frameOf("scenario-3")).x).toBe(frameAfter.x);
+    expect(elementTranslate(frameOf("scenario-3")).y).toBe(secondFrameBefore.y);
+    expect(viewportPosition()).toEqual(viewportBefore);
+
+    act(() => {
+      capturedGrowth().onNodeDragStop?.(null, {
+        id: "node-2",
+        position: { x: nodeAfter.x, y: nodeAfter.y },
+      });
+    });
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    const savedScenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    const saved = savedScenarios[0]?.nodes?.find((entry) => entry.node_id === "node-2");
+    expect(saved?.position?.x).toBe(CANVAS_LAYOUT.scenarioPadding);
+    expect(saved?.position?.y ?? 0).toBeGreaterThanOrEqual(CANVAS_LAYOUT.scenarioPadding);
+    // 放開後欄位位移保留，框與節點不會彈回原本的左緣。
+    expect(elementTranslate(frame).x).toBe(frameAfter.x);
+    expect(elementTranslate(node).x).toBe(nodeAfter.x);
+  });
+
+  it("節點往上拖時整欄上移，外層節點依新堆疊範圍置中", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    const frame = frameOf("scenario-1");
+    const node = nodeOf("node-2");
+    const start = nodeOf("system-start");
+    const frameBefore = elementTranslate(frame);
+    const startBefore = elementTranslate(start);
+    const viewportBefore = viewportPosition();
+
+    act(() => {
+      capturedGrowth().onNodesChange?.([
+        {
+          type: "position",
+          id: "node-2",
+          position: { x: elementTranslate(node).x, y: -100 },
+          dragging: true,
+        },
+      ]);
+    });
+
+    await waitFor(() => expect(elementTranslate(frame).y).toBeLessThan(frameBefore.y));
+    const frameAfter = elementTranslate(frame);
+    expect(frameAfter.y).toBe(-164);
+    expect(elementTranslate(node).y).toBe(-100);
+    expect(elementTranslate(start).y).toBe(startBefore.y - 164);
+    expect(viewportPosition()).toEqual(viewportBefore);
+
+    act(() => {
+      capturedGrowth().onNodeDragStop?.(null, {
+        id: "node-2",
+        position: { x: elementTranslate(node).x, y: -100 },
+      });
+    });
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    // 放開後框仍留在上方，節點維持在指標放開的位置。
+    expect(elementTranslate(frame).y).toBe(-164);
+    expect(elementTranslate(node).y).toBe(-100);
+  });
+});
+
 describe("檢測作業畫布連線與已提交內容（票 03）", () => {
   type CapturedFlow = {
     nodes?: Array<Record<string, unknown>>;

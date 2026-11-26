@@ -984,6 +984,62 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   expect(Math.abs((returnedFrame?.y ?? 0) - secondFrameBefore.y)).toBeLessThanOrEqual(2);
   expect(await canvasTransform(page)).toEqual(viewportBefore);
 
+  // 往左拖：整欄情境框一起左移，節點留在指標下，viewport 不變。
+  const leftStart = await boxOf(operations.nth(0));
+  const leftFrameBefore = await boxOf(frames.nth(0));
+  await dragSurfaceBy(page, leftStart, { x: -40, y: 0 });
+  await page.waitForTimeout(300);
+  const leftFrameAfter = await boxOf(frames.nth(0));
+  const leftNodeAfter = await boxOf(operations.nth(0));
+  expect(leftFrameBefore.x - leftFrameAfter.x).toBeGreaterThan(20);
+  expect(Math.abs(leftNodeAfter.x - (leftStart.x - 40))).toBeLessThanOrEqual(6);
+  expect(await canvasTransform(page)).toEqual(viewportBefore);
+
+  // 左側欄距用盡：框停止左移，節點停在框的固定內距。
+  const clampStart = await boxOf(operations.nth(0));
+  const clampFrameBefore = await boxOf(frames.nth(0));
+  await dragSurfaceBy(page, clampStart, { x: -400, y: 0 });
+  await page.waitForTimeout(300);
+  const clampFrameAfter = await boxOf(frames.nth(0));
+  const clampNodeAfter = await boxOf(operations.nth(0));
+  const clampZoom = (await canvasTransform(page)).zoom;
+  expect(clampFrameBefore.x - clampFrameAfter.x).toBeLessThanOrEqual(96 * clampZoom + 1);
+  // 固定內距 16 個畫布單位換算成目前縮放後的螢幕像素。
+  expect(clampNodeAfter.x - clampFrameAfter.x).toBeGreaterThanOrEqual(16 * clampZoom - 1);
+  expect(clampNodeAfter.x - clampFrameAfter.x).toBeLessThanOrEqual(16 * clampZoom + 1);
+  expect(clampNodeAfter.x).toBeGreaterThan(clampStart.x - 400);
+  expect(await canvasTransform(page)).toEqual(viewportBefore);
+
+  // 往上拖：整欄情境框與後續情境一起上移，節點留在指標下並保存相對位置。
+  const upStart = await boxOf(operations.nth(0));
+  const upFrameBefore = await boxOf(frames.nth(0));
+  const upSecondFrameBefore = await boxOf(frames.nth(1));
+  const savedUp = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
+  await dragSurfaceBy(page, upStart, { x: 0, y: -120 });
+  await page.waitForTimeout(300);
+  const upFrameAfter = await boxOf(frames.nth(0));
+  const upSecondFrameAfter = await boxOf(frames.nth(1));
+  const upNodeAfter = await boxOf(operations.nth(0));
+  expect(upFrameBefore.y - upFrameAfter.y).toBeGreaterThan(40);
+  expect(upSecondFrameBefore.y - upSecondFrameAfter.y).toBeGreaterThan(40);
+  expect(Math.abs(upNodeAfter.y - (upStart.y - 120))).toBeLessThanOrEqual(12);
+  expect(await canvasTransform(page)).toEqual(viewportBefore);
+  const upWork = (await (await savedUp).json()) as {
+    scenarios: Array<{
+      nodes: Array<{ node_id: string; position?: { x: number; y: number } | null }>;
+    }>;
+  };
+  const draggedNodeId = await operations.nth(0).getAttribute("data-id");
+  const savedNode = upWork.scenarios
+    .flatMap((scenario) => scenario.nodes)
+    .find((node) => node.node_id === draggedNodeId);
+  expect(savedNode?.position?.x ?? 0).toBeGreaterThanOrEqual(16);
+  expect(savedNode?.position?.y ?? 0).toBeGreaterThanOrEqual(16);
+
   // 一般空白拖曳形成框選。
   await page.keyboard.press("Escape");
   const pane = await boxOf(page.locator(".react-flow__pane"));

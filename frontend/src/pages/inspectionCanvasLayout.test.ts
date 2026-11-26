@@ -522,6 +522,141 @@ describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", (
   });
 });
 
+describe("檢測作業畫布情境框往左與往上成長（票 08）", () => {
+  function flowStructure(
+    nodes: InspectionCanvasNode[] = [{ node_id: "entry-1", kind: "operation", text: "" }],
+    connections: NonNullable<InspectionScenario["connections"]> = [],
+  ) {
+    return normalizeWorkStructure({
+      common_steps: [step("step-1")],
+      scenarios: [scenario("s1", "", nodes, connections), scenario("s2")],
+    });
+  }
+
+  const placed = (x: number, y: number): InspectionCanvasNode[] => [
+    { node_id: "entry-1", kind: "operation", text: "", position: { x, y } },
+  ];
+
+  it("節點往左拖時整欄情境框一起左移，節點留在指標位置", () => {
+    const structure = flowStructure();
+    const base = buildCanvasLayout(structure);
+    const baseX = base.scenarios["s1"]?.x ?? 0;
+    const target = { x: baseX - 40, y: 64 };
+
+    const layout = buildCanvasLayout(structure, {
+      dragPositions: { "entry-1": target },
+    });
+
+    // 需要 40（既有內距外的位移）+ 16（固定內距）的左移。
+    expect(layout.scenarios["s1"]?.x).toBe(baseX - 56);
+    expect(layout.scenarios["s2"]?.x).toBe(baseX - 56);
+    expect(layout.operations["entry-1"]).toEqual(target);
+    expect((layout.scenarios["s1"]?.x ?? 0) + CANVAS_LAYOUT.scenarioPadding).toBe(target.x);
+    expect(baseX - (layout.scenarios["s1"]?.x ?? 0)).toBeLessThanOrEqual(CANVAS_LAYOUT.columnGap);
+  });
+
+  it("左側可移動的欄距用盡後，節點停在情境框固定內距", () => {
+    const structure = flowStructure();
+    const base = buildCanvasLayout(structure);
+    const baseX = base.scenarios["s1"]?.x ?? 0;
+    const target = { x: baseX - CANVAS_LAYOUT.columnGap - 200, y: 64 };
+
+    const layout = buildCanvasLayout(structure, {
+      dragPositions: { "entry-1": target },
+    });
+    const limitX = baseX - CANVAS_LAYOUT.columnGap;
+
+    expect(layout.scenarios["s1"]?.x).toBe(limitX);
+    expect(layout.scenarios["s2"]?.x).toBe(limitX);
+    expect(layout.operations["entry-1"]?.x).toBe(limitX + CANVAS_LAYOUT.scenarioPadding);
+    expect(layout.operations["entry-1"]?.x).not.toBe(target.x);
+  });
+
+  it("節點往上拖時整欄情境框上移，後續情境與外層節點同步重排", () => {
+    const structure = flowStructure(placed(16, 64));
+    const base = buildCanvasLayout(structure);
+    const baseX = base.scenarios["s1"]?.x ?? 0;
+    const baseSecondY = base.scenarios["s2"]?.y ?? 0;
+    const target = { x: baseX + 16, y: -100 };
+
+    const layout = buildCanvasLayout(structure, {
+      dragPositions: { "entry-1": target },
+    });
+
+    // 內容第一列需落在標題列 48 + 內距 16 之下，因此上移量為 100 + 64 = 164。
+    expect(layout.scenarios["s1"]?.y).toBe(-164);
+    expect(layout.scenarios["s2"]?.y).toBe(baseSecondY - 164);
+    expect(layout.operations["entry-1"]).toEqual(target);
+    expect(layout.start.y).toBe(base.start.y - 164);
+    expect(layout.steps["step-1"]?.y).toBe((base.steps["step-1"]?.y ?? 0) - 164);
+    expect(layout.final.y).toBe(base.final.y - 164);
+    expect(layout.final.x).toBe(base.final.x);
+  });
+
+  it("往右與往下拖曳維持原本的右／下緣成長，不移動欄位原點", () => {
+    const structure = flowStructure();
+    const base = buildCanvasLayout(structure);
+    const baseX = base.scenarios["s1"]?.x ?? 0;
+    const target = { x: baseX + 700, y: 400 };
+
+    const layout = buildCanvasLayout(structure, {
+      dragPositions: { "entry-1": target },
+    });
+
+    expect(layout.scenarios["s1"]?.x).toBe(baseX);
+    expect(layout.scenarios["s1"]?.y).toBe(0);
+    expect(layout.operations["entry-1"]).toEqual(target);
+    expect(layout.scenarioSizes["s1"]?.width).toBe(
+      700 + CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.scenarioPadding,
+    );
+    expect(layout.scenarioSizes["s1"]?.height).toBe(
+      400 + CANVAS_LAYOUT.operation.height + CANVAS_LAYOUT.scenarioPadding,
+    );
+  });
+
+  it("放開後保留欄位位移，框緣維持在成長後的位置", () => {
+    const structure = flowStructure(placed(16, 64));
+    const base = buildCanvasLayout(structure);
+    const baseX = base.scenarios["s1"]?.x ?? 0;
+
+    const layout = buildCanvasLayout(structure, {
+      columnShift: { left: 56, top: 120 },
+    });
+
+    expect(layout.scenarios["s1"]?.x).toBe(baseX - 56);
+    expect(layout.scenarios["s1"]?.y).toBe(-120);
+    expect(layout.operations["entry-1"]).toEqual({ x: baseX - 40, y: -56 });
+  });
+
+  it("拖曳節點的連線 stub 超出左緣時也推動整欄左移", () => {
+    const nodes: InspectionCanvasNode[] = [
+      { node_id: "entry-1", kind: "operation", text: "", position: { x: 16, y: 64 } },
+      { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+    ];
+    const structure = flowStructure(nodes, [
+      {
+        connection_id: "conn-1",
+        source_node_id: "entry-1",
+        target_node_id: "result-1",
+        source_handle: "left",
+        target_handle: "right",
+      },
+    ]);
+    const base = buildCanvasLayout(structure);
+    const baseX = base.scenarios["s1"]?.x ?? 0;
+    const target = { x: baseX + 16, y: 64 };
+
+    const layout = buildCanvasLayout(structure, {
+      dragPositions: { "entry-1": target },
+    });
+
+    // 節點本身仍在內距上，但左側 handle stub 再往外 20 + 12。
+    const stubReach = CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance;
+    expect(layout.scenarios["s1"]?.x).toBe(baseX - stubReach);
+    expect(layout.operations["entry-1"]).toEqual(target);
+  });
+});
+
 describe("檢測作業畫布連線參與情境框尺寸（票 03）", () => {
   const routed = [
     { node_id: "entry-1", kind: "operation" as const, text: "", position: { x: 16, y: 400 } },

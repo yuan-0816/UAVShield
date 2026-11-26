@@ -120,6 +120,8 @@ export type CanvasSize = { width: number; height: number };
 export type CanvasLayoutOptions = {
   nodeSizes?: Record<string, CanvasSize>;
   dragPositions?: Record<string, CanvasPoint>;
+  /** Left/top shift kept after a drop so a released frame stays where it grew. */
+  columnShift?: { left: number; top: number };
 };
 
 export const CANVAS_LAYOUT = {
@@ -155,6 +157,10 @@ export const CANVAS_LAYOUT = {
 export const SYSTEM_START_ID = "system-start";
 export const SYSTEM_FINAL_ID = "system-final";
 export const ADD_COMMON_STEP_ID = "system-add-common-step";
+
+/** First content row starts below the scenario title bar plus the fixed padding. */
+export const SCENARIO_CONTENT_TOP =
+  CANVAS_LAYOUT.scenarioHeader + CANVAS_LAYOUT.scenarioPadding;
 
 /** Extra height one node gains from its report figure groups.
 
@@ -292,7 +298,10 @@ function handlePoint(
 export function innerEdgeBounds(
   scenario: CanvasScenario,
   nodeLayout: Record<string, { position: CanvasPoint; size: CanvasSize }>,
-): { right: number; bottom: number } {
+  includeEndpoint: (nodeId: string) => boolean = () => true,
+): { left: number | null; top: number | null; right: number; bottom: number } {
+  let left: number | null = null;
+  let top: number | null = null;
   let right = 0;
   let bottom = 0;
   for (const connection of scenario.connections) {
@@ -310,16 +319,30 @@ export function innerEdgeBounds(
       continue;
     }
     const reach = CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance;
-    for (const [point, side] of [
-      [handlePoint(source.position, source.size, sourceSide), sourceSide],
-      [handlePoint(target.position, target.size, targetSide), targetSide],
-    ] as const) {
+    const endpoints: { point: CanvasPoint; side: InspectionHandleSide }[] = [];
+    if (includeEndpoint(connection.source_node_id)) {
+      endpoints.push({
+        point: handlePoint(source.position, source.size, sourceSide),
+        side: sourceSide,
+      });
+    }
+    if (includeEndpoint(connection.target_node_id)) {
+      endpoints.push({
+        point: handlePoint(target.position, target.size, targetSide),
+        side: targetSide,
+      });
+    }
+    for (const { point, side } of endpoints) {
       const outward = HANDLE_OUTWARD[side];
-      right = Math.max(right, point.x + outward.x * reach);
-      bottom = Math.max(bottom, point.y + outward.y * reach);
+      const x = point.x + outward.x * reach;
+      const y = point.y + outward.y * reach;
+      left = left === null ? x : Math.min(left, x);
+      top = top === null ? y : Math.min(top, y);
+      right = Math.max(right, x);
+      bottom = Math.max(bottom, y);
     }
   }
-  return { right, bottom };
+  return { left, top, right, bottom };
 }
 
 type ScenarioPlacement = {
@@ -354,10 +377,15 @@ function placeScenario(
   const rects: Record<string, { position: CanvasPoint; size: CanvasSize }> = {};
   for (const node of scenario.nodes) {
     const dragged = drag[node.node_id];
-    const point =
+    let point =
       dragged !== undefined
         ? { x: dragged.x - reference.x, y: dragged.y - reference.y }
         : innerNodePosition(scenario.nodes, node.node_id).point;
+    if (dragged !== undefined) {
+      // Once the column cannot move further left, the node stops at the fixed
+      // padding instead of leaving the frame (ticket 08).
+      point = { x: Math.max(CANVAS_LAYOUT.scenarioPadding, point.x), y: point.y };
+    }
     nodes[node.node_id] = point;
     const size =
       options.nodeSizes?.[node.node_id] ??
@@ -372,6 +400,148 @@ function placeScenario(
   return { origin, size: frameSizeFor(contentRight, contentBottom), nodes };
 }
 
+function flowEndXOf(steps: InspectionCanvasNode[]): number {
+  return steps.length > 0
+    ? CANVAS_LAYOUT.start.width +
+        CANVAS_LAYOUT.columnGap +
+        (steps.length - 1) * (CANVAS_LAYOUT.step.width + CANVAS_LAYOUT.stepGap) +
+        CANVAS_LAYOUT.step.width
+    : CANVAS_LAYOUT.start.width;
+}
+
+/** Left edge of the scenario column before any leftward growth (ticket 08). */
+export function scenarioColumnX(structure: WorkStructure): number {
+  const flowEndX = flowEndXOf(structure.common_steps);
+  return structure.common_steps.length === 0
+    ? flowEndX + CANVAS_LAYOUT.columnGap + CANVAS_LAYOUT.addEntry.width + CANVAS_LAYOUT.columnGap
+    : flowEndX + CANVAS_LAYOUT.columnGap;
+}
+
+/** Smallest absolute x a scenario node may reach once the left gap is used up. */
+export function clampScenarioNodeX(structure: WorkStructure, x: number): number {
+  return Math.max(
+    scenarioColumnX(structure) - CANVAS_LAYOUT.columnGap + CANVAS_LAYOUT.scenarioPadding,
+    x,
+  );
+}
+
+/** Dragged nodes (and their handle stubs) that still need padding to their left/top. */
+function scenarioDraggedExtent(
+  scenario: CanvasScenario,
+  origin: CanvasPoint,
+  options: CanvasLayoutOptions,
+): { left: number; top: number } | null {
+  const drag = options.dragPositions ?? {};
+  // A title-bar drag keeps the whole frame and its content together, so its
+  // temporary position must not push the column origin around.
+  if (drag[scenario.scenario_id] !== undefined) {
+    return null;
+  }
+  const rects: Record<string, { position: CanvasPoint; size: CanvasSize }> = {};
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let hasDragged = false;
+  for (const node of scenario.nodes) {
+    const size =
+      options.nodeSizes?.[node.node_id] ??
+      nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node));
+    const dragged = drag[node.node_id];
+    const position =
+      dragged === undefined
+        ? innerNodePosition(scenario.nodes, node.node_id).point
+        : { x: dragged.x - origin.x, y: dragged.y - origin.y };
+    rects[node.node_id] = { position, size };
+    if (dragged !== undefined) {
+      left = Math.min(left, position.x);
+      top = Math.min(top, position.y);
+      hasDragged = true;
+    }
+  }
+  if (!hasDragged) {
+    return null;
+  }
+  const edge = innerEdgeBounds(scenario, rects, (id) => drag[id] !== undefined);
+  if (edge.left !== null) {
+    left = Math.min(left, edge.left);
+  }
+  if (edge.top !== null) {
+    top = Math.min(top, edge.top);
+  }
+  return { left, top };
+}
+
+function stackPlacements(
+  scenarios: CanvasScenario[],
+  originX: number,
+  topY: number,
+  options: CanvasLayoutOptions,
+): { origin: CanvasPoint; placement: ScenarioPlacement }[] {
+  const placed: { origin: CanvasPoint; placement: ScenarioPlacement }[] = [];
+  let stackY = topY;
+  for (const scenario of scenarios) {
+    const origin = { x: originX, y: stackY };
+    const placement = placeScenario(scenario, origin, options);
+    placed.push({ origin, placement });
+    stackY += placement.size.height + CANVAS_LAYOUT.scenarioGap;
+  }
+  return placed;
+}
+
+/** Left/top shift needed by dragged content, or kept from the last drop. */
+export function scenarioColumnShift(
+  structure: WorkStructure,
+  options: CanvasLayoutOptions = {},
+): { left: number; top: number } {
+  const scenarios = participatingScenarios(structure.scenarios);
+  if (scenarios.length === 0) {
+    return { left: 0, top: 0 };
+  }
+  const scenarioX = scenarioColumnX(structure);
+  // First measure the unshifted column to learn how far dragged content reaches
+  // outside the left/top padding, then move the whole column by that amount.
+  const preliminary = stackPlacements(scenarios, scenarioX, 0, options);
+  let neededLeft = 0;
+  let neededTop = 0;
+  preliminary.forEach(({ origin }, index) => {
+    const scenario = scenarios[index];
+    if (scenario === undefined) {
+      return;
+    }
+    const extent = scenarioDraggedExtent(scenario, origin, options);
+    if (extent === null) {
+      return;
+    }
+    neededLeft = Math.max(neededLeft, CANVAS_LAYOUT.scenarioPadding - extent.left);
+    neededTop = Math.max(neededTop, SCENARIO_CONTENT_TOP - extent.top);
+  });
+  const left = Math.min(CANVAS_LAYOUT.columnGap, Math.max(0, neededLeft));
+  let top = Math.max(0, neededTop);
+  let placements = stackPlacements(scenarios, scenarioX - left, top === 0 ? 0 : -top, options);
+
+  // When an upper frame grows taller while the stack moves up, a lower frame can
+  // be pushed back down. Raise the whole stack until every dragged top is padded.
+  for (let attempt = 0; attempt < scenarios.length; attempt += 1) {
+    let extraTop = 0;
+    placements.forEach(({ origin }, index) => {
+      const scenario = scenarios[index];
+      if (scenario === undefined) {
+        return;
+      }
+      const extent = scenarioDraggedExtent(scenario, origin, options);
+      if (extent === null) {
+        return;
+      }
+      extraTop = Math.max(extraTop, SCENARIO_CONTENT_TOP - extent.top);
+    });
+    if (extraTop <= 0) {
+      break;
+    }
+    top += extraTop;
+    placements = stackPlacements(scenarios, scenarioX - left, -top, options);
+  }
+  return { left, top };
+}
+
 export function buildCanvasLayout(
   structure: WorkStructure,
   options: CanvasLayoutOptions = {},
@@ -382,26 +552,30 @@ export function buildCanvasLayout(
     CANVAS_LAYOUT.start.width +
     CANVAS_LAYOUT.columnGap +
     index * (CANVAS_LAYOUT.step.width + CANVAS_LAYOUT.stepGap);
-  const flowEndX =
-    steps.length > 0
-      ? stepX(steps.length - 1) + CANVAS_LAYOUT.step.width
-      : CANVAS_LAYOUT.start.width;
-  const scenarioX =
-    steps.length === 0
-      ? flowEndX + CANVAS_LAYOUT.columnGap + CANVAS_LAYOUT.addEntry.width + CANVAS_LAYOUT.columnGap
-      : flowEndX + CANVAS_LAYOUT.columnGap;
+  const flowEndX = flowEndXOf(steps);
+  const scenarioX = scenarioColumnX(structure);
 
-  // Origins are needed while sizing (a dragged node is measured against its
-  // frame's origin) and they stack top-down as frames grow, so the frames are
-  // placed in one ordered pass with a running stack offset.
-  const placements: { origin: CanvasPoint; placement: ScenarioPlacement }[] = [];
-  let stackY = 0;
-  for (const scenario of scenarios) {
-    const origin = { x: scenarioX, y: stackY };
-    const placement = placeScenario(scenario, origin, options);
-    placements.push({ origin, placement });
-    stackY += placement.size.height + CANVAS_LAYOUT.scenarioGap;
-  }
+  const baseShift = scenarioColumnShift(structure, options);
+  const drag = options.dragPositions ?? {};
+  const hasDraggedNode = scenarios.some(
+    (scenario) =>
+      drag[scenario.scenario_id] === undefined &&
+      scenario.nodes.some((node) => drag[node.node_id] !== undefined),
+  );
+  const keptShift = options.columnShift ?? { left: 0, top: 0 };
+  // While a node is dragged, its absolute pointer position drives the shift, so
+  // the frame can also shrink as the node moves back inside. After the drop the
+  // same shift is kept in session state until the structure changes.
+  const shiftLeft = hasDraggedNode
+    ? baseShift.left
+    : Math.min(CANVAS_LAYOUT.columnGap, Math.max(baseShift.left, keptShift.left));
+  const shiftUp = hasDraggedNode ? baseShift.top : Math.max(baseShift.top, keptShift.top);
+  const placements = stackPlacements(
+    scenarios,
+    scenarioX - shiftLeft,
+    shiftUp === 0 ? 0 : -shiftUp,
+    options,
+  );
 
   let uniformWidth: number = CANVAS_LAYOUT.scenario.width;
   for (const { placement } of placements) {
@@ -429,10 +603,15 @@ export function buildCanvasLayout(
 
   const finalX =
     scenarios.length > 0
-      ? scenarioX + uniformWidth + CANVAS_LAYOUT.columnGap
+      ? scenarioX - shiftLeft + uniformWidth + CANVAS_LAYOUT.columnGap
       : flowEndX + CANVAS_LAYOUT.columnGap;
-  const stackHeight = stackY > 0 ? stackY - CANVAS_LAYOUT.scenarioGap : 0;
-  const centerY = stackHeight / 2;
+  const stackTop = placements[0]?.origin.y ?? 0;
+  const lastPlacement = placements[placements.length - 1];
+  const stackBottom =
+    lastPlacement === undefined
+      ? 0
+      : lastPlacement.origin.y + lastPlacement.placement.size.height;
+  const centerY = (stackTop + stackBottom) / 2;
 
   const stepPositions: Record<string, CanvasPoint> = {};
   steps.forEach((step, index) => {
