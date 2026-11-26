@@ -4,7 +4,7 @@
 
 **Blocked by:** None.
 
-**Status:** ready-for-agent → claimed
+**Status:** resolved
 
 - [x] 按住 Ctrl 時，從節點表面、文字輸入、按鈕、圖片／圖組、情境框背景、連線或連線標籤開始拖曳都會平移畫布。
 - [x] 平移只在移動超過門檻後開始；未達門檻的 Ctrl 點擊仍切換節點多選，不平移也不移動節點。
