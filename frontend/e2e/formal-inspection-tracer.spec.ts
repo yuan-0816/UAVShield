@@ -1214,3 +1214,94 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
 });
+
+test("節點動作列間隙可開始拖曳，按鈕本身仍執行操作", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-canvas-drag-gap",
+    "E2E 動作列拖曳間隙規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "動作列拖曳間隙專案");
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+
+  const toolbar = toolbarOf(page);
+  await toolbar.getByRole("button", { name: "新增情境" }).click();
+  await expect(page.locator(".inspection-canvas-scenario")).toHaveCount(1);
+  await fitCanvas(page);
+  await page
+    .locator(".inspection-canvas-scenario")
+    .getByRole("button", { name: "新增第一個步驟" })
+    .click();
+
+  const operation = page.locator(".react-flow__node:has(.inspection-canvas-node--operation)");
+  await expect(operation).toHaveCount(1);
+  await fitCanvas(page);
+  await page.waitForTimeout(500);
+
+  // 從動作列按鈕右側的空白內距開始拖曳：命中點不在按鈕上，卻仍在動作列內。
+  // 修正前整列帶 nodrag，這個起點完全拖不動節點（票 10）。
+  const actions = await boxOf(operation.locator(".inspection-canvas-node__actions"));
+  const gapStart = { x: actions.x + actions.width - 8, y: actions.y + actions.height / 2 };
+  const hit = await page.evaluate((point) => {
+    const element = document.elementFromPoint(point.x, point.y);
+    return {
+      isButton: element?.closest("button") !== null,
+      insideActions: element?.closest(".inspection-canvas-node__actions") !== null,
+    };
+  }, gapStart);
+  expect(hit).toEqual({ isButton: false, insideActions: true });
+
+  const before = await boxOf(operation);
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
+  await page.mouse.move(gapStart.x, gapStart.y);
+  await page.mouse.down();
+  await page.mouse.move(gapStart.x + 120, gapStart.y + 60, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+
+  const after = await boxOf(operation);
+  expect(after.x - before.x).toBeGreaterThan(60);
+  expect(after.y - before.y).toBeGreaterThan(20);
+
+  const savedWork = (await (await saved).json()) as {
+    scenarios: Array<{
+      nodes: Array<{ node_id: string; position?: { x: number; y: number } | null }>;
+    }>;
+  };
+  const nodeId = await operation.getAttribute("data-id");
+  const savedNode = savedWork.scenarios
+    .flatMap((scenario) => scenario.nodes)
+    .find((node) => node.node_id === nodeId);
+  expect(savedNode?.position?.x ?? 0).toBeGreaterThan(16);
+  expect(savedNode?.position?.y ?? 0).toBeGreaterThan(16);
+
+  // 同一個動作列的按鈕仍執行自己的操作：點＋開啟新增選單，不會變成拖曳。
+  await operation.getByRole("button", { name: "新增後續節點" }).click();
+  await expect(openMenu(page)).toContainText("新增操作節點");
+  await page.keyboard.press("Escape");
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});

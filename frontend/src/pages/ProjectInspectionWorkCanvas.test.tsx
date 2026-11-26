@@ -932,9 +932,12 @@ describe("檢測作業畫布操作與結果節點", () => {
     expect(document.querySelectorAll(".inspection-canvas-node__drag")).toHaveLength(0);
 
     const entryNode = nodeOf("node-2");
-    expect(entryNode.querySelector(".inspection-canvas-node__actions")?.classList).toContain(
-      "nodrag",
-    );
+    // 票 10：動作列本身不再排除拖曳，只有列中的按鈕保留自己的操作。
+    const entryActions = entryNode.querySelector(".inspection-canvas-node__actions");
+    expect(entryActions?.classList).not.toContain("nodrag");
+    for (const button of Array.from(entryActions?.querySelectorAll("button") ?? [])) {
+      expect(button.classList).toContain("nodrag");
+    }
     expect(within(entryNode).getByRole("button", { name: "插入欄位" }).classList).toContain(
       "nodrag",
     );
@@ -968,6 +971,104 @@ describe("檢測作業畫布操作與結果節點", () => {
     expect(position?.x ?? 0).toBeGreaterThan(16);
     expect(position?.y ?? 0).toBeGreaterThanOrEqual(64);
     expect(api.putBodies).toHaveLength(1);
+  });
+});
+
+function actionRowOf(node: HTMLElement): HTMLElement {
+  const row = node.querySelector(".inspection-canvas-node__actions");
+  if (!(row instanceof HTMLElement)) {
+    throw new Error("action row not found");
+  }
+  return row;
+}
+
+function expectOnlyButtonsBlockDrag(row: HTMLElement): void {
+  // 票 10：整列 nodrag 會讓按鈕旁與按鈕之間的空白也拖不動節點。
+  expect(row.classList).not.toContain("nodrag");
+  const buttons = Array.from(row.querySelectorAll("button"));
+  expect(buttons.length).toBeGreaterThan(0);
+  for (const button of buttons) {
+    expect(button.classList).toContain("nodrag");
+  }
+}
+
+describe("檢測作業畫布動作列拖曳間隙（票 10）", () => {
+  it("操作與結果節點只在按鈕本身排除拖曳，動作列空白可拖動節點", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      {
+        scenario_id: "scenario-1",
+        name: "情境",
+        nodes: [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+        ],
+        connections: [],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const entry = nodeOf("entry-1");
+    expectOnlyButtonsBlockDrag(actionRowOf(entry));
+    // 輸入、圖組與連線端點仍各自保留操作。
+    expect(entry.querySelector(".inspection-canvas-node__textarea")?.classList).toContain("nodrag");
+    expect(entry.querySelector(".inspection-figures")?.classList).toContain("nodrag");
+    expect(entry.querySelectorAll(".react-flow__handle").length).toBeGreaterThan(0);
+
+    const result = nodeOf("result-1");
+    expectOnlyButtonsBlockDrag(actionRowOf(result));
+  });
+
+  it("判斷節點只在按鈕本身排除拖曳，選項列與問題輸入仍保留操作", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      {
+        scenario_id: "scenario-1",
+        name: "情境",
+        nodes: [
+          {
+            node_id: "decision-1",
+            kind: "decision",
+            text: "",
+            question: "是否通過？",
+            options: [
+              { option_id: "opt-1", text: "是" },
+              { option_id: "opt-2", text: "否" },
+            ],
+          },
+        ],
+        connections: [],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const decision = nodeOf("decision-1");
+    expectOnlyButtonsBlockDrag(actionRowOf(decision));
+    expect(decision.querySelectorAll(".inspection-canvas-option").length).toBe(2);
+    for (const option of Array.from(decision.querySelectorAll(".inspection-canvas-option"))) {
+      expect(option.classList).toContain("nodrag");
+      for (const button of Array.from(option.querySelectorAll("button"))) {
+        expect(button.classList).toContain("nodrag");
+      }
+    }
+    expect(decision.querySelector(".inspection-canvas-node__question")?.classList).toContain(
+      "nodrag",
+    );
+    expect(decision.querySelectorAll(".react-flow__handle").length).toBeGreaterThan(0);
+  });
+
+  it("共用步驟的動作列也不整列排除拖曳，按鈕仍保留自己的操作", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [{ node_id: "step-1", kind: "operation", text: "" }];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    expectOnlyButtonsBlockDrag(actionRowOf(nodeOf("step-1")));
   });
 });
 

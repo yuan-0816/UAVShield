@@ -805,11 +805,17 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
         groups={data.figureGroups}
         context={data.figureContext}
       />
-      <div className="inspection-canvas-node__actions nodrag">
-        <Button size="small" disabled={data.blocked} onClick={data.onAddNext}>
+      <div className="inspection-canvas-node__actions">
+        <Button size="small" className="nodrag" disabled={data.blocked} onClick={data.onAddNext}>
           {t("inspectionWork.canvas.addNextCommonStep")}
         </Button>
-        <Button size="small" danger disabled={data.blocked} onClick={data.onDelete}>
+        <Button
+          size="small"
+          danger
+          className="nodrag"
+          disabled={data.blocked}
+          onClick={data.onDelete}
+        >
           {t("inspectionWork.canvas.deleteCommonStep")}
         </Button>
       </div>
@@ -927,7 +933,7 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
         groups={data.figureGroups}
         context={data.figureContext}
       />
-      <div className="inspection-canvas-node__actions nodrag">
+      <div className="inspection-canvas-node__actions">
         <Dropdown
           trigger={["click"]}
           disabled={data.blocked}
@@ -938,6 +944,7 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
         >
           <Button
             size="small"
+            className="nodrag"
             disabled={data.blocked}
             aria-label={t("inspectionWork.canvas.addNextLabel")}
           >
@@ -945,7 +952,13 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
           </Button>
         </Dropdown>
         {!data.isEntry && (
-          <Button size="small" danger disabled={data.blocked} onClick={data.onDelete}>
+          <Button
+            size="small"
+            danger
+            className="nodrag"
+            disabled={data.blocked}
+            onClick={data.onDelete}
+          >
             {t("inspectionWork.canvas.deleteNode")}
           </Button>
         )}
@@ -978,10 +991,11 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
         onFieldValueCommit={data.onFieldValueCommit}
         onCreateField={data.onCreateField}
       />
-      <div className="inspection-canvas-node__actions nodrag">
+      <div className="inspection-canvas-node__actions">
         <Button
           size="small"
           danger
+          className="nodrag"
           disabled={data.blocked || data.referenced}
           onClick={data.onDelete}
         >
@@ -1076,6 +1090,7 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
             >
               <Button
                 size="small"
+                className="nodrag"
                 disabled={data.blocked}
                 aria-label={t("inspectionWork.canvas.addNextLabel")}
               >
@@ -1085,6 +1100,7 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
             <Button
               size="small"
               danger
+              className="nodrag"
               disabled={data.blocked}
               onClick={() => data.onDeleteOption(option.option_id)}
             >
@@ -1099,11 +1115,17 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
           </div>
         ))}
       </div>
-      <div className="inspection-canvas-node__actions nodrag">
-        <Button size="small" disabled={data.blocked} onClick={data.onAddOption}>
+      <div className="inspection-canvas-node__actions">
+        <Button size="small" className="nodrag" disabled={data.blocked} onClick={data.onAddOption}>
           {t("inspectionWork.canvas.addOption")}
         </Button>
-        <Button size="small" danger disabled={data.blocked} onClick={data.onDelete}>
+        <Button
+          size="small"
+          danger
+          className="nodrag"
+          disabled={data.blocked}
+          onClick={data.onDelete}
+        >
           {t("inspectionWork.canvas.deleteNode")}
         </Button>
       </div>
