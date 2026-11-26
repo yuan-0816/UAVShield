@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -1059,6 +1059,152 @@ describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", (
       ]);
     });
     await waitFor(() => expect(frameOf("scenario-1").style.height).toBe("220px"));
+  });
+});
+
+/** 讀出 React Flow viewport 的螢幕位移；平移測試只比較位移差，不依賴起始值。 */
+function viewportPosition(): { x: number; y: number } {
+  const viewport = document.querySelector(".react-flow__viewport");
+  if (!(viewport instanceof HTMLElement)) {
+    throw new Error("畫布 viewport 不存在");
+  }
+  const match = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(viewport.style.transform);
+  if (match === null) {
+    throw new Error(`畫布 viewport 沒有平移 transform：${viewport.style.transform}`);
+  }
+  return { x: Number(match[1]), y: Number(match[2]) };
+}
+
+function dispatchPointer(
+  target: EventTarget,
+  type: "pointerdown" | "pointermove" | "pointerup",
+  point: { x: number; y: number },
+  button = 0,
+): void {
+  target.dispatchEvent(
+    new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      clientX: point.x,
+      clientY: point.y,
+      button,
+    }),
+  );
+}
+
+describe("檢測作業畫布 Ctrl 平移（票 07）", () => {
+  type CtrlPanFlow = {
+    nodesDraggable?: boolean;
+    nodesConnectable?: boolean;
+    selectionOnDrag?: boolean;
+    panOnDrag?: boolean;
+  };
+
+  function capturedCtrlPan(): CtrlPanFlow {
+    const flow = capturedFlow.current;
+    if (flow === null) {
+      throw new Error("ReactFlow props 尚未被攔截");
+    }
+    return flow as CtrlPanFlow;
+  }
+
+  async function holdCtrl(): Promise<void> {
+    act(() => {
+      fireEvent.keyDown(window, { key: "Control" });
+    });
+    await waitFor(() => expect(capturedCtrlPan().nodesDraggable).toBe(false));
+  }
+
+  it("按住 Ctrl 從節點文字輸入拖曳時平移畫布，節點位置與選取不變", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    const node = nodeOf("node-2");
+    const textarea = within(node).getByPlaceholderText("尚未填寫操作內容");
+    const nodeTransformBefore = node.style.transform;
+    const viewportBefore = viewportPosition();
+
+    await holdCtrl();
+    expect(capturedCtrlPan().panOnDrag).toBe(false);
+    expect(capturedCtrlPan().nodesConnectable).toBe(false);
+    expect(capturedCtrlPan().selectionOnDrag).toBe(false);
+
+    act(() => {
+      dispatchPointer(textarea, "pointerdown", { x: 240, y: 180 });
+      dispatchPointer(window, "pointermove", { x: 300, y: 220 });
+      dispatchPointer(window, "pointerup", { x: 300, y: 220 });
+    });
+
+    const viewportAfter = viewportPosition();
+    expect(viewportAfter.x - viewportBefore.x).toBeCloseTo(60, 5);
+    expect(viewportAfter.y - viewportBefore.y).toBeCloseTo(40, 5);
+    expect(node.style.transform).toBe(nodeTransformBefore);
+    expect(node.classList).not.toContain("selected");
+
+    // 從節點一般表面開始拖曳也一樣只平移畫布。
+    act(() => {
+      dispatchPointer(node, "pointerdown", { x: 300, y: 220 });
+      dispatchPointer(window, "pointermove", { x: 250, y: 220 });
+      dispatchPointer(window, "pointerup", { x: 250, y: 220 });
+    });
+    const viewportAfterSurface = viewportPosition();
+    expect(viewportAfterSurface.x - viewportAfter.x).toBeCloseTo(-50, 5);
+    expect(node.style.transform).toBe(nodeTransformBefore);
+
+    act(() => {
+      fireEvent.keyUp(window, { key: "Control" });
+    });
+    await waitFor(() => expect(capturedCtrlPan().selectionOnDrag).toBe(true));
+    expect(capturedCtrlPan().nodesDraggable).toBe(true);
+    expect(capturedCtrlPan().nodesConnectable).toBe(true);
+  });
+
+  it("Ctrl 點擊節點仍可多選，不會平移畫布或移動節點", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      {
+        scenario_id: "scenario-1",
+        name: "情境",
+        nodes: [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+        ],
+        connections: [],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const first = nodeOf("entry-1");
+    const second = nodeOf("result-1");
+    await user.click(within(first).getByPlaceholderText("尚未填寫操作內容"));
+    await waitFor(() => expect(first.classList).toContain("selected"));
+
+    const firstTransform = first.style.transform;
+    const secondTransform = second.style.transform;
+    const viewportBefore = viewportPosition();
+
+    await holdCtrl();
+    act(() => {
+      fireEvent.click(within(second).getByPlaceholderText("尚未填寫結果敘述"), {
+        ctrlKey: true,
+      });
+    });
+
+    await waitFor(() => expect(second.classList).toContain("selected"));
+    expect(first.classList).toContain("selected");
+    expect(first.style.transform).toBe(firstTransform);
+    expect(second.style.transform).toBe(secondTransform);
+    expect(viewportPosition()).toEqual(viewportBefore);
+
+    act(() => {
+      fireEvent.keyUp(window, { key: "Control" });
+    });
+    await waitFor(() => expect(capturedCtrlPan().selectionOnDrag).toBe(true));
   });
 });
 

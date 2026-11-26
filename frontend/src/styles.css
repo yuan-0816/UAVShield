@@ -1294,6 +1294,19 @@ body {
   min-height: 0;
 }
 
+/* Ctrl 暫時把整張畫布變成可平移；放開後立即恢復一般互動（票 07）。 */
+.inspection-work-canvas__flow--ctrl,
+.inspection-work-canvas__flow--ctrl .react-flow__pane,
+.inspection-work-canvas__flow--ctrl .react-flow__node {
+  cursor: grab;
+}
+
+.inspection-work-canvas__flow--panning,
+.inspection-work-canvas__flow--panning * {
+  cursor: grabbing;
+  user-select: none;
+}
+
 .inspection-canvas-shell .react-flow {
   background:
     linear-gradient(90deg, rgb(23 58 79 / 2%) 1px, transparent 1px),

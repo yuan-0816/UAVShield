@@ -487,15 +487,19 @@ describe("畫布工具列", () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Control" }));
     });
-    await waitFor(() => expect(capturedFlow.current?.panOnDrag).toBe(true));
-    expect(capturedFlow.current?.selectionOnDrag).toBe(false);
+    await waitFor(() => expect(capturedFlow.current?.selectionOnDrag).toBe(false));
+    // 平移由畫布自己的指標處理負責，React Flow 不再以 panOnDrag 接管。
+    expect(capturedFlow.current?.panOnDrag).toBe(false);
+    expect(capturedFlow.current?.nodesDraggable).toBe(false);
+    expect(capturedFlow.current?.nodesConnectable).toBe(false);
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
     });
-    await waitFor(() => expect(capturedFlow.current?.panOnDrag).toBe(false));
-    expect(capturedFlow.current?.selectionOnDrag).toBe(true);
+    await waitFor(() => expect(capturedFlow.current?.selectionOnDrag).toBe(true));
+    expect(capturedFlow.current?.panOnDrag).toBe(false);
     expect(capturedFlow.current?.nodesDraggable).toBe(true);
+    expect(capturedFlow.current?.nodesConnectable).toBe(true);
   });
 
   it("縮小與放大改變比例，點擊比例回到 100%", async () => {

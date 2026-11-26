@@ -1008,6 +1008,39 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   await page.keyboard.up("Control");
   await expect.poll(() => page.locator(".react-flow__node.selected").count()).toBe(2);
 
+  // 按住 Ctrl 從節點文字輸入拖曳：整張畫布平移，節點位置與選取不變，文字不被選取。
+  const firstTextarea = operations.nth(0).locator(".inspection-canvas-node__textarea");
+  const textareaBox = await boxOf(firstTextarea);
+  const nodeTransformBefore = await operations
+    .nth(0)
+    .evaluate((element) => (element as HTMLElement).style.transform);
+  const beforeNodePan = await canvasTransform(page);
+  await page.keyboard.down("Control");
+  await page.waitForTimeout(150);
+  await page.mouse.move(
+    textareaBox.x + textareaBox.width / 2,
+    textareaBox.y + textareaBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    textareaBox.x + textareaBox.width / 2 - 100,
+    textareaBox.y + textareaBox.height / 2 + 60,
+    { steps: 10 },
+  );
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  expect(await canvasTransform(page)).not.toEqual(beforeNodePan);
+  expect(
+    await operations.nth(0).evaluate((element) => (element as HTMLElement).style.transform),
+  ).toBe(nodeTransformBefore);
+  expect(await page.locator(".react-flow__node.selected").count()).toBe(2);
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+  const textareaSelection = await firstTextarea.evaluate((element) => {
+    const area = element as HTMLTextAreaElement;
+    return { start: area.selectionStart, end: area.selectionEnd };
+  });
+  expect(textareaSelection.start).toBe(textareaSelection.end);
+
   // 按住 Ctrl 拖曳空白處暫時平移畫布，選取範圍不變。
   const beforePan = await canvasTransform(page);
   const panStart = await emptyCanvasPoint(page, pane);

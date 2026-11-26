@@ -23,7 +23,15 @@ import type {
 import "@xyflow/react/dist/style.css";
 import { Alert, Button, Dropdown, Input, Modal, Radio } from "antd";
 import type { MenuProps } from "antd";
-import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type InputHTMLAttributes,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { translateApiError, translateApiIssues } from "../api/messages";
@@ -51,6 +59,12 @@ import {
   type WorkStructure,
 } from "./inspectionCanvasLayout";
 import { computeScenarioPath, type PathState, type ScenarioPath } from "./inspectionActivePath";
+import {
+  panActivationReached,
+  panViewport,
+  type CanvasPanPoint,
+  type CanvasPanViewport,
+} from "./inspectionCanvasPan";
 import { canConnect, normalizeCandidate, type NormalizedConnection } from "./inspectionConnections";
 import {
   insertFieldSegment,
@@ -1320,9 +1334,134 @@ function CanvasFlow({
   const [removedOpen, setRemovedOpen] = useState(false);
   // Session view state: never persisted, reset on every mount (ticket 09).
   const [currentScenarioId, setCurrentScenarioId] = useState<string | null>(null);
-  // Ctrl temporarily turns an empty-canvas drag into panning; there is no
-  // stored select/pan tool mode any more.
+  // Ctrl temporarily turns any canvas drag into panning; there is no stored
+  // select/pan tool mode any more (ticket 07).
   const ctrlHeld = useCtrlHeld();
+  const [ctrlPanning, setCtrlPanning] = useState(false);
+  const panSession = useRef<{
+    startPointer: CanvasPanPoint;
+    viewport: CanvasPanViewport;
+    active: boolean;
+  } | null>(null);
+  const panListeners = useRef<{
+    move: (event: PointerEvent) => void;
+    end: (event: PointerEvent) => void;
+  } | null>(null);
+  const suppressCanvasClick = useRef(false);
+  const endCtrlPanRef = useRef<() => void>(() => {});
+
+  function clearNativeTextSelection(): void {
+    const selection = window.getSelection();
+    if (selection !== null && !selection.isCollapsed) {
+      selection.removeAllRanges();
+    }
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+      if (active.selectionStart !== null && active.selectionStart !== active.selectionEnd) {
+        active.setSelectionRange(active.selectionStart, active.selectionStart);
+      }
+    }
+  }
+
+  function applyCtrlPan(event: PointerEvent): void {
+    const session = panSession.current;
+    if (session === null) {
+      return;
+    }
+    const currentPointer = { x: event.clientX, y: event.clientY };
+    if (!session.active) {
+      if (!panActivationReached(session.startPointer, currentPointer)) {
+        return;
+      }
+      session.active = true;
+      setCtrlPanning(true);
+    }
+    event.preventDefault();
+    clearNativeTextSelection();
+    flow.setViewport(panViewport(session.viewport, session.startPointer, currentPointer));
+  }
+
+  function endCtrlPan(): void {
+    const session = panSession.current;
+    if (session === null) {
+      return;
+    }
+    panSession.current = null;
+    const listeners = panListeners.current;
+    panListeners.current = null;
+    if (listeners !== null) {
+      window.removeEventListener("pointermove", listeners.move);
+      window.removeEventListener("pointerup", listeners.end);
+      window.removeEventListener("pointercancel", listeners.end);
+    }
+    if (session.active) {
+      clearNativeTextSelection();
+      // A pan is not a click: keep the selection the user had before Ctrl+drag.
+      suppressCanvasClick.current = true;
+    }
+    setCtrlPanning(false);
+  }
+
+  function handleCtrlPanEnd(event: PointerEvent): void {
+    applyCtrlPan(event);
+    endCtrlPan();
+  }
+
+  function handleCanvasPointerDownCapture(event: ReactPointerEvent<HTMLDivElement>): void {
+    suppressCanvasClick.current = false;
+    if (!ctrlHeld || event.button !== 0 || panSession.current !== null) {
+      return;
+    }
+    const listeners = { move: applyCtrlPan, end: handleCtrlPanEnd };
+    panListeners.current = listeners;
+    panSession.current = {
+      startPointer: { x: event.clientX, y: event.clientY },
+      viewport: flow.getViewport(),
+      active: false,
+    };
+    window.addEventListener("pointermove", listeners.move, { passive: false });
+    window.addEventListener("pointerup", listeners.end);
+    window.addEventListener("pointercancel", listeners.end);
+  }
+
+  function handleCanvasDragStartCapture(event: ReactDragEvent<HTMLDivElement>): void {
+    if (!ctrlHeld) {
+      return;
+    }
+    // Ctrl+drag pans even across images and selected text; native drag must not win.
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function handleCanvasClickCapture(event: ReactMouseEvent<HTMLDivElement>): void {
+    if (!suppressCanvasClick.current) {
+      return;
+    }
+    suppressCanvasClick.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  endCtrlPanRef.current = endCtrlPan;
+
+  useEffect(() => {
+    if (!ctrlHeld) {
+      endCtrlPanRef.current();
+    }
+  }, [ctrlHeld]);
+
+  useEffect(() => {
+    return () => {
+      const listeners = panListeners.current;
+      if (listeners !== null) {
+        window.removeEventListener("pointermove", listeners.move);
+        window.removeEventListener("pointerup", listeners.end);
+        window.removeEventListener("pointercancel", listeners.end);
+        panListeners.current = null;
+      }
+      panSession.current = null;
+    };
+  }, []);
 
   const pathByScenario = new Map(
     structure.scenarios.map((scenario) => [scenario.scenario_id, computeScenarioPath(scenario)]),
@@ -2073,7 +2212,12 @@ function CanvasFlow({
 
   return (
     <div className="inspection-work-canvas">
-      <div className="inspection-work-canvas__flow">
+      <div
+        className={`inspection-work-canvas__flow${ctrlHeld ? " inspection-work-canvas__flow--ctrl" : ""}${ctrlPanning ? " inspection-work-canvas__flow--panning" : ""}`}
+        onPointerDownCapture={handleCanvasPointerDownCapture}
+        onDragStartCapture={handleCanvasDragStartCapture}
+        onClickCapture={handleCanvasClickCapture}
+      >
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -2088,12 +2232,11 @@ function CanvasFlow({
           onReconnect={handleReconnect}
           onReconnectStart={(_event, edge) => setReconnectId(edge.id)}
           onReconnectEnd={() => setReconnectId(null)}
-          nodesDraggable={!commandsBlocked}
-          nodesConnectable={!commandsBlocked}
+          nodesDraggable={!commandsBlocked && !ctrlHeld}
+          nodesConnectable={!commandsBlocked && !ctrlHeld}
           selectionOnDrag={!ctrlHeld}
           selectionKeyCode={null}
-          panOnDrag={ctrlHeld}
-          panActivationKeyCode="Control"
+          panOnDrag={false}
           fitView
           minZoom={0.2}
           deleteKeyCode={null}
