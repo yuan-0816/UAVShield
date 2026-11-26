@@ -2227,7 +2227,7 @@ function CanvasFlow({
         type: "scenarioFlow",
         className: `inspection-path--${scenarioPath.edges[id] ?? "inactive"}${hasProblem ? " inspection-path--error" : ""}`,
         selected: selectedIds.has(id),
-        reconnectable: !commandsBlocked,
+        reconnectable: !locked,
         markerEnd: { type: MarkerType.ArrowClosed },
         data: { onDelete: () => onDeleteConnection(scenario.scenario_id, id), hasProblem },
       });
@@ -2271,8 +2271,8 @@ function CanvasFlow({
           onReconnect={handleReconnect}
           onReconnectStart={(_event, edge) => setReconnectId(edge.id)}
           onReconnectEnd={() => setReconnectId(null)}
-          nodesDraggable={!commandsBlocked && !ctrlHeld}
-          nodesConnectable={!commandsBlocked && !ctrlHeld}
+          nodesDraggable={!locked && !ctrlHeld}
+          nodesConnectable={!locked && !ctrlHeld}
           autoPanOnNodeDrag={false}
           selectionOnDrag={!ctrlHeld}
           selectionKeyCode={null}

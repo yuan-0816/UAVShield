@@ -104,7 +104,17 @@ function initialServerWork(): ServerWork {
 
 type ApiMockOptions = {
   onPut?: (body: Record<string, unknown>, server: ServerWork) => Response | null;
+  /** Hold a save response open so a test can drag while the request is in flight. */
+  putDelay?: Promise<void>;
 };
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
 
 type RecordedPost = { path: string; body: Record<string, unknown>; method: string };
 
@@ -303,6 +313,9 @@ function mockInspectionApi(options: ApiMockOptions = {}) {
     if (method === "PUT") {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       putBodies.push(body);
+      if (options.putDelay !== undefined) {
+        await options.putDelay;
+      }
       const custom = options.onPut?.(body, server);
       if (custom !== null && custom !== undefined) {
         return custom;
@@ -1410,5 +1423,106 @@ describe("檢測作業畫布連線與已提交內容（票 03）", () => {
       ]);
     });
     await waitFor(() => expect(frameOf("scenario-1").style.height).toBe("480px"));
+  });
+});
+
+describe("檢測作業畫布拖曳不受儲存階段影響（票 09）", () => {
+  type DragFlow = {
+    nodesDraggable?: boolean;
+    nodesConnectable?: boolean;
+    onNodesChange?: (changes: unknown[]) => void;
+    onNodeDragStop?: (
+      event: unknown,
+      node: { id: string; position: { x: number; y: number } },
+    ) => void;
+  };
+
+  function capturedDrag(): DragFlow {
+    const flow = capturedFlow.current;
+    if (flow === null) {
+      throw new Error("ReactFlow props 尚未被攔截");
+    }
+    return flow as DragFlow;
+  }
+
+  function dragEntryTo(x: number, y: number): void {
+    act(() => {
+      capturedDrag().onNodesChange?.([
+        { type: "position", id: "node-2", position: { x, y }, dragging: true },
+      ]);
+      capturedDrag().onNodeDragStop?.(null, { id: "node-2", position: { x, y } });
+    });
+  }
+
+  it("儲存進行中仍可拖曳節點，放開後移動成為下一次儲存", async () => {
+    const gate = deferred();
+    const api = mockInspectionApi({ putDelay: gate.promise });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    const textarea = screen.getByPlaceholderText("尚未填寫操作內容");
+    await user.type(textarea, "儲存進行中");
+    await user.tab();
+    expect(await screen.findByText("儲存中")).toBeInTheDocument();
+
+    // The first save is still held open; dragging must stay available.
+    expect(capturedDrag().nodesDraggable).toBe(true);
+    expect(capturedDrag().nodesConnectable).toBe(true);
+
+    dragEntryTo(628, 124);
+    gate.resolve();
+    await waitFor(() => expect(api.putBodies).toHaveLength(2));
+    const scenarios = api.putBodies[1]?.["scenarios"] as InspectionScenario[];
+    const position = scenarios[0]?.nodes?.[0]?.position;
+    expect(position?.x ?? 0).toBeGreaterThan(16);
+    expect(position?.y ?? 0).toBeGreaterThanOrEqual(64);
+  });
+
+  it("儲存失敗後仍可拖曳節點，放開後重新排入儲存", async () => {
+    let failFirst = true;
+    const api = mockInspectionApi({
+      onPut: () => {
+        if (failFirst) {
+          failFirst = false;
+          return errorResponse(500, {
+            code: "inspection_work_write_failed",
+            message_key: "errors.inspectionWork.writeFailed",
+            field_path: null,
+            params: {},
+            issues: [],
+          });
+        }
+        return null;
+      },
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await addScenarioAndEntry(user, api);
+
+    const textarea = screen.getByPlaceholderText("尚未填寫操作內容");
+    await user.type(textarea, "儲存失敗後");
+    await user.tab();
+    expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
+    expect(capturedDrag().nodesDraggable).toBe(true);
+    expect(capturedDrag().nodesConnectable).toBe(true);
+
+    dragEntryTo(628, 124);
+    await waitFor(() => expect(api.putBodies).toHaveLength(2));
+    const scenarios = api.putBodies[1]?.["scenarios"] as InspectionScenario[];
+    expect(scenarios[0]?.nodes?.[0]?.position?.x ?? 0).toBeGreaterThan(16);
+  });
+
+  it("已完成的作業仍鎖定節點拖曳與連線", async () => {
+    const api = mockInspectionApi();
+    api.server.status = "completed";
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await waitFor(() => expect(capturedDrag().nodesDraggable).toBe(false));
+    expect(capturedDrag().nodesConnectable).toBe(false);
   });
 });
