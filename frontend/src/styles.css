@@ -79,7 +79,7 @@ body {
   --navy: #173a4f;
   --teal: #0e756d;
   --amber: #bb6d1a;
-  --canvas-selection: #1677ff;
+  --canvas-selection: #0b57d0;
 
   height: 100vh;
   display: flex;
@@ -1489,6 +1489,10 @@ body {
   /* 半透明框底：React Flow 的邊線 svg 繪在節點圖層之前，不透明白底會把
      框內連線與箭頭整個蓋住（偏離報告根因四）。只保留框線與標題列。 */
   background: rgb(233 241 243 / 56%);
+  /* 票 09：框內空白也要能開始框選。框面本身讓指標事件穿透，只由下方
+     互動區重新接住事件。React Flow 節點外層的 inline pointer-events 由
+     節點 style 覆寫，見 InspectionWorkCanvas。 */
+  pointer-events: none;
 }
 
 .inspection-canvas-scenario__bar {
@@ -1502,6 +1506,7 @@ body {
 .inspection-canvas-scenario__header {
   flex: 1 1 auto;
   min-width: 0;
+  pointer-events: auto;
 }
 
 /* Title-bar drag grip: dragging here reorders the scenario frame. */
@@ -1515,6 +1520,15 @@ body {
   background-size: 7px 7px;
   background-position: center;
   background-repeat: repeat-y;
+  pointer-events: auto;
+}
+
+.inspection-canvas-scenario__more {
+  pointer-events: auto;
+}
+
+.inspection-canvas-scenario__add {
+  pointer-events: auto;
 }
 
 .inspection-canvas-scenario__removed {
@@ -1528,6 +1542,7 @@ body {
   margin: 4px 0 0;
   color: #b42318;
   font-size: 12px;
+  pointer-events: auto;
 }
 
 .inspection-canvas-scenario__body {
@@ -2029,18 +2044,25 @@ body {
 
 /* 選取狀態必須看得出來（US76：不只依賴顏色）：外框加粗並外推，
    與既有的有效、待選、錯誤樣式並存。React Flow 只為內建節點型別提供
-   `.selected` 樣式，自訂節點型別需要這裡補上。 */
+   `.selected` 樣式，自訂節點型別需要這裡補上。
+   票 09：選取環用 3px 深藍外框、3px 白色分離環與柔和的藍色光暈，避免
+   與有效路徑的 1px 藍框混淆。 */
 .react-flow__node.selectable.selected .inspection-canvas-node {
-  outline: 2px solid var(--canvas-selection);
-  outline-offset: 2px;
+  outline: 3px solid var(--canvas-selection);
+  outline-offset: 3px;
   box-shadow:
-    0 0 0 4px rgb(22 119 255 / 16%),
-    0 8px 18px rgb(22 119 255 / 20%);
+    0 0 0 3px #ffffff,
+    0 0 0 8px rgb(11 87 208 / 20%),
+    0 10px 24px rgb(11 87 208 / 24%);
 }
 
-/* 已選取的有效路徑節點保留原本的路徑陰影，不被選取陰影蓋掉。 */
+/* 已選取的有效路徑節點保留原本的路徑陰影，並在其外疊上選取分離環與光暈。 */
 .react-flow__node.selectable.selected.inspection-path--active .inspection-canvas-node {
-  box-shadow: 0 0 0 1px var(--inspection-path-active);
+  box-shadow:
+    0 0 0 1px var(--inspection-path-active),
+    0 0 0 3px #ffffff,
+    0 0 0 8px rgb(11 87 208 / 20%),
+    0 10px 24px rgb(11 87 208 / 24%);
 }
 
 .react-flow__node.inspection-path--active .inspection-canvas-node {

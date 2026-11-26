@@ -833,8 +833,9 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
           className="inspection-canvas-scenario__grip inspection-canvas-scenario__drag"
           aria-hidden="true"
           title={t("inspectionWork.canvas.scenarioDragHandle")}
+          style={{ pointerEvents: "auto" }}
         />
-        <div className="inspection-canvas-scenario__header nodrag">
+        <div className="inspection-canvas-scenario__header nodrag" style={{ pointerEvents: "auto" }}>
           <Input
             size="small"
             {...draftInputProps(nameDraft)}
@@ -863,7 +864,8 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
         >
           <Button
             size="small"
-            className="nodrag"
+            className="nodrag inspection-canvas-scenario__more"
+            style={{ pointerEvents: "auto" }}
             disabled={data.blocked}
             autoInsertSpace={false}
             aria-label={t("inspectionWork.canvas.scenarioMoreLabel")}
@@ -873,14 +875,23 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
         </Dropdown>
       </div>
       {data.fieldError !== null && (
-        <p className="inspection-canvas-scenario__error" role="alert">
+        <p
+          className="inspection-canvas-scenario__error"
+          role="alert"
+          style={{ pointerEvents: "auto" }}
+        >
           {data.fieldError}
         </p>
       )}
       <NodeErrorList errors={data.errors} />
       {!data.hasNodes && (
         <div className="inspection-canvas-scenario__body">
-          <Button disabled={data.blocked} onClick={data.onAddFirstStep}>
+          <Button
+            className="inspection-canvas-scenario__add"
+            style={{ pointerEvents: "auto" }}
+            disabled={data.blocked}
+            onClick={data.onAddFirstStep}
+          >
             {t("inspectionWork.canvas.addFirstStep")}
           </Button>
         </div>
@@ -2035,6 +2046,9 @@ function CanvasFlow({
       style: {
         width: layout.scenarioSizes[scenarioId]?.width ?? CANVAS_LAYOUT.scenario.width,
         height: layout.scenarioSizes[scenarioId]?.height ?? CANVAS_LAYOUT.scenario.height,
+        // React Flow writes pointer-events inline on the node wrapper; this
+        // node style is the only way to let blank frame space reach the pane.
+        pointerEvents: "none",
       },
     });
 

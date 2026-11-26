@@ -962,6 +962,12 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   await fitCanvas(page);
   await page.waitForTimeout(500);
 
+  // 情境框標題區的互動不受空白穿透影響：更多選單仍可開啟（票 09）。
+  await frames.nth(0).getByRole("button", { name: "情境更多操作" }).click();
+  await expect(openMenu(page)).toContainText("移出本次檢測");
+  await page.keyboard.press("Escape");
+  await expect(openMenu(page)).toHaveCount(0);
+
   // 拖曳節點表面向外：情境框即時擴張，下方情境同步下移，viewport 不變。
   const viewportBefore = await canvasTransform(page);
   const firstFrameBefore = await boxOf(frames.nth(0));
@@ -1042,6 +1048,45 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
 
   // 一般空白拖曳形成框選。
   await page.keyboard.press("Escape");
+
+  // 情境框內空白表面也算畫布空白：從框內下方拖曳同樣形成框選並選到節點
+  // （票 09）。框面 pointer-events 穿透後，elementFromPoint 不再命中節點。
+  const frameBlank = await boxOf(frames.nth(0));
+  const firstOperationBox = await boxOf(operations.nth(0));
+  const frameBlankStart = { x: frameBlank.x + 4, y: frameBlank.y + frameBlank.height - 8 };
+  expect(
+    await page.evaluate(
+      (point) => document.elementFromPoint(point.x, point.y)?.closest(".react-flow__node") === null,
+      frameBlankStart,
+    ),
+  ).toBe(true);
+  await page.mouse.move(frameBlankStart.x, frameBlankStart.y);
+  await page.mouse.down();
+  await page.mouse.move(
+    firstOperationBox.x + firstOperationBox.width + 30,
+    firstOperationBox.y - 20,
+    { steps: 10 },
+  );
+  await expect(page.locator(".react-flow__selection")).toBeVisible();
+  await page.mouse.up();
+  await expect
+    .poll(() => page.locator(".react-flow__node.selected").count())
+    .toBeGreaterThanOrEqual(1);
+
+  // 從情境框內空白按住 Ctrl 拖曳仍平移畫布（票 07、票 09）。
+  const beforeFramePan = await canvasTransform(page);
+  const selectedBeforeFramePan = await page.locator(".react-flow__node.selected").count();
+  const panInsideFrame = { x: frameBlank.x + 4, y: frameBlank.y + frameBlank.height - 8 };
+  await page.keyboard.down("Control");
+  await page.waitForTimeout(150);
+  await page.mouse.move(panInsideFrame.x, panInsideFrame.y);
+  await page.mouse.down();
+  await page.mouse.move(panInsideFrame.x + 90, panInsideFrame.y - 50, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  expect(await canvasTransform(page)).not.toEqual(beforeFramePan);
+  expect(await page.locator(".react-flow__node.selected").count()).toBe(selectedBeforeFramePan);
+
   const pane = await boxOf(page.locator(".react-flow__pane"));
   const selectionTarget = await boxOf(operations.nth(0));
   await page.mouse.move(pane.x + 40, pane.y + 40);

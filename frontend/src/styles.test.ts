@@ -47,28 +47,48 @@ describe("檢測作業畫布樣式", () => {
     // 換邊框顏色：錯誤與待選狀態的邊框色必須保持可見。
     const body = ruleBody(".react-flow__node.selectable.selected .inspection-canvas-node");
 
-    expect(body).toContain("outline: 2px solid var(--canvas-selection)");
-    expect(body).toContain("outline-offset: 2px");
-    expect(body).toContain("box-shadow: 0 0 0 4px rgb(22 119 255 / 16%)");
-    expect(body).toContain("0 8px 18px rgb(22 119 255 / 20%)");
+    // 票 09：選取環要比有效路徑的 1px 藍框更粗、更暗，並用白色內環分離，
+    // 讓「選取」與「這條路徑有效」一眼可分辨。
+    expect(body).toContain("outline: 3px solid var(--canvas-selection)");
+    expect(body).toContain("outline-offset: 3px");
+    expect(body).toContain("box-shadow: 0 0 0 3px #ffffff");
+    expect(body).toContain("0 0 0 8px rgb(11 87 208 / 20%)");
+    expect(body).toContain("0 10px 24px rgb(11 87 208 / 24%)");
     expect(body).not.toContain("border-color");
-    expect(ruleBody(".app-shell--project")).toContain("--canvas-selection: #1677ff");
+    expect(ruleBody(".app-shell--project")).toContain("--canvas-selection: #0b57d0");
 
-    // 錯誤與有效路徑仍各自宣告邊框，且已選取的有效路徑保留自己的陰影。
+    // 錯誤與有效路徑仍各自宣告邊框，且已選取的有效路徑保留自己的路徑
+    // 陰影，同時仍疊上選取的白色分離環與藍色光暈。
     expect(ruleBody(".inspection-canvas-node--error")).toContain(
       "border-color: var(--inspection-path-error)",
     );
     expect(ruleBody(".react-flow__node.inspection-path--active .inspection-canvas-node")).toContain(
       "border-color: var(--inspection-path-active)",
     );
-    expect(
-      ruleBody(
-        ".react-flow__node.selectable.selected.inspection-path--active .inspection-canvas-node",
-      ),
-    ).toContain("box-shadow: 0 0 0 1px var(--inspection-path-active)");
+    const selectedActive = ruleBody(
+      ".react-flow__node.selectable.selected.inspection-path--active .inspection-canvas-node",
+    );
+    expect(selectedActive).toContain("0 0 0 1px var(--inspection-path-active)");
+    expect(selectedActive).toContain("0 0 0 3px #ffffff");
     expect(
       ruleBody(".react-flow__node.inspection-path--pending .inspection-canvas-node"),
     ).toContain("border-style: dashed");
+  });
+
+  it("情境框空白表面讓指標事件穿透，只有互動區重新接住事件（票 09）", () => {
+    // 情境框是 React Flow 節點，外層預設 pointer-events: all；若框面也接住
+    // 事件，框內空白拖曳就不會形成框選。框面與節點外層都必須讓事件穿透。
+    expect(ruleBody(".inspection-canvas-scenario")).toContain("pointer-events: none");
+
+    for (const selector of [
+      ".inspection-canvas-scenario__grip",
+      ".inspection-canvas-scenario__header",
+      ".inspection-canvas-scenario__more",
+      ".inspection-canvas-scenario__error",
+      ".inspection-canvas-scenario__add",
+    ]) {
+      expect(ruleBody(selector)).toContain("pointer-events: auto");
+    }
   });
 });
 
