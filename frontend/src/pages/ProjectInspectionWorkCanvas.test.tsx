@@ -809,7 +809,7 @@ describe("檢測作業畫布操作與結果節點", () => {
       "top",
     ]);
     expect(within(entryNode).queryByRole("button", { name: "刪除節點" })).toBeNull();
-    expect(within(resultNode).getByRole("button", { name: "刪除節點" })).toBeDisabled();
+    expect(within(resultNode).getByRole("button", { name: "刪除節點" })).toBeEnabled();
 
     const narrative = within(resultNode).getByPlaceholderText("尚未填寫結果敘述");
     await user.type(narrative, "查驗通過");
@@ -918,8 +918,8 @@ describe("檢測作業畫布操作與結果節點", () => {
     expect(api.server.scenarios[0]?.nodes ?? []).toHaveLength(1);
   });
 
-  // 票 13：後端刪除命令會拒絕仍有連入線的結果節點，因此本測試在現行
-  // 契約下會停在「刪除按鈕應可用」的紅燈；後端資料契約修正前不應改前端。
+  // 票 13：已連線的結果節點可直接刪除，連入連線一併移除，且一次復原
+  // 同時還原節點與連線。
   it("有連入線的結果節點可直接刪除，連線一併移除且一次復原全部還原", async () => {
     const api = mockInspectionApi();
     api.server.scenarios = [
@@ -967,8 +967,7 @@ describe("檢測作業畫布操作與結果節點", () => {
         ),
       ).toBe(true),
     );
-    // 空白結果節點不需要額外確認。
-    expect(screen.queryByRole("dialog")).toBeNull();
+    // 沒有額外確認：DELETE 已在點擊後直接送出。
     await waitFor(() =>
       expect(document.querySelector('.react-flow__node[data-id="result-1"]')).toBeNull(),
     );

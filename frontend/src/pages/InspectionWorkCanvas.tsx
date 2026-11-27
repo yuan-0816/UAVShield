@@ -174,7 +174,6 @@ type OperationData = TextEditData & {
 
 type ResultData = TextEditData & {
   resultType: InspectionResultType | null;
-  referenced: boolean;
   pathState: PathState;
   errors: string[];
   onDelete: () => void;
@@ -1020,7 +1019,7 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
           size="small"
           danger
           className="nodrag"
-          disabled={data.blocked || data.referenced}
+          disabled={data.blocked}
           onClick={data.onDelete}
         >
           {t("inspectionWork.canvas.deleteNode")}
@@ -2085,10 +2084,6 @@ function CanvasFlow({
       },
     });
 
-    const incomingCounts = new Map<string, number>();
-    for (const link of scenario.connections) {
-      incomingCounts.set(link.target_node_id, (incomingCounts.get(link.target_node_id) ?? 0) + 1);
-    }
     const existingResults = new Set(
       scenario.nodes
         .filter((node) => node.kind === "result" && node.result_type !== null)
@@ -2167,7 +2162,6 @@ function CanvasFlow({
             blocked: commandsBlocked,
             textBlocked: locked,
             resultType: node.result_type ?? null,
-            referenced: (incomingCounts.get(id) ?? 0) > 0,
             pathState,
             errors: nodeProblems.get(id) ?? [],
             onEdit: (text: string) => onEditText(id, text),

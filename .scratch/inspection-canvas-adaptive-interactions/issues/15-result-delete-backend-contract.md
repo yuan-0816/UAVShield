@@ -14,7 +14,7 @@
 - [x] 回應仍是單一 revision 與完整結構，前端可用既有單一復原命令還原。
 - [x] 保留入口節點不可刪除、非結果節點既有刪除規則與跨情境保護。
 - [x] 改寫 `test_delete_result_node_requires_no_incoming_and_entry_is_protected`：已連線結果節點可刪且連線一併移除，入口保護仍成立。
-- [ ] 通知票 13 以合併後的整合分支重跑元件測試與 Playwright 流程。
+- [x] 通知票 13 以合併後的整合分支重跑元件測試與 Playwright 流程。
 
 ## Why
 
@@ -73,3 +73,5 @@ uv run --project backend ruff check backend
 ## Comments
 
 2026-11-27：由票 13 實作時發現並建立。使用者已確認「已連線結果節點可直接刪、連線自動移除、不跳確認」，因此採隱含連帶移除契約。
+
+2026-11-27：已通知票 13。票 13 分支合併 `fc13fb4` 後重跑：`npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx` 34 passed、`npx tsc --noEmit` 通過、`pnpm build` 通過、`npx playwright test e2e/formal-inspection-tracer.spec.ts -g "已連線的結果節點"` 1 passed。票 13 已移除前端 `referenced` 停用條件與無用的 `resultReferenced` i18n 訊息。
