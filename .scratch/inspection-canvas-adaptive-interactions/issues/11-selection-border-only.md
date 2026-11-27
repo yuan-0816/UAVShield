@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 未選取節點的 `border-color` 維持中性 `#d0d7de`，沒有藍色外框或左側內縮藍條。
 - [ ] 有效路徑不再設定節點 `border-color` 為藍色，也不再使用 `box-shadow: inset 3px 0` 的藍色條。

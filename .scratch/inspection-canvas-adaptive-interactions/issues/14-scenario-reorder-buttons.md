@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 情境框不再顯示拖曳握把，也不再提供拖曳排序的游標或拖曳區域。
 - [x] 標題列提供上下移圖示按鈕，點擊後情境順序改變並維持自動版面。

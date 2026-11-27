@@ -2,9 +2,9 @@
 
 **What to build:** 結果節點即使已有連入連線，刪除按鈕仍可用；刪除時一併移除所有連入該結果節點的連線，不跳確認對話框，並以同一個復原命令還原節點與連線。
 
-**Blocked by:** 15
+**Blocked by:** None (15 resolved)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 有連入連線的結果節點，刪除按鈕不再停用。
 - [x] 刪除結果節點時自動移除所有連入連線，不留孤兒連線。

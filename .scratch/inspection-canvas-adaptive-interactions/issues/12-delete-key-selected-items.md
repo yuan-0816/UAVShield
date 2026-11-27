@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 單一選取節點時按 Delete 刪除該節點；四種節點類型行為一致。
 - [ ] 單一選取連線時按 Delete 刪除該連線。

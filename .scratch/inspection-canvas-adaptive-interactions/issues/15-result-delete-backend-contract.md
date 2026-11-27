@@ -6,7 +6,7 @@
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 契約決定：結果節點刪除隱含連帶移除連入與連出連線；不新增 cascade／force 欄位，OpenAPI 不變。
 - [x] 後端移除 `resultReferenced` 的 422 拒絕，允許刪除仍有連入線的結果節點。
