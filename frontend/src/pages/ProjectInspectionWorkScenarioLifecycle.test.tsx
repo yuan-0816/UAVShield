@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,8 +11,8 @@ import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 // the shared machine load pushes the default 5s limit into flake territory.
 vi.setConfig({ testTimeout: 15000 });
 
-// jsdom cannot reproduce pointer geometry, so the engine callbacks that a real
-// drag would invoke are driven directly; everything below them is our code.
+// jsdom cannot reproduce pointer geometry, so tests read the node order from the
+// captured React Flow props; everything below them is our code.
 const capturedFlow = vi.hoisted(() => ({
   current: null as Record<string, unknown> | null,
 }));
@@ -454,7 +454,7 @@ describe("情境生命週期", () => {
     expect(await screen.findByRole("button", { name: "恢復" })).toBeDisabled();
   });
 
-  it("拖曳情境框標題列送出情境順序命令並讓內節點隨框移動", async () => {
+  it("情境上下移按鈕調整順序、首尾停用且只送出一次排序命令", async () => {
     const api = mockLifecycleApi();
     api.server.scenarios = [
       scenarioWithEntry("scenario-1", "USB-A"),
@@ -463,58 +463,67 @@ describe("情境生命週期", () => {
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
-    await waitFor(() => frameOf("scenario-1"));
+    const first = await waitFor(() => frameOf("scenario-1"));
+    const second = await waitFor(() => frameOf("scenario-2"));
+    const putsBefore = api.puts.length;
+    const orderCalls = (): number =>
+      api.calls.filter((call) => call.path.includes("/inspection-work/scenario-order")).length;
 
-    const flow = capturedFlow.current as {
-      nodes?: { id: string; position: { x: number; y: number } }[];
-      onNodesChange?: (changes: unknown[]) => void;
-      onNodeDragStop?: (
-        event: unknown,
-        node: { id: string; position: { x: number; y: number } },
-      ) => void;
-    } | null;
-    expect(flow).not.toBeNull();
-    const nodes = flow?.nodes ?? [];
-    const frameBefore = nodes.find((entry) => entry.id === "scenario-1");
-    const innerBefore = nodes.find((entry) => entry.id === "entry-scenario-1");
-    expect(frameBefore).toBeDefined();
-    expect(innerBefore).toBeDefined();
-    const target = {
-      x: frameBefore?.position.x ?? 0,
-      y: (frameBefore?.position.y ?? 0) + 400,
-    };
+    // 票 14：第一個情境停用上移、最後一個停用下移。
+    expect(within(first).getByRole("button", { name: "上移情境" })).toBeDisabled();
+    expect(within(first).getByRole("button", { name: "下移情境" })).toBeEnabled();
+    expect(within(second).getByRole("button", { name: "上移情境" })).toBeEnabled();
+    expect(within(second).getByRole("button", { name: "下移情境" })).toBeDisabled();
+    // 標題列不再有拖曳握把。
+    expect(first.querySelector(".inspection-canvas-scenario__drag")).toBeNull();
+    expect(first.querySelector(".inspection-canvas-scenario__grip")).toBeNull();
 
-    act(() => {
-      flow?.onNodesChange?.([
-        { type: "position", id: "scenario-1", position: target, dragging: true },
-      ]);
-    });
-    const innerDuring = (
-      (capturedFlow.current?.nodes ?? []) as {
-        id: string;
-        position: { x: number; y: number };
-      }[]
-    ).find((entry) => entry.id === "entry-scenario-1");
-    expect(innerDuring?.position.y ?? 0).toBeCloseTo((innerBefore?.position.y ?? 0) + 400);
+    await user.click(within(second).getByRole("button", { name: "上移情境" }));
 
-    act(() => {
-      flow?.onNodeDragStop?.(null, { id: "scenario-1", position: target });
-    });
-
-    await waitFor(() =>
-      expect(
-        api.calls.some(
-          (call) =>
-            call.path.includes("/inspection-work/scenario-order") &&
-            JSON.stringify(call.body["scenario_ids"]) ===
-              JSON.stringify(["scenario-2", "scenario-1"]),
-        ),
-      ).toBe(true),
-    );
+    await waitFor(() => expect(orderCalls()).toBe(1));
+    expect(
+      api.calls.find((call) => call.path.includes("/inspection-work/scenario-order"))?.body[
+        "scenario_ids"
+      ],
+    ).toEqual(["scenario-2", "scenario-1"]);
     await waitFor(() => {
       const order = ((capturedFlow.current?.nodes ?? []) as { id: string }[]).map(
         (entry) => entry.id,
       );
+      expect(order.indexOf("scenario-2")).toBeLessThan(order.indexOf("scenario-1"));
+    });
+    // 排序命令只保存一次，不另外觸發自動儲存。
+    expect(api.puts.length).toBe(putsBefore);
+  });
+
+  it("情境排序可用一次復原還原並可重做", async () => {
+    const api = mockLifecycleApi();
+    api.server.scenarios = [
+      scenarioWithEntry("scenario-1", "USB-A"),
+      scenarioWithEntry("scenario-2", "SD 卡"),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    const second = await waitFor(() => frameOf("scenario-2"));
+    const orderIds = (): string[] =>
+      ((capturedFlow.current?.nodes ?? []) as { id: string }[]).map((entry) => entry.id);
+
+    await user.click(within(second).getByRole("button", { name: "上移情境" }));
+    await waitFor(() => {
+      const order = orderIds();
+      expect(order.indexOf("scenario-2")).toBeLessThan(order.indexOf("scenario-1"));
+    });
+
+    await user.click(screen.getByRole("button", { name: "復原" }));
+    await waitFor(() => {
+      const order = orderIds();
+      expect(order.indexOf("scenario-1")).toBeLessThan(order.indexOf("scenario-2"));
+    });
+
+    await user.click(screen.getByRole("button", { name: "重做" }));
+    await waitFor(() => {
+      const order = orderIds();
       expect(order.indexOf("scenario-2")).toBeLessThan(order.indexOf("scenario-1"));
     });
   });

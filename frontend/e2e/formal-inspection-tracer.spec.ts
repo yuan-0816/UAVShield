@@ -1188,28 +1188,45 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   };
   expect(savedWork.common_steps[0]?.position ?? null).toBeNull();
 
-  // 情境標題列仍可拖曳排序：把第二個情境拖到第一個之前。
+  // 票 14：情境排序改用標題列右側的上下移圖示按鈕，不再提供拖曳握把。
   await page.keyboard.press("Escape");
-  const idsBefore = await frames.evaluateAll((elements) =>
-    elements.map((element) => element.getAttribute("data-id")),
+  await expect(frames.nth(0).getByRole("button", { name: "上移情境" })).toBeDisabled();
+  await expect(frames.nth(0).getByRole("button", { name: "下移情境" })).toBeEnabled();
+  await expect(frames.nth(1).getByRole("button", { name: "上移情境" })).toBeEnabled();
+  await expect(frames.nth(1).getByRole("button", { name: "下移情境" })).toBeDisabled();
+  await expect(page.locator(".inspection-canvas-scenario__drag")).toHaveCount(0);
+  await expect(page.locator(".inspection-canvas-scenario__grip")).toHaveCount(0);
+
+  // 提示同時支援滑鼠懸浮與鍵盤聚焦。
+  const moveUp = frames.nth(1).getByRole("button", { name: "上移情境" });
+  await moveUp.hover();
+  await expect(page.getByRole("tooltip").filter({ hasText: "上移情境" })).toBeVisible();
+  await page.mouse.move(0, 0);
+  await moveUp.focus();
+  await expect(page.getByRole("tooltip").filter({ hasText: "上移情境" })).toBeVisible();
+
+  const frameIds = async (): Promise<(string | null)[]> =>
+    frames.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-id")));
+  const idsBefore = await frameIds();
+  const savedOrder = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().includes("/inspection-work/scenario-order"),
+    { timeout: 20_000 },
   );
-  const grip = await boxOf(frames.nth(1).locator(".inspection-canvas-scenario__drag"));
-  const firstFrameNow = await boxOf(frames.nth(0));
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(grip.x + grip.width / 2, firstFrameNow.y - 30, { steps: 12 });
-  await page.mouse.up();
-  await expect
-    .poll(
-      async () =>
-        (
-          await frames.evaluateAll((elements) =>
-            elements.map((element) => element.getAttribute("data-id")),
-          )
-        )[0],
-      { timeout: 10_000 },
-    )
-    .toBe(idsBefore[1]);
+  await frames.nth(1).getByRole("button", { name: "上移情境" }).click();
+  const orderWork = (await (await savedOrder).json()) as {
+    scenarios: Array<{ scenario_id: string }>;
+  };
+  // 一次點擊只送一次排序命令，伺服器端順序即已交換。
+  expect(orderWork.scenarios[0]?.scenario_id).toBe(idsBefore[1]);
+  await expect.poll(async () => (await frameIds())[0], { timeout: 10_000 }).toBe(idsBefore[1]);
+
+  // 一次復原回到原順序，再一次重做回到交換後順序。
+  await toolbar.getByRole("button", { name: "復原" }).click();
+  await expect.poll(async () => (await frameIds())[0], { timeout: 10_000 }).toBe(idsBefore[0]);
+  await toolbar.getByRole("button", { name: "重做" }).click();
+  await expect.poll(async () => (await frameIds())[0], { timeout: 10_000 }).toBe(idsBefore[1]);
 
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
