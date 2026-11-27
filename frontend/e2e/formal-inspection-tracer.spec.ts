@@ -1231,13 +1231,23 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   await expect(page.locator(".inspection-canvas-scenario__drag")).toHaveCount(0);
   await expect(page.locator(".inspection-canvas-scenario__grip")).toHaveCount(0);
 
-  // 提示同時支援滑鼠懸浮與鍵盤聚焦。
+  // 提示同時支援滑鼠懸浮與鍵盤聚焦；停用按鈕仍有原生 title 備援。
   const moveUp = frames.nth(1).getByRole("button", { name: "上移情境" });
   await moveUp.hover();
   await expect(page.getByRole("tooltip").filter({ hasText: "上移情境" })).toBeVisible();
   await page.mouse.move(0, 0);
   await moveUp.focus();
   await expect(page.getByRole("tooltip").filter({ hasText: "上移情境" })).toBeVisible();
+  const moveDown = frames.nth(0).getByRole("button", { name: "下移情境" });
+  await moveDown.hover();
+  await expect(page.getByRole("tooltip").filter({ hasText: "下移情境" })).toBeVisible();
+  await page.mouse.move(0, 0);
+  await moveDown.focus();
+  await expect(page.getByRole("tooltip").filter({ hasText: "下移情境" })).toBeVisible();
+  await expect(frames.nth(0).getByRole("button", { name: "上移情境" })).toHaveAttribute(
+    "title",
+    "上移情境",
+  );
 
   const frameIds = async (): Promise<(string | null)[]> =>
     frames.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-id")));
@@ -1639,8 +1649,10 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
   await page.keyboard.press("Delete");
   await expect(operationText).toHaveValue("bcd");
   await expect(operationNode).toHaveCount(1);
-  // 離焦提交文字後，等自動儲存結束再繼續；儲存階段仍維持既有命令邊界。
-  await operationText.blur();
+  // 點擊節點的非輸入表面使文字離焦並提交；不直接呼叫 blur() 模擬。
+  // 儲存階段仍維持既有命令邊界。
+  const textActions = await boxOf(operationNode.locator(".inspection-canvas-node__actions"));
+  await page.mouse.click(textActions.x + textActions.width - 6, textActions.y + textActions.height / 2);
   await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();
 
   // 單一選取連線：Delete 刪除連線。

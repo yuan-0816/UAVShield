@@ -2305,10 +2305,11 @@ class InspectionWorkService:
         return self._apply_structure_change(request, change)
 
     def reorder_scenarios(self, request: InspectionScenarioOrderRequest) -> InspectionWorkResponse:
-        """Apply a title-bar drag: only participating scenarios change order (ticket 10).
+        """Apply an order change from the up/down buttons (ticket 14).
 
-        Moved-out scenarios keep their array slots, so a later restore returns
-        the scenario to its original position in the ordering semantics.
+        Only participating scenarios change order. Moved-out scenarios keep
+        their array slots, so a later restore returns the scenario to its
+        original position in the ordering semantics.
         """
 
         def change(work: InspectionWorkData) -> InspectionWorkData:

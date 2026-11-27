@@ -470,10 +470,24 @@ describe("情境生命週期", () => {
       api.calls.filter((call) => call.path.includes("/inspection-work/scenario-order")).length;
 
     // 票 14：第一個情境停用上移、最後一個停用下移。
-    expect(within(first).getByRole("button", { name: "上移情境" })).toBeDisabled();
-    expect(within(first).getByRole("button", { name: "下移情境" })).toBeEnabled();
-    expect(within(second).getByRole("button", { name: "上移情境" })).toBeEnabled();
-    expect(within(second).getByRole("button", { name: "下移情境" })).toBeDisabled();
+    const firstUp = within(first).getByRole("button", { name: "上移情境" });
+    const firstDown = within(first).getByRole("button", { name: "下移情境" });
+    const secondUp = within(second).getByRole("button", { name: "上移情境" });
+    const secondDown = within(second).getByRole("button", { name: "下移情境" });
+    expect(firstUp).toBeDisabled();
+    expect(firstDown).toBeEnabled();
+    expect(secondUp).toBeEnabled();
+    expect(secondDown).toBeDisabled();
+    // 停用按鈕無法接收焦點，因此保留原生 title 作為提示備援；不另外加 tabindex。
+    for (const [button, label] of [
+      [firstUp, "上移情境"],
+      [firstDown, "下移情境"],
+      [secondUp, "上移情境"],
+      [secondDown, "下移情境"],
+    ] as const) {
+      expect(button).toHaveAttribute("title", label);
+      expect(button).not.toHaveAttribute("tabindex", "0");
+    }
     // 標題列不再有拖曳握把。
     expect(first.querySelector(".inspection-canvas-scenario__drag")).toBeNull();
     expect(first.querySelector(".inspection-canvas-scenario__grip")).toBeNull();

@@ -344,23 +344,6 @@ describe("檢測作業畫布實際量測與拖曳位置", () => {
     );
   });
 
-  it("拖曳整個情境框時內部相對位置不變，框尺寸不跟著位移放大", () => {
-    const base = buildCanvasLayout(singleEntry);
-    const origin = base.scenarios["s1"];
-    expect(origin).toBeDefined();
-    const saved = { x: CANVAS_LAYOUT.scenarioPadding, y: 64 };
-    const delta = { x: 40, y: 60 };
-
-    const layout = buildCanvasLayout(singleEntry, {
-      dragPositions: {
-        s1: { x: origin!.x + delta.x, y: origin!.y + delta.y },
-        "entry-1": { x: origin!.x + saved.x + delta.x, y: origin!.y + saved.y + delta.y },
-      },
-    });
-
-    expect(layout.scenarioSizes["s1"]).toEqual(base.scenarioSizes["s1"]);
-  });
-
   it("量測缺漏時退回既有估算，行為與未提供選項一致", () => {
     expect(buildCanvasLayout(singleEntry, { nodeSizes: {}, dragPositions: {} })).toEqual(
       buildCanvasLayout(singleEntry),
@@ -484,28 +467,6 @@ describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", (
     expect(layout.scenarioSizes["s1"]?.width).toBe(
       640 + CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.scenarioPadding,
     );
-  });
-
-  it("拖曳整個情境框時框尺寸與內部相對位置不變", () => {
-    const structure = twoScenarios(place({ x: 16, y: 64 }));
-    const base = buildCanvasLayout(structure);
-    const origin = base.scenarios["s1"];
-    expect(origin).toBeDefined();
-    const saved = { x: CANVAS_LAYOUT.scenarioPadding, y: 64 };
-    const delta = { x: 40, y: 60 };
-
-    const layout = buildCanvasLayout(structure, {
-      dragPositions: {
-        s1: { x: (origin?.x ?? 0) + delta.x, y: (origin?.y ?? 0) + delta.y },
-        "entry-1": {
-          x: (origin?.x ?? 0) + saved.x + delta.x,
-          y: (origin?.y ?? 0) + saved.y + delta.y,
-        },
-      },
-    });
-
-    expect(layout.scenarioSizes["s1"]).toEqual(base.scenarioSizes["s1"]);
-    expect(layout.operations["entry-1"]?.y).toBe((layout.scenarios["s1"]?.y ?? 0) + saved.y);
   });
 
   it("版面重算只回傳版面資料，不含視窗或縮放狀態", () => {

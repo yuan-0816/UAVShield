@@ -99,8 +99,36 @@ TimeoutError: page.waitForResponse: Timeout 20000ms exceeded while waiting for e
 ### 限制
 
 - 文字節點仍沿用既有刪除確認對話框；空白節點直接刪除。本次不新增或移除確認規則。
-- Delete 仍受既有命令邊界限制：自動儲存進行中不執行刪除。瀏覽器流程在文字離焦後
-  等待「已儲存」再繼續。
+- Delete 是既有畫布命令，與其他刪除按鈕相同受已儲存階段的命令邊界限制：
+  自動儲存進行中不執行刪除。瀏覽器流程在文字離焦後等待「已儲存」再繼續。
+  2026-11-27 覆核補充：此限制不是 Delete 專屬例外，而是沿用既有命令邊界。
 - 元件測試無法讓 jsdom 跑完 Ant Design 離場動畫，因此「已關閉但仍在 DOM」的案例
   以 Chromium 實測到的 `display: none` 對話框 DOM 重建；真實路徑由 e2e 覆蓋。
 - 未處理票 13 的已連線結果節點後端契約，也未改動後端刪除 API。
+
+## Review fixes (2026-11-27)
+
+### B. Delete 守衛回歸
+
+- 覆核發現 `liveSelectedIds` 會把「節點＋不可刪除的新增入口」多選過濾成單一節點，按下 Delete 誤刪節點。
+- 改為以原始 `selectedIds.size === 1` 判斷，且該 id 必須存在於目前畫布集合（包含 UI 專屬的新增入口）。結構變更時才清理已消失的 id，新增入口保留在選取集合。
+- 紅燈：`cd frontend; npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx -t "節點與不可刪除的新增入口多選時"` → `AssertionError: expected [ { ... } ] to have a length of +0 but got 1`。
+- 綠燈：同指令 → 1 passed；`npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx` → 47 passed。
+
+### C. 焦點測試品質
+
+- 元件測試不再呼叫 `frame.focus()` 模擬焦點移動；改以真實 `user.click` 點擊節點的非輸入標籤表面，先斷言 textarea 失焦，再按 Delete 刪除。
+- Playwright 流程不再呼叫 `operationText.blur()`，改點擊節點動作列的非輸入間隙讓文字離焦。
+- 紅燈（移除強制 focus 且尚未改用 `user.click`）：同元件測試 → `AssertionError: expected <textarea> not to be <textarea>`。
+- 綠燈：同元件測試 → 1 passed；`cd frontend; npx playwright test e2e/formal-inspection-tracer.spec.ts e2e/project-workspace-layout.spec.ts` → 8 passed。
+
+### H. 命令邊界 wording
+
+- spec 第 93 行與本票限制改為明示 Delete 是既有畫布命令，和其他刪除按鈕一樣受已儲存階段命令邊界限制；e2e 等待「已儲存」不是 Delete 專屬例外。
+
+### 覆核後驗證
+
+- `cd frontend; npx tsc --noEmit` → 無錯誤。
+- `pnpm build` → 通過（僅既有 chunk 大小警告）。
+- `cd frontend; npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx` → 47 passed。
+- `cd frontend; npx playwright test e2e/formal-inspection-tracer.spec.ts e2e/project-workspace-layout.spec.ts` → 8 passed。
