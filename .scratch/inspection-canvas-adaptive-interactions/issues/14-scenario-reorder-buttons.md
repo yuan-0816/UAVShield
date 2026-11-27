@@ -83,3 +83,5 @@ Error: styles.css 找不到選擇器 .inspection-canvas-scenario__order-button
 - `npx playwright test e2e/formal-inspection-tracer.spec.ts --config playwright.ticket14.config.ts` → 4 tests passed。
 
 限制：正式 Playwright 設定固定使用 8123；驗證期間該埠由其他 worktree 的伺服器占用，因此以暫存設定改用 8124，未變更專案設定。
+
+合併後驗證（`inspection-canvas-adaptive-interactions` 已含票 11，無衝突）：`npx tsc --noEmit`、`npx vitest run src/styles.test.ts`（15 passed）、`npx vitest run src/pages/ProjectInspectionWorkScenarioLifecycle.test.tsx`（8 passed）、`pnpm build`、`npx playwright test e2e/formal-inspection-tracer.spec.ts --config playwright.ticket14.config.ts`（4 passed）全數通過。
