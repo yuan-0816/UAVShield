@@ -1049,6 +1049,21 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   // 一般空白拖曳形成框選。
   await page.keyboard.press("Escape");
 
+  // 票 11：未選取的有效路徑節點只保留中性外框，沒有內縮藍條或藍色光暈。
+  const idleActiveNode = operations.nth(0);
+  await expect(idleActiveNode).toHaveClass(/inspection-path--active/);
+  await expect(idleActiveNode).not.toHaveClass(/selected/);
+  const idleNodeStyle = await idleActiveNode
+    .locator(".inspection-canvas-node")
+    .evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { borderColor: style.borderColor, boxShadow: style.boxShadow };
+    });
+  expect(idleNodeStyle.borderColor).not.toBe("rgb(31, 111, 235)");
+  expect(idleNodeStyle.borderColor).not.toBe("rgb(11, 87, 208)");
+  expect(idleNodeStyle.boxShadow).not.toContain("inset");
+  expect(idleNodeStyle.boxShadow).not.toContain("11, 87, 208");
+
   // 情境框內空白表面也算畫布空白：從框內下方拖曳同樣形成框選並選到節點
   // （票 09）。框面 pointer-events 穿透後，elementFromPoint 不再命中節點。
   const frameBlank = await boxOf(frames.nth(0));
@@ -1101,6 +1116,25 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   await expect
     .poll(() => page.locator(".react-flow__node.selected").count())
     .toBeGreaterThanOrEqual(1);
+
+  // 票 11：選取只出現單一藍色外框線，沒有白色分離環、光暈或選取陰影。
+  const selectedNodeStyle = await page
+    .locator(".react-flow__node.selected .inspection-canvas-node")
+    .first()
+    .evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        outlineColor: style.outlineColor,
+        outlineStyle: style.outlineStyle,
+        outlineWidth: style.outlineWidth,
+        boxShadow: style.boxShadow,
+      };
+    });
+  expect(selectedNodeStyle.outlineStyle).toBe("solid");
+  expect(selectedNodeStyle.outlineWidth).toBe("3px");
+  expect(selectedNodeStyle.outlineColor).toBe("rgb(11, 87, 208)");
+  expect(selectedNodeStyle.boxShadow).not.toContain("255, 255, 255");
+  expect(selectedNodeStyle.boxShadow).not.toContain("11, 87, 208");
 
   // Ctrl 點擊加入第二個節點，形成多選。
   const secondOperation = await boxOf(operations.nth(1));

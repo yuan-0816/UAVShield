@@ -2044,35 +2044,17 @@ body {
   line-height: 16px;
 }
 
-/* 選取狀態必須看得出來（US76：不只依賴顏色）：外框加粗並外推，
-   與既有的有效、待選、錯誤樣式並存。React Flow 只為內建節點型別提供
-   `.selected` 樣式，自訂節點型別需要這裡補上。
-   票 09：選取環用 3px 深藍外框、3px 白色分離環與柔和的藍色光暈，避免
-   與有效路徑混淆。票 10：有效路徑不再是藍色外框，而是左緣內縮藍條，
-   因此藍色外框只出現在選取狀態。 */
+/* 選取狀態以單一藍色外框線呈現（US76）：藍色只出現在選取，未選取節點
+   維持中性外框。不加白色分離環、外圈光暈或選取陰影，避免和有效路徑或
+   錯誤、待選、未啟用狀態互相干擾。React Flow 只為內建節點型別提供
+   `.selected` 樣式，自訂節點型別需要這裡補上。 */
 .react-flow__node.selectable.selected .inspection-canvas-node {
   outline: 3px solid var(--canvas-selection);
   outline-offset: 3px;
-  box-shadow:
-    0 0 0 3px #ffffff,
-    0 0 0 8px rgb(11 87 208 / 20%),
-    0 10px 24px rgb(11 87 208 / 24%);
 }
 
-/* 已選取的有效路徑節點同時保留左緣內縮藍條與完整選取環。 */
-.react-flow__node.selectable.selected.inspection-path--active .inspection-canvas-node {
-  box-shadow:
-    inset 3px 0 var(--inspection-path-active),
-    0 0 0 3px #ffffff,
-    0 0 0 8px rgb(11 87 208 / 20%),
-    0 10px 24px rgb(11 87 208 / 24%);
-}
-
-/* 票 10：藍色外框只代表選取。有效路徑改用左緣 3px 內縮藍條標示，
-   外框維持節點一貫的中性灰，避免靜止中的路徑節點看起來已被選取。 */
-.react-flow__node.inspection-path--active .inspection-canvas-node {
-  box-shadow: inset 3px 0 var(--inspection-path-active);
-}
+/* 有效路徑不再於節點加上藍色外框或左緣內縮藍條，改由連線顏色、箭頭與
+   圖例辨識；節點路徑類別仍保留給待選與未啟用狀態使用。 */
 
 .react-flow__node.inspection-path--pending .inspection-canvas-node {
   border-style: dashed;
