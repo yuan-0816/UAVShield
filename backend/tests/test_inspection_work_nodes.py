@@ -734,7 +734,7 @@ def test_delete_node_without_full_relations_only_removes_itself(
     assert scenario["connections"] == []
 
 
-def test_delete_result_node_requires_no_incoming_and_entry_is_protected(
+def test_delete_result_node_removes_incoming_connections_and_entry_is_protected(
     tmp_path: Path,
 ) -> None:
     client, target = prepare(tmp_path)
@@ -748,70 +748,100 @@ def test_delete_result_node_requires_no_incoming_and_entry_is_protected(
                 "name": "情境一",
                 "nodes": [
                     {"node_id": "entry-1", "kind": "operation", "text": ""},
-                    {"node_id": "op-1", "kind": "operation", "text": ""},
+                    {
+                        "node_id": "decision-1",
+                        "kind": "decision",
+                        "question": "是否通過",
+                        "options": [
+                            {"option_id": "option-pass", "text": "是"},
+                            {"option_id": "option-fail", "text": "否"},
+                        ],
+                    },
                     {
                         "node_id": "result-1",
                         "kind": "result",
                         "result_type": "pass",
                         "text": "通過敘述",
                     },
+                    {
+                        "node_id": "result-2",
+                        "kind": "result",
+                        "result_type": "fail",
+                        "text": "不通過敘述",
+                    },
+                    {
+                        "node_id": "result-3",
+                        "kind": "result",
+                        "result_type": "not_applicable",
+                        "text": "",
+                    },
                 ],
                 "connections": [
-                    connection_payload("entry-1", "op-1", "conn-1"),
-                    connection_payload("op-1", "result-1", "conn-2"),
+                    connection_payload("entry-1", "decision-1", "conn-1"),
+                    {
+                        **connection_payload("decision-1", "result-1", "conn-2"),
+                        "source_option_id": "option-pass",
+                    },
+                    {
+                        **connection_payload("decision-1", "result-2", "conn-3"),
+                        "source_option_id": "option-fail",
+                    },
                 ],
+                "answers": {"decision-1": "option-pass"},
             }
         ],
     )
     assert saved.status_code == 200, saved.text
 
-    referenced = delete_node(
+    removed = delete_node(
         client,
         target,
         {"expected_revision": 1, "scenario_id": "scenario-1", "node_id": "result-1"},
     )
-    assert referenced.status_code == 422, referenced.text
-    payload = referenced.json()
-    assert payload["field_path"] == "node_id"
-    assert payload["issues"][0]["message_key"] == "errors.inspectionWork.resultReferenced"
+    assert removed.status_code == 200, removed.text
+    body = removed.json()
+    assert body["revision"] == 2
+    scenario = body["scenarios"][0]
+    assert [node["node_id"] for node in scenario["nodes"]] == [
+        "entry-1",
+        "decision-1",
+        "result-2",
+        "result-3",
+    ]
+    assert [connection["connection_id"] for connection in scenario["connections"]] == [
+        "conn-1",
+        "conn-3",
+    ]
+    assert scenario["answers"] == {"decision-1": "option-pass"}
+
+    reopened = read_work(client, target)
+    assert reopened.json()["scenarios"] == body["scenarios"]
 
     entry = delete_node(
         client,
         target,
-        {"expected_revision": 1, "scenario_id": "scenario-1", "node_id": "entry-1"},
+        {"expected_revision": 2, "scenario_id": "scenario-1", "node_id": "entry-1"},
     )
     assert entry.status_code == 422, entry.text
     assert entry.json()["issues"][0]["message_key"] == ("errors.inspectionWork.entryNotDeletable")
 
-    unreferenced = save_work(
+    unreferenced = delete_node(
         client,
         target,
-        1,
-        scenarios=[
-            {
-                "scenario_id": "scenario-1",
-                "name": "情境一",
-                "nodes": [
-                    {"node_id": "entry-1", "kind": "operation", "text": ""},
-                    {
-                        "node_id": "result-1",
-                        "kind": "result",
-                        "result_type": "pass",
-                        "text": "",
-                    },
-                ],
-            }
-        ],
+        {"expected_revision": 2, "scenario_id": "scenario-1", "node_id": "result-3"},
     )
     assert unreferenced.status_code == 200, unreferenced.text
-
-    removed = delete_node(
-        client,
-        target,
-        {"expected_revision": 2, "scenario_id": "scenario-1", "node_id": "result-1"},
-    )
-    assert removed.status_code == 200, removed.text
-    assert [node["node_id"] for node in removed.json()["scenarios"][0]["nodes"]] == ["entry-1"]
+    assert unreferenced.json()["revision"] == 3
+    remaining = unreferenced.json()["scenarios"][0]
+    assert [node["node_id"] for node in remaining["nodes"]] == [
+        "entry-1",
+        "decision-1",
+        "result-2",
+    ]
+    assert [connection["connection_id"] for connection in remaining["connections"]] == [
+        "conn-1",
+        "conn-3",
+    ]
 
 
 def test_delete_scenario_node_rejects_unknown_identifiers(tmp_path: Path) -> None:

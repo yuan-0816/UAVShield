@@ -1049,6 +1049,21 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   // 一般空白拖曳形成框選。
   await page.keyboard.press("Escape");
 
+  // 票 11：未選取的有效路徑節點只保留中性外框，沒有內縮藍條或藍色光暈。
+  const idleActiveNode = operations.nth(0);
+  await expect(idleActiveNode).toHaveClass(/inspection-path--active/);
+  await expect(idleActiveNode).not.toHaveClass(/selected/);
+  const idleNodeStyle = await idleActiveNode
+    .locator(".inspection-canvas-node")
+    .evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { borderColor: style.borderColor, boxShadow: style.boxShadow };
+    });
+  expect(idleNodeStyle.borderColor).not.toBe("rgb(31, 111, 235)");
+  expect(idleNodeStyle.borderColor).not.toBe("rgb(11, 87, 208)");
+  expect(idleNodeStyle.boxShadow).not.toContain("inset");
+  expect(idleNodeStyle.boxShadow).not.toContain("11, 87, 208");
+
   // 情境框內空白表面也算畫布空白：從框內下方拖曳同樣形成框選並選到節點
   // （票 09）。框面 pointer-events 穿透後，elementFromPoint 不再命中節點。
   const frameBlank = await boxOf(frames.nth(0));
@@ -1101,6 +1116,25 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   await expect
     .poll(() => page.locator(".react-flow__node.selected").count())
     .toBeGreaterThanOrEqual(1);
+
+  // 票 11：選取只出現單一藍色外框線，沒有白色分離環、光暈或選取陰影。
+  const selectedNodeStyle = await page
+    .locator(".react-flow__node.selected .inspection-canvas-node")
+    .first()
+    .evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        outlineColor: style.outlineColor,
+        outlineStyle: style.outlineStyle,
+        outlineWidth: style.outlineWidth,
+        boxShadow: style.boxShadow,
+      };
+    });
+  expect(selectedNodeStyle.outlineStyle).toBe("solid");
+  expect(selectedNodeStyle.outlineWidth).toBe("3px");
+  expect(selectedNodeStyle.outlineColor).toBe("rgb(11, 87, 208)");
+  expect(selectedNodeStyle.boxShadow).not.toContain("255, 255, 255");
+  expect(selectedNodeStyle.boxShadow).not.toContain("11, 87, 208");
 
   // Ctrl 點擊加入第二個節點，形成多選。
   const secondOperation = await boxOf(operations.nth(1));
@@ -1188,28 +1222,45 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   };
   expect(savedWork.common_steps[0]?.position ?? null).toBeNull();
 
-  // 情境標題列仍可拖曳排序：把第二個情境拖到第一個之前。
+  // 票 14：情境排序改用標題列右側的上下移圖示按鈕，不再提供拖曳握把。
   await page.keyboard.press("Escape");
-  const idsBefore = await frames.evaluateAll((elements) =>
-    elements.map((element) => element.getAttribute("data-id")),
+  await expect(frames.nth(0).getByRole("button", { name: "上移情境" })).toBeDisabled();
+  await expect(frames.nth(0).getByRole("button", { name: "下移情境" })).toBeEnabled();
+  await expect(frames.nth(1).getByRole("button", { name: "上移情境" })).toBeEnabled();
+  await expect(frames.nth(1).getByRole("button", { name: "下移情境" })).toBeDisabled();
+  await expect(page.locator(".inspection-canvas-scenario__drag")).toHaveCount(0);
+  await expect(page.locator(".inspection-canvas-scenario__grip")).toHaveCount(0);
+
+  // 提示同時支援滑鼠懸浮與鍵盤聚焦。
+  const moveUp = frames.nth(1).getByRole("button", { name: "上移情境" });
+  await moveUp.hover();
+  await expect(page.getByRole("tooltip").filter({ hasText: "上移情境" })).toBeVisible();
+  await page.mouse.move(0, 0);
+  await moveUp.focus();
+  await expect(page.getByRole("tooltip").filter({ hasText: "上移情境" })).toBeVisible();
+
+  const frameIds = async (): Promise<(string | null)[]> =>
+    frames.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-id")));
+  const idsBefore = await frameIds();
+  const savedOrder = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().includes("/inspection-work/scenario-order"),
+    { timeout: 20_000 },
   );
-  const grip = await boxOf(frames.nth(1).locator(".inspection-canvas-scenario__drag"));
-  const firstFrameNow = await boxOf(frames.nth(0));
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(grip.x + grip.width / 2, firstFrameNow.y - 30, { steps: 12 });
-  await page.mouse.up();
-  await expect
-    .poll(
-      async () =>
-        (
-          await frames.evaluateAll((elements) =>
-            elements.map((element) => element.getAttribute("data-id")),
-          )
-        )[0],
-      { timeout: 10_000 },
-    )
-    .toBe(idsBefore[1]);
+  await frames.nth(1).getByRole("button", { name: "上移情境" }).click();
+  const orderWork = (await (await savedOrder).json()) as {
+    scenarios: Array<{ scenario_id: string }>;
+  };
+  // 一次點擊只送一次排序命令，伺服器端順序即已交換。
+  expect(orderWork.scenarios[0]?.scenario_id).toBe(idsBefore[1]);
+  await expect.poll(async () => (await frameIds())[0], { timeout: 10_000 }).toBe(idsBefore[1]);
+
+  // 一次復原回到原順序，再一次重做回到交換後順序。
+  await toolbar.getByRole("button", { name: "復原" }).click();
+  await expect.poll(async () => (await frameIds())[0], { timeout: 10_000 }).toBe(idsBefore[0]);
+  await toolbar.getByRole("button", { name: "重做" }).click();
+  await expect.poll(async () => (await frameIds())[0], { timeout: 10_000 }).toBe(idsBefore[1]);
 
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
@@ -1301,6 +1352,133 @@ test("節點動作列間隙可開始拖曳，按鈕本身仍執行操作", async
   await operation.getByRole("button", { name: "新增後續節點" }).click();
   await expect(openMenu(page)).toContainText("新增操作節點");
   await page.keyboard.press("Escape");
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});
+
+// 票 13：已連線的結果節點可直接刪除，連入連線隨節點消失，且按一次復原
+// 即可同時還原節點與連線。
+test("已連線的結果節點可直接刪除並以一次復原還原節點與連線", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-result-delete",
+    "E2E 結果節點刪除規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "結果節點刪除專案");
+
+  // 以正式命令預先建立已連線的結果節點，讓瀏覽器流程從已保存結構開始，
+  // 不依賴下拉選單時序；刪除與復原仍全部走畫布 UI。
+  const workCommand = { path: projectPath, test_item_id: "6.1.1", target: "UAV" };
+  const scenarioResponse = await request.post("/api/inspection-work/scenario", {
+    data: { ...workCommand, expected_revision: 0 },
+  });
+  expect(scenarioResponse.ok()).toBeTruthy();
+  const withScenario = (await scenarioResponse.json()) as {
+    revision: number;
+    scenarios: Array<{ scenario_id: string }>;
+  };
+  const scenarioId = withScenario.scenarios[0]?.scenario_id ?? "";
+  expect(scenarioId).not.toBe("");
+
+  const stepResponse = await request.post("/api/inspection-work/scenario-step", {
+    data: { ...workCommand, expected_revision: withScenario.revision, scenario_id: scenarioId },
+  });
+  expect(stepResponse.ok()).toBeTruthy();
+  const withStep = (await stepResponse.json()) as {
+    revision: number;
+    scenarios: Array<{ nodes: Array<{ node_id: string }> }>;
+  };
+  const sourceNodeId = withStep.scenarios[0]?.nodes[0]?.node_id ?? "";
+  expect(sourceNodeId).not.toBe("");
+
+  const created = await request.post("/api/inspection-work/scenario-node", {
+    data: {
+      ...workCommand,
+      expected_revision: withStep.revision,
+      scenario_id: scenarioId,
+      source_node_id: sourceNodeId,
+      kind: "result",
+      result_type: "pass",
+      source_option_id: null,
+      source_handle: "right",
+      target_handle: "left",
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  const createdWork = (await created.json()) as {
+    scenarios: Array<{
+      nodes: Array<{ kind: string }>;
+      connections: Array<{ connection_id: string; target_node_id: string }>;
+    }>;
+  };
+  expect(createdWork.scenarios[0]?.connections ?? []).toHaveLength(1);
+  expect(createdWork.scenarios[0]?.connections?.[0]?.target_node_id).toBeDefined();
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+
+  const toolbar = toolbarOf(page);
+  const passResult = resultNode(page, "通過");
+  await expect(passResult).toHaveCount(1);
+  await fitCanvas(page);
+  const edgeCountBefore = await page.locator(".react-flow__edge").count();
+
+  const deleteButton = passResult.getByRole("button", { name: "刪除節點" });
+  await expect(deleteButton).toBeEnabled();
+  const deleted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "DELETE" &&
+      response.url().includes("/api/inspection-work/scenario-node"),
+    { timeout: 20_000 },
+  );
+  await deleteButton.click();
+  const deleteResponse = await deleted;
+  expect(
+    deleteResponse.ok(),
+    `刪除已連線結果節點失敗（HTTP ${deleteResponse.status()}）：${await deleteResponse.text()}`,
+  ).toBeTruthy();
+  await expect(passResult).toHaveCount(0);
+  await expect
+    .poll(() => page.locator(".react-flow__edge").count(), { timeout: 10_000 })
+    .toBe(edgeCountBefore - 1);
+  // 空白結果節點不顯示額外確認對話框。
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  const restored = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
+  await toolbar.getByRole("button", { name: "復原" }).click();
+  const restoredWork = (await (await restored).json()) as {
+    scenarios: Array<{
+      nodes: Array<{ node_id: string; kind: string }>;
+      connections: Array<{ connection_id: string }>;
+    }>;
+  };
+  expect(restoredWork.scenarios[0]?.nodes.some((node) => node.kind === "result")).toBe(true);
+  expect(restoredWork.scenarios[0]?.connections ?? []).toHaveLength(1);
+  await expect(passResult).toHaveCount(1);
+  await expect
+    .poll(() => page.locator(".react-flow__edge").count(), { timeout: 10_000 })
+    .toBe(edgeCountBefore);
 
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();

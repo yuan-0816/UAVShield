@@ -21,7 +21,8 @@ import type {
   NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Alert, Button, Dropdown, Input, Modal, Radio } from "antd";
+import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
+import { Alert, Button, Dropdown, Input, Modal, Radio, Tooltip } from "antd";
 import type { MenuProps } from "antd";
 import {
   useEffect,
@@ -53,7 +54,6 @@ import {
   nodeSize,
   participatingScenarios,
   scenarioColumnShift,
-  scenarioOrderAfterDrag,
   SYSTEM_FINAL_ID,
   SYSTEM_START_ID,
   type CanvasPoint,
@@ -96,15 +96,6 @@ type StartData = Record<string, never>;
 type FinalData = {
   result: InspectionResultType;
   missing: string[];
-};
-
-/** Node shape with the runtime-supported drag handle selector.
-
-  The published `Node` type does not expose `dragHandle`, but React Flow reads
-  it from the node object to restrict dragging to one element inside the node.
-*/
-type FlowNode<TData extends Record<string, unknown>, TType extends string> = Node<TData, TType> & {
-  dragHandle?: string;
 };
 
 type AddMenuItem = { key: string; label: string };
@@ -157,11 +148,17 @@ type ScenarioData = {
   fieldError: string | null;
   /** Flow problems drawn on this frame while editing (ticket 08). */
   errors: string[];
+  /** Position within the participating scenarios (excluded ones are skipped). */
+  orderIndex: number;
+  orderCount: number;
   onRename: (name: string) => void;
   onCommitRename: () => void;
   onAddFirstStep: () => void;
   onExclude: () => void;
   onDelete: () => void;
+  /** One command per click, saved once and undoable (ticket 14). */
+  onMoveUp: () => void;
+  onMoveDown: () => void;
 };
 
 type OperationData = TextEditData & {
@@ -178,7 +175,6 @@ type OperationData = TextEditData & {
 
 type ResultData = TextEditData & {
   resultType: InspectionResultType | null;
-  referenced: boolean;
   pathState: PathState;
   errors: string[];
   onDelete: () => void;
@@ -215,14 +211,14 @@ type AddEntryData = {
   onAdd: () => void;
 };
 
-type StartFlowNode = FlowNode<StartData, "systemStart">;
-type StepFlowNode = FlowNode<StepData, "commonStep">;
-type ScenarioFlowNode = FlowNode<ScenarioData, "scenarioFrame">;
-type OperationFlowNode = FlowNode<OperationData, "operation">;
-type ResultFlowNode = FlowNode<ResultData, "result">;
-type DecisionFlowNode = FlowNode<DecisionData, "decision">;
-type FinalFlowNode = FlowNode<FinalData, "systemFinal">;
-type AddEntryFlowNode = FlowNode<AddEntryData, "addCommonStepEntry">;
+type StartFlowNode = Node<StartData, "systemStart">;
+type StepFlowNode = Node<StepData, "commonStep">;
+type ScenarioFlowNode = Node<ScenarioData, "scenarioFrame">;
+type OperationFlowNode = Node<OperationData, "operation">;
+type ResultFlowNode = Node<ResultData, "result">;
+type DecisionFlowNode = Node<DecisionData, "decision">;
+type FinalFlowNode = Node<FinalData, "systemFinal">;
+type AddEntryFlowNode = Node<AddEntryData, "addCommonStepEntry">;
 
 type CanvasFlowNode =
   | StartFlowNode
@@ -250,7 +246,6 @@ export type CanvasNodeMove = {
   scenarioId: string | null;
 };
 
-const SCENARIO_DRAG_SELECTOR = ".inspection-canvas-scenario__drag";
 const HANDLE_POSITIONS = {
   top: Position.Top,
   bottom: Position.Bottom,
@@ -853,12 +848,6 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
     <div className={`inspection-canvas-scenario nopan${errorClass}`}>
       <div className="inspection-canvas-scenario__bar">
         <div
-          className="inspection-canvas-scenario__grip inspection-canvas-scenario__drag"
-          aria-hidden="true"
-          title={t("inspectionWork.canvas.scenarioDragHandle")}
-          style={{ pointerEvents: "auto" }}
-        />
-        <div
           className="inspection-canvas-scenario__header nodrag"
           style={{ pointerEvents: "auto" }}
         >
@@ -870,6 +859,40 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
             disabled={data.textBlocked}
             status={data.fieldError === null ? undefined : "error"}
           />
+        </div>
+        <div
+          className="inspection-canvas-scenario__order"
+          role="group"
+          aria-label={t("inspectionWork.canvas.scenarioOrderGroup")}
+        >
+          <Tooltip title={t("inspectionWork.canvas.scenarioMoveUp")} trigger={["hover", "focus"]}>
+            <Button
+              size="small"
+              type="text"
+              className="nodrag inspection-canvas-scenario__order-button"
+              style={{ pointerEvents: "auto" }}
+              disabled={data.blocked || data.orderIndex <= 0}
+              autoInsertSpace={false}
+              aria-label={t("inspectionWork.canvas.scenarioMoveUp")}
+              title={t("inspectionWork.canvas.scenarioMoveUp")}
+              icon={<ArrowUpOutlined />}
+              onClick={data.onMoveUp}
+            />
+          </Tooltip>
+          <Tooltip title={t("inspectionWork.canvas.scenarioMoveDown")} trigger={["hover", "focus"]}>
+            <Button
+              size="small"
+              type="text"
+              className="nodrag inspection-canvas-scenario__order-button"
+              style={{ pointerEvents: "auto" }}
+              disabled={data.blocked || data.orderIndex >= data.orderCount - 1}
+              autoInsertSpace={false}
+              aria-label={t("inspectionWork.canvas.scenarioMoveDown")}
+              title={t("inspectionWork.canvas.scenarioMoveDown")}
+              icon={<ArrowDownOutlined />}
+              onClick={data.onMoveDown}
+            />
+          </Tooltip>
         </div>
         <Dropdown
           trigger={["click"]}
@@ -1016,7 +1039,7 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
           size="small"
           danger
           className="nodrag"
-          disabled={data.blocked || data.referenced}
+          disabled={data.blocked}
           onClick={data.onDelete}
         >
           {t("inspectionWork.canvas.deleteNode")}
@@ -1875,26 +1898,6 @@ function CanvasFlow({
         return changed ? { ...previous, ...sizes } : previous;
       });
     }
-    // While a scenario frame is dragged by its title bar, its inner nodes
-    // follow with the same offset so the whole frame moves as one piece.
-    for (const [id, position] of Object.entries(positions)) {
-      const scenario = structure.scenarios.find((entry) => entry.scenario_id === id);
-      if (scenario === undefined || scenario.excluded) {
-        continue;
-      }
-      const base = dragPositions[id] ?? layout.scenarios[id];
-      if (base === undefined) {
-        continue;
-      }
-      const delta = { x: position.x - base.x, y: position.y - base.y };
-      for (const node of scenario.nodes) {
-        const innerBase = dragPositions[node.node_id] ?? layout.operations[node.node_id];
-        if (innerBase === undefined) {
-          continue;
-        }
-        positions[node.node_id] = { x: innerBase.x + delta.x, y: innerBase.y + delta.y };
-      }
-    }
     if (Object.keys(positions).length > 0) {
       setDragPositions((previous) => ({ ...previous, ...positions }));
     }
@@ -1906,22 +1909,6 @@ function CanvasFlow({
   }
 
   function handleNodeDragStop(_event: unknown, node: CanvasFlowNode): void {
-    const frame = structure.scenarios.find(
-      (entry) => entry.scenario_id === node.id && !entry.excluded,
-    );
-    if (frame !== undefined) {
-      // Title-bar drag of a scenario frame: only the explicit order changes.
-      const finalPosition = dragPositions[node.id] ?? node.position;
-      const nextOrder = scenarioOrderAfterDrag(structure.scenarios, layout, node.id, finalPosition);
-      const currentOrder = participatingScenarios(structure.scenarios).map(
-        (entry) => entry.scenario_id,
-      );
-      if (nextOrder.some((id, index) => id !== currentOrder[index])) {
-        onReorderScenarios(nextOrder);
-      }
-      setDragPositions({});
-      return;
-    }
     // One gesture can move a whole selection: collect every applied drag state
     // so the parent persists the positions together in a single save entry.
     // The applied drag state wins over the store value, which can lag a render;
@@ -1955,6 +1942,24 @@ function CanvasFlow({
       onMoveNodes(moves);
     }
     setDragPositions({});
+  }
+
+  /** Move one participating scenario by one slot; the parent saves the order as
+    a single command (ticket 14). */
+  function moveScenario(scenarioId: string, offset: number): void {
+    const order = participatingScenarios(structure.scenarios).map((entry) => entry.scenario_id);
+    const from = order.indexOf(scenarioId);
+    const to = from + offset;
+    if (from < 0 || to < 0 || to >= order.length) {
+      return;
+    }
+    const next = [...order];
+    const [moved] = next.splice(from, 1);
+    if (moved === undefined) {
+      return;
+    }
+    next.splice(to, 0, moved);
+    onReorderScenarios(next);
   }
 
   function isValidConnection(connection: Edge | Connection): boolean {
@@ -2083,17 +2088,18 @@ function CanvasFlow({
       style: { width: CANVAS_LAYOUT.addEntry.width, height: CANVAS_LAYOUT.addEntry.height },
     });
   }
+  const scenarioOrder = participatingScenarios(structure.scenarios);
   structure.scenarios.forEach((scenario, index) => {
     if (scenario.excluded) {
       return;
     }
     const scenarioId = scenario.scenario_id;
+    const orderIndex = scenarioOrder.findIndex((entry) => entry.scenario_id === scenarioId);
     nodes.push({
       id: scenarioId,
       type: "scenarioFrame",
-      position: dragPositions[scenarioId] ?? layout.scenarios[scenarioId] ?? { x: 0, y: 0 },
-      dragHandle: SCENARIO_DRAG_SELECTOR,
-      draggable: !commandsBlocked,
+      position: layout.scenarios[scenarioId] ?? { x: 0, y: 0 },
+      draggable: false,
       selectable: false,
       data: {
         index,
@@ -2103,11 +2109,15 @@ function CanvasFlow({
         textBlocked: locked,
         fieldError: fieldErrors[`scenarios.${index}.name`] ?? null,
         errors: scenarioProblems.get(scenarioId) ?? [],
+        orderIndex,
+        orderCount: scenarioOrder.length,
         onRename: (name: string) => onRenameScenario(scenarioId, name),
         onCommitRename: onCommitScenarioRename,
         onAddFirstStep: () => onAddFirstStep(scenarioId),
         onExclude: () => onExcludeScenario(scenarioId),
         onDelete: () => onDeleteScenario(scenarioId),
+        onMoveUp: () => moveScenario(scenarioId, -1),
+        onMoveDown: () => moveScenario(scenarioId, 1),
       },
       zIndex: 0,
       deletable: false,
@@ -2122,10 +2132,6 @@ function CanvasFlow({
       },
     });
 
-    const incomingCounts = new Map<string, number>();
-    for (const link of scenario.connections) {
-      incomingCounts.set(link.target_node_id, (incomingCounts.get(link.target_node_id) ?? 0) + 1);
-    }
     const existingResults = new Set(
       scenario.nodes
         .filter((node) => node.kind === "result" && node.result_type !== null)
@@ -2204,7 +2210,6 @@ function CanvasFlow({
             blocked: commandsBlocked,
             textBlocked: locked,
             resultType: node.result_type ?? null,
-            referenced: (incomingCounts.get(id) ?? 0) > 0,
             pathState,
             errors: nodeProblems.get(id) ?? [],
             onEdit: (text: string) => onEditText(id, text),

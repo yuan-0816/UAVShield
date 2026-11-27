@@ -809,7 +809,7 @@ describe("檢測作業畫布操作與結果節點", () => {
       "top",
     ]);
     expect(within(entryNode).queryByRole("button", { name: "刪除節點" })).toBeNull();
-    expect(within(resultNode).getByRole("button", { name: "刪除節點" })).toBeDisabled();
+    expect(within(resultNode).getByRole("button", { name: "刪除節點" })).toBeEnabled();
 
     const narrative = within(resultNode).getByPlaceholderText("尚未填寫結果敘述");
     await user.type(narrative, "查驗通過");
@@ -916,6 +916,80 @@ describe("檢測作業畫布操作與結果節點", () => {
     );
     await waitFor(() => expect(screen.queryByText("通過")).toBeNull());
     expect(api.server.scenarios[0]?.nodes ?? []).toHaveLength(1);
+  });
+
+  // 票 13：已連線的結果節點可直接刪除，連入連線一併移除，且一次復原
+  // 同時還原節點與連線。
+  it("有連入線的結果節點可直接刪除，連線一併移除且一次復原全部還原", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      {
+        scenario_id: "scenario-1",
+        name: "情境",
+        nodes: [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "op-1", kind: "operation", text: "" },
+          { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+        ],
+        connections: [
+          {
+            connection_id: "conn-1",
+            source_node_id: "entry-1",
+            target_node_id: "op-1",
+            source_handle: "right",
+            target_handle: "left",
+          },
+          {
+            connection_id: "conn-2",
+            source_node_id: "op-1",
+            target_node_id: "result-1",
+            source_handle: "right",
+            target_handle: "left",
+          },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const deleteButton = within(nodeOf("result-1")).getByRole("button", { name: "刪除節點" });
+    expect(deleteButton).toBeEnabled();
+    await user.click(deleteButton);
+
+    await waitFor(() =>
+      expect(
+        api.posts.some(
+          (post) =>
+            post.method === "DELETE" &&
+            post.path.includes("scenario-node") &&
+            post.body["node_id"] === "result-1",
+        ),
+      ).toBe(true),
+    );
+    // 沒有額外確認：DELETE 已在點擊後直接送出。
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="result-1"]')).toBeNull(),
+    );
+    expect(api.server.scenarios[0]?.connections ?? []).toHaveLength(1);
+    expect(api.server.scenarios[0]?.connections?.[0]?.connection_id).toBe("conn-1");
+
+    const toolbar = screen.getByRole("toolbar", { name: "畫布工具列" });
+    const undo = within(toolbar).getByRole("button", { name: "復原" });
+    expect(undo).toBeEnabled();
+    await user.click(undo);
+
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="result-1"]')).not.toBeNull(),
+    );
+    await waitFor(() => {
+      const restored = api.putBodies.at(-1)?.["scenarios"] as InspectionScenario[] | undefined;
+      expect(restored?.[0]?.nodes?.map((node) => node.node_id)).toContain("result-1");
+      expect(restored?.[0]?.connections ?? []).toHaveLength(2);
+      expect(
+        api.server.scenarios[0]?.connections?.map((link) => link.connection_id).sort(),
+      ).toEqual(["conn-1", "conn-2"]);
+    });
   });
 
   it("節點一般表面可直接拖曳並在放開後保存一次位置", async () => {

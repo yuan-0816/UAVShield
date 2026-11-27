@@ -83,17 +83,18 @@ TimeoutError: page.waitForResponse: Timeout 20000ms exceeded while waiting for e
 
 ### 綠燈（修正後逐檔執行）
 
-- `npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx`：45 passed。
+- `npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx`：46 passed。
   新增 12 個案例涵蓋四種節點、連線、文字焦點、點擊非輸入表面後刪除、隱藏對話框、
   確認對話框開啟時不重複刪除、多選不批次刪除、刪除後再選取、單一復原命令。
 - `npx vitest run src/pages/ProjectInspectionWorkCanvasToolbar.test.tsx`：14 passed。
 - `npx vitest run src/pages/ProjectInspectionWorkTab.test.tsx`：16 passed。
 - `npx tsc --noEmit`（frontend）：通過。
 - `pnpm build`：通過（含 typecheck）。
-- `npx playwright test e2e/formal-inspection-tracer.spec.ts`：5 passed，含新增的
+- `npx playwright test e2e/formal-inspection-tracer.spec.ts`：6 passed，含新增的
   「選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文字」；流程先開過再取消
   欄位建立對話框，再依序驗證節點刪除、Ctrl+Z 還原、文字焦點只編輯文字、連線刪除、
-  共用步驟刪除與多選不批次刪除。
+  共用步驟刪除與多選不批次刪除。以上結果為合併 `inspection-canvas-adaptive-interactions`
+  後重跑。
 
 ### 限制
 
