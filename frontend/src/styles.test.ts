@@ -41,25 +41,25 @@ describe("檢測作業畫布樣式", () => {
     expect(body).toContain("overflow-wrap: anywhere");
   });
 
-  it("自訂節點被選取時以藍框與陰影回饋，且不覆蓋既有狀態語意（US76、票 04、票 10）", () => {
+  it("選取只保留藍色外框線，未選取節點與有效路徑都沒有藍色提示（US76、票 11）", () => {
     // React Flow 只為內建節點型別提供 .selected 樣式；自訂型別少了這條
-    // 規則時，點擊雖然有選取狀態，畫面卻完全沒有回饋。用外框與陰影而非
-    // 換邊框顏色：錯誤與待選狀態的邊框色必須保持可見。
+    // 規則時，點擊雖然有選取狀態，畫面卻完全沒有回饋。選取只用藍色外框
+    // 線表達，不加白色分離環、光暈或陰影。
     const body = ruleBody(".react-flow__node.selectable.selected .inspection-canvas-node");
 
-    // 票 09：選取環要比有效路徑的 1px 藍框更粗、更暗，並用白色內環分離，
-    // 讓「選取」與「這條路徑有效」一眼可分辨。
     expect(body).toContain("outline: 3px solid var(--canvas-selection)");
     expect(body).toContain("outline-offset: 3px");
-    expect(body).toContain("box-shadow: 0 0 0 3px #ffffff");
-    expect(body).toContain("0 0 0 8px rgb(11 87 208 / 20%)");
-    expect(body).toContain("0 10px 24px rgb(11 87 208 / 24%)");
+    expect(body).not.toContain("box-shadow");
     expect(body).not.toContain("border-color");
     expect(ruleBody(".app-shell--project")).toContain("--canvas-selection: #0b57d0");
 
-    // 票 10：節點外框在靜止狀態是中性灰。藍色外框只屬於選取，不再拿來
-    // 表示有效路徑，否則選取中的節點看起來和有效路徑節點一樣。
+    // 未選取節點外框維持中性灰；有效路徑不得再改外框顏色或加內縮藍條。
     expect(ruleBody(".inspection-canvas-node")).toContain("border: 1px solid #d0d7de");
+    expect(styles).not.toContain(".react-flow__node.inspection-path--active");
+    expect(styles).not.toContain("inset 3px 0 var(--inspection-path-active)");
+    expect(styles).not.toContain("0 0 0 3px #ffffff");
+    expect(styles).not.toContain("0 0 0 8px rgb(11 87 208 / 20%)");
+    expect(styles).not.toContain("0 10px 24px rgb(11 87 208 / 24%)");
 
     // 錯誤、待選與未啟用狀態仍各自保留語意。錯誤規則使用雙類別，避免被
     // 後段同權重的中性外框覆蓋，紅色虛線必須實際生效。
@@ -71,22 +71,10 @@ describe("檢測作業畫布樣式", () => {
     ).toContain("border-style: dashed");
     expect(ruleBody(".react-flow__node.inspection-path--inactive")).toContain("opacity: 0.45");
 
-    // 有效路徑改用左緣 3px 內縮藍條辨識，不再把外框改成藍色。
-    const active = ruleBody(".react-flow__node.inspection-path--active .inspection-canvas-node");
-    expect(active).toContain("box-shadow: inset 3px 0 var(--inspection-path-active)");
-    expect(active).not.toContain("border-color");
-    expect(active).not.toContain("0 0 0 1px var(--inspection-path-active)");
-
-    // 已選取的有效路徑同時保留內縮藍條與完整選取環：粗深藍外框仍在，
-    // 陰影疊上白色分離環、藍色光暈與既有陰影。
-    const selectedActive = ruleBody(
-      ".react-flow__node.selectable.selected.inspection-path--active .inspection-canvas-node",
+    // 有效路徑仍由連線與圖例辨識，連線樣式不因節點提示移除而改變。
+    expect(ruleBody(".react-flow__edge.inspection-path--active .react-flow__edge-path")).toContain(
+      "stroke: var(--inspection-path-active)",
     );
-    expect(selectedActive).toContain("inset 3px 0 var(--inspection-path-active)");
-    expect(selectedActive).toContain("0 0 0 3px #ffffff");
-    expect(selectedActive).toContain("0 0 0 8px rgb(11 87 208 / 20%)");
-    expect(selectedActive).toContain("0 10px 24px rgb(11 87 208 / 24%)");
-    expect(selectedActive).not.toContain("border-color");
   });
 
   it("情境框空白表面讓指標事件穿透，只有互動區重新接住事件（票 09、票 14）", () => {
