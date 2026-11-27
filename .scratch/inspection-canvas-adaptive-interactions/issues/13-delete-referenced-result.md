@@ -77,7 +77,7 @@ Error: expect(locator).toBeEnabled() failed
 Locator: ... .inspection-canvas-node--result ... getByRole('button', { name: '刪除節點' })
 Expected: enabled
 Received: disabled
-❯ e2e/formal-inspection-tracer.spec.ts:1393:30
+❯ e2e/formal-inspection-tracer.spec.ts（測試名稱如上；合併 base 後行號會位移）
 ```
 
 ### 已完成的驗證
