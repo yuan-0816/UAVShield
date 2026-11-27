@@ -67,3 +67,13 @@ Received string:        "rgb(31, 111, 235) 3px 0px 0px 0px inset"
 ## Comments
 
 2026-11-27：由使用者回報「未選取節點左側仍有藍色線條、選取時仍有藍色陰影」建立；取代票 10 的內縮藍條與票 09 的光暈設計。
+
+## Review fixes (2026-11-27)
+
+- 覆核發現 `.inspection-canvas-scenario--error` 與後段 `.inspection-canvas-scenario` 同權重，紅色虛線情境外框被後面的中性外框覆蓋。
+- `frontend/src/styles.css`：錯誤規則改為雙類別 `.inspection-canvas-scenario.inspection-canvas-scenario--error`，比照節點錯誤規則提高權重。
+- `frontend/src/styles.test.ts`：新增樣式合約，斷言雙類別規則含紅色 `border-color` 與 `border-style: dashed`，且不再存在單一類別的錯誤選擇器。
+- 紅燈（修正前）：`cd frontend; npx vitest run src/styles.test.ts` → `Error: styles.css 找不到選擇器 .inspection-canvas-scenario.inspection-canvas-scenario--error`。
+- 綠燈：`cd frontend; npx vitest run src/styles.test.ts` → 16 passed。
+
+本次未改動錯誤、待選、未啟用或連線路徑的其他樣式語意。

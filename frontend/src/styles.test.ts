@@ -77,6 +77,15 @@ describe("檢測作業畫布樣式", () => {
     );
   });
 
+  it("情境錯誤外框以雙類別提高權重，不被後段中性外框覆蓋", () => {
+    // 後段 Prototype 的 `.inspection-canvas-scenario` 規則會重設 border，
+    // 錯誤樣式若只寫單一類別就會被同權重規則蓋掉。比照節點錯誤規則使用雙類別。
+    const error = ruleBody(".inspection-canvas-scenario.inspection-canvas-scenario--error");
+    expect(error).toContain("border-color: var(--inspection-path-error)");
+    expect(error).toContain("border-style: dashed");
+    expect(flatStyles).not.toMatch(/(?:^|\})\s*\.inspection-canvas-scenario--error\s*\{/);
+  });
+
   it("情境框空白表面讓指標事件穿透，只有互動區重新接住事件（票 09、票 14）", () => {
     // 情境框是 React Flow 節點，外層預設 pointer-events: all；若框面也接住
     // 事件，框內空白拖曳就不會形成框選。框面與節點外層都必須讓事件穿透。

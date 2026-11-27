@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from test_inspection_work_canvas import prepare, read_work, save_work
+from test_inspection_work_canvas import decision_tree_scenario, prepare, read_work, save_work
 
 
 def test_result_node_roundtrip_keeps_type_and_trims_text(tmp_path: Path) -> None:
@@ -842,6 +842,27 @@ def test_delete_result_node_removes_incoming_connections_and_entry_is_protected(
         "conn-1",
         "conn-3",
     ]
+
+
+def test_delete_decision_node_clears_its_stored_answer(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    saved = save_work(client, target, 0, scenarios=[decision_tree_scenario()])
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["scenarios"][0]["answers"] == {"decision-1": "option-adb"}
+
+    deleted = delete_node(
+        client,
+        target,
+        {"expected_revision": 1, "scenario_id": "scenario-1", "node_id": "decision-1"},
+    )
+    assert deleted.status_code == 200, deleted.text
+    scenario = deleted.json()["scenarios"][0]
+    assert scenario["answers"] == {}
+    assert "decision-1" not in [node["node_id"] for node in scenario["nodes"]]
+
+    reopened = read_work(client, target)
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["scenarios"][0]["answers"] == {}
 
 
 def test_delete_scenario_node_rejects_unknown_identifiers(tmp_path: Path) -> None:

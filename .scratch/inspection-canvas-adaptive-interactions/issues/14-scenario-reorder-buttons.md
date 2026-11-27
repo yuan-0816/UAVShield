@@ -85,3 +85,32 @@ Error: styles.css 找不到選擇器 .inspection-canvas-scenario__order-button
 限制：正式 Playwright 設定固定使用 8123；驗證期間該埠由其他 worktree 的伺服器占用，因此以暫存設定改用 8124，未變更專案設定。
 
 合併後驗證（`inspection-canvas-adaptive-interactions` 已含票 11，無衝突）：`npx tsc --noEmit`、`npx vitest run src/styles.test.ts`（15 passed）、`npx vitest run src/pages/ProjectInspectionWorkScenarioLifecycle.test.tsx`（8 passed）、`pnpm build`、`npx playwright test e2e/formal-inspection-tracer.spec.ts --config playwright.ticket14.config.ts`（4 passed）全數通過。
+
+## Review fixes (2026-11-27)
+
+### A. 移除 scenario frame drag 死路徑
+
+- `frontend/src/pages/inspectionCanvasLayout.ts`：移除 `draggedFrame`、`reference` 與 `drag[scenario.scenario_id]` 分支及過時註解；節點拖曳仍以 frame origin 換算相對位置。
+- `frontend/src/pages/InspectionWorkCanvas.tsx`：`handleNodesChange` 不再把 scenario id 當成可拖曳，也不再保留標題列拖曳跟隨分支。
+- `frontend/src/pages/inspectionCanvasLayout.test.ts`：移除兩個已不存在的「拖曳整個情境框」測試；節點拖曳與左／上成長測試保留。
+- `cd frontend; npx vitest run src/pages/inspectionCanvasLayout.test.ts` → 33 passed。
+
+### F. 停用排序按鈕提示
+
+- 上下移按鈕保留原生 `title` 作為停用狀態（無法 focus）的提示備援；不新增 tabindex，也不把停用按鈕變成可聚焦控制。
+- `ProjectInspectionWorkScenarioLifecycle.test.tsx` 斷言四個按鈕的 title、停用狀態與沒有額外 tabindex。
+- Playwright 流程分別驗證兩個啟用按鈕的 hover／focus tooltip。
+
+### G. 移除多餘 inline pointerEvents
+
+- 移除情境名稱輸入、順序按鈕、更多選單、錯誤文字與新增第一個步驟上多餘的 inline `pointerEvents: "auto"`；保留情境框 React Flow 節點外層的 `pointerEvents: "none"` 覆寫。
+- 樣式仍是唯一互動來源：Vitest 設定 `test.css: true` 並在 `src/test/setup.ts` 載入 `styles.css`，讓元件測試依實際 CSS 判斷互動區可點擊。
+- 名稱輸入、更多選單、順序按鈕、新增第一個步驟與空白框選仍由元件測試與 Playwright 覆蓋。
+
+### 覆核後驗證
+
+- `cd frontend; npx vitest run src/pages/ProjectInspectionWorkScenarioLifecycle.test.tsx` → 8 passed。
+- `cd frontend; npx vitest run src/styles.test.ts` → 16 passed。
+- `cd frontend; npx tsc --noEmit` → 無錯誤。
+- `pnpm build` → 通過。
+- `cd frontend; npx playwright test e2e/formal-inspection-tracer.spec.ts e2e/project-workspace-layout.spec.ts` → 8 passed。

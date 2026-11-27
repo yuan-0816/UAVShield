@@ -75,3 +75,10 @@ uv run --project backend ruff check backend
 2026-11-27：由票 13 實作時發現並建立。使用者已確認「已連線結果節點可直接刪、連線自動移除、不跳確認」，因此採隱含連帶移除契約。
 
 2026-11-27：已通知票 13。票 13 分支合併 `fc13fb4` 後重跑：`npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx` 34 passed、`npx tsc --noEmit` 通過、`pnpm build` 通過、`npx playwright test e2e/formal-inspection-tracer.spec.ts -g "已連線的結果節點"` 1 passed。票 13 已移除前端 `referenced` 停用條件與無用的 `resultReferenced` i18n 訊息。
+
+## Review fixes (2026-11-27)
+
+- `backend/src/uavshield/inspection_work/service.py`：`reorder_scenarios` docstring 由「title-bar drag」改為標題列上下移按鈕排序（ticket 14），行為不變。
+- 新增 `backend/tests/test_inspection_work_nodes.py::test_delete_decision_node_clears_its_stored_answer`：刪除有已存答案的判斷節點後，回應與重新讀取的 `answers` 皆為空，節點消失；既有測試未改動。原 `test_delete_decision_node_skips_auto_rewire_and_clears_answer` 仍在，新增案例鎖定票 15 的答案移除契約。
+- `uv run --project backend pytest backend/tests/test_inspection_work_nodes.py -q` → 22 passed。
+- `uv run --project backend pytest backend/tests -q -k "inspection_work"` → 214 passed。

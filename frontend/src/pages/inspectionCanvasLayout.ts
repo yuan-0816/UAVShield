@@ -320,9 +320,8 @@ type ScenarioPlacement = {
 
   `origin` is the frame's slot position on the canvas. A node dragged inside
   this frame arrives as an absolute drag coordinate, so it is converted back to
-  frame-relative coordinates against the frame it belongs to; a frame that is
-  itself being dragged is referenced to its dragged position, which keeps its
-  inner relative positions — and therefore its size — unchanged while moving.
+  frame-relative coordinates against the frame it belongs to; inner relative
+  positions and therefore the frame size stay unchanged while moving.
   Node sizes come from the caller's measurements when available and fall back
   to the estimated constants only before React Flow has measured them.
   The size this pass computes is final: a node moved back inside the frame (or
@@ -335,8 +334,6 @@ function placeScenario(
 ): ScenarioPlacement {
   const nodes: Record<string, CanvasPoint> = {};
   const drag = options.dragPositions ?? {};
-  const draggedFrame = drag[scenario.scenario_id];
-  const reference = draggedFrame ?? origin;
   let contentRight = 0;
   let contentBottom = 0;
   const rects: Record<string, { position: CanvasPoint; size: CanvasSize }> = {};
@@ -344,7 +341,7 @@ function placeScenario(
     const dragged = drag[node.node_id];
     let point =
       dragged !== undefined
-        ? { x: dragged.x - reference.x, y: dragged.y - reference.y }
+        ? { x: dragged.x - origin.x, y: dragged.y - origin.y }
         : innerNodePosition(scenario.nodes, node.node_id).point;
     if (dragged !== undefined) {
       // Once the column cannot move further left, the node stops at the fixed
@@ -397,11 +394,6 @@ function scenarioDraggedExtent(
   options: CanvasLayoutOptions,
 ): { left: number; top: number } | null {
   const drag = options.dragPositions ?? {};
-  // A title-bar drag keeps the whole frame and its content together, so its
-  // temporary position must not push the column origin around.
-  if (drag[scenario.scenario_id] !== undefined) {
-    return null;
-  }
   const rects: Record<string, { position: CanvasPoint; size: CanvasSize }> = {};
   let left = Number.POSITIVE_INFINITY;
   let top = Number.POSITIVE_INFINITY;
@@ -522,10 +514,8 @@ export function buildCanvasLayout(
 
   const baseShift = scenarioColumnShift(structure, options);
   const drag = options.dragPositions ?? {};
-  const hasDraggedNode = scenarios.some(
-    (scenario) =>
-      drag[scenario.scenario_id] === undefined &&
-      scenario.nodes.some((node) => drag[node.node_id] !== undefined),
+  const hasDraggedNode = scenarios.some((scenario) =>
+    scenario.nodes.some((node) => drag[node.node_id] !== undefined),
   );
   const keptShift = options.columnShift ?? { left: 0, top: 0 };
   // While a node is dragged, its absolute pointer position drives the shift, so

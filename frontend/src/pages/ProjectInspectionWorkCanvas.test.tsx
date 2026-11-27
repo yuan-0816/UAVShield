@@ -1739,25 +1739,23 @@ describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
     return actions;
   }
 
-  /** jsdom 不模擬「按下非可聚焦表面時瀏覽器轉移焦點」，也不帶 MouseEvent.view，
-      因此以真實事件序列補上：mousedown(含 view) → 焦點移到節點外框 → mouseup/click。 */
+  /** jsdom 不模擬「按下非可聚焦表面時瀏覽器轉移焦點」，也不帶 MouseEvent.view；
+      選取輔助只送出真實事件序列，不直接呼叫 frame.focus() 模擬焦點。 */
   function pointerEventWithView(type: string): MouseEvent {
     const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 });
     Object.defineProperty(event, "view", { value: window });
     return event;
   }
 
-  function clickNodeSurface(node: HTMLElement, surface: HTMLElement): void {
+  function clickNodeSurface(surface: HTMLElement): void {
     surface.dispatchEvent(pointerEventWithView("mousedown"));
-    const frame = surface.closest<HTMLElement>(".react-flow__node") ?? node;
-    frame.focus();
     surface.dispatchEvent(pointerEventWithView("mouseup"));
     surface.dispatchEvent(pointerEventWithView("click"));
   }
 
   async function selectBySurface(nodeId: string) {
     const node = nodeOf(nodeId);
-    clickNodeSurface(node, surfaceOf(node));
+    clickNodeSurface(surfaceOf(node));
     await waitFor(() => expect(node.classList).toContain("selected"));
     return node;
   }
@@ -1918,27 +1916,29 @@ describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
 
   it("點擊節點的非輸入表面後焦點離開輸入欄，Delete 刪除該節點", async () => {
     const api = mockInspectionApi();
-    api.server.scenarios = [
-      scenarioOf([
-        { node_id: "entry-1", kind: "operation", text: "" },
-        { node_id: "op-2", kind: "operation", text: "" },
-      ]),
-    ];
+    api.server.common_steps = [{ node_id: "step-1", kind: "operation", text: "" }];
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
 
-    const node = nodeOf("op-2");
+    const node = nodeOf("step-1");
     const textarea = within(node).getByPlaceholderText("尚未填寫操作內容") as HTMLTextAreaElement;
     await user.click(textarea);
     expect(document.activeElement).toBe(textarea);
 
-    clickNodeSurface(node, surfaceOf(node));
+    // 真實使用者點擊節點標籤（非輸入表面）；不呼叫 frame.focus() 代為移動焦點。
+    const label = node.querySelector<HTMLElement>(".inspection-canvas-node__label");
+    if (label === null) {
+      throw new Error("節點沒有標籤表面");
+    }
+    await user.click(label);
     expect(document.activeElement).not.toBe(textarea);
     await waitFor(() => expect(node.classList).toContain("selected"));
 
     await user.keyboard("{Delete}");
-    await waitFor(() => expect(nodeDeleteRequests(api, "op-2")).toHaveLength(1));
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(api.putBodies[0]?.["common_steps"]).toEqual([]);
+    await waitFor(() => expect(document.querySelector('.react-flow__node[data-id="step-1"]')).toBeNull());
   });
 
   it("已關閉但仍在 DOM 的對話框不會讓 Delete 失效", async () => {
@@ -2004,6 +2004,39 @@ describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
     expect(api.posts).toHaveLength(0);
     expect(api.putBodies).toHaveLength(0);
     expect(document.querySelectorAll(".react-flow__node.selected")).toHaveLength(3);
+  });
+
+  it("節點與不可刪除的新增入口多選時 Delete 不刪除節點", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [];
+    api.server.scenarios = [
+      scenarioOf([
+        { node_id: "entry-1", kind: "operation", text: "" },
+        { node_id: "op-2", kind: "operation", text: "" },
+      ]),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const flow = capturedFlow.current as {
+      onNodesChange?: (changes: unknown[]) => void;
+    } | null;
+    act(() => {
+      flow?.onNodesChange?.([
+        { type: "select", id: "op-2", selected: true },
+        { type: "select", id: "system-add-common-step", selected: true },
+      ]);
+    });
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="op-2"]')).toHaveClass("selected"),
+    );
+
+    await user.keyboard("{Delete}");
+
+    expect(api.posts).toHaveLength(0);
+    expect(api.putBodies).toHaveLength(0);
+    expect(document.querySelector('.react-flow__node[data-id="op-2"]')).not.toBeNull();
   });
 
   it("刪除連線後再選取節點，Delete 仍只刪除該節點", async () => {

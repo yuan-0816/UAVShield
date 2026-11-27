@@ -2152,7 +2152,9 @@ body {
   pointer-events: none;
 }
 
-.inspection-canvas-scenario--error {
+/* 錯誤情境框以紅色虛線呈現。後段的 Prototype 中性外框規則與單一類別
+   同權重，因此這裡用雙類別提高權重，確保錯誤顏色不被後面的中性外框覆蓋。 */
+.inspection-canvas-scenario.inspection-canvas-scenario--error {
   border-color: var(--inspection-path-error);
   border-style: dashed;
 }

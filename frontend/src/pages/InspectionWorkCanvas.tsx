@@ -847,10 +847,7 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
   return (
     <div className={`inspection-canvas-scenario nopan${errorClass}`}>
       <div className="inspection-canvas-scenario__bar">
-        <div
-          className="inspection-canvas-scenario__header nodrag"
-          style={{ pointerEvents: "auto" }}
-        >
+        <div className="inspection-canvas-scenario__header nodrag">
           <Input
             size="small"
             {...draftInputProps(nameDraft)}
@@ -870,7 +867,6 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
               size="small"
               type="text"
               className="nodrag inspection-canvas-scenario__order-button"
-              style={{ pointerEvents: "auto" }}
               disabled={data.blocked || data.orderIndex <= 0}
               autoInsertSpace={false}
               aria-label={t("inspectionWork.canvas.scenarioMoveUp")}
@@ -884,7 +880,6 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
               size="small"
               type="text"
               className="nodrag inspection-canvas-scenario__order-button"
-              style={{ pointerEvents: "auto" }}
               disabled={data.blocked || data.orderIndex >= data.orderCount - 1}
               autoInsertSpace={false}
               aria-label={t("inspectionWork.canvas.scenarioMoveDown")}
@@ -914,7 +909,6 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
           <Button
             size="small"
             className="nodrag inspection-canvas-scenario__more"
-            style={{ pointerEvents: "auto" }}
             disabled={data.blocked}
             autoInsertSpace={false}
             aria-label={t("inspectionWork.canvas.scenarioMoreLabel")}
@@ -924,11 +918,7 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
         </Dropdown>
       </div>
       {data.fieldError !== null && (
-        <p
-          className="inspection-canvas-scenario__error"
-          role="alert"
-          style={{ pointerEvents: "auto" }}
-        >
+        <p className="inspection-canvas-scenario__error" role="alert">
           {data.fieldError}
         </p>
       )}
@@ -937,7 +927,6 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
         <div className="inspection-canvas-scenario__body">
           <Button
             className="inspection-canvas-scenario__add"
-            style={{ pointerEvents: "auto" }}
             disabled={data.blocked}
             onClick={data.onAddFirstStep}
           >
@@ -1428,11 +1417,16 @@ function CanvasFlow({
     setColumnShift({ left: 0, top: 0 });
   }, [structureSignature]);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
-  // A delete command removes the element without a selection-change event, so
-  // its id would linger and make the next single selection look like a
-  // multi-selection, silently blocking Delete (ticket 12).
-  const liveSelectedIds = useMemo(() => {
+  // Delete commands remove the element without a selection-change event, so a
+  // stale id would make the next single selection look like a multi-selection.
+  // Prune ids that disappeared from the structure, but keep the UI-owned
+  // add-entry node: it is selectable and not deletable, so dropping it would
+  // turn a real multi-selection into a single deletable node (ticket 12).
+  const presentIds = useMemo(() => {
     const present = new Set<string>();
+    if (structure.common_steps.length === 0) {
+      present.add(ADD_COMMON_STEP_ID);
+    }
     for (const step of structure.common_steps) {
       present.add(step.node_id);
     }
@@ -1444,17 +1438,22 @@ function CanvasFlow({
         present.add(connection.connection_id);
       }
     }
-    let changed = false;
-    const next = new Set<string>();
-    for (const id of selectedIds) {
-      if (present.has(id)) {
-        next.add(id);
-      } else {
-        changed = true;
+    return present;
+  }, [structure]);
+  useEffect(() => {
+    setSelectedIds((previous) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of previous) {
+        if (presentIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
       }
-    }
-    return changed ? next : selectedIds;
-  }, [selectedIds, structure]);
+      return changed ? next : previous;
+    });
+  }, [presentIds]);
   const [reconnectId, setReconnectId] = useState<string | null>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
   // Session view state: never persisted, reset on every mount (ticket 09).
@@ -1711,13 +1710,13 @@ function CanvasFlow({
     setSelectedIds(ids);
   }
 
-  /** Delete key: exactly one selected node or connection, never a batch. */
+  /** Delete key: exactly one raw selected node or connection, never a batch. */
   function deleteSingleSelection(): void {
-    if (commandsBlocked || liveSelectedIds.size !== 1) {
+    if (commandsBlocked || selectedIds.size !== 1) {
       return;
     }
-    const [id] = [...liveSelectedIds];
-    if (id === undefined) {
+    const [id] = [...selectedIds];
+    if (id === undefined || !presentIds.has(id)) {
       return;
     }
     if (structure.common_steps.some((step) => step.node_id === id)) {
@@ -1851,16 +1850,13 @@ function CanvasFlow({
 
   function handleNodesChange(changes: NodeChange<CanvasFlowNode>[]): void {
     // Only scenario content moves. Common steps form a fixed linear row, and the
-    // start, add-entry and final result nodes are layout-owned, so recording
-    // their drags would persist positions the layout ignores.
+    // start, add-entry, final result and scenario frame nodes are layout-owned,
+    // so recording their drags would persist positions the layout ignores.
     const movableIds = new Set<string>();
-    const scenarioNodeIds = new Set<string>();
     for (const scenario of structure.scenarios) {
       if (scenario.excluded) continue;
-      movableIds.add(scenario.scenario_id);
       for (const node of scenario.nodes) {
         movableIds.add(node.node_id);
-        scenarioNodeIds.add(node.node_id);
       }
     }
     const positions: Record<string, CanvasPoint> = {};
@@ -1875,9 +1871,10 @@ function CanvasFlow({
         // frame padding once that gap is exhausted (ticket 08). Storing the
         // clamped position keeps the drag under the pointer while there is
         // room and makes the saved relative position stay inside the frame.
-        positions[change.id] = scenarioNodeIds.has(change.id)
-          ? { x: clampScenarioNodeX(structure, change.position.x), y: change.position.y }
-          : change.position;
+        positions[change.id] = {
+          x: clampScenarioNodeX(structure, change.position.x),
+          y: change.position.y,
+        };
       }
       if (change.type === "dimensions" && change.dimensions !== undefined) {
         sizes[change.id] = change.dimensions;
