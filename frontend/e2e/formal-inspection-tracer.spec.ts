@@ -1305,3 +1305,130 @@ test("節點動作列間隙可開始拖曳，按鈕本身仍執行操作", async
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
 });
+
+// 票 13：後端刪除命令目前會以 422 拒絕仍有連入線的結果節點，因此本流程在
+// 現行契約下會停在「刪除按鈕應可用」的紅燈；後端資料契約修正前不應改前端。
+test("已連線的結果節點可直接刪除並以一次復原還原節點與連線", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-result-delete",
+    "E2E 結果節點刪除規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "結果節點刪除專案");
+
+  // 以正式命令預先建立已連線的結果節點，讓瀏覽器流程從已保存結構開始，
+  // 不依賴下拉選單時序；刪除與復原仍全部走畫布 UI。
+  const workCommand = { path: projectPath, test_item_id: "6.1.1", target: "UAV" };
+  const scenarioResponse = await request.post("/api/inspection-work/scenario", {
+    data: { ...workCommand, expected_revision: 0 },
+  });
+  expect(scenarioResponse.ok()).toBeTruthy();
+  const withScenario = (await scenarioResponse.json()) as {
+    revision: number;
+    scenarios: Array<{ scenario_id: string }>;
+  };
+  const scenarioId = withScenario.scenarios[0]?.scenario_id ?? "";
+  expect(scenarioId).not.toBe("");
+
+  const stepResponse = await request.post("/api/inspection-work/scenario-step", {
+    data: { ...workCommand, expected_revision: withScenario.revision, scenario_id: scenarioId },
+  });
+  expect(stepResponse.ok()).toBeTruthy();
+  const withStep = (await stepResponse.json()) as {
+    revision: number;
+    scenarios: Array<{ nodes: Array<{ node_id: string }> }>;
+  };
+  const sourceNodeId = withStep.scenarios[0]?.nodes[0]?.node_id ?? "";
+  expect(sourceNodeId).not.toBe("");
+
+  const created = await request.post("/api/inspection-work/scenario-node", {
+    data: {
+      ...workCommand,
+      expected_revision: withStep.revision,
+      scenario_id: scenarioId,
+      source_node_id: sourceNodeId,
+      kind: "result",
+      result_type: "pass",
+      source_option_id: null,
+      source_handle: "right",
+      target_handle: "left",
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  const createdWork = (await created.json()) as {
+    scenarios: Array<{
+      nodes: Array<{ kind: string }>;
+      connections: Array<{ connection_id: string; target_node_id: string }>;
+    }>;
+  };
+  expect(createdWork.scenarios[0]?.connections ?? []).toHaveLength(1);
+  expect(createdWork.scenarios[0]?.connections?.[0]?.target_node_id).toBeDefined();
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+
+  const toolbar = toolbarOf(page);
+  const passResult = resultNode(page, "通過");
+  await expect(passResult).toHaveCount(1);
+  await fitCanvas(page);
+  const edgeCountBefore = await page.locator(".react-flow__edge").count();
+
+  const deleteButton = passResult.getByRole("button", { name: "刪除節點" });
+  await expect(deleteButton).toBeEnabled();
+  const deleted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "DELETE" &&
+      response.url().includes("/api/inspection-work/scenario-node"),
+    { timeout: 20_000 },
+  );
+  await deleteButton.click();
+  const deleteResponse = await deleted;
+  expect(
+    deleteResponse.ok(),
+    `刪除已連線結果節點失敗（HTTP ${deleteResponse.status()}）：${await deleteResponse.text()}`,
+  ).toBeTruthy();
+  await expect(passResult).toHaveCount(0);
+  await expect
+    .poll(() => page.locator(".react-flow__edge").count(), { timeout: 10_000 })
+    .toBe(edgeCountBefore - 1);
+  // 空白結果節點不顯示額外確認對話框。
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  const restored = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
+  await toolbar.getByRole("button", { name: "復原" }).click();
+  const restoredWork = (await (await restored).json()) as {
+    scenarios: Array<{
+      nodes: Array<{ node_id: string; kind: string }>;
+      connections: Array<{ connection_id: string }>;
+    }>;
+  };
+  expect(restoredWork.scenarios[0]?.nodes.some((node) => node.kind === "result")).toBe(true);
+  expect(restoredWork.scenarios[0]?.connections ?? []).toHaveLength(1);
+  await expect(passResult).toHaveCount(1);
+  await expect
+    .poll(() => page.locator(".react-flow__edge").count(), { timeout: 10_000 })
+    .toBe(edgeCountBefore);
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});
