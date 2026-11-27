@@ -25,6 +25,7 @@ import { Alert, Button, Dropdown, Input, Modal, Radio } from "antd";
 import type { MenuProps } from "antd";
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type DragEvent as ReactDragEvent,
@@ -289,6 +290,22 @@ function isTextEntryElement(element: Element | null): boolean {
       "file",
       "image",
     ].includes(type);
+  }
+  return false;
+}
+
+/** An open dialog owns the keyboard, but Ant Design keeps closed modals
+  mounted with a hidden wrap (and a dialog already leaving no longer blocks the
+  canvas). Treating those leftovers as open swallowed every later Delete, so
+  only a dialog the user can still see counts (ticket 12). */
+function hasOpenModal(): boolean {
+  for (const wrap of document.querySelectorAll<HTMLElement>(".ant-modal-wrap")) {
+    if (window.getComputedStyle(wrap).display === "none") {
+      continue;
+    }
+    if (wrap.querySelector(".ant-modal:not(.ant-zoom-leave)") !== null) {
+      return true;
+    }
   }
   return false;
 }
@@ -841,7 +858,10 @@ function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
           title={t("inspectionWork.canvas.scenarioDragHandle")}
           style={{ pointerEvents: "auto" }}
         />
-        <div className="inspection-canvas-scenario__header nodrag" style={{ pointerEvents: "auto" }}>
+        <div
+          className="inspection-canvas-scenario__header nodrag"
+          style={{ pointerEvents: "auto" }}
+        >
           <Input
             size="small"
             {...draftInputProps(nameDraft)}
@@ -1377,13 +1397,41 @@ function CanvasFlow({
   const structureSignature = [
     ...structure.common_steps.map((step) => `c:${step.node_id}`),
     ...structure.scenarios.map(
-      (scenario) => `s:${scenario.scenario_id}:${scenario.nodes.map((node) => node.node_id).join(",")}`,
+      (scenario) =>
+        `s:${scenario.scenario_id}:${scenario.nodes.map((node) => node.node_id).join(",")}`,
     ),
   ].join("|");
   useEffect(() => {
     setColumnShift({ left: 0, top: 0 });
   }, [structureSignature]);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  // A delete command removes the element without a selection-change event, so
+  // its id would linger and make the next single selection look like a
+  // multi-selection, silently blocking Delete (ticket 12).
+  const liveSelectedIds = useMemo(() => {
+    const present = new Set<string>();
+    for (const step of structure.common_steps) {
+      present.add(step.node_id);
+    }
+    for (const scenario of structure.scenarios) {
+      for (const node of scenario.nodes) {
+        present.add(node.node_id);
+      }
+      for (const connection of scenario.connections) {
+        present.add(connection.connection_id);
+      }
+    }
+    let changed = false;
+    const next = new Set<string>();
+    for (const id of selectedIds) {
+      if (present.has(id)) {
+        next.add(id);
+      } else {
+        changed = true;
+      }
+    }
+    return changed ? next : selectedIds;
+  }, [selectedIds, structure]);
   const [reconnectId, setReconnectId] = useState<string | null>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
   // Session view state: never persisted, reset on every mount (ticket 09).
@@ -1642,10 +1690,10 @@ function CanvasFlow({
 
   /** Delete key: exactly one selected node or connection, never a batch. */
   function deleteSingleSelection(): void {
-    if (commandsBlocked || selectedIds.size !== 1) {
+    if (commandsBlocked || liveSelectedIds.size !== 1) {
       return;
     }
-    const [id] = [...selectedIds];
+    const [id] = [...liveSelectedIds];
     if (id === undefined) {
       return;
     }
@@ -1723,7 +1771,7 @@ function CanvasFlow({
         return;
       }
       if (key === "delete") {
-        if (document.body.querySelector(".ant-modal") !== null) {
+        if (hasOpenModal()) {
           return;
         }
         event.preventDefault();

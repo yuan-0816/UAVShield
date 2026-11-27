@@ -1305,3 +1305,219 @@ test("節點動作列間隙可開始拖曳，按鈕本身仍執行操作", async
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
 });
+
+test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文字", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-delete-key",
+    "E2E Delete 鍵規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "Delete 鍵專案");
+
+  // 以正式命令建立已儲存的結構，讓瀏覽器流程從穩定狀態開始。
+  const workCommand = { path: projectPath, test_item_id: "6.1.1", target: "UAV" };
+  const scenarioResponse = await request.post("/api/inspection-work/scenario", {
+    data: { ...workCommand, expected_revision: 0 },
+  });
+  expect(scenarioResponse.ok()).toBeTruthy();
+  const withScenario = (await scenarioResponse.json()) as {
+    revision: number;
+    scenarios: Array<{ scenario_id: string }>;
+  };
+  const scenarioId = withScenario.scenarios[0]?.scenario_id ?? "";
+  expect(scenarioId).not.toBe("");
+
+  const stepResponse = await request.post("/api/inspection-work/scenario-step", {
+    data: { ...workCommand, expected_revision: withScenario.revision, scenario_id: scenarioId },
+  });
+  expect(stepResponse.ok()).toBeTruthy();
+  const withEntry = (await stepResponse.json()) as {
+    revision: number;
+    scenarios: Array<{ nodes: Array<{ node_id: string }> }>;
+  };
+  const entryNodeId = withEntry.scenarios[0]?.nodes[0]?.node_id ?? "";
+  expect(entryNodeId).not.toBe("");
+
+  const created = await request.post("/api/inspection-work/scenario-node", {
+    data: {
+      ...workCommand,
+      expected_revision: withEntry.revision,
+      scenario_id: scenarioId,
+      source_node_id: entryNodeId,
+      kind: "operation",
+      source_option_id: null,
+      source_handle: "right",
+      target_handle: "left",
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  const withOperation = (await created.json()) as {
+    revision: number;
+    scenarios: Array<{
+      nodes: Array<{ node_id: string }>;
+      connections: Array<{ connection_id: string }>;
+    }>;
+  };
+  const operationNodeId = withOperation.scenarios[0]?.nodes[1]?.node_id ?? "";
+  const connectionId = withOperation.scenarios[0]?.connections[0]?.connection_id ?? "";
+  expect(operationNodeId).not.toBe("");
+  expect(connectionId).not.toBe("");
+
+  const commonStepResponse = await request.post("/api/inspection-work/common-step", {
+    data: { ...workCommand, expected_revision: withOperation.revision },
+  });
+  expect(commonStepResponse.ok()).toBeTruthy();
+  const withCommonStep = (await commonStepResponse.json()) as {
+    common_steps: Array<{ node_id: string }>;
+  };
+  const commonStepId = withCommonStep.common_steps[0]?.node_id ?? "";
+  expect(commonStepId).not.toBe("");
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+  await fitCanvas(page);
+
+  // 開過再取消欄位建立對話框：Ant Design 會留下已關閉但仍在 DOM 的 modal。
+  // 這個狀態不得讓後續 Delete 失效（使用者回報的「選取節點按 Delete 沒反應」）。
+  const stepNode = page.locator(".inspection-canvas-node--step");
+  const stepWrapper = page.locator(`.react-flow__node[data-id="${commonStepId}"]`);
+  await expect(stepNode).toHaveCount(1);
+  await stepNode.getByRole("button", { name: "插入欄位" }).click();
+  await openMenu(page).getByText("新增測項共用欄位", { exact: true }).click();
+  const dialog = page.getByRole("dialog").filter({ hasText: "新增欄位" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(dialog).toBeHidden();
+
+  // 單一選取空白操作節點：點非輸入表面後 Delete 立即刪除。
+  const operationNode = page.locator(`.react-flow__node[data-id="${operationNodeId}"]`);
+  await expect(operationNode).toHaveCount(1);
+  const actions = await boxOf(operationNode.locator(".inspection-canvas-node__actions"));
+  const surfaceGap = { x: actions.x + actions.width - 6, y: actions.y + actions.height / 2 };
+  expect(
+    await page.evaluate(
+      (point) =>
+        document.elementFromPoint(point.x, point.y)?.closest("button") === null &&
+        document.elementFromPoint(point.x, point.y)?.closest(".react-flow__node") !== null,
+      surfaceGap,
+    ),
+  ).toBe(true);
+  await page.mouse.click(surfaceGap.x, surfaceGap.y);
+  await expect(operationNode).toHaveClass(/selected/);
+  const nodeDeleted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "DELETE" &&
+      response.url().includes("/api/inspection-work/scenario-node"),
+    { timeout: 20_000 },
+  );
+  await page.keyboard.press("Delete");
+  expect((await nodeDeleted).ok()).toBeTruthy();
+  await expect(operationNode).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // Delete 仍只記一個復原命令：Ctrl+Z 還原節點與連線。
+  const restored = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
+  await page.keyboard.press("Control+z");
+  const restoredWork = (await (await restored).json()) as {
+    scenarios: Array<{
+      nodes: Array<{ node_id: string }>;
+      connections: Array<{ connection_id: string }>;
+    }>;
+  };
+  expect(restoredWork.scenarios[0]?.nodes.some((node) => node.node_id === operationNodeId)).toBe(
+    true,
+  );
+  expect(restoredWork.scenarios[0]?.connections ?? []).toHaveLength(1);
+  await expect(operationNode).toHaveCount(1);
+
+  // 文字輸入欄取得焦點：Delete 只作用於文字。
+  const operationText = operationNode.getByLabel("操作內容");
+  await operationText.click();
+  await operationText.fill("abcd");
+  await operationText.evaluate((element) => {
+    const area = element as HTMLTextAreaElement;
+    area.setSelectionRange(0, 0);
+  });
+  await page.keyboard.press("Delete");
+  await expect(operationText).toHaveValue("bcd");
+  await expect(operationNode).toHaveCount(1);
+  // 離焦提交文字後，等自動儲存結束再繼續；儲存階段仍維持既有命令邊界。
+  await operationText.blur();
+  await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();
+
+  // 單一選取連線：Delete 刪除連線。
+  const edge = page.locator(`.react-flow__edge[data-id="${connectionId}"]`);
+  await expect(edge).toHaveCount(1);
+  const edgePoint = await edge.evaluate((element) => {
+    const interaction = element.querySelector(".react-flow__edge-interaction");
+    const pathElement = (interaction ?? element.querySelector("path")) as SVGPathElement | null;
+    if (pathElement === null) {
+      return null;
+    }
+    const point = pathElement.getPointAtLength(pathElement.getTotalLength() / 2);
+    const matrix = pathElement.getScreenCTM();
+    return matrix === null ? null : new DOMPoint(point.x, point.y).matrixTransform(matrix);
+  });
+  expect(edgePoint).not.toBeNull();
+  if (edgePoint === null) {
+    throw new Error("連線沒有可點擊的座標");
+  }
+  await page.mouse.click(edgePoint.x, edgePoint.y);
+  await expect(edge).toHaveClass(/selected/);
+  const edgeDeleted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "DELETE" &&
+      response.url().includes("/api/inspection-work/scenario-connection"),
+    { timeout: 20_000 },
+  );
+  await page.keyboard.press("Delete");
+  expect((await edgeDeleted).ok()).toBeTruthy();
+  await expect(edge).toHaveCount(0);
+
+  // 專案共用步驟：單一選取後 Delete 以一次快照刪除。
+  const stepGap = await boxOf(stepNode.locator(".inspection-canvas-node__actions"));
+  await page.mouse.click(stepGap.x + stepGap.width - 6, stepGap.y + stepGap.height / 2);
+  await expect(stepWrapper).toHaveClass(/selected/);
+  const stepSaved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
+  await page.keyboard.press("Delete");
+  const stepWork = (await (await stepSaved).json()) as {
+    common_steps: Array<{ node_id: string }>;
+  };
+  expect(stepWork.common_steps).toHaveLength(0);
+  await expect(stepNode).toHaveCount(0);
+
+  // 多選時 Delete 不執行批次刪除。
+  await page.keyboard.press("Control+a");
+  await expect.poll(() => page.locator(".react-flow__node.selected").count()).toBeGreaterThan(1);
+  await page.keyboard.press("Delete");
+  await page.waitForTimeout(600);
+  expect(await page.locator(".react-flow__node.selected").count()).toBeGreaterThan(1);
+  await expect(operationNode).toHaveCount(1);
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});

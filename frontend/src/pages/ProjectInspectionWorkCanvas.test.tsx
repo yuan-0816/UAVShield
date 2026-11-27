@@ -1627,3 +1627,402 @@ describe("檢測作業畫布拖曳不受儲存階段影響（票 09）", () => {
     expect(capturedDrag().nodesConnectable).toBe(false);
   });
 });
+
+describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
+  function scenarioOf(
+    nodes: InspectionCanvasNode[],
+    connections: InspectionConnection[] = [],
+  ): InspectionScenario {
+    return {
+      scenario_id: "scenario-1",
+      name: "情境",
+      excluded: false,
+      nodes,
+      connections,
+    };
+  }
+
+  function edgeOf(connectionId: string, source: string, target: string): InspectionConnection {
+    return {
+      connection_id: connectionId,
+      source_node_id: source,
+      target_node_id: target,
+      source_handle: "right",
+      target_handle: "left",
+    };
+  }
+
+  function nodeDeleteRequests(api: ReturnType<typeof mockInspectionApi>, nodeId: string) {
+    return api.posts.filter((post) => post.method === "DELETE" && post.body["node_id"] === nodeId);
+  }
+
+  /** 節點的非輸入表面：動作列容器本身，而不是其中的按鈕。 */
+  function surfaceOf(node: HTMLElement): HTMLElement {
+    const actions = node.querySelector(".inspection-canvas-node__actions");
+    if (!(actions instanceof HTMLElement)) {
+      throw new Error("節點沒有動作列");
+    }
+    return actions;
+  }
+
+  /** jsdom 不模擬「按下非可聚焦表面時瀏覽器轉移焦點」，也不帶 MouseEvent.view，
+      因此以真實事件序列補上：mousedown(含 view) → 焦點移到節點外框 → mouseup/click。 */
+  function pointerEventWithView(type: string): MouseEvent {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 });
+    Object.defineProperty(event, "view", { value: window });
+    return event;
+  }
+
+  function clickNodeSurface(node: HTMLElement, surface: HTMLElement): void {
+    surface.dispatchEvent(pointerEventWithView("mousedown"));
+    const frame = surface.closest<HTMLElement>(".react-flow__node") ?? node;
+    frame.focus();
+    surface.dispatchEvent(pointerEventWithView("mouseup"));
+    surface.dispatchEvent(pointerEventWithView("click"));
+  }
+
+  async function selectBySurface(nodeId: string) {
+    const node = nodeOf(nodeId);
+    clickNodeSurface(node, surfaceOf(node));
+    await waitFor(() => expect(node.classList).toContain("selected"));
+    return node;
+  }
+
+  it("單一選取操作節點後按 Delete 刪除該節點", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf(
+        [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "op-2", kind: "operation", text: "" },
+        ],
+        [edgeOf("conn-1", "entry-1", "op-2")],
+      ),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await selectBySurface("op-2");
+    await user.keyboard("{Delete}");
+
+    await waitFor(() => expect(nodeDeleteRequests(api, "op-2")).toHaveLength(1));
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="op-2"]')).toBeNull(),
+    );
+    expect(api.posts.some((post) => post.body["connection_id"] !== undefined)).toBe(false);
+  });
+
+  it("單一選取判斷節點後按 Delete 刪除該節點", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf(
+        [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          {
+            node_id: "decision-1",
+            kind: "decision",
+            text: "",
+            question: "",
+            options: [
+              { option_id: "opt-1", text: "" },
+              { option_id: "opt-2", text: "" },
+            ],
+          },
+        ],
+        [edgeOf("conn-1", "entry-1", "decision-1")],
+      ),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await selectBySurface("decision-1");
+    await user.keyboard("{Delete}");
+
+    await waitFor(() => expect(nodeDeleteRequests(api, "decision-1")).toHaveLength(1));
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="decision-1"]')).toBeNull(),
+    );
+  });
+
+  it("單一選取結果節點後按 Delete 刪除該節點", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf([
+        { node_id: "entry-1", kind: "operation", text: "" },
+        { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+      ]),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await selectBySurface("result-1");
+    await user.keyboard("{Delete}");
+
+    await waitFor(() => expect(nodeDeleteRequests(api, "result-1")).toHaveLength(1));
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="result-1"]')).toBeNull(),
+    );
+  });
+
+  it("單一選取專案共用步驟後按 Delete 刪除該步驟", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [{ node_id: "step-1", kind: "operation", text: "" }];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await selectBySurface("step-1");
+    await user.keyboard("{Delete}");
+
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(api.putBodies[0]?.["common_steps"]).toEqual([]);
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="step-1"]')).toBeNull(),
+    );
+  });
+
+  it("單一選取連線後按 Delete 刪除該連線", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf(
+        [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "op-2", kind: "operation", text: "" },
+        ],
+        [edgeOf("conn-1", "entry-1", "op-2")],
+      ),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const flow = capturedFlow.current as {
+      onEdgesChange?: (changes: unknown[]) => void;
+    } | null;
+    act(() => {
+      flow?.onEdgesChange?.([{ type: "select", id: "conn-1", selected: true }]);
+    });
+
+    await user.keyboard("{Delete}");
+
+    await waitFor(() =>
+      expect(
+        api.posts.some(
+          (post) => post.method === "DELETE" && post.body["connection_id"] === "conn-1",
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("文字輸入欄取得焦點時 Delete 只編輯文字，不刪除節點", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf([
+        { node_id: "entry-1", kind: "operation", text: "" },
+        { node_id: "op-2", kind: "operation", text: "" },
+      ]),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const textarea = within(nodeOf("op-2")).getByPlaceholderText(
+      "尚未填寫操作內容",
+    ) as HTMLTextAreaElement;
+    await user.click(textarea);
+    await user.type(textarea, "abc");
+    textarea.setSelectionRange(0, 0);
+    await user.keyboard("{Delete}");
+
+    expect(textarea.value).toBe("bc");
+    expect(nodeDeleteRequests(api, "op-2")).toHaveLength(0);
+    expect(document.querySelector('.react-flow__node[data-id="op-2"]')).not.toBeNull();
+  });
+
+  it("點擊節點的非輸入表面後焦點離開輸入欄，Delete 刪除該節點", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf([
+        { node_id: "entry-1", kind: "operation", text: "" },
+        { node_id: "op-2", kind: "operation", text: "" },
+      ]),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const node = nodeOf("op-2");
+    const textarea = within(node).getByPlaceholderText("尚未填寫操作內容") as HTMLTextAreaElement;
+    await user.click(textarea);
+    expect(document.activeElement).toBe(textarea);
+
+    clickNodeSurface(node, surfaceOf(node));
+    expect(document.activeElement).not.toBe(textarea);
+    await waitFor(() => expect(node.classList).toContain("selected"));
+
+    await user.keyboard("{Delete}");
+    await waitFor(() => expect(nodeDeleteRequests(api, "op-2")).toHaveLength(1));
+  });
+
+  it("已關閉但仍在 DOM 的對話框不會讓 Delete 失效", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [{ node_id: "step-1", kind: "operation", text: "" }];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    // 正式瀏覽器實測：Ant Design 關閉 Modal 後留下 display:none 的
+    // .ant-modal-wrap 與其中的 .ant-modal。jsdom 不會跑完離場動畫，因此在
+    // 這裡直接建立同一個已關閉狀態，驗證隱藏的對話框不接管 Delete。
+    const closedDialog = document.createElement("div");
+    closedDialog.className = "ant-modal-root";
+    closedDialog.innerHTML =
+      '<div class="ant-modal-wrap" style="display: none;">' +
+      '<div class="ant-modal" style="display: none;"></div>' +
+      "</div>";
+    document.body.appendChild(closedDialog);
+    try {
+      await selectBySurface("step-1");
+      await user.keyboard("{Delete}");
+
+      await waitFor(() => expect(api.putBodies).toHaveLength(1));
+      expect(api.putBodies[0]?.["common_steps"]).toEqual([]);
+    } finally {
+      closedDialog.remove();
+    }
+  });
+
+  it("多選時 Delete 不執行批次刪除", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf(
+        [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "op-2", kind: "operation", text: "" },
+          {
+            node_id: "decision-1",
+            kind: "decision",
+            text: "",
+            question: "",
+            options: [
+              { option_id: "opt-1", text: "" },
+              { option_id: "opt-2", text: "" },
+            ],
+          },
+        ],
+        [edgeOf("conn-1", "entry-1", "op-2"), edgeOf("conn-2", "op-2", "decision-1")],
+      ),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await selectBySurface("op-2");
+    await user.keyboard("{Control>}a{/Control}");
+    await waitFor(() =>
+      expect(document.querySelectorAll(".react-flow__node.selected").length).toBe(3),
+    );
+    await user.keyboard("{Delete}");
+
+    expect(api.posts).toHaveLength(0);
+    expect(api.putBodies).toHaveLength(0);
+    expect(document.querySelectorAll(".react-flow__node.selected")).toHaveLength(3);
+  });
+
+  it("刪除連線後再選取節點，Delete 仍只刪除該節點", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf(
+        [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "op-2", kind: "operation", text: "" },
+        ],
+        [edgeOf("conn-1", "entry-1", "op-2")],
+      ),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const flow = capturedFlow.current as {
+      onEdgesChange?: (changes: unknown[]) => void;
+    } | null;
+    act(() => {
+      flow?.onEdgesChange?.([{ type: "select", id: "conn-1", selected: true }]);
+    });
+    await user.keyboard("{Delete}");
+    await waitFor(() =>
+      expect(
+        api.posts.some(
+          (post) => post.method === "DELETE" && post.body["connection_id"] === "conn-1",
+        ),
+      ).toBe(true),
+    );
+
+    await selectBySurface("op-2");
+    await user.keyboard("{Delete}");
+    await waitFor(() => expect(nodeDeleteRequests(api, "op-2")).toHaveLength(1));
+  });
+
+  it("Delete 刪除以單一復原命令記錄，Ctrl+Z 還原節點", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf([
+        { node_id: "entry-1", kind: "operation", text: "" },
+        { node_id: "op-2", kind: "operation", text: "" },
+      ]),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await selectBySurface("op-2");
+    await user.keyboard("{Delete}");
+    await waitFor(() => expect(nodeDeleteRequests(api, "op-2")).toHaveLength(1));
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="op-2"]')).toBeNull(),
+    );
+
+    // 刪除後節點外框已移除，jsdom 不會把焦點交還 body；直接對 document 送出
+    // Ctrl+Z，瀏覽器層級的真實鍵盤流程由 e2e 覆蓋。
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+
+    await waitFor(() => expect(api.putBodies).toHaveLength(1), { timeout: 3000 });
+    const restored = api.putBodies[0]?.["scenarios"] as InspectionScenario[] | undefined;
+    expect(restored?.[0]?.nodes?.map((node) => node.node_id)).toContain("op-2");
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="op-2"]')).not.toBeNull(),
+    );
+  });
+
+  // 這個案例排在最後：Modal.confirm 在 jsdom 不會跑完關閉動畫，對話框會留在
+  // DOM，直到檔案結束都不再影響其他案例。
+  it("刪除確認對話框開啟時，Delete 不再觸發第二次刪除", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf([
+        { node_id: "entry-1", kind: "operation", text: "" },
+        { node_id: "op-2", kind: "operation", text: "查驗步驟" },
+      ]),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await selectBySurface("op-2");
+    await user.keyboard("{Delete}");
+    expect(
+      (await screen.findAllByText("此節點已填寫文字，刪除後將一併移除。")).length,
+    ).toBeGreaterThan(0);
+
+    await user.keyboard("{Delete}");
+    expect(nodeDeleteRequests(api, "op-2")).toHaveLength(0);
+
+    const confirmButtons = screen.getAllByRole("button", { name: "確認刪除" });
+    await user.click(confirmButtons[confirmButtons.length - 1] as HTMLElement);
+    await waitFor(() => expect(nodeDeleteRequests(api, "op-2")).toHaveLength(1));
+  });
+});
