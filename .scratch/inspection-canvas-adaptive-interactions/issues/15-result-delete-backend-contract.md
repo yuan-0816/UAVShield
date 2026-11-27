@@ -6,14 +6,14 @@
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [x] 契約決定：結果節點刪除隱含連帶移除連入與連出連線；不新增 cascade／force 欄位，OpenAPI 不變。
-- [ ] 後端移除 `resultReferenced` 的 422 拒絕，允許刪除仍有連入線的結果節點。
-- [ ] 同一次結構變更移除節點、所有連入與連出連線，以及該節點相關的判斷答案。
-- [ ] 回應仍是單一 revision 與完整結構，前端可用既有單一復原命令還原。
-- [ ] 保留入口節點不可刪除、非結果節點既有刪除規則與跨情境保護。
-- [ ] 改寫 `test_delete_result_node_requires_no_incoming_and_entry_is_protected`：已連線結果節點可刪且連線一併移除，入口保護仍成立。
+- [x] 後端移除 `resultReferenced` 的 422 拒絕，允許刪除仍有連入線的結果節點。
+- [x] 同一次結構變更移除節點、所有連入與連出連線，以及該節點相關的判斷答案。
+- [x] 回應仍是單一 revision 與完整結構，前端可用既有單一復原命令還原。
+- [x] 保留入口節點不可刪除、非結果節點既有刪除規則與跨情境保護。
+- [x] 改寫 `test_delete_result_node_requires_no_incoming_and_entry_is_protected`：已連線結果節點可刪且連線一併移除，入口保護仍成立。
 - [ ] 通知票 13 以合併後的整合分支重跑元件測試與 Playwright 流程。
 
 ## Why
@@ -32,6 +32,43 @@
 - 不改動完成檢測、判定或報告輸出。
 - 不新增使用者可見的確認對話框或說明文字。
 - 不新增請求欄位，也不變更 OpenAPI 型別。
+
+## Red-first evidence
+
+指令：
+
+```
+uv run --project backend pytest backend/tests/test_inspection_work_nodes.py -k "delete_result_node_removes_incoming" -q
+```
+
+結果：1 failed（實作前）
+
+```
+>       assert removed.status_code == 200, removed.text
+E       AssertionError: {"code":"inspection_work_invalid","message_key":"errors.inspectionWork.invalid","field_path":"node_id","params":{},"issues":[{"field_path":"node_id","message_key":"errors.inspectionWork.resultReferenced","params":{}}]}
+E       assert 422 == 200
+E        +  where 422 = <Response [422 Unprocessable Content]>.status_code
+backend\tests\test_inspection_work_nodes.py:801: AssertionError
+=========================== short test summary info ============================
+FAILED backend\tests\test_inspection_work_nodes.py::test_delete_result_node_removes_incoming_connections_and_entry_is_protected
+```
+
+## Result
+
+實作：移除 `remove_scenario_node` 中結果節點仍有連入線時的 422 `errors.inspectionWork.resultReferenced` 拒絕。既有 `remaining` 過濾已同時移除該節點的所有連入與連出連線，`answers` 過濾已移除該節點的判斷答案，因此只移除拒絕分支即達成契約；請求模型與 OpenAPI 未變動。`delete_scenario_node` 與 `remove_scenario_node` 的 docstring 補上連帶移除語意。
+
+驗證指令與結果：
+
+```
+uv run --project backend pytest backend/tests/test_inspection_work_nodes.py -q
+# 21 passed
+uv run --project backend pytest backend/tests -q -k "inspection_work"
+# 213 passed
+uv run --project backend ruff check backend
+# All checks passed!
+```
+
+未執行 `npx tsc --noEmit`：未變更產生的 API 型別或 `resultReferenced` 以外的前端程式。`frontend/src/i18n/zh-TW.ts` 的 `resultReferenced` 文字已無後端來源，保留待票 13 的前端整理一併處理。
 
 ## Comments
 

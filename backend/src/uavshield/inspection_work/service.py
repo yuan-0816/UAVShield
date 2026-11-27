@@ -779,7 +779,12 @@ def wire_new_node(
 
 
 def remove_scenario_node(scenario: InspectionScenario, node_id: str) -> InspectionScenario:
-    """Remove one node; a unique predecessor/successor pair is joined again."""
+    """Remove one node with its links; a unique predecessor/successor pair is joined again.
+
+    Deleting any node implicitly drops every incoming and outgoing connection
+    and the node's saved decision answer. A result node never gets rewired
+    because it has no successors; the branch that pointed at it simply ends.
+    """
     position = next(
         (index for index, node in enumerate(scenario.nodes) if node.node_id == node_id),
         None,
@@ -797,10 +802,6 @@ def remove_scenario_node(scenario: InspectionScenario, node_id: str) -> Inspecti
     outgoing = [
         connection for connection in scenario.connections if connection.source_node_id == node_id
     ]
-    if node.kind == "result" and incoming:
-        raise InspectionWorkInvalidError(
-            [ProjectIssue("node_id", "errors.inspectionWork.resultReferenced")]
-        )
     remaining = [
         connection
         for connection in scenario.connections
@@ -2131,7 +2132,12 @@ class InspectionWorkService:
     def delete_scenario_node(
         self, request: InspectionScenarioNodeDeleteRequest
     ) -> InspectionWorkResponse:
-        """Delete one scenario node; a middle operation rewires its chain (ticket 06)."""
+        """Delete one scenario node; links and its answer always go first (ticket 06/15).
+
+        Deleting a result node no longer requires it to be unreferenced: its
+        incoming and outgoing connections are removed in the same structural
+        change, so the frontend can restore node and links as one undo step.
+        """
 
         def change(work: InspectionWorkData) -> InspectionWorkData:
             scenarios: list[InspectionScenario] = []
