@@ -1509,17 +1509,19 @@ body {
   pointer-events: auto;
 }
 
-/* Title-bar drag grip: dragging here reorders the scenario frame. */
-.inspection-canvas-scenario__grip {
+/* Compact scenario order controls: 32×32 icon buttons, no extra title row
+   (ticket 14). */
+.inspection-canvas-scenario__order {
+  display: flex;
   flex: none;
-  align-self: stretch;
-  width: 12px;
-  cursor: grab;
-  border-radius: 4px;
-  background-image: radial-gradient(#afb8c1 1.2px, transparent 1.2px);
-  background-size: 7px 7px;
-  background-position: center;
-  background-repeat: repeat-y;
+  align-items: center;
+  gap: 2px;
+}
+
+.inspection-canvas-scenario__order-button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
   pointer-events: auto;
 }
 

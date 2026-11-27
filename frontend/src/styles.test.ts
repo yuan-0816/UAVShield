@@ -77,20 +77,27 @@ describe("檢測作業畫布樣式", () => {
     );
   });
 
-  it("情境框空白表面讓指標事件穿透，只有互動區重新接住事件（票 09）", () => {
+  it("情境框空白表面讓指標事件穿透，只有互動區重新接住事件（票 09、票 14）", () => {
     // 情境框是 React Flow 節點，外層預設 pointer-events: all；若框面也接住
     // 事件，框內空白拖曳就不會形成框選。框面與節點外層都必須讓事件穿透。
     expect(ruleBody(".inspection-canvas-scenario")).toContain("pointer-events: none");
 
+    // 票 14：拖曳握把已移除，改由標題列右側的上下移圖示按鈕接住事件。
     for (const selector of [
-      ".inspection-canvas-scenario__grip",
       ".inspection-canvas-scenario__header",
       ".inspection-canvas-scenario__more",
+      ".inspection-canvas-scenario__order-button",
       ".inspection-canvas-scenario__error",
       ".inspection-canvas-scenario__add",
     ]) {
       expect(ruleBody(selector)).toContain("pointer-events: auto");
     }
+    expect(flatStyles).not.toContain(".inspection-canvas-scenario__grip");
+
+    // 票 14：緊湊的 32×32 點擊區，不撐高標題列。
+    const orderButton = ruleBody(".inspection-canvas-scenario__order-button");
+    expect(orderButton).toContain("width: 32px");
+    expect(orderButton).toContain("height: 32px");
   });
 });
 

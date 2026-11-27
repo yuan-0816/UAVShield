@@ -2,18 +2,19 @@
 
 **Type:** task
 
-**What to build:** 決定並實作結果節點刪除的後端資料契約，讓票 13 可以在不留下孤兒連線的前提下，用同一個復原命令刪除仍有連入連線的結果節點。
+**What to build:** 讓後端接受仍有連入連線的結果節點刪除請求，並在同一次結構變更中移除該節點與所有連入／連出連線。維持既有刪除端點與請求形狀，不新增欄位。
 
 **Blocked by:** None
 
-**Status:** ready-for-human
+**Status:** claimed
 
-- [ ] 決定契約：結果節點的刪除請求要隱含連帶移除連入連線，或新增明確的 cascade／force 欄位。
-- [ ] 後端通過請求時，同一次結構變更移除節點、所有連入與連出連線，以及該節點的判斷答案。
-- [ ] 回應仍是單一 revision 與完整結構，前端可用既有單一復原命令還原。
-- [ ] 若新增欄位，更新 OpenAPI 產生的前端型別與請求模型。
-- [ ] 後端測試改寫 `test_delete_result_node_requires_no_incoming_and_entry_is_protected`，保留入口節點不可刪除的規則。
-- [ ] 通知票 13 重跑其元件測試與 Playwright 紅燈。
+- [x] 契約決定：結果節點刪除隱含連帶移除連入與連出連線；不新增 cascade／force 欄位，OpenAPI 不變。
+- [x] 後端移除 `resultReferenced` 的 422 拒絕，允許刪除仍有連入線的結果節點。
+- [x] 同一次結構變更移除節點、所有連入與連出連線，以及該節點相關的判斷答案。
+- [x] 回應仍是單一 revision 與完整結構，前端可用既有單一復原命令還原。
+- [x] 保留入口節點不可刪除、非結果節點既有刪除規則與跨情境保護。
+- [x] 改寫 `test_delete_result_node_requires_no_incoming_and_entry_is_protected`：已連線結果節點可刪且連線一併移除，入口保護仍成立。
+- [ ] 通知票 13 以合併後的整合分支重跑元件測試與 Playwright 流程。
 
 ## Why
 
@@ -30,7 +31,45 @@
 - 不改變其他節點或連線的刪除規則。
 - 不改動完成檢測、判定或報告輸出。
 - 不新增使用者可見的確認對話框或說明文字。
+- 不新增請求欄位，也不變更 OpenAPI 型別。
+
+## Red-first evidence
+
+指令：
+
+```
+uv run --project backend pytest backend/tests/test_inspection_work_nodes.py -k "delete_result_node_removes_incoming" -q
+```
+
+結果：1 failed（實作前）
+
+```
+>       assert removed.status_code == 200, removed.text
+E       AssertionError: {"code":"inspection_work_invalid","message_key":"errors.inspectionWork.invalid","field_path":"node_id","params":{},"issues":[{"field_path":"node_id","message_key":"errors.inspectionWork.resultReferenced","params":{}}]}
+E       assert 422 == 200
+E        +  where 422 = <Response [422 Unprocessable Content]>.status_code
+backend\tests\test_inspection_work_nodes.py:801: AssertionError
+=========================== short test summary info ============================
+FAILED backend\tests\test_inspection_work_nodes.py::test_delete_result_node_removes_incoming_connections_and_entry_is_protected
+```
+
+## Result
+
+實作：移除 `remove_scenario_node` 中結果節點仍有連入線時的 422 `errors.inspectionWork.resultReferenced` 拒絕。既有 `remaining` 過濾已同時移除該節點的所有連入與連出連線，`answers` 過濾已移除該節點的判斷答案，因此只移除拒絕分支即達成契約；請求模型與 OpenAPI 未變動。`delete_scenario_node` 與 `remove_scenario_node` 的 docstring 補上連帶移除語意。
+
+驗證指令與結果：
+
+```
+uv run --project backend pytest backend/tests/test_inspection_work_nodes.py -q
+# 21 passed
+uv run --project backend pytest backend/tests -q -k "inspection_work"
+# 213 passed
+uv run --project backend ruff check backend
+# All checks passed!
+```
+
+未執行 `npx tsc --noEmit`：未變更產生的 API 型別或 `resultReferenced` 以外的前端程式。`frontend/src/i18n/zh-TW.ts` 的 `resultReferenced` 文字已無後端來源，保留待票 13 的前端整理一併處理。
 
 ## Comments
 
-2026-11-27：由票 13 實作時發現並建立。票 13 已保留紅燈元件測試與 Playwright 流程，等待本票決定資料契約。
+2026-11-27：由票 13 實作時發現並建立。使用者已確認「已連線結果節點可直接刪、連線自動移除、不跳確認」，因此採隱含連帶移除契約。
