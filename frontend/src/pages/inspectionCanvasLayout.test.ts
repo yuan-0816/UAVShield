@@ -9,6 +9,7 @@ import {
   innerEdgeBounds,
   nodeSize,
   normalizeWorkStructure,
+  SCENARIO_CONTENT_TOP,
   type CanvasScenario,
 } from "./inspectionCanvasLayout";
 
@@ -483,7 +484,7 @@ describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", (
   });
 });
 
-describe("檢測作業畫布情境框往左與往上成長（票 08）", () => {
+describe("檢測作業畫布情境框往左成長與上內距停止（票 08、票 20）", () => {
   function flowStructure(
     nodes: InspectionCanvasNode[] = [{ node_id: "entry-1", kind: "operation", text: "" }],
     connections: NonNullable<InspectionScenario["connections"]> = [],
@@ -533,7 +534,7 @@ describe("檢測作業畫布情境框往左與往上成長（票 08）", () => {
     expect(layout.operations["entry-1"]?.x).not.toBe(target.x);
   });
 
-  it("節點往上拖時整欄情境框上移，後續情境與外層節點同步重排", () => {
+  it("節點往上拖時停在情境框上內距，框頂與外層節點維持原位", () => {
     const structure = flowStructure(placed(16, 64));
     const base = buildCanvasLayout(structure);
     const baseX = base.scenarios["s1"]?.x ?? 0;
@@ -544,13 +545,15 @@ describe("檢測作業畫布情境框往左與往上成長（票 08）", () => {
       dragPositions: { "entry-1": target },
     });
 
-    // 內容第一列需落在標題列 48 + 內距 16 之下，因此上移量為 100 + 64 = 164。
-    expect(layout.scenarios["s1"]?.y).toBe(-164);
-    expect(layout.scenarios["s2"]?.y).toBe(baseSecondY - 164);
-    expect(layout.operations["entry-1"]).toEqual(target);
-    expect(layout.start.y).toBe(base.start.y - 164);
-    expect(layout.steps["step-1"]?.y).toBe((base.steps["step-1"]?.y ?? 0) - 164);
-    expect(layout.final.y).toBe(base.final.y - 164);
+    // 往上不再推動整欄：框頂留在 0，節點停在標題列 48 + 內距 16，
+    // 後續情境與外層起始點、共用步驟、最終結果都不動（票 20）。
+    expect(layout.scenarios["s1"]?.y).toBe(0);
+    expect(layout.scenarios["s2"]?.y).toBe(baseSecondY);
+    expect(layout.operations["entry-1"]).toEqual({ x: target.x, y: SCENARIO_CONTENT_TOP });
+    expect(layout.operations["entry-1"]?.y).toBeGreaterThan(target.y);
+    expect(layout.start.y).toBe(base.start.y);
+    expect(layout.steps["step-1"]?.y).toBe(base.steps["step-1"]?.y);
+    expect(layout.final.y).toBe(base.final.y);
     expect(layout.final.x).toBe(base.final.x);
   });
 
@@ -575,18 +578,20 @@ describe("檢測作業畫布情境框往左與往上成長（票 08）", () => {
     );
   });
 
-  it("放開後保留欄位位移，框緣維持在成長後的位置", () => {
+  it("放開後保留左側欄位位移，框頂仍留在原位", () => {
     const structure = flowStructure(placed(16, 64));
     const base = buildCanvasLayout(structure);
     const baseX = base.scenarios["s1"]?.x ?? 0;
 
     const layout = buildCanvasLayout(structure, {
-      columnShift: { left: 56, top: 120 },
+      columnShift: { left: 56 },
     });
 
     expect(layout.scenarios["s1"]?.x).toBe(baseX - 56);
-    expect(layout.scenarios["s1"]?.y).toBe(-120);
-    expect(layout.operations["entry-1"]).toEqual({ x: baseX - 40, y: -56 });
+    expect(layout.scenarios["s1"]?.y).toBe(0);
+    expect(layout.operations["entry-1"]).toEqual({ x: baseX - 40, y: SCENARIO_CONTENT_TOP });
+    expect(layout.start.y).toBe(base.start.y);
+    expect(layout.final.y).toBe(base.final.y);
   });
 
   it("拖曳節點的連線 stub 超出左緣時也推動整欄左移", () => {

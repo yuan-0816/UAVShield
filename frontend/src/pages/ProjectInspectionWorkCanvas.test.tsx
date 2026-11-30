@@ -9,7 +9,7 @@ import type {
   InspectionConnection,
   InspectionScenario,
 } from "../api/inspectionWork";
-import { CANVAS_LAYOUT } from "./inspectionCanvasLayout";
+import { CANVAS_LAYOUT, SCENARIO_CONTENT_TOP } from "./inspectionCanvasLayout";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 
 // React Flow rendering makes these interaction tests heavier than average, and
@@ -1509,7 +1509,7 @@ function elementTranslate(element: HTMLElement): { x: number; y: number } {
   return { x: Number(match[1]), y: Number(match[2]) };
 }
 
-describe("檢測作業畫布情境框往左與往上成長（票 08）", () => {
+describe("檢測作業畫布情境框往左成長與上內距停止（票 08、票 20）", () => {
   type GrowthFlow = {
     onNodesChange?: (changes: unknown[]) => void;
     onNodeDragStop?: (
@@ -1579,7 +1579,7 @@ describe("檢測作業畫布情境框往左與往上成長（票 08）", () => {
     expect(elementTranslate(node).x).toBe(nodeAfter.x);
   });
 
-  it("節點往上拖時整欄上移，外層節點依新堆疊範圍置中", async () => {
+  it("節點往上拖時停在情境框上內距，框與外層節點不動", async () => {
     const api = mockInspectionApi();
     const user = userEvent.setup();
     renderTab();
@@ -1592,35 +1592,41 @@ describe("檢測作業畫布情境框往左與往上成長（票 08）", () => {
     const frameBefore = elementTranslate(frame);
     const startBefore = elementTranslate(start);
     const viewportBefore = viewportPosition();
+    const nodeBefore = elementTranslate(node);
 
     act(() => {
       capturedGrowth().onNodesChange?.([
         {
           type: "position",
           id: "node-2",
-          position: { x: elementTranslate(node).x, y: -100 },
+          position: { x: nodeBefore.x, y: -100 },
           dragging: true,
         },
       ]);
     });
 
-    await waitFor(() => expect(elementTranslate(frame).y).toBeLessThan(frameBefore.y));
-    const frameAfter = elementTranslate(frame);
-    expect(frameAfter.y).toBe(-164);
-    expect(elementTranslate(node).y).toBe(-100);
-    expect(elementTranslate(start).y).toBe(startBefore.y - 164);
+    // 票 20：往上不再推動整欄；節點停在標題列＋固定上內距。
+    await waitFor(() =>
+      expect(elementTranslate(node).y).toBe(frameBefore.y + SCENARIO_CONTENT_TOP),
+    );
+    expect(elementTranslate(frame).y).toBe(frameBefore.y);
+    expect(elementTranslate(start).y).toBe(startBefore.y);
     expect(viewportPosition()).toEqual(viewportBefore);
 
     act(() => {
       capturedGrowth().onNodeDragStop?.(null, {
         id: "node-2",
-        position: { x: elementTranslate(node).x, y: -100 },
+        position: { x: elementTranslate(node).x, y: elementTranslate(node).y },
       });
     });
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
-    // 放開後框仍留在上方，節點維持在指標放開的位置。
-    expect(elementTranslate(frame).y).toBe(-164);
-    expect(elementTranslate(node).y).toBe(-100);
+    const savedScenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    const saved = savedScenarios[0]?.nodes?.find((entry) => entry.node_id === "node-2");
+    // 保存的相對位置停在上內距，重新渲染不會跳回框外。
+    expect(saved?.position?.y).toBe(SCENARIO_CONTENT_TOP);
+    expect(elementTranslate(frame).y).toBe(frameBefore.y);
+    expect(elementTranslate(node).y).toBe(frameBefore.y + SCENARIO_CONTENT_TOP);
+    expect(viewportPosition()).toEqual(viewportBefore);
   });
 });
 

@@ -85,8 +85,12 @@ export type CanvasSize = { width: number; height: number };
 export type CanvasLayoutOptions = {
   nodeSizes?: Record<string, CanvasSize>;
   dragPositions?: Record<string, CanvasPoint>;
-  /** Left/top shift kept after a drop so a released frame stays where it grew. */
-  columnShift?: { left: number; top: number };
+  /** Left shift kept after a drop so a released frame stays where it grew.
+
+    Only the left edge can grow outwards; dragging upward no longer moves the
+    column (ticket 20), so there is no vertical component to keep.
+  */
+  columnShift?: { left: number };
 };
 
 export const CANVAS_LAYOUT = {
@@ -345,8 +349,12 @@ function placeScenario(
         : innerNodePosition(scenario.nodes, node.node_id).point;
     if (dragged !== undefined) {
       // Once the column cannot move further left, the node stops at the fixed
-      // padding instead of leaving the frame (ticket 08).
-      point = { x: Math.max(CANVAS_LAYOUT.scenarioPadding, point.x), y: point.y };
+      // padding instead of leaving the frame (ticket 08). The top edge never
+      // grows: the node stops at the first content row instead (ticket 20).
+      point = {
+        x: Math.max(CANVAS_LAYOUT.scenarioPadding, point.x),
+        y: Math.max(SCENARIO_CONTENT_TOP, point.y),
+      };
     }
     nodes[node.node_id] = point;
     const size =
@@ -387,16 +395,24 @@ export function clampScenarioNodeX(structure: WorkStructure, x: number): number 
   );
 }
 
-/** Dragged nodes (and their handle stubs) that still need padding to their left/top. */
-function scenarioDraggedExtent(
+/** Smallest absolute y a scenario node may reach: its frame's first content row.
+
+  The frame top never moves (ticket 20), so a node dragged above the top stops
+  at the fixed header plus padding instead of pushing the column upward.
+*/
+export function clampScenarioNodeY(scenarioTopY: number, y: number): number {
+  return Math.max(scenarioTopY + SCENARIO_CONTENT_TOP, y);
+}
+
+/** Leftmost dragged content (nodes and their handle stubs), or null if none. */
+function scenarioDraggedLeft(
   scenario: CanvasScenario,
   origin: CanvasPoint,
   options: CanvasLayoutOptions,
-): { left: number; top: number } | null {
+): number | null {
   const drag = options.dragPositions ?? {};
   const rects: Record<string, { position: CanvasPoint; size: CanvasSize }> = {};
   let left = Number.POSITIVE_INFINITY;
-  let top = Number.POSITIVE_INFINITY;
   let hasDragged = false;
   for (const node of scenario.nodes) {
     const size =
@@ -410,7 +426,6 @@ function scenarioDraggedExtent(
     rects[node.node_id] = { position, size };
     if (dragged !== undefined) {
       left = Math.min(left, position.x);
-      top = Math.min(top, position.y);
       hasDragged = true;
     }
   }
@@ -421,10 +436,7 @@ function scenarioDraggedExtent(
   if (edge.left !== null) {
     left = Math.min(left, edge.left);
   }
-  if (edge.top !== null) {
-    top = Math.min(top, edge.top);
-  }
-  return { left, top };
+  return left;
 }
 
 function stackPlacements(
@@ -444,59 +456,37 @@ function stackPlacements(
   return placed;
 }
 
-/** Left/top shift needed by dragged content, or kept from the last drop. */
+/** Left shift needed by dragged content, or kept from the last drop.
+
+  Only the left edge grows the whole column. The frame top stays at y=0 and a
+  node dragged above it stops at the fixed content top (ticket 20), so this
+  function never returns a vertical component.
+*/
 export function scenarioColumnShift(
   structure: WorkStructure,
   options: CanvasLayoutOptions = {},
-): { left: number; top: number } {
+): { left: number } {
   const scenarios = participatingScenarios(structure.scenarios);
   if (scenarios.length === 0) {
-    return { left: 0, top: 0 };
+    return { left: 0 };
   }
   const scenarioX = scenarioColumnX(structure);
   // First measure the unshifted column to learn how far dragged content reaches
-  // outside the left/top padding, then move the whole column by that amount.
+  // outside the left padding, then move the whole column by that amount.
   const preliminary = stackPlacements(scenarios, scenarioX, 0, options);
   let neededLeft = 0;
-  let neededTop = 0;
   preliminary.forEach(({ origin }, index) => {
     const scenario = scenarios[index];
     if (scenario === undefined) {
       return;
     }
-    const extent = scenarioDraggedExtent(scenario, origin, options);
-    if (extent === null) {
+    const left = scenarioDraggedLeft(scenario, origin, options);
+    if (left === null) {
       return;
     }
-    neededLeft = Math.max(neededLeft, CANVAS_LAYOUT.scenarioPadding - extent.left);
-    neededTop = Math.max(neededTop, SCENARIO_CONTENT_TOP - extent.top);
+    neededLeft = Math.max(neededLeft, CANVAS_LAYOUT.scenarioPadding - left);
   });
-  const left = Math.min(CANVAS_LAYOUT.columnGap, Math.max(0, neededLeft));
-  let top = Math.max(0, neededTop);
-  let placements = stackPlacements(scenarios, scenarioX - left, top === 0 ? 0 : -top, options);
-
-  // When an upper frame grows taller while the stack moves up, a lower frame can
-  // be pushed back down. Raise the whole stack until every dragged top is padded.
-  for (let attempt = 0; attempt < scenarios.length; attempt += 1) {
-    let extraTop = 0;
-    placements.forEach(({ origin }, index) => {
-      const scenario = scenarios[index];
-      if (scenario === undefined) {
-        return;
-      }
-      const extent = scenarioDraggedExtent(scenario, origin, options);
-      if (extent === null) {
-        return;
-      }
-      extraTop = Math.max(extraTop, SCENARIO_CONTENT_TOP - extent.top);
-    });
-    if (extraTop <= 0) {
-      break;
-    }
-    top += extraTop;
-    placements = stackPlacements(scenarios, scenarioX - left, -top, options);
-  }
-  return { left, top };
+  return { left: Math.min(CANVAS_LAYOUT.columnGap, Math.max(0, neededLeft)) };
 }
 
 export function buildCanvasLayout(
@@ -517,20 +507,14 @@ export function buildCanvasLayout(
   const hasDraggedNode = scenarios.some((scenario) =>
     scenario.nodes.some((node) => drag[node.node_id] !== undefined),
   );
-  const keptShift = options.columnShift ?? { left: 0, top: 0 };
+  const keptShift = options.columnShift ?? { left: 0 };
   // While a node is dragged, its absolute pointer position drives the shift, so
   // the frame can also shrink as the node moves back inside. After the drop the
   // same shift is kept in session state until the structure changes.
   const shiftLeft = hasDraggedNode
     ? baseShift.left
     : Math.min(CANVAS_LAYOUT.columnGap, Math.max(baseShift.left, keptShift.left));
-  const shiftUp = hasDraggedNode ? baseShift.top : Math.max(baseShift.top, keptShift.top);
-  const placements = stackPlacements(
-    scenarios,
-    scenarioX - shiftLeft,
-    shiftUp === 0 ? 0 : -shiftUp,
-    options,
-  );
+  const placements = stackPlacements(scenarios, scenarioX - shiftLeft, 0, options);
 
   let uniformWidth: number = CANVAS_LAYOUT.scenario.width;
   for (const { placement } of placements) {
@@ -560,6 +544,8 @@ export function buildCanvasLayout(
     scenarios.length > 0
       ? scenarioX - shiftLeft + uniformWidth + CANVAS_LAYOUT.columnGap
       : flowEndX + CANVAS_LAYOUT.columnGap;
+  // The stack top never moves: only leftward growth shifts the column and a
+  // dropped node keeps that left shift (tickets 08 and 20).
   const stackTop = placements[0]?.origin.y ?? 0;
   const lastPlacement = placements[placements.length - 1];
   const stackBottom =

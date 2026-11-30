@@ -1063,29 +1063,54 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   expect(clampNodeAfter.x).toBeGreaterThan(clampStart.x - 400);
   expect(await canvasTransform(page)).toEqual(viewportBefore);
 
-  // 往上拖：整欄情境框與後續情境一起上移，節點留在指標下並保存相對位置。
+  // 往上拖：節點停在情境框上內距，框頂、下方情境與外層節點都不移動（票 20）。
+  // 先往下拖讓節點離開上內距，再往上拖超過框頂，證明節點真的停在上內距。
   // 票 19：拖曳全程（含放開前）viewport transform 必須完全不變。
+  const saveRequest = () =>
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        response.url().includes("/api/inspection-work/work"),
+      { timeout: 20_000 },
+    );
+  const upZoom = (await canvasTransform(page)).zoom;
   const upStart = await boxOf(operations.nth(0));
   const upFrameBefore = await boxOf(frames.nth(0));
   const upSecondFrameBefore = await boxOf(frames.nth(1));
-  const savedUp = page.waitForResponse(
-    (response) =>
-      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
-    { timeout: 20_000 },
-  );
+  const startNode = page.locator(".react-flow__node:has(.inspection-canvas-node--start)");
+  const startNodeBefore = await boxOf(startNode);
+  const downSaved = saveRequest();
   await page.mouse.move(upStart.x + 6, upStart.y + 6);
   await page.mouse.down();
-  await page.mouse.move(upStart.x + 6, upStart.y + 6 - 120, { steps: 12 });
+  await page.mouse.move(upStart.x + 6, upStart.y + 6 + 120, { steps: 8 });
+  await page.waitForTimeout(200);
+  const downDuring = await boxOf(operations.nth(0));
+  expect(downDuring.y).toBeGreaterThan(upStart.y + 60);
+  expect(await canvasTransform(page)).toEqual(viewportBefore);
+  await page.mouse.up();
+  await downSaved;
+
+  const savedUp = saveRequest();
+  const upFrom = await boxOf(operations.nth(0));
+  await page.mouse.move(upFrom.x + 6, upFrom.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(upFrom.x + 6, upFrom.y + 6 - 300, { steps: 16 });
   const upDuring = await canvasTransform(page);
   expect(upDuring).toEqual(viewportBefore);
   await page.mouse.up();
+  await savedUp;
   await page.waitForTimeout(300);
   const upFrameAfter = await boxOf(frames.nth(0));
   const upSecondFrameAfter = await boxOf(frames.nth(1));
   const upNodeAfter = await boxOf(operations.nth(0));
-  expect(upFrameBefore.y - upFrameAfter.y).toBeGreaterThan(40);
-  expect(upSecondFrameBefore.y - upSecondFrameAfter.y).toBeGreaterThan(40);
-  expect(Math.abs(upNodeAfter.y - (upStart.y - 120))).toBeLessThanOrEqual(12);
+  const startNodeAfter = await boxOf(startNode);
+  // 框頂留在原位，節點停在標題列 48 + 上內距 16 = 64 個畫布單位。
+  expect(Math.abs(upFrameAfter.y - upFrameBefore.y)).toBeLessThanOrEqual(2);
+  expect(Math.abs(upSecondFrameAfter.y - upSecondFrameBefore.y)).toBeLessThanOrEqual(2);
+  expect(Math.abs(startNodeAfter.y - startNodeBefore.y)).toBeLessThanOrEqual(2);
+  expect(upNodeAfter.y - upFrameAfter.y).toBeGreaterThanOrEqual(64 * upZoom - 1);
+  expect(upNodeAfter.y - upFrameAfter.y).toBeLessThanOrEqual(64 * upZoom + 1);
+  expect(upNodeAfter.y).toBeGreaterThan(upFrom.y + 6 - 300 + 20);
   expect(await canvasTransform(page)).toEqual(viewportBefore);
 
   // 票 19：拖曳靠近畫布上緣不得觸發自動平移。情境框空白屬於畫布空白，
@@ -1131,7 +1156,8 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
     .flatMap((scenario) => scenario.nodes)
     .find((node) => node.node_id === draggedNodeId);
   expect(savedNode?.position?.x ?? 0).toBeGreaterThanOrEqual(16);
-  expect(savedNode?.position?.y ?? 0).toBeGreaterThanOrEqual(16);
+  // 票 20：往上拖曳不再保存負座標，相對 y 停在上內距 64。
+  expect(savedNode?.position?.y ?? 0).toBeGreaterThanOrEqual(64);
 
   // 一般空白拖曳形成框選。
   await page.keyboard.press("Escape");

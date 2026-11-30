@@ -50,6 +50,7 @@ import {
   buildInnerEdges,
   CANVAS_LAYOUT,
   clampScenarioNodeX,
+  clampScenarioNodeY,
   figureBlockHeight,
   nodeSize,
   participatingScenarios,
@@ -1401,11 +1402,9 @@ function CanvasFlow({
   const [measuredSizes, setMeasuredSizes] = useState<Record<string, CanvasSize>>({});
   // Session-only column origin shift: while a node is dragged the live pointer
   // position drives it, and after the drop the final shift is kept so the frame
-  // does not snap back to its old left/top edge (ticket 08).
-  const [columnShift, setColumnShift] = useState<{ left: number; top: number }>({
-    left: 0,
-    top: 0,
-  });
+  // does not snap back to its old left edge (ticket 08). The frame top never
+  // moves, so there is no vertical component (ticket 20).
+  const [columnShift, setColumnShift] = useState<{ left: number }>({ left: 0 });
   const layout = buildCanvasLayout(structure, {
     nodeSizes: measuredSizes,
     dragPositions,
@@ -1421,7 +1420,7 @@ function CanvasFlow({
     ),
   ].join("|");
   useEffect(() => {
-    setColumnShift({ left: 0, top: 0 });
+    setColumnShift({ left: 0 });
   }, [structureSignature]);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   // Delete commands remove the element without a selection-change event, so a
@@ -1933,9 +1932,14 @@ function CanvasFlow({
         // frame padding once that gap is exhausted (ticket 08). Storing the
         // clamped position keeps the drag under the pointer while there is
         // room and makes the saved relative position stay inside the frame.
+        // A node dragged above the frame stops at the fixed top padding and
+        // never moves the column upward (ticket 20).
+        const scenario = scenarioOfNode(structure, change.id);
+        const scenarioTop =
+          scenario === undefined ? 0 : layout.scenarios[scenario.scenario_id]?.y ?? 0;
         positions[change.id] = {
           x: clampScenarioNodeX(structure, change.position.x),
-          y: change.position.y,
+          y: clampScenarioNodeY(scenarioTop, change.position.y),
         };
       }
       if (change.type === "dimensions" && change.dimensions !== undefined) {
@@ -1977,8 +1981,9 @@ function CanvasFlow({
     if (appliedPositions[node.id] === undefined) {
       appliedPositions[node.id] = node.position;
     }
-    // Keep the frame at the same left/top edge after release; the live drag
-    // shift is recomputed from the final absolute positions (ticket 08).
+    // Keep the frame at the same left edge after release; the live drag shift is
+    // recomputed from the final absolute positions (ticket 08). The top edge
+    // never moves (ticket 20).
     setColumnShift(
       scenarioColumnShift(structure, {
         nodeSizes: measuredSizes,
@@ -2486,7 +2491,7 @@ function CanvasFlow({
         scenarioOptions={scenarioOptions}
         onLocateScenario={locateScenario}
         onAutoLayout={(scope) => {
-          setColumnShift({ left: 0, top: 0 });
+          setColumnShift({ left: 0 });
           onAutoLayout(scope);
         }}
         onAddScenario={onAddScenario}
