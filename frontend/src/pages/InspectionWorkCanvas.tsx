@@ -1764,11 +1764,11 @@ function CanvasFlow({
     const ids: string[] = [];
     let skipped = 0;
     for (const id of selectedIds) {
-      if (!presentIds.has(id)) {
-        continue;
-      }
       if (id === SYSTEM_START_ID || id === ADD_COMMON_STEP_ID) {
         skipped += 1;
+        continue;
+      }
+      if (!presentIds.has(id)) {
         continue;
       }
       if (structure.common_steps.some((step) => step.node_id === id)) {

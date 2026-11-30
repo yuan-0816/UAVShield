@@ -371,6 +371,15 @@ function driveChanges(changes: unknown[]): void {
   });
 }
 
+function driveEdgeChanges(changes: unknown[]): void {
+  const onEdgesChange = capturedFlow.current?.onEdgesChange as
+    ((changes: unknown[]) => void) | undefined;
+  expect(onEdgesChange).toBeTypeOf("function");
+  act(() => {
+    onEdgesChange?.(changes);
+  });
+}
+
 function scenariosOfPut(index: number, putBodies: Record<string, unknown>[]): InspectionScenario[] {
   return (putBodies[index]?.["scenarios"] ?? []) as InspectionScenario[];
 }
@@ -656,35 +665,52 @@ describe("畫布工具列", () => {
     expect(nodeInPut(1, api.putBodies, "entry")?.text).toBe("開始執行");
   });
 
-  it("Ctrl+A 選取全部、Esc 清除，Delete 只刪除單一選取項目", async () => {
+  it("Ctrl+A 選取全部、Esc 清除，Delete 批次刪除並一次復原", async () => {
     const api = mockInspectionApi({ scenarios: sparesScenario() });
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
 
-    // 單一空白節點可直接用 Delete 刪除。
-    driveChanges([{ type: "select", id: "spare-1", selected: true }]);
-    expect(flowNodeProps("spare-1")?.selected).toBe(true);
-    await user.keyboard("{Delete}");
-    await waitFor(() => expect(api.deletes).toHaveLength(1));
-    await waitFor(() =>
-      expect(document.querySelector('.react-flow__node[data-id="spare-1"]')).toBeNull(),
-    );
-
-    // 多選時 Delete 不執行任何批次刪除。
-    driveChanges([
-      { type: "select", id: "entry", selected: true },
-      { type: "select", id: "spare-2", selected: true },
-    ]);
+    // Ctrl+A 選取目前畫布所有情境節點。
+    await user.keyboard("{Control>}a{/Control}");
     expect(flowNodeProps("entry")?.selected).toBe(true);
+    expect(flowNodeProps("spare-1")?.selected).toBe(true);
     expect(flowNodeProps("spare-2")?.selected).toBe(true);
-    await user.keyboard("{Delete}");
-    expect(api.deletes).toHaveLength(1);
-    expect(document.querySelector('.react-flow__node[data-id="spare-2"]')).not.toBeNull();
 
-    // Ctrl+A 選取目前畫布節點，Esc 清除選取。
-    driveChanges([{ type: "select", id: "entry", selected: false }]);
-    expect(flowNodeProps("entry")?.selected).toBe(false);
+    // 多選再加入一條連線與不可刪除的系統入口，Delete 一次處理整個選取。
+    driveEdgeChanges([{ type: "select", id: "conn-1", selected: true }]);
+    driveChanges([
+      { type: "select", id: "system-start", selected: true },
+      { type: "select", id: "system-add-common-step", selected: true },
+    ]);
+    await user.keyboard("{Delete}");
+
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(api.deletes).toHaveLength(0);
+    expect(nodesOfPut(0, api.putBodies)).toHaveLength(0);
+    expect(scenariosOfPut(0, api.putBodies)[0]?.connections ?? []).toHaveLength(0);
+    expect(document.querySelector('.react-flow__node[data-id="entry"]')).toBeNull();
+    expect(document.querySelector('.react-flow__node[data-id="spare-2"]')).toBeNull();
+    expect(
+      await screen.findByText("已略過 2 個不可刪除的項目，其他選取內容已刪除。"),
+    ).toBeInTheDocument();
+
+    // 批次刪除只建立一個復原命令：Ctrl+Z 一次還原所有節點與連線。
+    await waitFor(() => expect(screen.getByText("已儲存")).toBeInTheDocument());
+    await user.keyboard("{Control>}z{/Control}");
+    await waitFor(() => expect(api.putBodies).toHaveLength(2));
+    expect(nodesOfPut(1, api.putBodies).map((node) => node.node_id)).toEqual([
+      "entry",
+      "spare-1",
+      "spare-2",
+    ]);
+    expect(scenariosOfPut(1, api.putBodies)[0]?.connections ?? []).toHaveLength(2);
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="entry"]')).not.toBeNull(),
+    );
+    expect(document.querySelectorAll(".react-flow__node.selected")).toHaveLength(0);
+
+    // Esc 仍會清除選取。
     await user.keyboard("{Control>}a{/Control}");
     expect(flowNodeProps("entry")?.selected).toBe(true);
     expect(flowNodeProps("spare-2")?.selected).toBe(true);

@@ -98,3 +98,38 @@ TimeoutError: page.waitForResponse: Timeout 20000ms exceeded while waiting for e
 - 批次刪除直接修改本地快照再自動儲存；若後端驗證失敗（例如圖組引用衝突），畫面會先顯示刪除結果，但保存失敗訊息會沿用既有自動儲存錯誤呈現，不會回滾畫面。
 - 情境第一個操作步驟的不可刪提示仍屬票 18；本票只跳過系統起始點與空白共用步驟入口。
 - 批次刪除會依後端單刪規則改接線性操作節點；被刪除的判斷或結果節點分支直接移除，不另建立替代連線。
+
+### Review fix（2026-11-30，合併票 19 後）
+
+整合分支 `c833727` 併入後，`ProjectInspectionWorkCanvasToolbar.test.tsx` 仍保留舊契約「多選 Delete 不批次刪除」。已改寫為批次刪除契約，並補上系統入口略過驗證。
+
+紅燈（改寫前，舊斷言與票 17 實作衝突）：
+
+```
+cd frontend
+npx vitest run src/pages/ProjectInspectionWorkCanvasToolbar.test.tsx -t "Esc 清除"
+```
+
+```
+FAIL ... > Ctrl+A 選取全部、Esc 清除，Delete 只刪除單一選取項目
+AssertionError: expected null not to be null
+  expect(document.querySelector('.react-flow__node[data-id="spare-2"]')).not.toBeNull();
+```
+
+改寫內容：
+
+- `Ctrl+A` 後按 Delete 一次刪除所有可刪情境節點。
+- 同時選取連線、`system-start` 與 `system-add-common-step`，斷言不可刪系統入口被跳過並顯示「已略過 2 個不可刪除的項目，其他選取內容已刪除。」
+- 斷言只送出一次 PUT、沒有 DELETE 請求、選取清空。
+- 一次 Ctrl+Z 還原所有節點與連線，選取仍保持清空。
+- 保留 Ctrl+A 後按 Esc 清除選取的覆蓋。
+
+同時修正 `deleteSelection()` 的略過判斷順序：`system-start` 不在 `presentIds` 內，原本會先被視為 stale id 而略過計數；改為先判斷系統入口再檢查是否仍存在，讓略過提示能正確計數。
+
+綠燈：
+
+- `npx vitest run src/pages/ProjectInspectionWorkCanvasToolbar.test.tsx`：14 passed。
+- `npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx`：48 passed。
+- `npx tsc --noEmit`：通過。
+- `pnpm build`：通過。
+- `npx playwright test e2e/formal-inspection-tracer.spec.ts -g "選取節點與連線後按 Delete 刪除"`：1 passed（8123 埠被佔用，以暫時 8124 設定檔執行，設定檔已刪除）。
