@@ -314,16 +314,21 @@ function ModeSwitcher({
   );
 }
 
-/** 工作台的兩個 portal 目標：頁首控制列與右側素材工具面板。
+/** 工作台的 portal 目標：頁首控制列、頁首訊息列與右側素材工具面板。
 
-  由工作台層建立、作業層直接讀取，避免同一對 host 沿著 WorkPane → WorkEditor
-  逐層轉發（票 35）。 */
+  由工作台層建立、作業層直接讀取，避免同一組 host 沿著 WorkPane → WorkEditor
+  逐層轉發（票 35、票 16）。 */
 type WorkbenchHosts = {
   controls: HTMLElement | null;
+  messages: HTMLElement | null;
   side: HTMLElement | null;
 };
 
-const WorkbenchHostsContext = createContext<WorkbenchHosts>({ controls: null, side: null });
+const WorkbenchHostsContext = createContext<WorkbenchHosts>({
+  controls: null,
+  messages: null,
+  side: null,
+});
 
 export function ProjectInspectionWorkTab({
   projectPath,
@@ -352,6 +357,8 @@ export function ProjectInspectionWorkTab({
   const [sideHost, setSideHost] = useState<HTMLElement | null>(null);
   // 頁首控制列容器：模式、對象、儲存狀態與低頻操作都收在同一列（票 35）。
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
+  // 頁首訊息列容器：畫布資訊與錯誤訊息改由作業頁首承載（票 16）。
+  const [messagesHost, setMessagesHost] = useState<HTMLElement | null>(null);
   const panels = useWorkspacePanelsState();
   const wide = useMediaQuery(WIDE_LAYOUT_QUERY);
   const layoutMode = panels.compact ? "compact" : wide ? "wide" : "standard";
@@ -430,7 +437,11 @@ export function ProjectInspectionWorkTab({
     panels.activeOverlay === "items" ? " is-items-overlay-active" : "",
   ].join("");
 
-  const hosts: WorkbenchHosts = { controls: controlsHost, side: sideHost };
+  const hosts: WorkbenchHosts = {
+    controls: controlsHost,
+    messages: messagesHost,
+    side: sideHost,
+  };
   const targetLabel = selection === null ? "" : t(`inspectionWork.targets.${selection.target}`);
   const heading =
     selectedItem === null
@@ -456,6 +467,8 @@ export function ProjectInspectionWorkTab({
             </h2>
             {/* 模式、對象、儲存狀態與低頻操作由作業層 portal 進這一列。 */}
             <div className="inspection-work-header__controls" ref={setControlsHost} />
+            {/* 畫布資訊與錯誤訊息由作業層 portal 進標題／控制列下方的全寬列。 */}
+            <div className="inspection-work-header__messages" ref={setMessagesHost} />
           </header>
         )}
 
@@ -985,7 +998,11 @@ function WorkEditor({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { controls: controlsHost, side: sideHost } = useContext(WorkbenchHostsContext);
+  const {
+    controls: controlsHost,
+    messages: messagesHost,
+    side: sideHost,
+  } = useContext(WorkbenchHostsContext);
   const [note, setNote] = useState(work.note);
   const [mode, setMode] = useState<PeriodMode>(work.period ? "custom" : "inherit");
   const [periodStart, setPeriodStart] = useState<string | null>(work.period?.start ?? null);
@@ -2675,9 +2692,35 @@ function WorkEditor({
     </>
   );
 
+  // 畫布層級的資訊與錯誤訊息：顯示在作業頁首的全寬緊湊列，不再佔用畫布底部
+  // 而被浮動工具列遮住（票 16）。沿用既有 Alert 語意與 i18n 文字。
+  const headerMessages = (
+    <>
+      {infoMessage !== null && (
+        <Alert
+          type="info"
+          message={infoMessage}
+          showIcon
+          closable
+          onClose={() => setInfoMessage(null)}
+        />
+      )}
+      {commandError !== null && (
+        <Alert
+          type="error"
+          message={commandError}
+          showIcon
+          closable
+          onClose={() => setCommandError(null)}
+        />
+      )}
+    </>
+  );
+
   return (
     <div className="inspection-work-editor">
       {controlsHost !== null ? createPortal(headerControls, controlsHost) : headerControls}
+      {messagesHost !== null ? createPortal(headerMessages, messagesHost) : null}
       {phase === "failed" && error !== null && (
         <Alert
           type="error"
@@ -2720,7 +2763,6 @@ function WorkEditor({
       <InspectionWorkCanvas
         structure={structure}
         fieldErrors={fieldErrors}
-        commandError={commandError}
         commandsBlocked={commandsBlocked}
         focusScenarioId={focusScenarioId}
         flowProblems={flowProblems}
@@ -2731,7 +2773,6 @@ function WorkEditor({
         commonFieldValues={commonFieldValues}
         figureActions={figureActions}
         judgment={{ result: workingResult, missing: canvasMissing }}
-        onDismissCommandError={() => setCommandError(null)}
         onFieldValueInput={fieldValueInput}
         onFieldValueCommit={commitFieldValues}
         onCreateField={createField}
@@ -2761,8 +2802,6 @@ function WorkEditor({
         onReconnect={reconnectNode}
         onDeleteConnection={deleteConnection}
         onMoveNodes={moveNodes}
-        infoMessage={infoMessage}
-        onDismissInfo={() => setInfoMessage(null)}
         canUndo={canUndoCanvasHistory(historyRef.current)}
         canRedo={canRedoCanvasHistory(historyRef.current)}
         onUndo={undoCanvasCommand}

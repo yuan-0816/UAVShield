@@ -247,6 +247,41 @@ async function boxOf(
   return box;
 }
 
+/** 票 16：畫布訊息改由作業頁首承載，必須可見、未被工具列遮住且可關閉。 */
+async function expectHeaderMessage(page: Page, text: string): Promise<Locator> {
+  const alert = workHeader(page).getByRole("alert").filter({ hasText: text });
+  await expect(alert).toBeVisible();
+  const state = await alert.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const topmost = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return {
+      inHeader: element.closest(".inspection-work-header") !== null,
+      onTop: topmost === element || element.contains(topmost),
+      closable: element.querySelector("button") !== null,
+    };
+  });
+  expect(state.inHeader, "訊息位於作業頁首").toBe(true);
+  expect(state.onTop, "訊息未被工具列或其他覆蓋物遮住").toBe(true);
+  expect(state.closable, "訊息仍可關閉").toBe(true);
+  const alertBox = await boxOf(alert);
+  const toolbarBox = await boxOf(toolbarOf(page));
+  const overlapsToolbar =
+    alertBox.x < toolbarBox.x + toolbarBox.width - 1 &&
+    alertBox.x + alertBox.width > toolbarBox.x + 1 &&
+    alertBox.y < toolbarBox.y + toolbarBox.height - 1 &&
+    alertBox.y + alertBox.height > toolbarBox.y + 1;
+  expect(overlapsToolbar, "訊息與浮動工具列不重疊").toBe(false);
+  const scroll = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+    scrollHeight: document.documentElement.scrollHeight,
+    clientHeight: document.documentElement.clientHeight,
+  }));
+  expect(scroll.scrollWidth, "水平捲軸").toBeLessThanOrEqual(scroll.clientWidth);
+  expect(scroll.scrollHeight, "垂直捲軸").toBeLessThanOrEqual(scroll.clientHeight);
+  return alert;
+}
+
 /** 從元素左上角的非互動內距拖曳，模擬檢測人員直接抓住節點表面。 */
 async function dragSurfaceBy(
   page: Page,
@@ -387,12 +422,14 @@ async function completeMinimalWork(
   );
 
   await expect(toolbar.getByRole("button", { name: "流程問題 0" })).toBeVisible();
+  const headerBefore = await boxOf(workHeader(page));
   await commandResponse(page, "/api/inspection-work/complete", () =>
     toolbar.getByRole("button", { name: "完成檢測" }).click(),
   );
-  await expect(
-    page.getByRole("alert").filter({ hasText: "完成檢測成功，本作業已鎖定" }),
-  ).toBeVisible();
+  await expectHeaderMessage(page, "完成檢測成功，本作業已鎖定");
+  // 訊息出現時頁首增高、畫布相應縮短，文件仍不得產生捲軸。
+  const headerAfter = await boxOf(workHeader(page));
+  expect(headerAfter.height, "訊息出現後頁首增高").toBeGreaterThan(headerBefore.height);
 }
 
 test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持久化與重開鎖定", async ({
@@ -682,9 +719,14 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await commandResponse(page, "/api/inspection-work/complete", () =>
     toolbar.getByRole("button", { name: "完成檢測" }).click(),
   );
+  const completionAlert = await expectHeaderMessage(page, "完成檢測成功，本作業已鎖定");
+  const headerWithMessage = await boxOf(workHeader(page));
+  await completionAlert.getByRole("button").click();
   await expect(
     page.getByRole("alert").filter({ hasText: "完成檢測成功，本作業已鎖定" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  const headerAfterDismiss = await boxOf(workHeader(page));
+  expect(headerAfterDismiss.height, "關閉訊息後頁首縮回").toBeLessThan(headerWithMessage.height);
   await expect(toolbar.getByRole("button", { name: "重新開啟檢測" })).toBeVisible();
   await expect(toolbar.getByRole("button", { name: "完成檢測" })).toHaveCount(0);
   await expect(toolsSection.getByRole("radio", { name: "使用工具", exact: true })).toBeDisabled();
@@ -754,9 +796,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await commandResponse(page, "/api/inspection-work/complete", () =>
     toolbar.getByRole("button", { name: "完成檢測" }).click(),
   );
-  await expect(
-    page.getByRole("alert").filter({ hasText: "完成檢測成功，本作業已鎖定" }),
-  ).toBeVisible();
+  await expectHeaderMessage(page, "完成檢測成功，本作業已鎖定");
   await expect(inspectionNav.getByRole("button", { name: /機體盤查/ })).toContainText("UAV 已完成");
 
   await gotoSection(page, "總覽");

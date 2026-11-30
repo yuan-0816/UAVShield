@@ -22,7 +22,7 @@ import type {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
-import { Alert, Button, Dropdown, Input, Modal, Radio, Tooltip } from "antd";
+import { Button, Dropdown, Input, Modal, Radio, Tooltip } from "antd";
 import type { MenuProps } from "antd";
 import {
   useEffect,
@@ -1252,7 +1252,6 @@ export type InspectionWorkCanvasProps = {
   judgment: { result: InspectionResultType; missing: string[] };
   /** Validation issues keyed by backend field path, e.g. scenarios.0.name. */
   fieldErrors: Record<string, string>;
-  commandError: string | null;
   commandsBlocked: boolean;
   focusScenarioId: string | null;
   /** Live flow problems of the current structure (ticket 08). */
@@ -1266,7 +1265,6 @@ export type InspectionWorkCanvasProps = {
   commonFieldValues: Record<string, string>;
   /** Figure group actions owned by the work editor (ticket 17). */
   figureActions: FigureActions;
-  onDismissCommandError: () => void;
   onFieldValueInput: (scope: FieldValueScope, fieldId: string, value: string) => void;
   onFieldValueCommit: () => void;
   onCreateField: (scope: FieldValueScope, name: string) => Promise<string>;
@@ -1300,8 +1298,6 @@ export type InspectionWorkCanvasProps = {
   onReconnect: (scenarioId: string, connectionId: string, candidate: NormalizedConnection) => void;
   onDeleteConnection: (scenarioId: string, connectionId: string) => void;
   onMoveNodes: (moves: CanvasNodeMove[]) => void;
-  infoMessage: string | null;
-  onDismissInfo: () => void;
   /** Session undo/redo of canvas commands; history lives in the page (ticket 09). */
   canUndo: boolean;
   canRedo: boolean;
@@ -1336,7 +1332,6 @@ function CanvasFlow({
   structure,
   judgment,
   fieldErrors,
-  commandError,
   commandsBlocked,
   focusScenarioId,
   flowProblems,
@@ -1346,7 +1341,6 @@ function CanvasFlow({
   commonFields,
   commonFieldValues,
   figureActions,
-  onDismissCommandError,
   onFieldValueInput,
   onFieldValueCommit,
   onCreateField,
@@ -1374,8 +1368,6 @@ function CanvasFlow({
   onReconnect,
   onDeleteConnection,
   onMoveNodes,
-  infoMessage,
-  onDismissInfo,
   canUndo,
   canRedo,
   onUndo,
@@ -2433,18 +2425,6 @@ function CanvasFlow({
         locked={locked}
         onReopenInspection={onReopenInspection}
       />
-      {infoMessage !== null && (
-        <Alert type="info" message={infoMessage} showIcon closable onClose={onDismissInfo} />
-      )}
-      {commandError !== null && (
-        <Alert
-          type="error"
-          message={commandError}
-          showIcon
-          closable
-          onClose={onDismissCommandError}
-        />
-      )}
       {removedOpen && (
         <Modal
           open
