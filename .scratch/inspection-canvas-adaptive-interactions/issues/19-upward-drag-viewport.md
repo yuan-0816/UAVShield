@@ -97,14 +97,30 @@
   埠 8131 與獨立資料目錄；等同同一份正式瀏覽器流程）
   → 6 passed（1.2m）。
 
+### 合併後驗證
+
+分支已合併 `inspection-canvas-adaptive-interactions`（合併進來的最新提交為票 17
+`0071d4a feat: batch delete selected canvas nodes and connections`），無衝突。
+
+- `npx tsc --noEmit` → 通過。
+- `pnpm build` → 成功。
+- `npx playwright test e2e/formal-inspection-tracer.spec.ts`（同上的 8131 暫存設定）
+  → 6 passed。
+- `npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx` → 48 passed。
+- `npx vitest run src/pages/ProjectInspectionWorkCanvasToolbar.test.tsx`
+  → 13 passed、1 failed。失敗的是票 17 合併帶來的既有測試
+  「Ctrl+A 選取全部、Esc 清除，Delete 只刪除單一選取項目」，它在
+  `0071d4a`（未含本票提交）上同樣失敗：該測試仍斷言多選 Delete 不會批次刪除，
+  與票 17 已實作的批次刪除契約衝突，屬票 17 的測試債，不由本票修改。
+
 ### 限制
 
 - 8123 埠在本機被其他工作樹的 E2E 伺服器佔用，最終瀏覽器驗證以 8131 的暫存設定
   執行；暫存設定與診斷用 spec 未納入提交。
 - 依賴 React Flow 12.12.1 的 `autoPanOnSelection` prop 名稱；升級 React Flow 時
   需重新確認此 prop 仍存在。
-- 既有的「拖回內側」斷言在負載高時曾出現時序性失敗（與本票改動無關），本次完整
-  執行 6 個測試皆通過。
+- 合併後的整合分支仍有一個票 17 的過時元件測試失敗（見上），需由票 17 更新該
+  測試的批次刪除預期。
 
 ## Comments
 
