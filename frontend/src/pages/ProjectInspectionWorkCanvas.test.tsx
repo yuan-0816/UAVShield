@@ -1969,44 +1969,103 @@ describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
     }
   });
 
-  it("多選時 Delete 不執行批次刪除", async () => {
+  it("多選節點後按 Delete 一次刪除全部，只送出一次儲存且一次復原全部還原", async () => {
     const api = mockInspectionApi();
     api.server.scenarios = [
       scenarioOf(
         [
           { node_id: "entry-1", kind: "operation", text: "" },
           { node_id: "op-2", kind: "operation", text: "" },
-          {
-            node_id: "decision-1",
-            kind: "decision",
-            text: "",
-            question: "",
-            options: [
-              { option_id: "opt-1", text: "" },
-              { option_id: "opt-2", text: "" },
-            ],
-          },
+          { node_id: "op-3", kind: "operation", text: "" },
         ],
-        [edgeOf("conn-1", "entry-1", "op-2"), edgeOf("conn-2", "op-2", "decision-1")],
+        [edgeOf("conn-1", "entry-1", "op-2"), edgeOf("conn-2", "op-2", "op-3")],
       ),
     ];
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
 
-    await selectBySurface("op-2");
-    await user.keyboard("{Control>}a{/Control}");
+    const flow = capturedFlow.current as {
+      onNodesChange?: (changes: unknown[]) => void;
+    } | null;
+    act(() => {
+      flow?.onNodesChange?.([
+        { type: "select", id: "op-2", selected: true },
+        { type: "select", id: "op-3", selected: true },
+      ]);
+    });
     await waitFor(() =>
-      expect(document.querySelectorAll(".react-flow__node.selected").length).toBe(3),
+      expect(document.querySelectorAll(".react-flow__node.selected")).toHaveLength(2),
     );
+
     await user.keyboard("{Delete}");
 
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
     expect(api.posts).toHaveLength(0);
-    expect(api.putBodies).toHaveLength(0);
-    expect(document.querySelectorAll(".react-flow__node.selected")).toHaveLength(3);
+    const saved = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    expect(saved[0]?.nodes?.map((node) => node.node_id)).toEqual(["entry-1"]);
+    expect(saved[0]?.connections ?? []).toHaveLength(0);
+    await waitFor(() => {
+      expect(document.querySelector('.react-flow__node[data-id="op-2"]')).toBeNull();
+      expect(document.querySelector('.react-flow__node[data-id="op-3"]')).toBeNull();
+    });
+    expect(document.querySelectorAll(".react-flow__node.selected")).toHaveLength(0);
+
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+
+    await waitFor(() => expect(api.putBodies).toHaveLength(2), { timeout: 3000 });
+    const restored = api.putBodies[1]?.["scenarios"] as InspectionScenario[];
+    expect(restored[0]?.nodes?.map((node) => node.node_id)).toEqual([
+      "entry-1",
+      "op-2",
+      "op-3",
+    ]);
+    expect(restored[0]?.connections ?? []).toHaveLength(2);
   });
 
-  it("節點與不可刪除的新增入口多選時 Delete 不刪除節點", async () => {
+  it("多選節點與連線時一次刪除混合選取的所有可刪項目", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf(
+        [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "op-2", kind: "operation", text: "" },
+          { node_id: "op-3", kind: "operation", text: "" },
+        ],
+        [edgeOf("conn-1", "entry-1", "op-2"), edgeOf("conn-2", "op-2", "op-3")],
+      ),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const flow = capturedFlow.current as {
+      onNodesChange?: (changes: unknown[]) => void;
+      onEdgesChange?: (changes: unknown[]) => void;
+    } | null;
+    act(() => {
+      flow?.onNodesChange?.([{ type: "select", id: "op-3", selected: true }]);
+      flow?.onEdgesChange?.([{ type: "select", id: "conn-1", selected: true }]);
+    });
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="op-3"]')).toHaveClass("selected"),
+    );
+
+    await user.keyboard("{Delete}");
+
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(api.posts).toHaveLength(0);
+    const saved = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    expect(saved[0]?.nodes?.map((node) => node.node_id)).toEqual(["entry-1", "op-2"]);
+    expect(saved[0]?.connections ?? []).toHaveLength(0);
+    await waitFor(() => {
+      expect(document.querySelector('.react-flow__node[data-id="op-3"]')).toBeNull();
+      expect(document.querySelector('.react-flow__edge[data-id="conn-1"]')).toBeNull();
+    });
+    expect(document.querySelectorAll(".react-flow__node.selected")).toHaveLength(0);
+  });
+
+  it("多選包含不可刪除的新增入口時跳過該項，其他節點仍刪除並顯示提示", async () => {
     const api = mockInspectionApi();
     api.server.common_steps = [];
     api.server.scenarios = [
@@ -2034,9 +2093,19 @@ describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
 
     await user.keyboard("{Delete}");
 
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
     expect(api.posts).toHaveLength(0);
-    expect(api.putBodies).toHaveLength(0);
-    expect(document.querySelector('.react-flow__node[data-id="op-2"]')).not.toBeNull();
+    const saved = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    expect(saved[0]?.nodes?.map((node) => node.node_id)).toEqual(["entry-1"]);
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="op-2"]')).toBeNull(),
+    );
+    expect(
+      document.querySelector('.react-flow__node[data-id="system-add-common-step"]'),
+    ).not.toBeNull();
+    expect(
+      await screen.findByText("已略過 1 個不可刪除的項目，其他選取內容已刪除。"),
+    ).toBeInTheDocument();
   });
 
   it("刪除連線後再選取節點，Delete 仍只刪除該節點", async () => {

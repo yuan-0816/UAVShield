@@ -1700,12 +1700,34 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
   expect(stepWork.common_steps).toHaveLength(0);
   await expect(stepNode).toHaveCount(0);
 
-  // 多選時 Delete 不執行批次刪除。
+  // 票 17：多選後 Delete 一次刪除所有可刪節點，只送一次儲存；Ctrl+Z 一次全部還原。
+  await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();
   await page.keyboard.press("Control+a");
   await expect.poll(() => page.locator(".react-flow__node.selected").count()).toBeGreaterThan(1);
+  const batchSaved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
   await page.keyboard.press("Delete");
-  await page.waitForTimeout(600);
-  expect(await page.locator(".react-flow__node.selected").count()).toBeGreaterThan(1);
+  const batchWork = (await (await batchSaved).json()) as {
+    scenarios: Array<{ nodes: Array<{ node_id: string }> }>;
+  };
+  expect(batchWork.scenarios[0]?.nodes ?? []).toHaveLength(0);
+  await expect(operationNode).toHaveCount(0);
+  await expect(page.locator(".react-flow__node.selected")).toHaveCount(0);
+
+  await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();
+  const batchRestored = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
+  await page.keyboard.press("Control+z");
+  const restoredBatch = (await (await batchRestored).json()) as {
+    scenarios: Array<{ nodes: Array<{ node_id: string }> }>;
+  };
+  expect(restoredBatch.scenarios[0]?.nodes.map((node) => node.node_id)).toContain(operationNodeId);
   await expect(operationNode).toHaveCount(1);
 
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
