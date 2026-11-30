@@ -210,6 +210,18 @@ function expectNoDocumentScroll(scroll: DocumentScroll, viewport: { width: numbe
   );
 }
 
+type Box = { x: number; y: number; width: number; height: number };
+
+/** 兩個浮層的重疊判定；1px 容差避免次像素邊界誤判（票 16）。 */
+function overlaps(a: Box, b: Box): boolean {
+  return (
+    a.x < b.x + b.width - 1 &&
+    a.x + a.width > b.x + 1 &&
+    a.y < b.y + b.height - 1 &&
+    a.y + a.height > b.y + 1
+  );
+}
+
 /** 專案入口在 1080px 以下收進「工作區選單」，寬度足夠時直接是單列導覽。
   兩字中文標籤依 `docs/engineering/frontend.md` 預設用模糊比對。 */
 async function switchSection(
@@ -462,15 +474,45 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
     const materialPositionNow = await page
       .locator(".material-panel")
       .evaluate((element) => window.getComputedStyle(element).position);
+    const toolBoxNow = await toolbar.boundingBox();
+    expect(toolBoxNow, "浮動工具列").not.toBeNull();
     if (materialPositionNow === "absolute") {
       const materialBox = await page.locator(".material-panel").boundingBox();
-      const toolBoxNow = await toolbar.boundingBox();
       expect(materialBox, "素材與工具覆蓋面板").not.toBeNull();
       expect(
         (toolBoxNow?.x ?? 0) + (toolBoxNow?.width ?? 0) <=
           (materialBox?.x ?? Number.POSITIVE_INFINITY) + 1,
         `工具列不得被素材覆蓋面板蓋住 @${viewport.width}px`,
       ).toBe(true);
+    }
+
+    // 票 16：常駐覆蓋物在任何支援寬度都不得互相遮擋。圖例、空情境提示、
+    // 工具列與素材覆蓋面板四者兩兩檢查；幾何判定用實際 bounding box。
+    const legendBox = await page.locator(".inspection-work-canvas__legend").boundingBox();
+    const hintBox = await page.locator(".inspection-work-canvas__hint").boundingBox();
+    expect(legendBox, `路徑圖例 @${viewport.width}px`).not.toBeNull();
+    expect(hintBox, `空情境提示 @${viewport.width}px`).not.toBeNull();
+    if (legendBox !== null && hintBox !== null && toolBoxNow !== null) {
+      expect(overlaps(legendBox, toolBoxNow), `圖例與工具列重疊 @${viewport.width}px`).toBe(false);
+      expect(overlaps(hintBox, toolBoxNow), `空情境提示與工具列重疊 @${viewport.width}px`).toBe(
+        false,
+      );
+      expect(overlaps(legendBox, hintBox), `圖例與空情境提示重疊 @${viewport.width}px`).toBe(
+        false,
+      );
+      if (materialPositionNow === "absolute") {
+        const panelBoxForOverlay = await page.locator(".material-panel").boundingBox();
+        if (panelBoxForOverlay !== null) {
+          expect(
+            overlaps(legendBox, panelBoxForOverlay),
+            `圖例被素材覆蓋面板蓋住 @${viewport.width}px`,
+          ).toBe(false);
+          expect(
+            overlaps(hintBox, panelBoxForOverlay),
+            `空情境提示被素材覆蓋面板蓋住 @${viewport.width}px`,
+          ).toBe(false);
+        }
+      }
     }
 
     // 精簡版：開啟測項導覽時，工具列不得被左側覆蓋面板遮住（票 35 驗收 7）。

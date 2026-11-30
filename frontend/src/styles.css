@@ -1003,6 +1003,25 @@ body {
   gap: 10px;
 }
 
+/* 票 16：畫布訊息列佔滿頁首可用寬度，位於標題與控制列下方；沒有訊息時
+   不佔高度，訊息出現時頁首增高、畫布相應縮短。 */
+.inspection-work-header__messages {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.inspection-work-header__messages:empty {
+  display: none;
+}
+
+.inspection-work-header__messages .ant-alert {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
 .inspection-work-header__target {
   margin: 0;
   color: var(--ink);
@@ -2643,9 +2662,38 @@ body:has(.app-shell--project) {
   outline-color: var(--teal);
 }
 
-/* 浮動工具列改為底部置中後，路徑圖例上移一層，兩者不再重疊（票 35）。 */
+/* 浮動工具列改為底部置中後，路徑圖例上移一層，兩者不再重疊（票 35）。
+   窄畫布工具列可換成兩列，圖例再抬高避免被第二列蓋住（票 16）。 */
 .inspection-work-canvas__legend.react-flow__panel.bottom {
   bottom: 72px;
+}
+
+@media (max-width: 1320px) {
+  .inspection-work-canvas__legend.react-flow__panel.bottom {
+    bottom: 124px;
+  }
+
+  /* 素材覆蓋面板在右側時，空情境提示與工具列同步左移，避免被面板遮住（票 16）。
+     React Flow 的 top.center 規則同權重且較晚載入，這裡再多一層類別。 */
+  .inspection-work-canvas__hint.react-flow__panel.top.center {
+    left: calc(50% - 165px);
+  }
+}
+
+@media (max-width: 900px) {
+  /* 測項導覽覆蓋面板在左側時，圖例與提示改靠右側可用區域（票 16）。 */
+  .workbench-layout-a.is-items-overlay-active:not(.is-item-navigation-closed)
+    > .inspection-canvas-shell
+    .inspection-work-canvas__legend.react-flow__panel.bottom {
+    right: 16px;
+    left: auto;
+  }
+
+  .workbench-layout-a.is-items-overlay-active:not(.is-item-navigation-closed)
+    > .inspection-canvas-shell
+    .inspection-work-canvas__hint.react-flow__panel.top.center {
+    left: calc(50% + 179px);
+  }
 }
 
 .project-overview-bar-fill {

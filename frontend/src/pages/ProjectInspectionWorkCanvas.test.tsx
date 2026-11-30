@@ -104,6 +104,7 @@ function initialServerWork(): ServerWork {
 
 type ApiMockOptions = {
   onPut?: (body: Record<string, unknown>, server: ServerWork) => Response | null;
+  onPost?: (url: string, body: Record<string, unknown>) => Response | null;
   /** Hold a save response open so a test can drag while the request is in flight. */
   putDelay?: Promise<void>;
 };
@@ -279,6 +280,10 @@ function mockInspectionApi(options: ApiMockOptions = {}) {
     if (method === "POST") {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       posts.push({ path: url, body, method });
+      const custom = options.onPost?.(url, body);
+      if (custom !== null && custom !== undefined) {
+        return custom;
+      }
       server.revision += 1;
       if (url.includes("/inspection-work/scenario-step")) {
         const scenarioId = String(body["scenario_id"]);
@@ -580,6 +585,105 @@ function nodeOf(nodeId: string): HTMLElement {
   }
   return node;
 }
+
+describe("檢測作業頁首訊息列", () => {
+  function answeredScenario(): InspectionScenario {
+    return {
+      scenario_id: "scenario-1",
+      name: "情境",
+      excluded: false,
+      nodes: [
+        { node_id: "entry-1", kind: "operation", text: "開始" },
+        {
+          node_id: "decision-1",
+          kind: "decision",
+          text: "",
+          question: "是否通過？",
+          options: [
+            { option_id: "opt-1", text: "通過" },
+            { option_id: "opt-2", text: "失敗" },
+          ],
+        },
+      ],
+      connections: [
+        {
+          connection_id: "conn-1",
+          source_node_id: "entry-1",
+          target_node_id: "decision-1",
+          source_handle: "right",
+          target_handle: "left",
+        },
+      ],
+      answers: { "decision-1": "opt-1" },
+    };
+  }
+
+  function messageAlert(): HTMLElement {
+    const element = document.querySelector(".inspection-work-header .ant-alert");
+    if (!(element instanceof HTMLElement)) {
+      throw new Error("header message alert not found");
+    }
+    return element;
+  }
+
+  it("資訊訊息出現在作業頁首，可關閉且不在畫布內", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [answeredScenario()];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const decision = await waitFor(() => nodeOf("decision-1"));
+    await user.click(within(decision).getByRole("radio", { name: "選擇 失敗" }));
+
+    const message = "已切換有效路徑；原分支資料已保留，但不會輸出至目前報告。";
+    await screen.findByText(message);
+    const alert = messageAlert();
+    expect(alert).toHaveTextContent(message);
+    const canvas = document.querySelector(".inspection-work-canvas");
+    expect(canvas).not.toBeNull();
+    expect(canvas?.contains(alert)).toBe(false);
+    const header = document.querySelector(".inspection-work-header");
+    expect(header?.contains(alert)).toBe(true);
+
+    await user.click(within(alert).getByRole("button"));
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+  });
+
+  it("錯誤訊息出現在作業頁首，可關閉且不在畫布內", async () => {
+    const api = mockInspectionApi({
+      onPost: (url) =>
+        url.includes("/api/inspection-work/answer")
+          ? errorResponse(500, {
+              code: "inspection_work_invalid",
+              message_key: "errors.inspectionWork.invalid",
+              field_path: null,
+              params: {},
+              issues: [],
+            })
+          : null,
+    });
+    api.server.scenarios = [answeredScenario()];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const decision = await waitFor(() => nodeOf("decision-1"));
+    await user.click(within(decision).getByRole("radio", { name: "選擇 失敗" }));
+
+    await screen.findByText(/保存答案失敗/);
+    const alert = messageAlert();
+    expect(alert).toHaveTextContent(/保存答案失敗/);
+    const canvas = document.querySelector(".inspection-work-canvas");
+    expect(canvas).not.toBeNull();
+    expect(canvas?.contains(alert)).toBe(false);
+    const header = document.querySelector(".inspection-work-header");
+    expect(header?.contains(alert)).toBe(true);
+
+    await user.click(within(alert).getByRole("button"));
+    await waitFor(() => expect(screen.queryByText(/保存答案失敗/)).toBeNull());
+  });
+});
 
 describe("檢測作業畫布選取", () => {
   it("點一下共用步驟節點即選取，不必拖曳握把", async () => {
