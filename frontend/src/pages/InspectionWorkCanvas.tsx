@@ -2360,6 +2360,10 @@ function CanvasFlow({
           nodesDraggable={!locked && !ctrlHeld}
           nodesConnectable={!locked && !ctrlHeld}
           autoPanOnNodeDrag={false}
+          // 票 19：框選也不得在靠近畫布邊緣時自行平移。情境框空白、共用步驟與
+          // 鎖定作業的拖曳會走框選路徑，React Flow 預設開啟的
+          // `autoPanOnSelection` 正是過去看起來「拖曳後視角被平移」的來源。
+          autoPanOnSelection={false}
           selectionOnDrag={!ctrlHeld}
           selectionKeyCode={null}
           panOnDrag={false}

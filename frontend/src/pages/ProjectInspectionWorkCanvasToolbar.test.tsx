@@ -481,6 +481,9 @@ describe("畫布工具列", () => {
     expect(capturedFlow.current?.nodesDraggable).toBe(true);
     expect(capturedFlow.current?.nodesConnectable).toBe(true);
     expect(capturedFlow.current?.selectionKeyCode).toBeNull();
+    // 票 19：拖曳期間不得由 React Flow 自行平移畫布，靠近邊緣的框選也一樣。
+    expect(capturedFlow.current?.autoPanOnNodeDrag).toBe(false);
+    expect(capturedFlow.current?.autoPanOnSelection).toBe(false);
     expect(screen.queryByRole("radio", { name: "拖移" })).toBeNull();
     expect(screen.queryByRole("radio", { name: "選取" })).toBeNull();
 
