@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 重現並量測：節點往上拖到情境框上緣之外時，記錄拖曳前後的 viewport transform。
 - [x] 修正後 `x`、`y`、`zoom` 在整個拖曳與放開過程保持不變。

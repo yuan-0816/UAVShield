@@ -6,7 +6,7 @@
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] `infoMessage` 與 `commandError` 不再以畫布底部絕對定位 Alert 呈現，改顯示在 `.inspection-work-header` 內。
 - [x] 頁首訊息列佔滿可用寬度、位於標題與控制列下方；沒有訊息時不佔高度。

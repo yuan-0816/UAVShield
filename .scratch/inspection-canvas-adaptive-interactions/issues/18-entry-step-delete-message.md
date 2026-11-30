@@ -4,7 +4,7 @@
 
 **Blocked by:** 16（頁首訊息列）
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 情境第一步沒有可用的刪除按鈕，或按鈕明確停用並有無障礙說明。
 - [ ] 選取情境第一步按 Delete 時不送出任何刪除請求。

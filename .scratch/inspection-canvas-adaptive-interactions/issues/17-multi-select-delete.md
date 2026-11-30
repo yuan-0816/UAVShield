@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 多選節點時按 Delete 刪除所有選取節點，不只單一項目。
 - [ ] 多選連線或節點＋連線混合時，所有選取的可刪項目一次刪除。
