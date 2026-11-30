@@ -1246,6 +1246,14 @@ const edgeTypes = {
   scenarioFlow: ScenarioEdge,
 };
 
+/** One Delete action over a multi-selection (ticket 17). */
+export type CanvasDeleteSelection = {
+  /** Deletable node and connection ids, applied as one page command. */
+  ids: string[];
+  /** Selected system entries that cannot be deleted and were skipped. */
+  skipped: number;
+};
+
 export type InspectionWorkCanvasProps = {
   structure: WorkStructure;
   /** Live working result and missing items drawn on the final node (ticket 20). */
@@ -1297,6 +1305,8 @@ export type InspectionWorkCanvasProps = {
   onConnect: (scenarioId: string, candidate: NormalizedConnection) => void;
   onReconnect: (scenarioId: string, connectionId: string, candidate: NormalizedConnection) => void;
   onDeleteConnection: (scenarioId: string, connectionId: string) => void;
+  /** Delete key over a real multi-selection; one page command for every item. */
+  onDeleteSelection: (selection: CanvasDeleteSelection) => void;
   onMoveNodes: (moves: CanvasNodeMove[]) => void;
   /** Session undo/redo of canvas commands; history lives in the page (ticket 09). */
   canUndo: boolean;
@@ -1367,6 +1377,7 @@ function CanvasFlow({
   onConnect,
   onReconnect,
   onDeleteConnection,
+  onDeleteSelection,
   onMoveNodes,
   canUndo,
   canRedo,
@@ -1702,7 +1713,7 @@ function CanvasFlow({
     setSelectedIds(ids);
   }
 
-  /** Delete key: exactly one raw selected node or connection, never a batch. */
+  /** Delete key: one selected item keeps its existing single-delete command. */
   function deleteSingleSelection(): void {
     if (commandsBlocked || selectedIds.size !== 1) {
       return;
@@ -1728,18 +1739,62 @@ function CanvasFlow({
     }
   }
 
+  /** Delete key over a multi-selection: one command for every deletable item.
+
+    System-owned entries are not deletable and are skipped without blocking the
+    rest. The page records the whole selection as one history entry and one save
+    (ticket 17); the selection always clears after the action.
+  */
+  function deleteSelection(): void {
+    if (commandsBlocked || selectedIds.size === 0) {
+      return;
+    }
+    if (selectedIds.size === 1) {
+      deleteSingleSelection();
+      return;
+    }
+    const ids: string[] = [];
+    let skipped = 0;
+    for (const id of selectedIds) {
+      if (!presentIds.has(id)) {
+        continue;
+      }
+      if (id === SYSTEM_START_ID || id === ADD_COMMON_STEP_ID) {
+        skipped += 1;
+        continue;
+      }
+      if (structure.common_steps.some((step) => step.node_id === id)) {
+        ids.push(id);
+        continue;
+      }
+      const nodeScenario = scenarioOfNode(structure, id);
+      if (nodeScenario !== undefined && !nodeScenario.excluded) {
+        ids.push(id);
+        continue;
+      }
+      const edgeScenario = structure.scenarios.find(
+        (entry) => !entry.excluded && entry.connections.some((link) => link.connection_id === id),
+      );
+      if (edgeScenario !== undefined) {
+        ids.push(id);
+      }
+    }
+    setSelectedIds(new Set());
+    onDeleteSelection({ ids, skipped });
+  }
+
   /** Latest handlers for the document-scoped canvas keyboard listener. */
   const keyboardRef = useRef({
     undo: onUndo,
     redo: onRedo,
-    deleteSingle: deleteSingleSelection,
+    deleteSelection,
     selectAll: selectAllNodes,
   });
   useEffect(() => {
     keyboardRef.current = {
       undo: onUndo,
       redo: onRedo,
-      deleteSingle: deleteSingleSelection,
+      deleteSelection,
       selectAll: selectAllNodes,
     };
   });
@@ -1789,7 +1844,7 @@ function CanvasFlow({
           return;
         }
         event.preventDefault();
-        keys.deleteSingle();
+        keys.deleteSelection();
       }
     }
     document.addEventListener("keydown", handleKeyDown);
@@ -2352,6 +2407,10 @@ function CanvasFlow({
           nodesDraggable={!locked && !ctrlHeld}
           nodesConnectable={!locked && !ctrlHeld}
           autoPanOnNodeDrag={false}
+          // 票 19：框選也不得在靠近畫布邊緣時自行平移。情境框空白、共用步驟與
+          // 鎖定作業的拖曳會走框選路徑，React Flow 預設開啟的
+          // `autoPanOnSelection` 正是過去看起來「拖曳後視角被平移」的來源。
+          autoPanOnSelection={false}
           selectionOnDrag={!ctrlHeld}
           selectionKeyCode={null}
           panOnDrag={false}

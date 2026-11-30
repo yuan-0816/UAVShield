@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 多選節點時按 Delete 刪除所有選取節點，不只單一項目。
 - [ ] 多選連線或節點＋連線混合時，所有選取的可刪項目一次刪除。
@@ -24,3 +24,77 @@
 ## Comments
 
 2026-11-30：由使用者回報「多選按 Delete 沒有刪除」建立；原本規格刻意限制單一刪除，本票改為批次刪除。
+
+## Result
+
+2026-11-30：實作完成，Status 維持 claimed，未標記 resolved。
+
+### 實作方式
+
+- `InspectionWorkCanvas.tsx`：Delete 由「只處理單一選取」改為 `deleteSelection()`。單一選取仍走既有 `onDeleteNode` / `onDeleteConnection` / `onDeleteCommonStep`，保留原本的文字確認對話框與結果節點連帶刪除規則；真正多選時收集所有可刪節點與連線，跳過 `system-start` 與 `system-add-common-step`，清空選取後以一個 `onDeleteSelection({ ids, skipped })` 交給頁面。
+- `ProjectInspectionWorkTab.tsx`：新增 `deleteCanvasSelection()`，對目前 structure 快照做一次本地批次刪除，只呼叫一次 `updateStructure`、一次 `recordCanvasCommand`、一次 `scheduleSnapshot`。因此只有一個復原命令、一次自動儲存，不會分批送 DELETE 而留下部分套用狀態。略過項目以既有頁首 `infoMessage` 管道顯示 i18n 訊息，沒有新增 toast。
+- `inspectionCanvasDelete.ts`：新的純結構刪除 helper。節點刪除沿用後端單刪語意（連入／連出連線一起移除，線性操作節點前後改接），批次節點依原順序套用，最後再移除明確選取的連線。沒有新增後端端點。
+- `zh-TW.ts`：新增 `inspectionWork.canvas.deleteSelectionSkipped`。
+
+### 紅燈紀錄（修正前）
+
+元件測試：
+
+```
+cd frontend
+npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx
+```
+
+結果：3 failed | 45 passed。三個新案例都在等待批次刪除後的儲存時失敗：
+
+```
+FAIL ... > 多選節點後按 Delete 一次刪除全部，只送出一次儲存且一次復原全部還原
+AssertionError: expected [] to have a length of 1 but got +0
+  await waitFor(() => expect(api.putBodies).toHaveLength(1));
+
+FAIL ... > 多選節點與連線時一次刪除混合選取的所有可刪項目
+AssertionError: expected [] to have a length of 1 but got +0
+
+FAIL ... > 多選包含不可刪除的新增入口時跳過該項，其他節點仍刪除並顯示提示
+AssertionError: expected [] to have a length of 1 but got +0
+```
+
+瀏覽器流程（暫時還原實作、保留新斷言後執行）：
+
+```
+cd frontend
+npx playwright test e2e/formal-inspection-tracer.spec.ts -g "選取節點與連線後按 Delete 刪除" --config=playwright.ticket17.config.ts
+```
+
+結果：TimeoutError，多選後 Delete 沒有送出保存：
+
+```
+TimeoutError: page.waitForResponse: Timeout 20000ms exceeded while waiting for event "response"
+  1707 | const batchSaved = page.waitForResponse(
+```
+
+（本機 8123 埠被其他程序佔用，紅燈與綠燈驗收以暫時的 8124 設定檔執行，設定檔已刪除。）
+
+### 綠燈驗收
+
+- `cd frontend; npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx`：48 passed（含新增的多選節點、節點＋連線混合、入口跳過、單次復原、選取清空）。
+- `cd frontend; npx vitest run src/pages/ProjectInspectionWorkTab.test.tsx`：16 passed。
+- `cd frontend; npx tsc --noEmit`：通過。
+- `pnpm build`：通過（含 frontend typecheck）。
+- `cd frontend; npx playwright test e2e/formal-inspection-tracer.spec.ts`：6 passed；其中「選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文字」已改為多選批次刪除、單次保存、單次 Ctrl+Z 還原。
+
+### 變更檔案
+
+- `frontend/src/pages/InspectionWorkCanvas.tsx`
+- `frontend/src/pages/ProjectInspectionWorkTab.tsx`
+- `frontend/src/pages/inspectionCanvasDelete.ts`（新增）
+- `frontend/src/pages/ProjectInspectionWorkCanvas.test.tsx`
+- `frontend/src/i18n/zh-TW.ts`
+- `frontend/e2e/formal-inspection-tracer.spec.ts`
+
+### 限制
+
+- 批次刪除只存在目前頁面工作階段歷史；重新載入或切換測項後仍無法復原，沿用既有邊界。
+- 批次刪除直接修改本地快照再自動儲存；若後端驗證失敗（例如圖組引用衝突），畫面會先顯示刪除結果，但保存失敗訊息會沿用既有自動儲存錯誤呈現，不會回滾畫面。
+- 情境第一個操作步驟的不可刪提示仍屬票 18；本票只跳過系統起始點與空白共用步驟入口。
+- 批次刪除會依後端單刪規則改接線性操作節點；被刪除的判斷或結果節點分支直接移除，不另建立替代連線。

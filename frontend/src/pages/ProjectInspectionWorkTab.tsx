@@ -85,6 +85,7 @@ import { InspectionCompletionProblemList } from "./InspectionCompletionProblemLi
 import { InspectionFlowProblemList } from "./InspectionFlowProblemList";
 import {
   InspectionWorkCanvas,
+  type CanvasDeleteSelection,
   type CanvasNodeMove,
   type FlowProblemLocateRequest,
 } from "./InspectionWorkCanvas";
@@ -93,6 +94,7 @@ import {
   layoutWorkStructure,
   type AutoLayoutScope,
 } from "./inspectionCanvasAutoLayout";
+import { removeCanvasSelection } from "./inspectionCanvasDelete";
 import {
   canRedoCanvasHistory,
   canUndoCanvasHistory,
@@ -1729,6 +1731,22 @@ function WorkEditor({
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
+  /** One Delete action over a multi-selection: one local structure write, one
+    history entry and one auto-save snapshot (ticket 17). No per-item backend
+    delete request can leave the selection half-applied. */
+  function deleteCanvasSelection({ ids, skipped }: CanvasDeleteSelection): void {
+    if (ids.length > 0) {
+      const before = structureRef.current;
+      const next = removeCanvasSelection(before, new Set(ids));
+      updateStructure(next);
+      recordCanvasCommand(before, next);
+      scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
+    }
+    if (skipped > 0) {
+      setInfoMessage(t("inspectionWork.canvas.deleteSelectionSkipped", { count: skipped }));
+    }
+  }
+
   async function runCommand(
     command: () => Promise<InspectionWorkResponse>,
     onSuccess?: (updated: WorkStructure) => void,
@@ -2801,6 +2819,7 @@ function WorkEditor({
         onConnect={connectNode}
         onReconnect={reconnectNode}
         onDeleteConnection={deleteConnection}
+        onDeleteSelection={deleteCanvasSelection}
         onMoveNodes={moveNodes}
         canUndo={canUndoCanvasHistory(historyRef.current)}
         canRedo={canRedoCanvasHistory(historyRef.current)}

@@ -1057,6 +1057,7 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   expect(await canvasTransform(page)).toEqual(viewportBefore);
 
   // 往上拖：整欄情境框與後續情境一起上移，節點留在指標下並保存相對位置。
+  // 票 19：拖曳全程（含放開前）viewport transform 必須完全不變。
   const upStart = await boxOf(operations.nth(0));
   const upFrameBefore = await boxOf(frames.nth(0));
   const upSecondFrameBefore = await boxOf(frames.nth(1));
@@ -1065,7 +1066,12 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
       response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
     { timeout: 20_000 },
   );
-  await dragSurfaceBy(page, upStart, { x: 0, y: -120 });
+  await page.mouse.move(upStart.x + 6, upStart.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(upStart.x + 6, upStart.y + 6 - 120, { steps: 12 });
+  const upDuring = await canvasTransform(page);
+  expect(upDuring).toEqual(viewportBefore);
+  await page.mouse.up();
   await page.waitForTimeout(300);
   const upFrameAfter = await boxOf(frames.nth(0));
   const upSecondFrameAfter = await boxOf(frames.nth(1));
@@ -1073,6 +1079,40 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   expect(upFrameBefore.y - upFrameAfter.y).toBeGreaterThan(40);
   expect(upSecondFrameBefore.y - upSecondFrameAfter.y).toBeGreaterThan(40);
   expect(Math.abs(upNodeAfter.y - (upStart.y - 120))).toBeLessThanOrEqual(12);
+  expect(await canvasTransform(page)).toEqual(viewportBefore);
+
+  // 票 19：拖曳靠近畫布上緣不得觸發自動平移。情境框空白屬於畫布空白，
+  // 這裡以實際指標事件把框選拖到畫布最上緣，viewport 必須留在原處。
+  const paneBox = await boxOf(page.locator(".react-flow__pane"));
+  const edgeCandidates = [
+    { x: paneBox.x + 40, y: paneBox.y + paneBox.height - 120 },
+    { x: paneBox.x + paneBox.width / 2, y: paneBox.y + paneBox.height - 60 },
+    { x: paneBox.x + paneBox.width - 80, y: paneBox.y + paneBox.height - 120 },
+    { x: paneBox.x + paneBox.width - 120, y: paneBox.y + 120 },
+  ];
+  let edgeStart: { x: number; y: number } | null = null;
+  for (const candidate of edgeCandidates) {
+    const overPane = await page.evaluate(
+      (point) =>
+        document.elementFromPoint(point.x, point.y)?.classList.contains("react-flow__pane") ??
+        false,
+      candidate,
+    );
+    if (overPane) {
+      edgeStart = candidate;
+      break;
+    }
+  }
+  expect(edgeStart).not.toBeNull();
+  await page.mouse.move(edgeStart!.x, edgeStart!.y);
+  await page.mouse.down();
+  await page.mouse.move(edgeStart!.x + 20, edgeStart!.y - 40, { steps: 5 });
+  await expect(page.locator(".react-flow__selection")).toBeVisible();
+  await page.mouse.move(edgeStart!.x + 40, paneBox.y + 2, { steps: 20 });
+  await page.waitForTimeout(800);
+  const edgeDuring = await canvasTransform(page);
+  expect(edgeDuring).toEqual(viewportBefore);
+  await page.mouse.up();
   expect(await canvasTransform(page)).toEqual(viewportBefore);
   const upWork = (await (await savedUp).json()) as {
     scenarios: Array<{
@@ -1740,12 +1780,34 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
   expect(stepWork.common_steps).toHaveLength(0);
   await expect(stepNode).toHaveCount(0);
 
-  // 多選時 Delete 不執行批次刪除。
+  // 票 17：多選後 Delete 一次刪除所有可刪節點，只送一次儲存；Ctrl+Z 一次全部還原。
+  await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();
   await page.keyboard.press("Control+a");
   await expect.poll(() => page.locator(".react-flow__node.selected").count()).toBeGreaterThan(1);
+  const batchSaved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
   await page.keyboard.press("Delete");
-  await page.waitForTimeout(600);
-  expect(await page.locator(".react-flow__node.selected").count()).toBeGreaterThan(1);
+  const batchWork = (await (await batchSaved).json()) as {
+    scenarios: Array<{ nodes: Array<{ node_id: string }> }>;
+  };
+  expect(batchWork.scenarios[0]?.nodes ?? []).toHaveLength(0);
+  await expect(operationNode).toHaveCount(0);
+  await expect(page.locator(".react-flow__node.selected")).toHaveCount(0);
+
+  await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();
+  const batchRestored = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
+  await page.keyboard.press("Control+z");
+  const restoredBatch = (await (await batchRestored).json()) as {
+    scenarios: Array<{ nodes: Array<{ node_id: string }> }>;
+  };
+  expect(restoredBatch.scenarios[0]?.nodes.map((node) => node.node_id)).toContain(operationNodeId);
   await expect(operationNode).toHaveCount(1);
 
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });

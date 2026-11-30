@@ -1198,6 +1198,7 @@ export const zhTW = {
         deleteNodeHasText: "此節點已填寫文字，刪除後將一併移除。",
         deleteNodeConnections: "將同時移除或改接 {{count}} 條連線。",
         deleteConnection: "刪除連線",
+        deleteSelectionSkipped: "已略過 {{count}} 個不可刪除的項目，其他選取內容已刪除。",
         scenarioMoreLabel: "情境更多操作",
         scenarioMore: "更多",
         excludeScenario: "移出本次檢測",
