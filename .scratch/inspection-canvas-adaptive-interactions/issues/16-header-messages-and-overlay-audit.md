@@ -82,9 +82,7 @@ cd frontend
 npx vitest run src/pages/ProjectInspectionWorkTab.test.tsx
 # 16 passed（第一次 1 個既有案例在負載下逾時，重跑通過；見 docs/engineering/testing.md 的已知 flake）
 npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx
-# 49 passed（第一次 3 個既有案例在負載下逾時，重跑通過）
-npx vitest run src/pages/ProjectInspectionWorkCanvasToolbar.test.tsx
-# 14 passed
+# 50 passed（合併 integration 分支後；第一次 3 個既有案例在負載下逾時，重跑通過）
 npx tsc --noEmit
 # 通過
 pnpm build
@@ -93,8 +91,11 @@ npx playwright test e2e/project-workspace-layout.spec.ts e2e/formal-inspection-t
 # 8 passed
 ```
 
+合併 `inspection-canvas-adaptive-interactions` 後重跑：`npx tsc --noEmit` 通過、`pnpm build` 通過、`ProjectInspectionWorkTab.test.tsx` 16 passed、`ProjectInspectionWorkCanvas.test.tsx` 50 passed、兩個 Playwright 檔 8 passed。合併無文字衝突。
+
 已知限制：
 
+- `ProjectInspectionWorkCanvasToolbar.test.tsx` 的「Ctrl+A 選取全部、Esc 清除，Delete 只刪除單一選取項目」在合併後失敗：integration 分支已包含票 17 的批次刪除實作，但票 17 的測試契約更新提交 `e6214e1` 仍在 `ticket/17-batch-delete`，尚未合入 integration 分支。此失敗與票 16 的訊息列或覆蓋物修正無關，需由票 17 合併該測試更新。
 - 「流程問題標記」是畫布內的連線與節點標記，會隨 viewport 平移進入覆蓋面板下方；本票只保證固定浮層（工具列、圖例、空情境提示）互不遮擋，流程問題仍可從右側面板清單定位。
 - 960～900px 間同時有測項導覽覆蓋面板時，圖例與提示改靠右側；面板本身仍會覆蓋部分畫布內容，與既有覆蓋面板行為一致。
 
