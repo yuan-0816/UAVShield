@@ -1,7 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+  type Request,
+} from "@playwright/test";
 
 import { canvasViewportTransform as canvasTransform, toolbarRowCount } from "./workspace-helpers";
 
@@ -1661,6 +1668,45 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
   await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
   await fitCanvas(page);
 
+  // 票 18：情境第一步是入口，選取後按 Delete 必須在前端阻擋：不送後端請求、
+  // 不顯示籠統驗證錯誤，改在頁首顯示專用提示。
+  const entryNode = page.locator(`.react-flow__node[data-id="${entryNodeId}"]`);
+  await expect(entryNode).toHaveCount(1);
+  const entryActions = await boxOf(entryNode.locator(".inspection-canvas-node__actions"));
+  const entrySurface = {
+    x: entryActions.x + entryActions.width - 6,
+    y: entryActions.y + entryActions.height / 2,
+  };
+  expect(
+    await page.evaluate(
+      (point) =>
+        document.elementFromPoint(point.x, point.y)?.closest("button") === null &&
+        document.elementFromPoint(point.x, point.y)?.closest(".react-flow__node") !== null,
+      entrySurface,
+    ),
+  ).toBe(true);
+  let entryDeleteRequests = 0;
+  const countEntryDeletes = (request: Request): void => {
+    if (request.method() === "DELETE") {
+      entryDeleteRequests += 1;
+    }
+  };
+  page.on("request", countEntryDeletes);
+  await page.mouse.click(entrySurface.x, entrySurface.y);
+  await expect(entryNode).toHaveClass(/selected/);
+  await page.keyboard.press("Delete");
+  await expect(
+    workHeader(page).getByText(
+      "情境的第一步是入口，不能刪除。請刪除整個情境，或調整流程後再試。",
+    ),
+  ).toBeVisible();
+  expect(entryDeleteRequests).toBe(0);
+  await expect(entryNode).toHaveCount(1);
+  await expect(
+    workHeader(page).getByText("檢測作業資料不正確，請修正後再儲存"),
+  ).toHaveCount(0);
+  page.off("request", countEntryDeletes);
+
   // 開過再取消欄位建立對話框：Ant Design 會留下已關閉但仍在 DOM 的 modal。
   // 這個狀態不得讓後續 Delete 失效（使用者回報的「選取節點按 Delete 沒反應」）。
   const stepNode = page.locator(".inspection-canvas-node--step");
@@ -1793,8 +1839,13 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
   const batchWork = (await (await batchSaved).json()) as {
     scenarios: Array<{ nodes: Array<{ node_id: string }> }>;
   };
-  expect(batchWork.scenarios[0]?.nodes ?? []).toHaveLength(0);
+  // 票 18：批次刪除略過情境入口，只保留第一步。
+  expect(batchWork.scenarios[0]?.nodes.map((node) => node.node_id)).toEqual([entryNodeId]);
+  await expect(entryNode).toHaveCount(1);
   await expect(operationNode).toHaveCount(0);
+  await expect(
+    workHeader(page).getByText("已略過 1 個不可刪除的項目，其他選取內容已刪除。"),
+  ).toBeVisible();
   await expect(page.locator(".react-flow__node.selected")).toHaveCount(0);
 
   await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();

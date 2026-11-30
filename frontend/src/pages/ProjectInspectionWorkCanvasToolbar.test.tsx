@@ -687,12 +687,13 @@ describe("畫布工具列", () => {
 
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
     expect(api.deletes).toHaveLength(0);
-    expect(nodesOfPut(0, api.putBodies)).toHaveLength(0);
+    // 票 18：情境第一步是入口，批次刪除時與系統入口一起跳過。
+    expect(nodesOfPut(0, api.putBodies).map((node) => node.node_id)).toEqual(["entry"]);
     expect(scenariosOfPut(0, api.putBodies)[0]?.connections ?? []).toHaveLength(0);
-    expect(document.querySelector('.react-flow__node[data-id="entry"]')).toBeNull();
+    expect(document.querySelector('.react-flow__node[data-id="entry"]')).not.toBeNull();
     expect(document.querySelector('.react-flow__node[data-id="spare-2"]')).toBeNull();
     expect(
-      await screen.findByText("已略過 2 個不可刪除的項目，其他選取內容已刪除。"),
+      await screen.findByText("已略過 3 個不可刪除的項目，其他選取內容已刪除。"),
     ).toBeInTheDocument();
 
     // 批次刪除只建立一個復原命令：Ctrl+Z 一次還原所有節點與連線。

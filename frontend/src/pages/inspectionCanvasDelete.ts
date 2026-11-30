@@ -10,7 +10,16 @@ import type { CanvasScenario, WorkStructure } from "./inspectionCanvasLayout";
   links go with the node, and a plain operation between one predecessor and one
   successor is reconnected), so batch delete leaves the same shape a sequence
   of single deletes would have left.
+
+  The first node of every scenario is its entry (ticket 18). The backend keeps
+  it undeletable, so the frontend blocks it before any request; this helper
+  identifies it for both the Delete key and the batch path.
 */
+
+/** The first node of a scenario is its entry and is never deletable. */
+export function isScenarioEntryNode(structure: WorkStructure, nodeId: string): boolean {
+  return structure.scenarios.some((scenario) => scenario.nodes[0]?.node_id === nodeId);
+}
 
 function newConnectionId(): string {
   const random = globalThis.crypto?.randomUUID?.();

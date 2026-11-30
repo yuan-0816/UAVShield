@@ -94,7 +94,7 @@ import {
   layoutWorkStructure,
   type AutoLayoutScope,
 } from "./inspectionCanvasAutoLayout";
-import { removeCanvasSelection } from "./inspectionCanvasDelete";
+import { isScenarioEntryNode, removeCanvasSelection } from "./inspectionCanvasDelete";
 import {
   canRedoCanvasHistory,
   canUndoCanvasHistory,
@@ -1849,10 +1849,22 @@ function WorkEditor({
     );
   }
 
+  /** A Delete attempt on a scenario entry stays in the frontend (ticket 18).
+    The entry is not deletable, so no node-delete request is sent and the header
+    explains the two real options instead of a generic validation error. */
+  function blockEntryDelete(): void {
+    setCommandError(null);
+    setInfoMessage(t("inspectionWork.canvas.entryDeleteBlocked"));
+  }
+
   function deleteNode(scenarioId: string, nodeId: string): void {
     const scenario = structure.scenarios.find((entry) => entry.scenario_id === scenarioId);
     const node = scenario?.nodes.find((entry) => entry.node_id === nodeId);
     if (scenario === undefined || node === undefined) {
+      return;
+    }
+    if (isScenarioEntryNode(structure, nodeId)) {
+      blockEntryDelete();
       return;
     }
     const affectedConnections = scenario.connections.filter(
@@ -2820,6 +2832,7 @@ function WorkEditor({
         onReconnect={reconnectNode}
         onDeleteConnection={deleteConnection}
         onDeleteSelection={deleteCanvasSelection}
+        onEntryDeleteBlocked={blockEntryDelete}
         onMoveNodes={moveNodes}
         canUndo={canUndoCanvasHistory(historyRef.current)}
         canRedo={canRedoCanvasHistory(historyRef.current)}

@@ -62,6 +62,7 @@ import {
   type WorkStructure,
 } from "./inspectionCanvasLayout";
 import { computeScenarioPath, type PathState, type ScenarioPath } from "./inspectionActivePath";
+import { isScenarioEntryNode } from "./inspectionCanvasDelete";
 import {
   panActivationReached,
   panViewport,
@@ -1307,6 +1308,8 @@ export type InspectionWorkCanvasProps = {
   onDeleteConnection: (scenarioId: string, connectionId: string) => void;
   /** Delete key over a real multi-selection; one page command for every item. */
   onDeleteSelection: (selection: CanvasDeleteSelection) => void;
+  /** A Delete attempt on a scenario entry node; the page shows the header hint. */
+  onEntryDeleteBlocked: () => void;
   onMoveNodes: (moves: CanvasNodeMove[]) => void;
   /** Session undo/redo of canvas commands; history lives in the page (ticket 09). */
   canUndo: boolean;
@@ -1378,6 +1381,7 @@ function CanvasFlow({
   onReconnect,
   onDeleteConnection,
   onDeleteSelection,
+  onEntryDeleteBlocked,
   onMoveNodes,
   canUndo,
   canRedo,
@@ -1726,6 +1730,12 @@ function CanvasFlow({
       onDeleteCommonStep(id);
       return;
     }
+    // The first step of a scenario is its entry (ticket 18). Blocking here keeps
+    // the attempt in the frontend: no delete request, no generic save error.
+    if (isScenarioEntryNode(structure, id)) {
+      onEntryDeleteBlocked();
+      return;
+    }
     const scenario = scenarioOfNode(structure, id);
     if (scenario !== undefined) {
       onDeleteNode(scenario.scenario_id, id);
@@ -1769,6 +1779,11 @@ function CanvasFlow({
       }
       const nodeScenario = scenarioOfNode(structure, id);
       if (nodeScenario !== undefined && !nodeScenario.excluded) {
+        // Scenario entries are as undeletable as the system entries (ticket 18).
+        if (nodeScenario.nodes[0]?.node_id === id) {
+          skipped += 1;
+          continue;
+        }
         ids.push(id);
         continue;
       }

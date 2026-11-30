@@ -1199,6 +1199,8 @@ export const zhTW = {
         deleteNodeConnections: "將同時移除或改接 {{count}} 條連線。",
         deleteConnection: "刪除連線",
         deleteSelectionSkipped: "已略過 {{count}} 個不可刪除的項目，其他選取內容已刪除。",
+        entryDeleteBlocked:
+          "情境的第一步是入口，不能刪除。請刪除整個情境，或調整流程後再試。",
         scenarioMoreLabel: "情境更多操作",
         scenarioMore: "更多",
         excludeScenario: "移出本次檢測",

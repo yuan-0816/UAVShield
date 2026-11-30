@@ -1993,6 +1993,81 @@ describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
     );
   });
 
+  // 票 18：情境第一步是入口，Delete 必須在前端阻擋，不送後端、不顯示籠統驗證錯誤。
+  it("選取情境第一步按 Delete 不送出刪除請求，頁首顯示入口提示", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf(
+        [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "op-2", kind: "operation", text: "" },
+        ],
+        [edgeOf("conn-1", "entry-1", "op-2")],
+      ),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await selectBySurface("entry-1");
+    await user.keyboard("{Delete}");
+
+    const alert = await waitFor(() => {
+      const element = document.querySelector(".inspection-work-header .ant-alert");
+      expect(element).not.toBeNull();
+      return element as HTMLElement;
+    });
+    expect(alert).toHaveTextContent(
+      "情境的第一步是入口，不能刪除。請刪除整個情境，或調整流程後再試。",
+    );
+    expect(nodeDeleteRequests(api, "entry-1")).toHaveLength(0);
+    expect(api.posts).toHaveLength(0);
+    expect(api.putBodies).toHaveLength(0);
+    expect(document.querySelector('.react-flow__node[data-id="entry-1"]')).not.toBeNull();
+    expect(screen.queryByText("檢測作業資料不正確，請修正後再儲存")).toBeNull();
+  });
+
+  it("多選包含情境第一步時跳過入口，其他節點仍刪除並計入略過提示", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = [
+      scenarioOf(
+        [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          { node_id: "op-2", kind: "operation", text: "" },
+        ],
+        [edgeOf("conn-1", "entry-1", "op-2")],
+      ),
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const flow = capturedFlow.current as {
+      onNodesChange?: (changes: unknown[]) => void;
+    } | null;
+    act(() => {
+      flow?.onNodesChange?.([
+        { type: "select", id: "entry-1", selected: true },
+        { type: "select", id: "op-2", selected: true },
+      ]);
+    });
+    await waitFor(() =>
+      expect(document.querySelectorAll(".react-flow__node.selected")).toHaveLength(2),
+    );
+
+    await user.keyboard("{Delete}");
+
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(api.posts).toHaveLength(0);
+    const saved = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    expect(saved[0]?.nodes?.map((node) => node.node_id)).toEqual(["entry-1"]);
+    expect(document.querySelector('.react-flow__node[data-id="entry-1"]')).not.toBeNull();
+    expect(document.querySelector('.react-flow__node[data-id="op-2"]')).toBeNull();
+    expect(
+      await screen.findByText("已略過 1 個不可刪除的項目，其他選取內容已刪除。"),
+    ).toBeInTheDocument();
+  });
+
   it("文字輸入欄取得焦點時 Delete 只編輯文字，不刪除節點", async () => {
     const api = mockInspectionApi();
     api.server.scenarios = [
