@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 節點往上拖到情境框上內距後停止，不再推動情境框或整欄內容。
 - [x] 情境框頂端維持原本 y 座標，不再出現負座標堆疊。
