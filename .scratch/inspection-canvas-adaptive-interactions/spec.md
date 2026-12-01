@@ -1,6 +1,6 @@
 # 檢測畫布自適應版面與緊湊互動
 
-Status: resolved
+Status: ready-for-agent
 
 ## Problem Statement
 
