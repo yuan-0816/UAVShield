@@ -90,11 +90,12 @@ Tests  1 failed | 7 skipped (8)
 - `cd frontend; npx vitest run src/pages/inspectionCanvasLayout.test.ts` → 1 file，34 tests passed。
 - `cd frontend; npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx` → 1 file，52 tests passed。
 - `cd frontend; npx vitest run src/pages/inspectionConnections.test.ts` → 1 file，14 tests passed。
-- `cd frontend; npx vitest run src/pages/inspectionCanvasAutoLayout.test.ts` → 1 file，5 tests passed。
+- `cd frontend; npx vitest run src/pages/inspectionCanvasAutoLayout.test.ts` → 合併前 1 file，5 tests passed；合併票 23 後 1 file，8 tests passed。
 - `cd frontend; npx vitest run src/pages/ProjectInspectionWorkFlowProblems.test.tsx` → 1 file，6 tests passed。
-- `cd frontend; npx tsc --noEmit` → 無錯誤。
-- `cd frontend; pnpm build` → 通過（僅既有 chunk 大小警告）。
-- `cd frontend; npx playwright test e2e/formal-inspection-tracer.spec.ts` → 7 tests passed（50.0s）；新流程單獨重跑亦 passed（2.5s）。
+- `cd frontend; npx tsc --noEmit` → 無錯誤（合併前後各執行一次）。
+- `cd frontend; pnpm build` → 通過（僅既有 chunk 大小警告，合併前後各執行一次）。
+- `cd frontend; npx playwright test e2e/formal-inspection-tracer.spec.ts` → 合併前 7 tests passed（50.0s）；合併票 23 後 8 tests passed（1.2m），票 21 流程單獨重跑亦 passed（2.5s）。
+- 合併 `inspection-canvas-adaptive-interactions` 無衝突；合併後上述受影響檔案全部重跑通過。
 
 限制：
 
