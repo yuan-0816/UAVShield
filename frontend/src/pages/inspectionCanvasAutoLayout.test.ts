@@ -251,9 +251,7 @@ function measuredBoxes(
 }
 
 function overlaps(a: Box, b: Box): boolean {
-  return (
-    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
-  );
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
 /** Scenario with a decision whose first option target is much taller than its second. */
@@ -339,10 +337,7 @@ describe("畫布自動排列同層頂端對齊（票 23）", () => {
       for (let other = index + 1; other < boxes.length; other += 1) {
         const left = boxes[index] as Box;
         const right = boxes[other] as Box;
-        expect(
-          overlaps(left, right),
-          `${left.id} 與 ${right.id} 不得重疊`,
-        ).toBe(false);
+        expect(overlaps(left, right), `${left.id} 與 ${right.id} 不得重疊`).toBe(false);
       }
     }
 

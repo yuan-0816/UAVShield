@@ -2114,7 +2114,9 @@ describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
     await user.keyboard("{Delete}");
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
     expect(api.putBodies[0]?.["common_steps"]).toEqual([]);
-    await waitFor(() => expect(document.querySelector('.react-flow__node[data-id="step-1"]')).toBeNull());
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="step-1"]')).toBeNull(),
+    );
   });
 
   it("已關閉但仍在 DOM 的對話框不會讓 Delete 失效", async () => {
@@ -2191,11 +2193,7 @@ describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
 
     await waitFor(() => expect(api.putBodies).toHaveLength(2), { timeout: 3000 });
     const restored = api.putBodies[1]?.["scenarios"] as InspectionScenario[];
-    expect(restored[0]?.nodes?.map((node) => node.node_id)).toEqual([
-      "entry-1",
-      "op-2",
-      "op-3",
-    ]);
+    expect(restored[0]?.nodes?.map((node) => node.node_id)).toEqual(["entry-1", "op-2", "op-3"]);
     expect(restored[0]?.connections ?? []).toHaveLength(2);
   });
 

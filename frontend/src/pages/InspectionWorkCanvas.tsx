@@ -1376,12 +1376,6 @@ function CanvasFlow({
   // position drives it, and after the drop the final shift is kept so the frame
   // does not snap back to its old left edge (ticket 08). The frame top never
   // moves, so there is no vertical component (ticket 20).
-  const [columnShift, setColumnShift] = useState<{ left: number }>({ left: 0 });
-  const layout = buildCanvasLayout(structure, {
-    nodeSizes: measuredSizes,
-    dragPositions,
-    columnShift,
-  });
   // Adding, deleting or reordering scenarios/nodes invalidates a kept shift;
   // moving existing nodes only changes positions, so the shift survives a save.
   const structureSignature = [
@@ -1391,9 +1385,20 @@ function CanvasFlow({
         `s:${scenario.scenario_id}:${scenario.nodes.map((node) => node.node_id).join(",")}`,
     ),
   ].join("|");
-  useEffect(() => {
-    setColumnShift({ left: 0 });
-  }, [structureSignature]);
+  const [shiftState, setShiftState] = useState<{ signature: string; left: number }>({
+    signature: structureSignature,
+    left: 0,
+  });
+  const columnShift =
+    shiftState.signature === structureSignature ? { left: shiftState.left } : { left: 0 };
+  const setColumnShift = (next: { left: number }): void => {
+    setShiftState({ signature: structureSignature, left: next.left });
+  };
+  const layout = buildCanvasLayout(structure, {
+    nodeSizes: measuredSizes,
+    dragPositions,
+    columnShift,
+  });
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   // Delete commands remove the element without a selection-change event, so a
   // stale id would make the next single selection look like a multi-selection.
@@ -1418,20 +1423,15 @@ function CanvasFlow({
     }
     return present;
   }, [structure]);
-  useEffect(() => {
-    setSelectedIds((previous) => {
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of previous) {
-        if (presentIds.has(id)) {
-          next.add(id);
-        } else {
-          changed = true;
-        }
+  const liveSelectedIds = useMemo(() => {
+    const next = new Set<string>();
+    for (const id of selectedIds) {
+      if (presentIds.has(id)) {
+        next.add(id);
       }
-      return changed ? next : previous;
-    });
-  }, [presentIds]);
+    }
+    return next.size === selectedIds.size ? selectedIds : next;
+  }, [selectedIds, presentIds]);
   const [reconnectId, setReconnectId] = useState<string | null>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
   // Session view state: never persisted, reset on every mount (ticket 09).
@@ -1544,7 +1544,9 @@ function CanvasFlow({
     event.stopPropagation();
   }
 
-  endCtrlPanRef.current = endCtrlPan;
+  useEffect(() => {
+    endCtrlPanRef.current = endCtrlPan;
+  });
 
   useEffect(() => {
     if (!ctrlHeld) {
@@ -1690,10 +1692,10 @@ function CanvasFlow({
 
   /** Delete key: one selected item keeps its existing single-delete command. */
   function deleteSingleSelection(): void {
-    if (commandsBlocked || selectedIds.size !== 1) {
+    if (commandsBlocked || liveSelectedIds.size !== 1) {
       return;
     }
-    const [id] = [...selectedIds];
+    const [id] = [...liveSelectedIds];
     if (id === undefined || !presentIds.has(id)) {
       return;
     }
@@ -1727,16 +1729,16 @@ function CanvasFlow({
     (ticket 17); the selection always clears after the action.
   */
   function deleteSelection(): void {
-    if (commandsBlocked || selectedIds.size === 0) {
+    if (commandsBlocked || liveSelectedIds.size === 0) {
       return;
     }
-    if (selectedIds.size === 1) {
+    if (liveSelectedIds.size === 1) {
       deleteSingleSelection();
       return;
     }
     const ids: string[] = [];
     let skipped = 0;
-    for (const id of selectedIds) {
+    for (const id of liveSelectedIds) {
       if (id === SYSTEM_START_ID || id === ADD_COMMON_STEP_ID) {
         skipped += 1;
         continue;
@@ -1908,7 +1910,7 @@ function CanvasFlow({
         // never moves the column upward (ticket 20).
         const scenario = scenarioOfNode(structure, change.id);
         const scenarioTop =
-          scenario === undefined ? 0 : layout.scenarios[scenario.scenario_id]?.y ?? 0;
+          scenario === undefined ? 0 : (layout.scenarios[scenario.scenario_id]?.y ?? 0);
         positions[change.id] = {
           x: clampScenarioNodeX(structure, change.position.x),
           y: clampScenarioNodeY(scenarioTop, change.position.y),
@@ -2079,7 +2081,7 @@ function CanvasFlow({
       id,
       type: "commonStep",
       position: dragPositions[id] ?? layout.steps[id] ?? { x: 0, y: 0 },
-      selected: selectedIds.has(id),
+      selected: liveSelectedIds.has(id),
       data: {
         index,
         text: step.text,
@@ -2226,7 +2228,7 @@ function CanvasFlow({
       const base = {
         id,
         position: dragPositions[id] ?? layout.operations[id] ?? { x: 0, y: 0 },
-        selected: selectedIds.has(id),
+        selected: liveSelectedIds.has(id),
         className: `inspection-path--${pathState}`,
         zIndex: 1,
         // US78: 固定寬度、高度依內容增高。寬度寫死，高度只在量測前用
@@ -2351,7 +2353,7 @@ function CanvasFlow({
         targetHandle: edge.targetHandle,
         type: "scenarioFlow",
         className: `inspection-path--${scenarioPath.edges[id] ?? "inactive"}${hasProblem ? " inspection-path--error" : ""}`,
-        selected: selectedIds.has(id),
+        selected: liveSelectedIds.has(id),
         reconnectable: !locked,
         markerEnd: { type: MarkerType.ArrowClosed },
         data: { onDelete: () => onDeleteConnection(scenario.scenario_id, id), hasProblem },

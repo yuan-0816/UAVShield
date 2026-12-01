@@ -529,10 +529,9 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
     }
     const navBoxForLegend = await page.locator(".item-navigation").boundingBox();
     if (popupBox !== null && navBoxForLegend !== null) {
-      expect(
-        overlaps(popupBox, navBoxForLegend),
-        `圖例被測項導覽蓋住 @${viewport.width}px`,
-      ).toBe(false);
+      expect(overlaps(popupBox, navBoxForLegend), `圖例被測項導覽蓋住 @${viewport.width}px`).toBe(
+        false,
+      );
     }
 
     // 再次點擊關閉，重新開啟後 Esc 也能關閉；預設收起。
