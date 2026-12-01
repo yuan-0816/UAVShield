@@ -13,7 +13,7 @@
 - 測試會改寫檔案的後端操作，例如範本同步或確認標準時，先將共用夾具複製為工作複本，再對工作複本操作。
 - E2E 的前端由 `--static-dir dist` 提供，`frontend/src` 比 `dist` 新時會看到舊畫面。`frontend/e2e/ensure-dist.mjs` 會在啟動前比對修改時間並自動重建，跑 `npx playwright test` 同樣會經過這道檢查；遇到與目前程式碼不符的測試結果時，先確認建置是否為最新。
 
-- 平行 worktree 跑 E2E 時，以 `PLAYWRIGHT_PORT` 指定不同埠（例如 8124、8125），避免共用 8123 造成伺服器互撞。webServer 啟動上限為 180 秒，足以涵蓋首次建立後端環境。
+- 平行 worktree 跑 E2E 時，每個 worktree 以 `PLAYWRIGHT_PORT` 指定不同埠（例如 `$env:PLAYWRIGHT_PORT = 8124`），避免共用預設 8123 造成伺服器互撞。webServer 啟動上限為 120 秒，首次執行需建立 uv 虛擬環境，會比後續執行久。
 
 ## 斷言品質
 
@@ -28,7 +28,7 @@
 
 ## Vitest 驗收
 
-- 本機完整執行 Vitest 會因負載產生逾時浮動；目前以逐檔執行受影響測試作為驗收依據。
+- 本機完整執行 Vitest 會因負載產生逾時浮動；目前以逐檔執行受影響測試作為驗收依據。CI 使用 `pnpm --filter uavshield-frontend test:ci`（`vitest run --no-file-parallelism`）逐檔序列執行，避開同一種負載浮動。
 - 詳細重現、證據與重新開啟條件記錄於 `.scratch/test-infra-flake/issues/01-vitest-full-suite-timeout.md`，不在本文件重複維護。
 - 驗證結果應列出實際執行的測試範圍與結果，只將確實完成的範圍記為通過。
 

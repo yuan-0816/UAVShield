@@ -23,7 +23,7 @@ export default defineConfig({
     command: `node e2e/ensure-dist.mjs && node e2e/reset-data.mjs && uv run --project ../backend python -m uavshield --port ${e2ePort} --static-dir dist`,
     url: `${e2eBaseUrl}/api/health`,
     reuseExistingServer: false,
-    timeout: 180_000,
+    timeout: 120_000,
     env: { UAVSHIELD_DATA_DIR: e2eDataDir },
   },
 });

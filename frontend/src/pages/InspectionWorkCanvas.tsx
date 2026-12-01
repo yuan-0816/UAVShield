@@ -25,6 +25,7 @@ import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
 import { Button, Dropdown, Input, Modal, Radio, Tooltip } from "antd";
 import type { MenuProps } from "antd";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -1399,7 +1400,6 @@ function CanvasFlow({
     dragPositions,
     columnShift,
   });
-  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   // Delete commands remove the element without a selection-change event, so a
   // stale id would make the next single selection look like a multi-selection.
   // Prune ids that disappeared from the structure, but keep the UI-owned
@@ -1423,15 +1423,44 @@ function CanvasFlow({
     }
     return present;
   }, [structure]);
-  const liveSelectedIds = useMemo(() => {
-    const next = new Set<string>();
-    for (const id of selectedIds) {
-      if (presentIds.has(id)) {
-        next.add(id);
-      }
-    }
-    return next.size === selectedIds.size ? selectedIds : next;
-  }, [selectedIds, presentIds]);
+  // React Flow also reports selection changes for UI-owned nodes (the system
+  // start and the add-entry node) that never appear in the structure, so the
+  // ids cannot be filtered at selection time. Pruning is tied to the structure
+  // signature instead: within one structure the stored ids stay untouched, and
+  // the first render after the structure changes drops the ids it lost.
+  const presentSignature = useMemo(() => [...presentIds].sort().join("|"), [presentIds]);
+  const [selectionState, setSelectionState] = useState<{
+    signature: string;
+    ids: ReadonlySet<string>;
+  }>(() => ({ signature: presentSignature, ids: new Set() }));
+  const presentStateRef = useRef({ signature: presentSignature, ids: presentIds });
+  useEffect(() => {
+    presentStateRef.current = { signature: presentSignature, ids: presentIds };
+  });
+  const selectedIds =
+    selectionState.signature === presentSignature
+      ? selectionState.ids
+      : new Set([...selectionState.ids].filter((id) => presentIds.has(id)));
+  // Stable setter: the structure values are read from the ref at call time, so
+  // effects and keyboard handlers can call it without re-subscribing.
+  const setSelectedIds = useCallback(
+    (
+      next: ReadonlySet<string> | ((previous: ReadonlySet<string>) => ReadonlySet<string>),
+    ): void => {
+      setSelectionState((previous) => {
+        const present = presentStateRef.current;
+        const base =
+          previous.signature === present.signature
+            ? previous.ids
+            : new Set([...previous.ids].filter((id) => present.ids.has(id)));
+        return {
+          signature: present.signature,
+          ids: typeof next === "function" ? next(base) : next,
+        };
+      });
+    },
+    [],
+  );
   const [reconnectId, setReconnectId] = useState<string | null>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
   // Session view state: never persisted, reset on every mount (ticket 09).
@@ -1692,10 +1721,10 @@ function CanvasFlow({
 
   /** Delete key: one selected item keeps its existing single-delete command. */
   function deleteSingleSelection(): void {
-    if (commandsBlocked || liveSelectedIds.size !== 1) {
+    if (commandsBlocked || selectedIds.size !== 1) {
       return;
     }
-    const [id] = [...liveSelectedIds];
+    const [id] = [...selectedIds];
     if (id === undefined || !presentIds.has(id)) {
       return;
     }
@@ -1729,16 +1758,16 @@ function CanvasFlow({
     (ticket 17); the selection always clears after the action.
   */
   function deleteSelection(): void {
-    if (commandsBlocked || liveSelectedIds.size === 0) {
+    if (commandsBlocked || selectedIds.size === 0) {
       return;
     }
-    if (liveSelectedIds.size === 1) {
+    if (selectedIds.size === 1) {
       deleteSingleSelection();
       return;
     }
     const ids: string[] = [];
     let skipped = 0;
-    for (const id of liveSelectedIds) {
+    for (const id of selectedIds) {
       if (id === SYSTEM_START_ID || id === ADD_COMMON_STEP_ID) {
         skipped += 1;
         continue;
@@ -1837,7 +1866,7 @@ function CanvasFlow({
     }
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [setSelectedIds]);
 
   /** One locate click: pan and zoom to the problem's elements, then select them. */
   useEffect(() => {
@@ -1854,7 +1883,7 @@ function CanvasFlow({
       padding: 0.4,
       duration: 200,
     });
-  }, [locateRequest]);
+  }, [locateRequest, setSelectedIds]);
 
   function applySelection(changes: readonly unknown[]): void {
     const selection: { id: string; selected: boolean }[] = [];
@@ -2081,7 +2110,7 @@ function CanvasFlow({
       id,
       type: "commonStep",
       position: dragPositions[id] ?? layout.steps[id] ?? { x: 0, y: 0 },
-      selected: liveSelectedIds.has(id),
+      selected: selectedIds.has(id),
       data: {
         index,
         text: step.text,
@@ -2228,7 +2257,7 @@ function CanvasFlow({
       const base = {
         id,
         position: dragPositions[id] ?? layout.operations[id] ?? { x: 0, y: 0 },
-        selected: liveSelectedIds.has(id),
+        selected: selectedIds.has(id),
         className: `inspection-path--${pathState}`,
         zIndex: 1,
         // US78: 固定寬度、高度依內容增高。寬度寫死，高度只在量測前用
@@ -2353,7 +2382,7 @@ function CanvasFlow({
         targetHandle: edge.targetHandle,
         type: "scenarioFlow",
         className: `inspection-path--${scenarioPath.edges[id] ?? "inactive"}${hasProblem ? " inspection-path--error" : ""}`,
-        selected: liveSelectedIds.has(id),
+        selected: selectedIds.has(id),
         reconnectable: !locked,
         markerEnd: { type: MarkerType.ArrowClosed },
         data: { onDelete: () => onDeleteConnection(scenario.scenario_id, id), hasProblem },
