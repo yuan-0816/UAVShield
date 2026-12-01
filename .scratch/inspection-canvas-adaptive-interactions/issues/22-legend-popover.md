@@ -76,9 +76,10 @@ Received: 1
 - `npx vitest run src/pages/InspectionWorkbenchPrototype.styles.test.ts` → 1 file，4 tests passed。
 - `npx tsc --noEmit` → 無錯誤。
 - `pnpm build` → 通過（僅既有 chunk 大小警告）。
-- `npx playwright test e2e/project-workspace-layout.spec.ts` → 2 tests passed。
-- `npx playwright test e2e/formal-inspection-tracer.spec.ts` → 6 tests passed（第一次執行遇到
-  `ECONNREFUSED 127.0.0.1:8123`，屬測試伺服器程序中斷；待埠釋放後重跑全數通過）。
+- `npx playwright test e2e/project-workspace-layout.spec.ts` → 2 tests passed（合併後重跑仍 2 passed）。
+- `npx playwright test e2e/formal-inspection-tracer.spec.ts` → 合併前 6 tests passed；合併票 23 後
+  7 tests passed。第一次執行曾遇到 `ECONNREFUSED 127.0.0.1:8123`，屬測試伺服器程序中斷；
+  待埠釋放後重跑全數通過。
 
 限制：popover 以 CSS 覆寫 Ant Design 的定位，固定貼在工具列上緣；支援的最小視窗高度 700px
 仍有足夠空間，但更低的高度可能讓 popover 超出畫布頂端。元件測試在 jsdom 只斷言
