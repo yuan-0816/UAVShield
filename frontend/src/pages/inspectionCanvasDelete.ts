@@ -42,8 +42,7 @@ function withoutNode(scenario: CanvasScenario, nodeId: string): CanvasScenario {
     (connection) => connection.source_node_id === nodeId,
   );
   let connections = scenario.connections.filter(
-    (connection) =>
-      connection.source_node_id !== nodeId && connection.target_node_id !== nodeId,
+    (connection) => connection.source_node_id !== nodeId && connection.target_node_id !== nodeId,
   );
   // Only a plain operation in a linear chain is guessed back together; decision
   // branches and results simply lose their links, matching the backend.
@@ -82,9 +81,7 @@ export function removeCanvasSelection(
   structure: WorkStructure,
   selectedIds: ReadonlySet<string>,
 ): WorkStructure {
-  const commonSteps = structure.common_steps.filter(
-    (step) => !selectedIds.has(step.node_id),
-  );
+  const commonSteps = structure.common_steps.filter((step) => !selectedIds.has(step.node_id));
   const scenarios = structure.scenarios.map((scenario) => {
     let next = scenario;
     for (const node of scenario.nodes) {

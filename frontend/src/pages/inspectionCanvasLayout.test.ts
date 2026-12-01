@@ -696,8 +696,7 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", (
   it("連線 stub 超出節點右緣時，框同時包住線路、箭頭與固定內距", () => {
     const layout = buildCanvasLayout(routedStructure([connection]));
     const nodeRight = 400 + CANVAS_LAYOUT.operation.width;
-    const edgeRight =
-      nodeRight + CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance;
+    const edgeRight = nodeRight + CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance;
 
     expect(layout.scenarioSizes["s1"]?.width).toBe(edgeRight + CANVAS_LAYOUT.scenarioPadding);
     expect(layout.scenarioSizes["s1"]?.width).toBeGreaterThan(
@@ -736,12 +735,8 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", (
       },
     });
 
-    expect(measured.scenarioSizes["s1"]?.height).toBe(
-      400 + 500 + CANVAS_LAYOUT.scenarioPadding,
-    );
-    expect(shrunk.scenarioSizes["s1"]?.height).toBe(
-      400 + 132 + CANVAS_LAYOUT.scenarioPadding,
-    );
+    expect(measured.scenarioSizes["s1"]?.height).toBe(400 + 500 + CANVAS_LAYOUT.scenarioPadding);
+    expect(shrunk.scenarioSizes["s1"]?.height).toBe(400 + 132 + CANVAS_LAYOUT.scenarioPadding);
     expect(shrunk.scenarioSizes["s1"]?.width).toBe(measured.scenarioSizes["s1"]?.width);
   });
 

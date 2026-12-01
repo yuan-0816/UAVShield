@@ -1402,10 +1402,7 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   expect(closed.ok()).toBeTruthy();
 });
 
-test("自動排列後同層頂端對齊、判斷選項順序不變且節點不重疊（票 23）", async ({
-  page,
-  request,
-}) => {
+test("自動排列後同層頂端對齊、判斷選項順序不變且節點不重疊（票 23）", async ({ page, request }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 1600, height: 900 });
   await seedCatalog(request);
@@ -1517,9 +1514,7 @@ test("自動排列後同層頂端對齊、判斷選項順序不變且節點不�
   // 判斷選項 opt-1 在 opt-2 之前：通過結果在上、未通過結果在下。
   expect(after.pass.y).toBeLessThan(after.fail.y);
   // 同層以實際量測高度加固定 48 個畫布單位間距往下排。
-  expect(after.fail.y - (after.pass.y + after.pass.height)).toBeGreaterThanOrEqual(
-    48 * zoom - 2,
-  );
+  expect(after.fail.y - (after.pass.y + after.pass.height)).toBeGreaterThanOrEqual(48 * zoom - 2);
 
   // 任兩節點不得重疊。
   const namedBoxes = [
@@ -1532,10 +1527,9 @@ test("自動排列後同層頂端對齊、判斷選項順序不變且節點不�
     for (let other = index + 1; other < namedBoxes.length; other += 1) {
       const left = namedBoxes[index]!;
       const right = namedBoxes[other]!;
-      expect(
-        boxesOverlap(left.box, right.box),
-        `${left.name} 與 ${right.name} 不得重疊`,
-      ).toBe(false);
+      expect(boxesOverlap(left.box, right.box), `${left.name} 與 ${right.name} 不得重疊`).toBe(
+        false,
+      );
     }
   }
 
@@ -1639,29 +1633,21 @@ test("節點動作列間隙可開始拖曳，按鈕本身仍執行操作", async
 
 // 票 13：已連線的結果節點可直接刪除，連入連線隨節點消失，且按一次復原
 // 即可同時還原節點與連線。
-test("節點只保留左進右出連接點，舊上下連線仍顯示並在保存後正規化", async ({
-  page,
-  request,
-}) => {
+test("節點只保留左進右出連接點，舊上下連線仍顯示並在保存後正規化", async ({ page, request }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1600, height: 900 });
   await seedCatalog(request);
-  const standardVersionId = await seedActiveStandard(
-    request,
-    "e2e-handles",
-    "E2E 連接點規範",
-    [
-      {
-        test_item_id: "6.1.1",
-        name: "機體盤查",
-        targets: ["UAV"],
-        purpose: "確認機體外觀與隨附文件",
-        method: "目視檢查與文件核對",
-        criteria: ["外觀無損傷"],
-        criteria_logic: "AND",
-      },
-    ],
-  );
+  const standardVersionId = await seedActiveStandard(request, "e2e-handles", "E2E 連接點規範", [
+    {
+      test_item_id: "6.1.1",
+      name: "機體盤查",
+      targets: ["UAV"],
+      purpose: "確認機體外觀與隨附文件",
+      method: "目視檢查與文件核對",
+      criteria: ["外觀無損傷"],
+      criteria_logic: "AND",
+    },
+  ]);
   const projectPath = await createProject(request, standardVersionId, "連接點專案");
 
   // 以正式命令建立兩個節點與一條連線，再把連線改成舊版上／下連接點，
@@ -1747,9 +1733,7 @@ test("節點只保留左進右出連接點，舊上下連線仍顯示並在保�
               position: { x: 16, y: 640 },
             },
           ],
-          connections: [
-            { ...legacyConnection, source_handle: "bottom", target_handle: "top" },
-          ],
+          connections: [{ ...legacyConnection, source_handle: "bottom", target_handle: "top" }],
         },
       ],
       tools_state: withNode.tools_state,
@@ -1779,15 +1763,10 @@ test("節點只保留左進右出連接點，舊上下連線仍顯示並在保�
   await expect(page.locator('.react-flow__handle[data-handlepos="bottom"]')).toHaveCount(0);
 
   // 舊連線仍以正規化後的方向畫出：來源右側、目標左側。
-  const legacyEdge = page.locator(
-    `.react-flow__edge[data-id="${legacyConnection.connection_id}"]`,
-  );
+  const legacyEdge = page.locator(`.react-flow__edge[data-id="${legacyConnection.connection_id}"]`);
   await expect(legacyEdge).toHaveCount(1);
 
-  const scenarioName = page
-    .locator(".inspection-canvas-scenario")
-    .first()
-    .getByLabel("情境名稱");
+  const scenarioName = page.locator(".inspection-canvas-scenario").first().getByLabel("情境名稱");
   const savedRequest = page.waitForRequest(
     (candidate) =>
       candidate.method() === "PUT" && candidate.url().includes("/api/inspection-work/work"),
@@ -2087,15 +2066,11 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
   await expect(entryNode).toHaveClass(/selected/);
   await page.keyboard.press("Delete");
   await expect(
-    workHeader(page).getByText(
-      "情境的第一步是入口，不能刪除。請刪除整個情境，或調整流程後再試。",
-    ),
+    workHeader(page).getByText("情境的第一步是入口，不能刪除。請刪除整個情境，或調整流程後再試。"),
   ).toBeVisible();
   expect(entryDeleteRequests).toBe(0);
   await expect(entryNode).toHaveCount(1);
-  await expect(
-    workHeader(page).getByText("檢測作業資料不正確，請修正後再儲存"),
-  ).toHaveCount(0);
+  await expect(workHeader(page).getByText("檢測作業資料不正確，請修正後再儲存")).toHaveCount(0);
   page.off("request", countEntryDeletes);
 
   // 開過再取消欄位建立對話框：Ant Design 會留下已關閉但仍在 DOM 的 modal。
@@ -2169,7 +2144,10 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
   // 點擊節點的非輸入表面使文字離焦並提交；不直接呼叫 blur() 模擬。
   // 儲存階段仍維持既有命令邊界。
   const textActions = await boxOf(operationNode.locator(".inspection-canvas-node__actions"));
-  await page.mouse.click(textActions.x + textActions.width - 6, textActions.y + textActions.height / 2);
+  await page.mouse.click(
+    textActions.x + textActions.width - 6,
+    textActions.y + textActions.height / 2,
+  );
   await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();
 
   // 單一選取連線：Delete 刪除連線。

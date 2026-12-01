@@ -907,14 +907,12 @@ describe("路徑圖例（票 22）", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(legendButton).toHaveAttribute("aria-expanded", "false"));
 
-
     await user.click(legendButton);
     await waitFor(() => expect(legendButton).toHaveAttribute("aria-expanded", "true"));
     const pane = document.querySelector(".react-flow__pane");
     expect(pane).not.toBeNull();
     await user.click(pane as Element);
     await waitFor(() => expect(legendButton).toHaveAttribute("aria-expanded", "false"));
-
   });
 
   it("圖例按鈕在懸浮與鍵盤聚焦時顯示名稱提示", async () => {

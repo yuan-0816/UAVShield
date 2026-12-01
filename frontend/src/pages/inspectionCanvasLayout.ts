@@ -51,9 +51,7 @@ export type CanvasScenario = {
   next save then writes the normalized sides back. Decision option sources keep
   their owning option; the option row itself sits on the right.
   */
-export function normalizeConnectionHandles(
-  connection: InspectionConnection,
-): InspectionConnection {
+export function normalizeConnectionHandles(connection: InspectionConnection): InspectionConnection {
   if (connection.source_handle === "right" && connection.target_handle === "left") {
     return connection;
   }
@@ -144,8 +142,7 @@ export const SYSTEM_FINAL_ID = "system-final";
 export const ADD_COMMON_STEP_ID = "system-add-common-step";
 
 /** First content row starts below the scenario title bar plus the fixed padding. */
-export const SCENARIO_CONTENT_TOP =
-  CANVAS_LAYOUT.scenarioHeader + CANVAS_LAYOUT.scenarioPadding;
+export const SCENARIO_CONTENT_TOP = CANVAS_LAYOUT.scenarioHeader + CANVAS_LAYOUT.scenarioPadding;
 
 /** Extra height one node gains from its report figure groups.
 
@@ -566,9 +563,7 @@ export function buildCanvasLayout(
   const stackTop = placements[0]?.origin.y ?? 0;
   const lastPlacement = placements[placements.length - 1];
   const stackBottom =
-    lastPlacement === undefined
-      ? 0
-      : lastPlacement.origin.y + lastPlacement.placement.size.height;
+    lastPlacement === undefined ? 0 : lastPlacement.origin.y + lastPlacement.placement.size.height;
   const centerY = (stackTop + stackBottom) / 2;
 
   const stepPositions: Record<string, CanvasPoint> = {};
