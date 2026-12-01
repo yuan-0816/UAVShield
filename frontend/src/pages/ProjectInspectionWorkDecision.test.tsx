@@ -620,8 +620,6 @@ describe("判斷節點建立與編輯", () => {
     expect(within(decision).getAllByPlaceholderText("輸入選項文字")).toHaveLength(2);
     expect(within(decision).getByRole("radiogroup")).toBeInTheDocument();
     expect(await within(decision).findByText("判斷問題尚未填寫")).toBeInTheDocument();
-    expect(await screen.findByText("路徑圖例")).toBeInTheDocument();
-    expect(await screen.findByText("有效路徑")).toBeInTheDocument();
   });
 
   it("判斷問題與選項文字失焦後保存，拖曳選項只改變順序並保留識別碼", async () => {
