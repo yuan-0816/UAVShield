@@ -272,36 +272,86 @@ describe("檢測作業畫布情境內版面", () => {
     expect(secondFrame.y).toBe(firstFrame.y + first.height + CANVAS_LAYOUT.scenarioGap);
   });
 
-  it("情境內連線輸出來源與目標方向", () => {
-    const edges = buildInnerEdges(
-      scenario(
-        "s1",
-        "",
-        [
-          { node_id: "entry-1", kind: "operation", text: "" },
-          { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
-        ],
-        [
-          {
-            connection_id: "conn-1",
-            source_node_id: "entry-1",
-            target_node_id: "result-1",
-            source_handle: "bottom",
-            target_handle: "top",
-          },
-        ],
-      ),
+  it("舊資料的上下連接點在載入與建立邊線時正規化為左進右出", () => {
+    const legacy = scenario(
+      "s1",
+      "",
+      [
+        { node_id: "entry-1", kind: "operation", text: "" },
+        { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+      ],
+      [
+        {
+          connection_id: "conn-1",
+          source_node_id: "entry-1",
+          target_node_id: "result-1",
+          source_handle: "bottom",
+          target_handle: "top",
+        },
+      ],
     );
+    const structure = normalizeWorkStructure({ common_steps: [], scenarios: [legacy] });
 
-    expect(edges).toEqual([
+    expect(structure.scenarios[0]?.connections[0]).toMatchObject({
+      source_handle: "right",
+      target_handle: "left",
+    });
+    expect(buildInnerEdges(scenario("s1", "", [], legacy.connections))).toEqual([
       {
         id: "conn-1",
         source: "entry-1",
         target: "result-1",
-        sourceHandle: "bottom",
-        targetHandle: "top",
+        sourceHandle: "right",
+        targetHandle: "left",
       },
     ]);
+  });
+
+  it("判斷選項連線保留選項連接點，其餘來源與目標正規化為右進左出", () => {
+    const structure = normalizeWorkStructure({
+      common_steps: [],
+      scenarios: [
+        scenario(
+          "s1",
+          "",
+          [
+            {
+              node_id: "decision-1",
+              kind: "decision",
+              text: "",
+              question: "",
+              options: [{ option_id: "option-1", text: "" }],
+            },
+            { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+          ],
+          [
+            {
+              connection_id: "conn-option",
+              source_node_id: "decision-1",
+              source_option_id: "option-1",
+              target_node_id: "result-1",
+              source_handle: "bottom",
+              target_handle: "right",
+            },
+          ],
+        ),
+      ],
+    });
+
+    expect(buildInnerEdges(structure.scenarios[0]!)).toEqual([
+      {
+        id: "conn-option",
+        source: "decision-1",
+        target: "result-1",
+        sourceHandle: "option:option-1",
+        targetHandle: "left",
+      },
+    ]);
+    expect(structure.scenarios[0]?.connections[0]).toMatchObject({
+      source_handle: "right",
+      target_handle: "left",
+      source_option_id: "option-1",
+    });
   });
 });
 
@@ -594,18 +644,18 @@ describe("檢測作業畫布情境框往左成長與上內距停止（票 08、�
     expect(layout.final.y).toBe(base.final.y);
   });
 
-  it("拖曳節點的連線 stub 超出左緣時也推動整欄左移", () => {
+  it("拖曳節點的左側連線 stub 超出左緣時也推動整欄左移", () => {
     const nodes: InspectionCanvasNode[] = [
       { node_id: "entry-1", kind: "operation", text: "", position: { x: 16, y: 64 } },
-      { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+      { node_id: "entry-2", kind: "operation", text: "", position: { x: 500, y: 64 } },
     ];
     const structure = flowStructure(nodes, [
       {
         connection_id: "conn-1",
-        source_node_id: "entry-1",
-        target_node_id: "result-1",
-        source_handle: "left",
-        target_handle: "right",
+        source_node_id: "entry-2",
+        target_node_id: "entry-1",
+        source_handle: "right",
+        target_handle: "left",
       },
     ]);
     const base = buildCanvasLayout(structure);
@@ -623,17 +673,17 @@ describe("檢測作業畫布情境框往左成長與上內距停止（票 08、�
   });
 });
 
-describe("檢測作業畫布連線參與情境框尺寸（票 03）", () => {
+describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", () => {
   const routed = [
-    { node_id: "entry-1", kind: "operation" as const, text: "", position: { x: 16, y: 400 } },
+    { node_id: "entry-1", kind: "operation" as const, text: "", position: { x: 400, y: 400 } },
     { node_id: "entry-2", kind: "operation" as const, text: "", position: { x: 16, y: 100 } },
   ];
   const connection: NonNullable<InspectionScenario["connections"]>[number] = {
     connection_id: "conn-1",
     source_node_id: "entry-1",
     target_node_id: "entry-2",
-    source_handle: "bottom",
-    target_handle: "top",
+    source_handle: "right",
+    target_handle: "left",
   };
 
   function routedStructure(connections: NonNullable<InspectionScenario["connections"]>) {
@@ -643,15 +693,15 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03）", () => {
     });
   }
 
-  it("連線繞行超出節點下緣時，框同時包住線路、箭頭與固定內距", () => {
+  it("連線 stub 超出節點右緣時，框同時包住線路、箭頭與固定內距", () => {
     const layout = buildCanvasLayout(routedStructure([connection]));
-    const nodeBottom = 400 + CANVAS_LAYOUT.operation.height;
-    const edgeBottom =
-      nodeBottom + CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance;
+    const nodeRight = 400 + CANVAS_LAYOUT.operation.width;
+    const edgeRight =
+      nodeRight + CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance;
 
-    expect(layout.scenarioSizes["s1"]?.height).toBe(edgeBottom + CANVAS_LAYOUT.scenarioPadding);
-    expect(layout.scenarioSizes["s1"]?.height).toBeGreaterThan(
-      nodeBottom + CANVAS_LAYOUT.scenarioPadding,
+    expect(layout.scenarioSizes["s1"]?.width).toBe(edgeRight + CANVAS_LAYOUT.scenarioPadding);
+    expect(layout.scenarioSizes["s1"]?.width).toBeGreaterThan(
+      nodeRight + CANVAS_LAYOUT.scenarioPadding,
     );
     expect(layout.scenarios["s2"]?.y).toBe(
       (layout.scenarioSizes["s1"]?.height ?? 0) + CANVAS_LAYOUT.scenarioGap,
@@ -662,17 +712,17 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03）", () => {
     const withEdge = buildCanvasLayout(routedStructure([connection]));
     const withoutEdge = buildCanvasLayout(routedStructure([]));
 
-    expect(withoutEdge.scenarioSizes["s1"]?.height).toBe(
-      400 + CANVAS_LAYOUT.operation.height + CANVAS_LAYOUT.scenarioPadding,
+    expect(withoutEdge.scenarioSizes["s1"]?.width).toBe(
+      400 + CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.scenarioPadding,
     );
-    expect(withoutEdge.scenarioSizes["s1"]?.height).toBeLessThan(
-      withEdge.scenarioSizes["s1"]?.height ?? 0,
+    expect(withoutEdge.scenarioSizes["s1"]?.width).toBeLessThan(
+      withEdge.scenarioSizes["s1"]?.width ?? 0,
     );
     expect(Object.keys(withoutEdge.scenarios)).toEqual(["s1", "s2"]);
     expect(withoutEdge.scenarioSizes["s2"]?.width).toBe(withoutEdge.scenarioSizes["s1"]?.width);
   });
 
-  it("節點高度降低後框依新的量測與連線範圍縮小", () => {
+  it("節點高度降低後框依新的量測縮小", () => {
     const measured = buildCanvasLayout(routedStructure([connection]), {
       nodeSizes: {
         "entry-1": { width: 200, height: 500 },
@@ -687,15 +737,12 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03）", () => {
     });
 
     expect(measured.scenarioSizes["s1"]?.height).toBe(
-      400 +
-        500 +
-        CANVAS_LAYOUT.edgeRouteOffset +
-        CANVAS_LAYOUT.edgeArrowAllowance +
-        CANVAS_LAYOUT.scenarioPadding,
+      400 + 500 + CANVAS_LAYOUT.scenarioPadding,
     );
-    expect(shrunk.scenarioSizes["s1"]?.height).toBeLessThan(
-      measured.scenarioSizes["s1"]?.height ?? 0,
+    expect(shrunk.scenarioSizes["s1"]?.height).toBe(
+      400 + 132 + CANVAS_LAYOUT.scenarioPadding,
     );
+    expect(shrunk.scenarioSizes["s1"]?.width).toBe(measured.scenarioSizes["s1"]?.width);
   });
 
   it("決策選項連線自節點右緣計算，端點不超出統一框寬", () => {

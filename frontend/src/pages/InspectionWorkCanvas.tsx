@@ -40,7 +40,6 @@ import { translateApiError, translateApiIssues } from "../api/messages";
 import type {
   InspectionFieldDefinition,
   InspectionFigureGroup,
-  InspectionHandleSide,
   InspectionResultType,
 } from "../api/inspectionWork";
 import {
@@ -248,18 +247,6 @@ export type CanvasNodeMove = {
   scenarioId: string | null;
 };
 
-const HANDLE_POSITIONS = {
-  top: Position.Top,
-  bottom: Position.Bottom,
-  left: Position.Left,
-  right: Position.Right,
-} as const;
-const HANDLE_SIDES = [
-  "top",
-  "bottom",
-  "left",
-  "right",
-] as const satisfies readonly InspectionHandleSide[];
 const RESULT_ORDER = [
   "pass",
   "fail",
@@ -736,25 +723,10 @@ function NodeTextArea({
 function InnerHandles({ source, connectable = true }: { source: boolean; connectable?: boolean }) {
   return (
     <>
-      {HANDLE_SIDES.map((side) => (
-        <Handle
-          key={`target-${side}`}
-          type="target"
-          position={HANDLE_POSITIONS[side]}
-          id={side}
-          isConnectable={connectable}
-        />
-      ))}
-      {source &&
-        HANDLE_SIDES.map((side) => (
-          <Handle
-            key={`source-${side}`}
-            type="source"
-            position={HANDLE_POSITIONS[side]}
-            id={side}
-            isConnectable={connectable}
-          />
-        ))}
+      <Handle type="target" position={Position.Left} id="left" isConnectable={connectable} />
+      {source && (
+        <Handle type="source" position={Position.Right} id="right" isConnectable={connectable} />
+      )}
     </>
   );
 }

@@ -122,13 +122,6 @@ export function canConnect(
   return !reaches(graph, target.node_id, source.node_id);
 }
 
-/** Coerce a React Flow handle id into a stored side, falling back to a default. */
-export function toHandleSide(value: string | null | undefined, fallback: HandleSide): HandleSide {
-  return value !== null && value !== undefined && HANDLE_SIDES.includes(value)
-    ? (value as HandleSide)
-    : fallback;
-}
-
 export type NormalizedConnection = {
   source: string;
   target: string;
@@ -149,8 +142,10 @@ export function normalizeCandidate(candidate: ConnectionCandidate): NormalizedCo
   return {
     source: candidate.source,
     target: candidate.target,
-    sourceHandle: fromOption ? "right" : toHandleSide(rawSource, "right"),
-    targetHandle: toHandleSide(candidate.targetHandle, "left"),
+    // Only the right source and left target handles are rendered now (ticket 21);
+    // the stored sides are fixed so a connection never depends on a removed side.
+    sourceHandle: "right",
+    targetHandle: "left",
     sourceOptionId:
       typeof rawSource === "string" && fromOption
         ? rawSource.slice(OPTION_HANDLE_PREFIX.length)
