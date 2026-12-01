@@ -8,10 +8,12 @@ import ELK, {
 import type { InspectionCanvasNode, InspectionConnection } from "../api/inspectionWork";
 import {
   CANVAS_LAYOUT,
+  figureBlockHeight,
   nodeSize,
   participatingScenarios,
   type CanvasPoint,
   type CanvasScenario,
+  type CanvasSize,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
 
@@ -28,6 +30,28 @@ import {
   scenario entry are laid out in one row below the arranged flow so arrangement
   never hides or repairs data.
 */
+
+/** Extra inputs for layout math beyond the saved structure.
+
+  `nodeSizes` carries React Flow's measured node sizes so stacking uses the real
+  rendered height (figure groups, fields, wrapped text and option rows) instead
+  of the estimated constants. ELK only decides layers and intra-layer order;
+  vertical positions are recomputed from these heights so a later layer never
+  floats above an earlier one (ticket 23).
+  */
+export type AutoLayoutOptions = {
+  nodeSizes?: Record<string, CanvasSize>;
+};
+
+/** Size used for one node: the canvas measurement, else the estimate including
+    its figure groups. */
+function layoutSize(node: InspectionCanvasNode, options: AutoLayoutOptions): CanvasSize {
+  const measured = options.nodeSizes?.[node.node_id];
+  if (measured !== undefined && measured.height > 0) {
+    return measured;
+  }
+  return nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node));
+}
 
 export type AutoLayoutScope = { kind: "scenario"; scenarioId: string } | { kind: "all" };
 
@@ -58,6 +82,7 @@ function optionRank(node: InspectionCanvasNode, connection: InspectionConnection
 function buildScenarioGraph(
   scenario: CanvasScenario,
   rootedNodes: InspectionCanvasNode[],
+  sizes: Map<string, CanvasSize>,
 ): ElkNode {
   const rootedIds = new Set(rootedNodes.map((node) => node.node_id));
   const connections = scenario.connections.filter(
@@ -90,7 +115,7 @@ function buildScenarioGraph(
   const sourcePortByConnection = new Map<string, string>();
   const targetPortByConnection = new Map<string, string>();
   const children: ElkNode[] = rootedNodes.map((node) => {
-    const size = nodeSize(node.kind, node.options?.length ?? 0);
+    const size = sizes.get(node.node_id) ?? nodeSize(node.kind, node.options?.length ?? 0);
     const ports: ElkPort[] = [];
     const targets = incoming.get(node.node_id) ?? [];
     targets.forEach((connection, index) => {
@@ -171,10 +196,37 @@ function rootedNodeIds(scenario: CanvasScenario): Set<string> {
   return rooted;
 }
 
-async function layoutScenario(scenario: CanvasScenario): Promise<Record<string, CanvasPoint>> {
+/** ELK children grouped into layers by their x coordinate, ordered top to bottom
+    inside a layer. ELK's own y offsets are only used as the within-layer order:
+    they already follow the option ports, but its edge alignment can lift a later
+    layer above an earlier one. */
+function layeredChildren(children: ElkNode[]): Array<{ x: number; nodes: ElkNode[] }> {
+  const layers: Array<{ x: number; nodes: ElkNode[] }> = [];
+  for (const child of [...children].sort((a, b) => (a.x ?? 0) - (b.x ?? 0))) {
+    const x = child.x ?? 0;
+    const layer = layers.find((entry) => Math.abs(entry.x - x) < 0.5);
+    if (layer === undefined) {
+      layers.push({ x, nodes: [child] });
+    } else {
+      layer.nodes.push(child);
+    }
+  }
+  for (const layer of layers) {
+    layer.nodes.sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+  }
+  return layers.sort((a, b) => a.x - b.x);
+}
+
+async function layoutScenario(
+  scenario: CanvasScenario,
+  options: AutoLayoutOptions,
+): Promise<Record<string, CanvasPoint>> {
   if (scenario.nodes.length === 0) {
     return {};
   }
+  const sizes = new Map(
+    scenario.nodes.map((node) => [node.node_id, layoutSize(node, options)] as const),
+  );
   const rooted = rootedNodeIds(scenario);
   const rootedNodes = scenario.nodes.filter((node) => rooted.has(node.node_id));
   const orphanNodes = scenario.nodes.filter((node) => !rooted.has(node.node_id));
@@ -183,29 +235,27 @@ async function layoutScenario(scenario: CanvasScenario): Promise<Record<string, 
 
   let contentBottom = contentTop;
   if (rootedNodes.length > 0) {
-    const laid = await elk().layout(buildScenarioGraph(scenario, rootedNodes));
+    const laid = await elk().layout(buildScenarioGraph(scenario, rootedNodes, sizes));
     const children = laid.children ?? [];
     let minX = Number.POSITIVE_INFINITY;
-    let minY = Number.POSITIVE_INFINITY;
     for (const child of children) {
       minX = Math.min(minX, child.x ?? 0);
-      minY = Math.min(minY, child.y ?? 0);
     }
-    if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+    if (!Number.isFinite(minX)) {
       minX = 0;
-      minY = 0;
     }
-    for (const child of children) {
-      const size = nodeSize(
-        scenario.nodes.find((node) => node.node_id === child.id)?.kind ?? "operation",
-        scenario.nodes.find((node) => node.node_id === child.id)?.options?.length ?? 0,
-      );
-      const point = {
-        x: CANVAS_LAYOUT.scenarioPadding + (child.x ?? 0) - minX,
-        y: contentTop + (child.y ?? 0) - minY,
-      };
-      positions[child.id] = point;
-      contentBottom = Math.max(contentBottom, point.y + size.height);
+    // Flat top edge: every layer starts at the same content top. Within one
+    // layer nodes stack downward with the fixed gap, so differing real heights
+    // never make two branches overlap.
+    for (const layer of layeredChildren(children)) {
+      const x = CANVAS_LAYOUT.scenarioPadding + layer.x - minX;
+      let y = contentTop;
+      for (const child of layer.nodes) {
+        positions[child.id] = { x, y };
+        const size = sizes.get(child.id) ?? CANVAS_LAYOUT.operation;
+        y += size.height + CANVAS_LAYOUT.nodeGap;
+        contentBottom = Math.max(contentBottom, y - CANVAS_LAYOUT.nodeGap);
+      }
     }
   }
 
@@ -214,7 +264,7 @@ async function layoutScenario(scenario: CanvasScenario): Promise<Record<string, 
   const rowY = contentBottom + CANVAS_LAYOUT.nodeGap;
   for (const orphan of orphanNodes) {
     positions[orphan.node_id] = { x: rowX, y: rowY };
-    rowX += nodeSize(orphan.kind, orphan.options?.length ?? 0).width + CANVAS_LAYOUT.nodeGap;
+    rowX += (sizes.get(orphan.node_id) ?? nodeSize(orphan.kind)).width + CANVAS_LAYOUT.nodeGap;
   }
   return positions;
 }
@@ -223,6 +273,7 @@ async function layoutScenario(scenario: CanvasScenario): Promise<Record<string, 
 export async function layoutWorkStructure(
   structure: WorkStructure,
   scope: AutoLayoutScope,
+  options: AutoLayoutOptions = {},
 ): Promise<Record<string, CanvasPoint>> {
   const visible = participatingScenarios(structure.scenarios);
   const targets =
@@ -231,7 +282,7 @@ export async function layoutWorkStructure(
       : visible.filter((scenario) => scenario.scenario_id === scope.scenarioId);
   const positions: Record<string, CanvasPoint> = {};
   for (const scenario of targets) {
-    Object.assign(positions, await layoutScenario(scenario));
+    Object.assign(positions, await layoutScenario(scenario, options));
   }
   return positions;
 }

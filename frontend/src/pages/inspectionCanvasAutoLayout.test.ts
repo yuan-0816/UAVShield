@@ -6,7 +6,14 @@ import {
   layoutWorkStructure,
   type AutoLayoutScope,
 } from "./inspectionCanvasAutoLayout";
-import { nodeSize, type CanvasScenario, type WorkStructure } from "./inspectionCanvasLayout";
+import {
+  CANVAS_LAYOUT,
+  SCENARIO_CONTENT_TOP,
+  nodeSize,
+  type CanvasScenario,
+  type CanvasSize,
+  type WorkStructure,
+} from "./inspectionCanvasLayout";
 
 function operation(id: string, text: string): InspectionCanvasNode {
   return { node_id: id, kind: "operation", text, position: { x: 600, y: 400 } };
@@ -217,5 +224,167 @@ describe("畫布自動排列 adapter", () => {
     const positions = await layoutWorkStructure(structure, { kind: "all" });
     expect(positions).toEqual({});
     expect(applyLayoutPositions(structure, positions)).toBe(structure);
+  });
+});
+
+type Box = Positioned;
+
+/** Boxes that use the same measured sizes the layout was given. */
+function measuredBoxes(
+  structure: WorkStructure,
+  positions: Record<string, { x: number; y: number }>,
+  scenarioId: string,
+  sizes: Record<string, CanvasSize>,
+): Box[] {
+  const scenario = structure.scenarios.find((entry) => entry.scenario_id === scenarioId);
+  if (scenario === undefined) {
+    return [];
+  }
+  return scenario.nodes.flatMap((node) => {
+    const point = positions[node.node_id];
+    if (point === undefined) {
+      return [];
+    }
+    const size = sizes[node.node_id] ?? nodeSize(node.kind, node.options?.length ?? 0);
+    return [{ id: node.node_id, x: point.x, y: point.y, width: size.width, height: size.height }];
+  });
+}
+
+function overlaps(a: Box, b: Box): boolean {
+  return (
+    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+  );
+}
+
+/** Scenario with a decision whose first option target is much taller than its second. */
+function tallBranchStructure(): WorkStructure {
+  return structureOf(
+    scenarioOf({
+      scenario_id: "scenario-1",
+      name: "高矮分支情境",
+      nodes: [
+        operation("entry", "開始"),
+        decision("ask"),
+        operation("yes-path", "是路徑"),
+        operation("no-path", "否路徑"),
+        result("done"),
+      ],
+      connections: [
+        link("c1", "entry", "ask"),
+        link("c2", "ask", "yes-path", "opt-a"),
+        link("c3", "ask", "no-path", "opt-b"),
+        link("c4", "yes-path", "done"),
+      ],
+      answers: { ask: "opt-a" },
+    }),
+  );
+}
+
+const TALL_SIZES: Record<string, CanvasSize> = {
+  entry: { width: 200, height: 132 },
+  ask: { width: 260, height: 300 },
+  "yes-path": { width: 200, height: 360 },
+  "no-path": { width: 200, height: 132 },
+  done: { width: 200, height: 160 },
+};
+
+function byLayer(boxes: Box[]): Box[][] {
+  const layers: Box[][] = [];
+  for (const box of [...boxes].sort((a, b) => a.x - b.x)) {
+    const layer = layers.find((entries) => Math.abs((entries[0] as Box).x - box.x) < 0.5);
+    if (layer === undefined) {
+      layers.push([box]);
+    } else {
+      layer.push(box);
+    }
+  }
+  return layers;
+}
+
+describe("畫布自動排列同層頂端對齊（票 23）", () => {
+  it("使用實際量測高度：每一層最上方節點都從同一內容起點開始", async () => {
+    const structure = tallBranchStructure();
+    const positions = await layoutWorkStructure(
+      structure,
+      { kind: "scenario", scenarioId: "scenario-1" },
+      { nodeSizes: TALL_SIZES },
+    );
+    const boxes = measuredBoxes(structure, positions, "scenario-1", TALL_SIZES);
+    const layers = byLayer(boxes);
+
+    expect(layers).toHaveLength(4);
+    for (const layer of layers) {
+      const top = Math.min(...layer.map((box) => box.y));
+      expect(top, `層 ${(layer[0] as Box).id} 的頂端`).toBe(SCENARIO_CONTENT_TOP);
+    }
+  });
+
+  it("同層依量測高度加固定間距往下排列，判斷選項順序不變且不重疊", async () => {
+    const structure = tallBranchStructure();
+    const positions = await layoutWorkStructure(
+      structure,
+      { kind: "scenario", scenarioId: "scenario-1" },
+      { nodeSizes: TALL_SIZES },
+    );
+    const boxes = measuredBoxes(structure, positions, "scenario-1", TALL_SIZES);
+    const yesPath = at(boxes, "yes-path");
+    const noPath = at(boxes, "no-path");
+
+    // 判斷選項 opt-a 在 opt-b 之前，因此 opt-a 的目標節點仍在上方。
+    expect(yesPath.y).toBeLessThan(noPath.y);
+    // 間距以實際高度計算，不是固定估算高度。
+    expect(noPath.y - (yesPath.y + yesPath.height)).toBe(CANVAS_LAYOUT.nodeGap);
+
+    for (let index = 0; index < boxes.length; index += 1) {
+      for (let other = index + 1; other < boxes.length; other += 1) {
+        const left = boxes[index] as Box;
+        const right = boxes[other] as Box;
+        expect(
+          overlaps(left, right),
+          `${left.id} 與 ${right.id} 不得重疊`,
+        ).toBe(false);
+      }
+    }
+
+    // 流程仍由左至右，層與層之間維持固定水平間距。
+    const layers = byLayer(boxes);
+    for (let index = 1; index < layers.length; index += 1) {
+      const previousRight = Math.max(
+        ...(layers[index - 1] as Box[]).map((box) => box.x + box.width),
+      );
+      expect((layers[index]?.[0] as Box).x - previousRight).toBe(CANVAS_LAYOUT.columnGap);
+    }
+  });
+
+  it("孤立節點以量測高度另列在主要流程下方且不重疊", async () => {
+    const structure = structureOf(
+      scenarioOf({
+        scenario_id: "scenario-1",
+        nodes: [operation("entry", "開始"), operation("linked", "已連接"), result("orphan")],
+        connections: [link("c1", "entry", "linked")],
+      }),
+    );
+    const sizes: Record<string, CanvasSize> = {
+      entry: { width: 200, height: 132 },
+      linked: { width: 200, height: 280 },
+      orphan: { width: 200, height: 140 },
+    };
+    const positions = await layoutWorkStructure(
+      structure,
+      { kind: "scenario", scenarioId: "scenario-1" },
+      { nodeSizes: sizes },
+    );
+    const boxes = measuredBoxes(structure, positions, "scenario-1", sizes);
+    const orphan = at(boxes, "orphan");
+    const flowBottom = Math.max(
+      ...boxes.filter((box) => box.id !== "orphan").map((box) => box.y + box.height),
+    );
+
+    expect(orphan.y).toBeGreaterThanOrEqual(flowBottom + CANVAS_LAYOUT.nodeGap);
+    for (const box of boxes) {
+      if (box.id !== "orphan") {
+        expect(overlaps(orphan, box), `孤立節點與 ${box.id} 不得重疊`).toBe(false);
+      }
+    }
   });
 });

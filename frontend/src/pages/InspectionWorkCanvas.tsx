@@ -1318,7 +1318,7 @@ export type InspectionWorkCanvasProps = {
   onUndo: () => void;
   onRedo: () => void;
   /** One auto-layout run: the parent applies positions once and records once. */
-  onAutoLayout: (scope: AutoLayoutScope) => void;
+  onAutoLayout: (scope: AutoLayoutScope, nodeSizes: Record<string, CanvasSize>) => void;
   /** Rightmost primary button; the completion command gates it (ticket 22). */
   onCompleteInspection: () => void;
   /** A failed save, an invalid draft or a busy request blocks completion. */
@@ -2457,7 +2457,7 @@ function CanvasFlow({
         onLocateScenario={locateScenario}
         onAutoLayout={(scope) => {
           setColumnShift({ left: 0 });
-          onAutoLayout(scope);
+          onAutoLayout(scope, measuredSizes);
         }}
         onAddScenario={onAddScenario}
         onOpenRemoved={() => setRemovedOpen(true)}
