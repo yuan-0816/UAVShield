@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 畫布不再有固定顯示的圖例面板。
 - [x] 工具列新增圖例圖示按鈕，約 32×32、單色向量圖示，具 i18n 無障礙名稱與 hover／focus 提示。

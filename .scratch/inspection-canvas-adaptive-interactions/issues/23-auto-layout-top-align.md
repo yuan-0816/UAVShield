@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 自動排列使用節點實際量測高度，不再只用固定估算常數。
 - [x] 同一層節點頂端對齊同一 y；不同高度不造成交錯或重疊。

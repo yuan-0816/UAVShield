@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 操作、結果、判斷與共用步驟節點不再渲染上／下連接點。
 - [x] 一般節點只有左側 target 與右側 source。
