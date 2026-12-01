@@ -545,6 +545,41 @@ function edgeClassName(edgeId: string): string {
   return edge?.className ?? "";
 }
 
+type CapturedEdge = {
+  id: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+};
+
+function capturedEdge(edgeId: string): CapturedEdge | undefined {
+  const flow = capturedFlow.current as { edges?: CapturedEdge[] } | null;
+  return flow?.edges?.find((entry) => entry.id === edgeId);
+}
+
+type HandleSummary = {
+  type: "source" | "target";
+  side: string | null;
+  id: string | null;
+};
+
+function summarizeHandleElements(handles: HTMLElement[]): HandleSummary[] {
+  return handles.map((handle) => ({
+    type: handle.classList.contains("target") ? "target" : "source",
+    side: handle.getAttribute("data-handlepos"),
+    id: handle.getAttribute("data-handleid"),
+  }));
+}
+
+function summarizeHandles(container: ParentNode): HandleSummary[] {
+  return summarizeHandleElements(
+    Array.from(container.querySelectorAll<HTMLElement>(".react-flow__handle")),
+  );
+}
+
+function handlesOf(nodeId: string): HandleSummary[] {
+  return summarizeHandles(nodeOf(nodeId));
+}
+
 function answerPosts(posts: RecordedPost[]): RecordedPost[] {
   return posts.filter((post) => post.path.includes("/inspection-work/answer"));
 }
@@ -785,5 +820,106 @@ describe("判斷選項管理", () => {
     expect(document.querySelector('.react-flow__node[data-id="op-1"]')).not.toBeNull();
     expect(document.querySelector('.react-flow__node[data-id="result-1"]')).not.toBeNull();
     expect(screen.queryByRole("radio", { name: "選擇 ADB 除錯模式" })).toBeNull();
+  });
+});
+
+describe("連接點只保留左進右出（票 21）", () => {
+  it("操作、結果、判斷與共用步驟節點只留下左側 target 與右側 source", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [{ node_id: "step-1", kind: "operation", text: "" }];
+    api.server.scenarios = [decisionScenario()];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await waitFor(() =>
+      expect(document.querySelector('.react-flow__node[data-id="decision-1"]')).not.toBeNull(),
+    );
+
+    const plainHandles = [
+      { type: "target", side: "left", id: "left" },
+      { type: "source", side: "right", id: "right" },
+    ] as const;
+    expect(handlesOf("entry-1")).toEqual(plainHandles);
+    expect(handlesOf("step-1")).toEqual([
+      { type: "target", side: "left", id: null },
+      { type: "source", side: "right", id: null },
+    ]);
+    expect(handlesOf("result-1")).toEqual([{ type: "target", side: "left", id: "left" }]);
+
+    const decision = nodeOf("decision-1");
+    expect(
+      summarizeHandleElements(
+        Array.from(
+          decision.querySelectorAll<HTMLElement>(
+            ".inspection-canvas-node--decision > .react-flow__handle",
+          ),
+        ),
+      ),
+    ).toEqual([{ type: "target", side: "left", id: "left" }]);
+    const optionRows = Array.from(decision.querySelectorAll(".inspection-canvas-option"));
+    expect(optionRows.map((row) => summarizeHandles(row))).toEqual([
+      [{ type: "source", side: "right", id: "option:opt-a" }],
+      [{ type: "source", side: "right", id: "option:opt-b" }],
+    ]);
+
+    expect(document.querySelectorAll('.react-flow__handle[data-handlepos="top"]')).toHaveLength(0);
+    expect(document.querySelectorAll('.react-flow__handle[data-handlepos="bottom"]')).toHaveLength(
+      0,
+    );
+  });
+
+  it("載入含上下連接點的舊連線仍可顯示，下一次保存寫回左右", async () => {
+    const api = mockInspectionApi();
+    const legacy = decisionScenario();
+    legacy.connections = (legacy.connections ?? []).map((connection) => {
+      if (connection.connection_id === "conn-1") {
+        return { ...connection, target_handle: "top" };
+      }
+      if (connection.connection_id === "conn-2") {
+        return { ...connection, target_handle: "bottom" };
+      }
+      if (connection.connection_id === "conn-4") {
+        return { ...connection, source_handle: "top", target_handle: "right" };
+      }
+      return connection;
+    });
+    api.server.scenarios = [legacy];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await waitFor(() => expect(capturedEdge("conn-4")).toBeDefined());
+    expect(capturedEdge("conn-1")).toMatchObject({ sourceHandle: "right", targetHandle: "left" });
+    expect(capturedEdge("conn-2")).toMatchObject({
+      sourceHandle: "option:opt-a",
+      targetHandle: "left",
+    });
+    expect(capturedEdge("conn-3")).toMatchObject({
+      sourceHandle: "option:opt-b",
+      targetHandle: "left",
+    });
+    expect(capturedEdge("conn-4")).toMatchObject({ sourceHandle: "right", targetHandle: "left" });
+
+    const question = within(nodeOf("decision-1")).getByLabelText("判斷問題");
+    await user.click(question);
+    await user.type(question, "？");
+    await user.tab();
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+
+    const saved = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
+    expect(
+      saved[0]?.connections?.map((connection) => [
+        connection.connection_id,
+        connection.source_handle,
+        connection.target_handle,
+      ]),
+    ).toEqual([
+      ["conn-1", "right", "left"],
+      ["conn-2", "right", "left"],
+      ["conn-3", "right", "left"],
+      ["conn-4", "right", "left"],
+    ]);
+    expect(saved[0]?.connections?.[1]?.source_option_id).toBe("opt-a");
+    expect(saved[0]?.connections?.[2]?.source_option_id).toBe("opt-b");
   });
 });

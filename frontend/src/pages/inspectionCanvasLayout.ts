@@ -44,6 +44,22 @@ export type CanvasScenario = {
   answers: Record<string, string>;
 };
 
+/** Legacy connections may carry the removed top/bottom sides (ticket 21).
+
+  Only the left target and the right source handle are rendered now, so a
+  stored connection is coerced on load and again when its edge is built. The
+  next save then writes the normalized sides back. Decision option sources keep
+  their owning option; the option row itself sits on the right.
+  */
+export function normalizeConnectionHandles(
+  connection: InspectionConnection,
+): InspectionConnection {
+  if (connection.source_handle === "right" && connection.target_handle === "left") {
+    return connection;
+  }
+  return { ...connection, source_handle: "right", target_handle: "left" };
+}
+
 /** Normalize an API payload into the fully-required canvas structure. */
 export function normalizeWorkStructure(raw: {
   common_steps?: InspectionCanvasNode[] | null;
@@ -58,7 +74,7 @@ export function normalizeWorkStructure(raw: {
       field_values: scenario.field_values ?? {},
       excluded: scenario.excluded ?? false,
       nodes: scenario.nodes ?? [],
-      connections: scenario.connections ?? [],
+      connections: (scenario.connections ?? []).map(normalizeConnectionHandles),
       answers: scenario.answers ?? {},
     })),
   };
@@ -274,16 +290,17 @@ export function innerEdgeBounds(
   let right = 0;
   let bottom = 0;
   for (const connection of scenario.connections) {
-    const source = nodeLayout[connection.source_node_id];
-    const target = nodeLayout[connection.target_node_id];
+    const normalized = normalizeConnectionHandles(connection);
+    const source = nodeLayout[normalized.source_node_id];
+    const target = nodeLayout[normalized.target_node_id];
     if (source === undefined || target === undefined) {
       continue;
     }
     const sourceSide: InspectionHandleSide =
-      connection.source_option_id !== null && connection.source_option_id !== undefined
+      normalized.source_option_id !== null && normalized.source_option_id !== undefined
         ? "right"
-        : connection.source_handle;
-    const targetSide: InspectionHandleSide = connection.target_handle;
+        : normalized.source_handle;
+    const targetSide: InspectionHandleSide = normalized.target_handle;
     if (!HANDLE_SIDES.includes(sourceSide) || !HANDLE_SIDES.includes(targetSide)) {
       continue;
     }
@@ -627,14 +644,17 @@ export type CanvasInnerEdge = {
   line is drawn from the exact option row it belongs to.
 */
 export function buildInnerEdges(scenario: CanvasScenario): CanvasInnerEdge[] {
-  return scenario.connections.map((connection) => ({
-    id: connection.connection_id,
-    source: connection.source_node_id,
-    target: connection.target_node_id,
-    sourceHandle:
-      connection.source_option_id === null || connection.source_option_id === undefined
-        ? connection.source_handle
-        : `option:${connection.source_option_id}`,
-    targetHandle: connection.target_handle,
-  }));
+  return scenario.connections.map((connection) => {
+    const normalized = normalizeConnectionHandles(connection);
+    return {
+      id: normalized.connection_id,
+      source: normalized.source_node_id,
+      target: normalized.target_node_id,
+      sourceHandle:
+        normalized.source_option_id === null || normalized.source_option_id === undefined
+          ? normalized.source_handle
+          : `option:${normalized.source_option_id}`,
+      targetHandle: normalized.target_handle,
+    };
+  });
 }

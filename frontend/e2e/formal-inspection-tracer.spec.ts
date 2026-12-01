@@ -1482,6 +1482,214 @@ test("節點動作列間隙可開始拖曳，按鈕本身仍執行操作", async
 
 // 票 13：已連線的結果節點可直接刪除，連入連線隨節點消失，且按一次復原
 // 即可同時還原節點與連線。
+test("節點只保留左進右出連接點，舊上下連線仍顯示並在保存後正規化", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-handles",
+    "E2E 連接點規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "連接點專案");
+
+  // 以正式命令建立兩個節點與一條連線，再把連線改成舊版上／下連接點，
+  // 模擬升級前已保存的資料。
+  const workCommand = { path: projectPath, test_item_id: "6.1.1", target: "UAV" };
+  const scenarioResponse = await request.post("/api/inspection-work/scenario", {
+    data: { ...workCommand, expected_revision: 0 },
+  });
+  expect(scenarioResponse.ok()).toBeTruthy();
+  const withScenario = (await scenarioResponse.json()) as {
+    revision: number;
+    scenarios: Array<{ scenario_id: string }>;
+  };
+  const scenarioId = withScenario.scenarios[0]?.scenario_id ?? "";
+  expect(scenarioId).not.toBe("");
+
+  const stepResponse = await request.post("/api/inspection-work/scenario-step", {
+    data: { ...workCommand, expected_revision: withScenario.revision, scenario_id: scenarioId },
+  });
+  expect(stepResponse.ok()).toBeTruthy();
+  const withStep = (await stepResponse.json()) as {
+    revision: number;
+    scenarios: Array<{ nodes: Array<{ node_id: string }> }>;
+  };
+  const entryNodeId = withStep.scenarios[0]?.nodes[0]?.node_id ?? "";
+  expect(entryNodeId).not.toBe("");
+
+  const nodeResponse = await request.post("/api/inspection-work/scenario-node", {
+    data: {
+      ...workCommand,
+      expected_revision: withStep.revision,
+      scenario_id: scenarioId,
+      source_node_id: entryNodeId,
+      kind: "operation",
+      result_type: null,
+      source_option_id: null,
+      source_handle: "right",
+      target_handle: "left",
+    },
+  });
+  expect(nodeResponse.ok()).toBeTruthy();
+  const withNode = (await nodeResponse.json()) as {
+    revision: number;
+    note: string;
+    period: unknown;
+    tools_state: string;
+    tool_ids: string[];
+    common_field_values: Record<string, string>;
+    common_steps: unknown[];
+    scenarios: Array<{
+      nodes: Array<{ node_id: string }>;
+      connections: Array<{
+        connection_id: string;
+        source_node_id: string;
+        target_node_id: string;
+        source_handle: string;
+        target_handle: string;
+      }>;
+    }>;
+  };
+  const legacyConnection = withNode.scenarios[0]?.connections[0];
+  expect(legacyConnection).toBeDefined();
+  if (legacyConnection === undefined) return;
+  const legacyScenario = withNode.scenarios[0];
+  if (legacyScenario === undefined) return;
+
+  const legacySave = await request.put("/api/inspection-work/work", {
+    data: {
+      ...workCommand,
+      expected_revision: withNode.revision,
+      note: withNode.note,
+      period: withNode.period ?? null,
+      common_steps: withNode.common_steps,
+      scenarios: [
+        {
+          ...legacyScenario,
+          nodes: [
+            ...legacyScenario.nodes,
+            {
+              node_id: "orphan-1",
+              kind: "operation",
+              text: "尚未連接的操作",
+              position: { x: 16, y: 640 },
+            },
+          ],
+          connections: [
+            { ...legacyConnection, source_handle: "bottom", target_handle: "top" },
+          ],
+        },
+      ],
+      tools_state: withNode.tools_state,
+      tool_ids: withNode.tool_ids,
+      common_field_values: withNode.common_field_values,
+      condition_values: {},
+      not_applicable: false,
+    },
+  });
+  expect(legacySave.ok(), `無法寫入舊連線（HTTP ${legacySave.status()}）`).toBeTruthy();
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+  await fitCanvas(page);
+
+  const operationNodes = page.locator(".react-flow__node:has(.inspection-canvas-node--operation)");
+  await expect(operationNodes).toHaveCount(3);
+  for (let index = 0; index < 3; index += 1) {
+    const node = operationNodes.nth(index);
+    await expect(node.locator('.react-flow__handle[data-handlepos="left"].target')).toHaveCount(1);
+    await expect(node.locator('.react-flow__handle[data-handlepos="right"].source')).toHaveCount(1);
+    await expect(node.locator(".react-flow__handle")).toHaveCount(2);
+  }
+  await expect(page.locator('.react-flow__handle[data-handlepos="top"]')).toHaveCount(0);
+  await expect(page.locator('.react-flow__handle[data-handlepos="bottom"]')).toHaveCount(0);
+
+  // 舊連線仍以正規化後的方向畫出：來源右側、目標左側。
+  const legacyEdge = page.locator(
+    `.react-flow__edge[data-id="${legacyConnection.connection_id}"]`,
+  );
+  await expect(legacyEdge).toHaveCount(1);
+
+  const scenarioName = page
+    .locator(".inspection-canvas-scenario")
+    .first()
+    .getByLabel("情境名稱");
+  const savedRequest = page.waitForRequest(
+    (candidate) =>
+      candidate.method() === "PUT" && candidate.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
+  await scenarioName.fill("連接點情境");
+  await scenarioName.blur();
+  const savedBody = (await savedRequest).postDataJSON() as {
+    scenarios: Array<{
+      connections: Array<{
+        connection_id: string;
+        source_handle: string;
+        target_handle: string;
+      }>;
+    }>;
+  };
+  const savedConnections = savedBody.scenarios[0]?.connections ?? [];
+  expect(savedConnections).toHaveLength(1);
+  expect(savedConnections[0]).toMatchObject({
+    connection_id: legacyConnection.connection_id,
+    source_handle: "right",
+    target_handle: "left",
+  });
+
+  // 新連線仍可從右側 source 拖到左側 target 建立。
+  const edgeCountBefore = await page.locator(".react-flow__edge").count();
+  const sourceHandle = page.locator(
+    `.react-flow__node[data-id="${legacyConnection.target_node_id}"] .react-flow__handle.source[data-handlepos="right"]`,
+  );
+  const targetHandle = page.locator(
+    '.react-flow__node[data-id="orphan-1"] .react-flow__handle.target[data-handlepos="left"]',
+  );
+  const sourceBox = await boxOf(sourceHandle);
+  const targetBox = await boxOf(targetHandle);
+  const connectionRequest = page.waitForRequest(
+    (candidate) =>
+      candidate.method() === "POST" &&
+      candidate.url().includes("/api/inspection-work/scenario-connection"),
+    { timeout: 20_000 },
+  );
+  await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, {
+    steps: 12,
+  });
+  await page.mouse.up();
+  const connectionBody = (await connectionRequest).postDataJSON() as {
+    source_handle: string;
+    target_handle: string;
+  };
+  expect(connectionBody).toMatchObject({ source_handle: "right", target_handle: "left" });
+  await expect
+    .poll(() => page.locator(".react-flow__edge").count(), { timeout: 10_000 })
+    .toBe(edgeCountBefore + 1);
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});
+
 test("已連線的結果節點可直接刪除並以一次復原還原節點與連線", async ({ page, request }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1600, height: 900 });

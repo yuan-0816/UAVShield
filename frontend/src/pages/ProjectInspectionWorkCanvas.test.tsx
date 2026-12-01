@@ -897,21 +897,12 @@ describe("檢測作業畫布操作與結果節點", () => {
     expect(within(resultNode).getByText("通過")).toBeInTheDocument();
     within(resultNode).getByPlaceholderText("尚未填寫結果敘述");
     expect(within(resultNode).queryByRole("button", { name: "新增後續節點" })).toBeNull();
-    expect(resultNode.querySelectorAll(".react-flow__handle")).toHaveLength(4);
-    expect(entryNode.querySelectorAll(".react-flow__handle")).toHaveLength(8);
+    expect(resultNode.querySelectorAll(".react-flow__handle")).toHaveLength(1);
+    expect(entryNode.querySelectorAll(".react-flow__handle")).toHaveLength(2);
     const handleIds = Array.from(entryNode.querySelectorAll(".react-flow__handle")).map((handle) =>
       handle.getAttribute("data-handleid"),
     );
-    expect(handleIds.sort()).toEqual([
-      "bottom",
-      "bottom",
-      "left",
-      "left",
-      "right",
-      "right",
-      "top",
-      "top",
-    ]);
+    expect(handleIds.sort()).toEqual(["left", "right"]);
     expect(within(entryNode).queryByRole("button", { name: "刪除節點" })).toBeNull();
     expect(within(resultNode).getByRole("button", { name: "刪除節點" })).toBeEnabled();
 
@@ -1644,7 +1635,7 @@ describe("檢測作業畫布連線與已提交內容（票 03）", () => {
     return flow as CapturedFlow;
   }
 
-  it("連線繞行超出節點下緣時，情境框一併涵蓋線路、箭頭與內距", async () => {
+  it("連線 stub 超出節點右緣時，情境框一併涵蓋線路、箭頭與內距", async () => {
     const api = mockInspectionApi();
     api.server.scenarios = [
       {
@@ -1655,7 +1646,7 @@ describe("檢測作業畫布連線與已提交內容（票 03）", () => {
             node_id: "entry-1",
             kind: "operation",
             text: "",
-            position: { x: 16, y: 400 },
+            position: { x: 400, y: 400 },
           },
           {
             node_id: "entry-2",
@@ -1669,8 +1660,8 @@ describe("檢測作業畫布連線與已提交內容（票 03）", () => {
             connection_id: "conn-1",
             source_node_id: "entry-1",
             target_node_id: "entry-2",
-            source_handle: "bottom",
-            target_handle: "top",
+            source_handle: "right",
+            target_handle: "left",
           },
         ],
       },
@@ -1679,13 +1670,13 @@ describe("檢測作業畫布連線與已提交內容（票 03）", () => {
     renderTab();
     await openWork(user);
 
-    const nodeBottom = 400 + CANVAS_LAYOUT.operation.height;
+    const nodeRight = 400 + CANVAS_LAYOUT.operation.width;
     const expected =
-      nodeBottom +
+      nodeRight +
       CANVAS_LAYOUT.edgeRouteOffset +
       CANVAS_LAYOUT.edgeArrowAllowance +
       CANVAS_LAYOUT.scenarioPadding;
-    expect(frameOf("scenario-1").style.height).toBe(`${expected}px`);
+    expect(frameOf("scenario-1").style.width).toBe(`${expected}px`);
   });
 
   it("文字輸入逐鍵不重排，提交後才依量測結果更新框", async () => {
