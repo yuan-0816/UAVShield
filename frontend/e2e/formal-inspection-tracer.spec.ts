@@ -254,6 +254,19 @@ async function boxOf(
   return box;
 }
 
+/** 票 23：兩個節點矩形是否有實質重疊（容許 1px 次像素誤差）。 */
+function boxesOverlap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return (
+    a.x < b.x + b.width - 1 &&
+    a.x + a.width - 1 > b.x &&
+    a.y < b.y + b.height - 1 &&
+    a.y + a.height - 1 > b.y
+  );
+}
+
 /** 票 16：畫布訊息改由作業頁首承載，必須可見、未被工具列遮住且可關閉。 */
 async function expectHeaderMessage(page: Page, text: string): Promise<Locator> {
   const alert = workHeader(page).getByRole("alert").filter({ hasText: text });
@@ -1384,6 +1397,150 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   await expect.poll(async () => (await frameIds())[0], { timeout: 10_000 }).toBe(idsBefore[0]);
   await toolbar.getByRole("button", { name: "重做" }).click();
   await expect.poll(async () => (await frameIds())[0], { timeout: 10_000 }).toBe(idsBefore[1]);
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});
+
+test("自動排列後同層頂端對齊、判斷選項順序不變且節點不重疊（票 23）", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-auto-layout",
+    "E2E 自動排列規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "自動排列專案");
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+
+  const toolbar = toolbarOf(page);
+  await toolbar.getByRole("button", { name: "新增情境" }).click();
+  const scenarioFrame = page.locator(".inspection-canvas-scenario");
+  await expect(scenarioFrame).toHaveCount(1);
+  await fitCanvas(page);
+  await scenarioFrame.getByRole("button", { name: "新增第一個步驟" }).click();
+  const entryOperation = page.locator(".react-flow__node:has(.inspection-canvas-node--operation)");
+  await expect(entryOperation).toHaveCount(1);
+  await fitCanvas(page);
+
+  // 入口操作之後接一個判斷節點。
+  await entryOperation.getByRole("button", { name: "新增後續節點" }).click();
+  await openMenu(page).getByText("新增判斷節點", { exact: true }).click();
+  const decision = page.locator(".inspection-canvas-node--decision");
+  await expect(decision).toHaveCount(1);
+  await fitCanvas(page);
+
+  // 兩個選項各自接一條結果路徑：選項 1 通過、選項 2 未通過。
+  await decision
+    .locator(".inspection-canvas-option")
+    .nth(0)
+    .getByRole("button", { name: "新增後續節點" })
+    .click();
+  await openMenu(page).getByText("新增通過結果", { exact: true }).click();
+  const passResult = resultNode(page, "通過");
+  await expect(passResult).toHaveCount(1);
+  await fitCanvas(page);
+
+  await decision
+    .locator(".inspection-canvas-option")
+    .nth(1)
+    .getByRole("button", { name: "新增後續節點" })
+    .click();
+  await openMenu(page).getByText("新增未通過結果", { exact: true }).click();
+  const failResult = resultNode(page, "未通過");
+  await expect(failResult).toHaveCount(1);
+  await fitCanvas(page);
+  await page.waitForTimeout(500);
+  // 建立節點會逐一自動存檔；自動排列在存檔進行中會被命令邊界擋下，先等存檔完成。
+  await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();
+  const autoLayoutButton = toolbar.getByRole("button", { name: "自動排列全部" });
+  await expect(autoLayoutButton).toBeEnabled();
+
+  const decisionNode = page.locator(".react-flow__node:has(.inspection-canvas-node--decision)");
+  const optionTexts = async (): Promise<string[]> =>
+    decision
+      .locator(".inspection-canvas-option__text")
+      .evaluateAll((elements) => elements.map((element) => (element as HTMLInputElement).value));
+  const optionOrderBefore = await optionTexts();
+  expect(optionOrderBefore.length).toBe(2);
+
+  const nodes = {
+    entry: entryOperation,
+    decision: decisionNode,
+    pass: passResult,
+    fail: failResult,
+  };
+  const boxNodes = async () => ({
+    entry: await boxOf(nodes.entry),
+    decision: await boxOf(nodes.decision),
+    pass: await boxOf(nodes.pass),
+    fail: await boxOf(nodes.fail),
+  });
+
+  // 排列前：節點仍在建立時的預設位置，作為前後比較基準。
+  const before = await boxNodes();
+  const viewportBefore = await canvasTransform(page);
+  const zoom = viewportBefore.zoom;
+
+  await saveAfter(page, () => autoLayoutButton.click());
+  await page.waitForTimeout(500);
+
+  const after = await boxNodes();
+
+  // 排列確實改變位置（只改位置），且 viewport transform 不變。
+  expect(after.decision.x).not.toBe(before.decision.x);
+  expect(await canvasTransform(page)).toEqual(viewportBefore);
+
+  // 每一層的第一個節點頂端對齊同一內容起點：入口、判斷、第一條分支結果。
+  expect(Math.abs(after.decision.y - after.entry.y)).toBeLessThanOrEqual(2);
+  expect(Math.abs(after.pass.y - after.entry.y)).toBeLessThanOrEqual(2);
+
+  // 判斷選項 opt-1 在 opt-2 之前：通過結果在上、未通過結果在下。
+  expect(after.pass.y).toBeLessThan(after.fail.y);
+  // 同層以實際量測高度加固定 48 個畫布單位間距往下排。
+  expect(after.fail.y - (after.pass.y + after.pass.height)).toBeGreaterThanOrEqual(
+    48 * zoom - 2,
+  );
+
+  // 任兩節點不得重疊。
+  const namedBoxes = [
+    { name: "entry", box: after.entry },
+    { name: "decision", box: after.decision },
+    { name: "pass", box: after.pass },
+    { name: "fail", box: after.fail },
+  ];
+  for (let index = 0; index < namedBoxes.length; index += 1) {
+    for (let other = index + 1; other < namedBoxes.length; other += 1) {
+      const left = namedBoxes[index]!;
+      const right = namedBoxes[other]!;
+      expect(
+        boxesOverlap(left.box, right.box),
+        `${left.name} 與 ${right.name} 不得重疊`,
+      ).toBe(false);
+    }
+  }
+
+  // 排列只改位置：判斷選項順序不變。
+  expect(await optionTexts()).toEqual(optionOrderBefore);
 
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();

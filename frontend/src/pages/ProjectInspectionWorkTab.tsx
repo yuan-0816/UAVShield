@@ -114,6 +114,7 @@ import {
   normalizeWorkStructure,
   type CanvasPoint,
   type CanvasScenario,
+  type CanvasSize,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
 import {
@@ -1325,13 +1326,18 @@ function WorkEditor({
     return written;
   }
 
-  /** One auto-layout run: positions applied once, saved once, one undo entry. */
-  async function applyAutoLayout(scope: AutoLayoutScope): Promise<void> {
+  /** One auto-layout run: positions applied once, saved once, one undo entry.
+    The canvas hands over React Flow's measured node sizes so stacking uses the
+    real heights, not only the estimated constants (ticket 23). */
+  async function applyAutoLayout(
+    scope: AutoLayoutScope,
+    nodeSizes: Record<string, CanvasSize> = {},
+  ): Promise<void> {
     if (commandsBlocked) {
       return;
     }
     const before = structureRef.current;
-    const positions = await layoutWorkStructure(before, scope);
+    const positions = await layoutWorkStructure(before, scope, { nodeSizes });
     const next = applyLayoutPositions(before, positions);
     if (next === before) {
       return;
@@ -2838,7 +2844,7 @@ function WorkEditor({
         canRedo={canRedoCanvasHistory(historyRef.current)}
         onUndo={undoCanvasCommand}
         onRedo={redoCanvasCommand}
-        onAutoLayout={(scope) => void applyAutoLayout(scope)}
+        onAutoLayout={(scope, nodeSizes) => void applyAutoLayout(scope, nodeSizes)}
         onCompleteInspection={completeInspection}
         completionBlocked={completionBlocked}
         locked={locked}
