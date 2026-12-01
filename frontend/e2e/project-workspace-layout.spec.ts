@@ -486,27 +486,94 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
       ).toBe(true);
     }
 
-    // 票 16：常駐覆蓋物在任何支援寬度都不得互相遮擋。圖例、空情境提示、
-    // 工具列與素材覆蓋面板四者兩兩檢查；幾何判定用實際 bounding box。
-    const legendBox = await page.locator(".inspection-work-canvas__legend").boundingBox();
-    const hintBox = await page.locator(".inspection-work-canvas__hint").boundingBox();
-    expect(legendBox, `路徑圖例 @${viewport.width}px`).not.toBeNull();
-    expect(hintBox, `空情境提示 @${viewport.width}px`).not.toBeNull();
-    if (legendBox !== null && hintBox !== null && toolBoxNow !== null) {
-      expect(overlaps(legendBox, toolBoxNow), `圖例與工具列重疊 @${viewport.width}px`).toBe(false);
-      expect(overlaps(hintBox, toolBoxNow), `空情境提示與工具列重疊 @${viewport.width}px`).toBe(
+    // 票 22：圖例不再固定顯示在畫布左下角，改由工具列的圖例按鈕開啟 popover。
+    await expect(page.locator(".inspection-work-canvas__legend")).toHaveCount(0);
+    const legendButton = toolbar.getByRole("button", { name: "圖例" });
+    await expect(legendButton, `圖例按鈕 @${viewport.width}px`).toBeVisible();
+    await expect(legendButton).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("dialog", { name: "路徑圖例" })).toHaveCount(0);
+
+    await legendButton.click();
+    await expect(legendButton).toHaveAttribute("aria-expanded", "true");
+    for (const text of [
+      "有效路徑",
+      "待選擇（尚未回答的分支）",
+      "未啟用（非目前答案，資料保留）",
+      "結構錯誤",
+    ]) {
+      await expect(page.getByText(text), `圖例說明 ${text} @${viewport.width}px`).toBeVisible();
+    }
+    const legendPopup = page.locator(".ant-popover:visible").filter({ hasText: "有效路徑" });
+    // 等 popover 的縮放進場動畫結束再量實際位置，避免量到放大中的外框。
+    await page.waitForTimeout(300);
+    const popupBox = await legendPopup.boundingBox();
+    expect(popupBox, `圖例 popover @${viewport.width}px`).not.toBeNull();
+    // 展開的 popover 不得蓋住工具列、頁首、素材覆蓋面板或測項導覽。
+    if (popupBox !== null && toolBoxNow !== null) {
+      expect(overlaps(popupBox, toolBoxNow), `圖例與工具列重疊 @${viewport.width}px`).toBe(false);
+    }
+    const headerBoxForLegend = await page.locator(".inspection-work-header").boundingBox();
+    if (popupBox !== null && headerBoxForLegend !== null) {
+      expect(overlaps(popupBox, headerBoxForLegend), `圖例與頁首重疊 @${viewport.width}px`).toBe(
         false,
       );
-      expect(overlaps(legendBox, hintBox), `圖例與空情境提示重疊 @${viewport.width}px`).toBe(
+    }
+    if (popupBox !== null && materialPositionNow === "absolute") {
+      const panelBoxForLegend = await page.locator(".material-panel").boundingBox();
+      if (panelBoxForLegend !== null) {
+        expect(
+          overlaps(popupBox, panelBoxForLegend),
+          `圖例被素材覆蓋面板蓋住 @${viewport.width}px`,
+        ).toBe(false);
+      }
+    }
+    const navBoxForLegend = await page.locator(".item-navigation").boundingBox();
+    if (popupBox !== null && navBoxForLegend !== null) {
+      expect(
+        overlaps(popupBox, navBoxForLegend),
+        `圖例被測項導覽蓋住 @${viewport.width}px`,
+      ).toBe(false);
+    }
+
+    // 再次點擊關閉，重新開啟後 Esc 也能關閉；預設收起。
+    await legendButton.click();
+    await expect(legendButton).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("dialog", { name: "路徑圖例" })).toHaveCount(0);
+    await legendButton.click();
+    await expect(legendButton).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(legendButton).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("dialog", { name: "路徑圖例" })).toHaveCount(0);
+
+    // 鍵盤聚焦圖例按鈕後以 Enter 開啟（只在寬版驗一次）。
+    if (viewport.width === 1600) {
+      await legendButton.focus();
+      await page.keyboard.press("Enter");
+      await expect(legendButton).toHaveAttribute("aria-expanded", "true");
+      await expect(page.getByRole("dialog", { name: "路徑圖例" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(legendButton).toHaveAttribute("aria-expanded", "false");
+
+      // 懸浮與鍵盤聚焦都能取得圖例名稱提示。
+      await page.mouse.move(0, 0);
+      await legendButton.hover();
+      await expect(page.getByRole("tooltip").filter({ hasText: "圖例" })).toBeVisible();
+      await page.mouse.move(0, 0);
+      await legendButton.focus();
+      await expect(page.getByRole("tooltip").filter({ hasText: "圖例" })).toBeVisible();
+    }
+
+    // 票 16：常駐的空情境提示不得與工具列或素材覆蓋面板重疊；幾何判定用
+    // 實際 bounding box。
+    const hintBox = await page.locator(".inspection-work-canvas__hint").boundingBox();
+    expect(hintBox, `空情境提示 @${viewport.width}px`).not.toBeNull();
+    if (hintBox !== null && toolBoxNow !== null) {
+      expect(overlaps(hintBox, toolBoxNow), `空情境提示與工具列重疊 @${viewport.width}px`).toBe(
         false,
       );
       if (materialPositionNow === "absolute") {
         const panelBoxForOverlay = await page.locator(".material-panel").boundingBox();
         if (panelBoxForOverlay !== null) {
-          expect(
-            overlaps(legendBox, panelBoxForOverlay),
-            `圖例被素材覆蓋面板蓋住 @${viewport.width}px`,
-          ).toBe(false);
           expect(
             overlaps(hintBox, panelBoxForOverlay),
             `空情境提示被素材覆蓋面板蓋住 @${viewport.width}px`,

@@ -846,3 +846,93 @@ describe("畫布工具列", () => {
     expect(within(toolbarOf()).getByRole("button", { name: "完成檢測" })).toBeInTheDocument();
   });
 });
+
+describe("路徑圖例（票 22）", () => {
+  const legendTexts = [
+    "有效路徑",
+    "待選擇（尚未回答的分支）",
+    "未啟用（非目前答案，資料保留）",
+    "結構錯誤",
+  ];
+
+  function legendButtonOf(): HTMLElement {
+    return within(groupOf("流程問題")).getByRole("button", { name: "圖例" });
+  }
+
+  it("畫布不再固定顯示圖例，工具列按鈕預設收起且具無障礙名稱", async () => {
+    mockInspectionApi({ scenarios: validScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    expect(document.querySelector(".inspection-work-canvas__legend")).toBeNull();
+    const legendButton = legendButtonOf();
+    expect(legendButton).toHaveAttribute("aria-expanded", "false");
+    expect(legendButton).toHaveAttribute("aria-haspopup", "dialog");
+    for (const text of legendTexts) {
+      expect(screen.queryByText(text)).toBeNull();
+    }
+  });
+
+  it("點擊圖例按鈕開啟四種路徑說明，再次點擊關閉", async () => {
+    mockInspectionApi({ scenarios: validScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const legendButton = legendButtonOf();
+    await user.click(legendButton);
+    await waitFor(() => expect(legendButton).toHaveAttribute("aria-expanded", "true"));
+    for (const text of legendTexts) {
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    }
+    expect(screen.getByRole("dialog", { name: "路徑圖例" })).toBeInTheDocument();
+
+    await user.click(legendButton);
+    await waitFor(() => expect(legendButton).toHaveAttribute("aria-expanded", "false"));
+  });
+
+  it("鍵盤聚焦後按 Enter 開啟、Esc 關閉，點擊外部也關閉", async () => {
+    mockInspectionApi({ scenarios: validScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const legendButton = legendButtonOf();
+    legendButton.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(legendButton).toHaveAttribute("aria-expanded", "true"));
+    expect(await screen.findByText("結構錯誤")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(legendButton).toHaveAttribute("aria-expanded", "false"));
+
+
+    await user.click(legendButton);
+    await waitFor(() => expect(legendButton).toHaveAttribute("aria-expanded", "true"));
+    const pane = document.querySelector(".react-flow__pane");
+    expect(pane).not.toBeNull();
+    await user.click(pane as Element);
+    await waitFor(() => expect(legendButton).toHaveAttribute("aria-expanded", "false"));
+
+  });
+
+  it("圖例按鈕在懸浮與鍵盤聚焦時顯示名稱提示", async () => {
+    mockInspectionApi({ scenarios: validScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const legendButton = legendButtonOf();
+    await user.hover(legendButton);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("圖例");
+    await user.unhover(legendButton);
+
+    legendButton.focus();
+    await waitFor(() =>
+      expect(screen.getAllByRole("tooltip").some((tooltip) => tooltip.textContent === "圖例")).toBe(
+        true,
+      ),
+    );
+  });
+});

@@ -2444,41 +2444,6 @@ function CanvasFlow({
               {t("inspectionWork.canvas.noScenario")}
             </Panel>
           )}
-          <Panel position="bottom-left" className="inspection-work-canvas__legend">
-            <p className="inspection-work-canvas__legend-title">
-              {t("inspectionWork.canvas.pathLegendTitle")}
-            </p>
-            <ul>
-              <li>
-                <span
-                  className="inspection-work-canvas__legend-line inspection-work-canvas__legend-line--active"
-                  aria-hidden="true"
-                />
-                {t("inspectionWork.canvas.pathLegendActive")}
-              </li>
-              <li>
-                <span
-                  className="inspection-work-canvas__legend-line inspection-work-canvas__legend-line--pending"
-                  aria-hidden="true"
-                />
-                {t("inspectionWork.canvas.pathLegendPending")}
-              </li>
-              <li>
-                <span
-                  className="inspection-work-canvas__legend-line inspection-work-canvas__legend-line--inactive"
-                  aria-hidden="true"
-                />
-                {t("inspectionWork.canvas.pathLegendInactive")}
-              </li>
-              <li>
-                <span
-                  className="inspection-work-canvas__legend-line inspection-work-canvas__legend-line--error"
-                  aria-hidden="true"
-                />
-                {t("inspectionWork.canvas.pathLegendError")}
-              </li>
-            </ul>
-          </Panel>
         </ReactFlow>
       </div>
       <InspectionCanvasToolbar

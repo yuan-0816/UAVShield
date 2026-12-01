@@ -1252,6 +1252,7 @@ export const zhTW = {
         pathLegendPending: "待選擇（尚未回答的分支）",
         pathLegendInactive: "未啟用（非目前答案，資料保留）",
         pathLegendError: "結構錯誤",
+        legend: "圖例",
         toolbarLabel: "畫布工具列",
         historyGroup: "復原與重做",
         undo: "復原",

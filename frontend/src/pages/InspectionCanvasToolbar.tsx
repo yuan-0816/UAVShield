@@ -2,6 +2,7 @@ import {
   ApartmentOutlined,
   DeleteOutlined,
   ExpandOutlined,
+  NodeIndexOutlined,
   PartitionOutlined,
   PlusOutlined,
   RedoOutlined,
@@ -11,8 +12,8 @@ import {
   ZoomOutOutlined,
 } from "@ant-design/icons";
 import { useReactFlow, useStore } from "@xyflow/react";
-import { Badge, Button, Select, Tooltip } from "antd";
-import { useState, type ReactNode } from "react";
+import { Badge, Button, Popover, Select, Tooltip } from "antd";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
@@ -55,6 +56,8 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
   const flow = useReactFlow();
   const zoom = useStore((state) => state.transform[2]);
   const [missingScenario, setMissingScenario] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(false);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const blocked = props.commandsBlocked;
   const percent = Math.round(zoom * 100);
 
@@ -78,6 +81,7 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
 
   return (
     <div
+      ref={toolbarRef}
       className="inspection-canvas-toolbar"
       role="toolbar"
       aria-label={t("inspectionWork.canvas.toolbarLabel")}
@@ -186,6 +190,81 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
           role="group"
           aria-label={t("inspectionWork.flow.listTitle")}
         >
+          <Popover
+            open={legendOpen}
+            onOpenChange={setLegendOpen}
+            trigger="click"
+            placement="topRight"
+            destroyOnHidden
+            arrow={false}
+            getPopupContainer={() => toolbarRef.current ?? document.body}
+            title={t("inspectionWork.canvas.pathLegendTitle")}
+            content={
+              <div
+                className="inspection-canvas-toolbar__legend-content"
+                role="dialog"
+                aria-label={t("inspectionWork.canvas.pathLegendTitle")}
+              >
+                <ul>
+                  <li>
+                    <span
+                      className="inspection-canvas-toolbar__legend-line inspection-canvas-toolbar__legend-line--active"
+                      aria-hidden="true"
+                    />
+                    {t("inspectionWork.canvas.pathLegendActive")}
+                  </li>
+                  <li>
+                    <span
+                      className="inspection-canvas-toolbar__legend-line inspection-canvas-toolbar__legend-line--pending"
+                      aria-hidden="true"
+                    />
+                    {t("inspectionWork.canvas.pathLegendPending")}
+                  </li>
+                  <li>
+                    <span
+                      className="inspection-canvas-toolbar__legend-line inspection-canvas-toolbar__legend-line--inactive"
+                      aria-hidden="true"
+                    />
+                    {t("inspectionWork.canvas.pathLegendInactive")}
+                  </li>
+                  <li>
+                    <span
+                      className="inspection-canvas-toolbar__legend-line inspection-canvas-toolbar__legend-line--error"
+                      aria-hidden="true"
+                    />
+                    {t("inspectionWork.canvas.pathLegendError")}
+                  </li>
+                </ul>
+              </div>
+            }
+          >
+            {/* 圖例按鈕只作為 popover 的定位錨點；點擊由 popover trigger
+                處理，按鈕本身仍是可聚焦、可讀的圖示控制（票 22）。 */}
+            <span
+              className="inspection-canvas-toolbar__legend-anchor"
+              onKeyDown={(event: KeyboardEvent<HTMLSpanElement>) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  setLegendOpen(false);
+                }
+              }}
+            >
+              <Tooltip
+                title={t("inspectionWork.canvas.legend")}
+                trigger={["hover", "focus"]}
+                open={legendOpen ? false : undefined}
+              >
+                <Button
+                  className="inspection-canvas-toolbar__icon"
+                  aria-label={t("inspectionWork.canvas.legend")}
+                  aria-expanded={legendOpen}
+                  aria-haspopup="dialog"
+                  title={t("inspectionWork.canvas.legend")}
+                  icon={<NodeIndexOutlined />}
+                />
+              </Tooltip>
+            </span>
+          </Popover>
           <Badge
             count={props.flowProblemsCount}
             size="small"
