@@ -1,33 +1,29 @@
-import { Button } from "antd";
 import { useTranslation } from "react-i18next";
 
 import type { WorkStructure } from "./inspectionCanvasLayout";
 import type { FlowProblem } from "./inspectionFlowProblems";
 
-/** On-demand flow problem list above the material area (ticket 08).
+/** Flow problems shown inside the toolbar popover (ticket 05).
 
-  Only the toolbar count button and the completion gate (ticket 22) change
-  the expanded state; adding or editing structure never opens or closes the
-  list by itself. Every item carries a readable reason plus its scenario
-  context and locates its canvas element when clicked.
+  The list no longer occupies the right panel: the toolbar count button owns
+  the open state, and every item keeps its readable reason plus scenario
+  context. Clicking an item locates its canvas element; the toolbar closes the
+  popover afterwards. `listMaxHeight` clamps long lists to a share of the
+  canvas height so the popover never runs into the header.
 */
-export function InspectionFlowProblemList({
+export function InspectionFlowProblemsContent({
   structure,
   problems,
-  expanded,
-  onToggle,
+  listMaxHeight,
   onLocate,
 }: {
   structure: WorkStructure;
   problems: FlowProblem[];
-  expanded: boolean;
-  onToggle: () => void;
+  /** Pixel clamp measured from the canvas by the toolbar. */
+  listMaxHeight?: number;
   onLocate: (problem: FlowProblem) => void;
 }) {
   const { t } = useTranslation();
-  if (!expanded) {
-    return null;
-  }
 
   function contextLabel(scenarioId: string | null | undefined): string {
     if (scenarioId === null || scenarioId === undefined) {
@@ -39,19 +35,20 @@ export function InspectionFlowProblemList({
   }
 
   return (
-    <section aria-label={t("inspectionWork.flow.listTitle")} className="inspection-flow-problems">
-      <div className="inspection-flow-problems__header">
-        <h4>{t("inspectionWork.flow.listTitle")}</h4>
-        <Button size="small" autoInsertSpace={false} onClick={onToggle}>
-          {t("inspectionWork.flow.listCollapse")}
-        </Button>
-      </div>
+    <div
+      role="dialog"
+      aria-label={t("inspectionWork.flow.listTitle")}
+      className="inspection-flow-problems inspection-flow-problems--popover"
+    >
       {problems.length === 0 ? (
         <p>{t("inspectionWork.flow.empty")}</p>
       ) : (
         <>
           <p>{t("inspectionWork.flow.blockedHint")}</p>
-          <ul>
+          <ul
+            className="inspection-flow-problems__list"
+            style={listMaxHeight === undefined ? undefined : { maxHeight: listMaxHeight }}
+          >
             {problems.map((flowProblem, index) => (
               <li
                 key={`${flowProblem.problem_type}-${flowProblem.element_kind}-${(flowProblem.element_ids ?? []).join("-")}-${index}`}
@@ -71,6 +68,6 @@ export function InspectionFlowProblemList({
           </ul>
         </>
       )}
-    </section>
+    </div>
   );
 }

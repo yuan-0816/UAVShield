@@ -809,7 +809,7 @@ describe("畫布工具列", () => {
     expect(api.putBodies).toHaveLength(0);
   });
 
-  it("完成檢測有流程問題時回傳問題並自動展開清單", async () => {
+  it("完成檢測有流程問題時回傳問題並在工具列浮層自動展開清單", async () => {
     const api = mockInspectionApi({ scenarios: blankEntryScenario() });
     const user = userEvent.setup();
     renderTab();
@@ -819,10 +819,51 @@ describe("畫布工具列", () => {
     const complete = within(toolbar).getByRole("button", { name: "完成檢測" });
     const countButton = within(toolbar).getByRole("button", { name: /流程問題/ });
     expect(countButton).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("dialog", { name: "流程問題" })).not.toBeInTheDocument();
     await user.click(complete);
     await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "true"));
+    const list = await screen.findByRole("dialog", { name: "流程問題" });
+    expect(within(list).getByText("操作內容尚未填寫")).toBeInTheDocument();
     expect(api.server.status).toBe("not_started");
     expect(within(toolbarOf()).queryByRole("button", { name: "重新開啟檢測" })).toBeNull();
+  });
+
+  it("沒有流程問題時按鈕顯示 0，展開後顯示空狀態", async () => {
+    mockInspectionApi({ scenarios: validScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    expect(within(groupOf("流程問題")).getByText("0")).toBeInTheDocument();
+    const countButton = within(toolbarOf()).getByRole("button", { name: "流程問題 0" });
+    await user.click(countButton);
+    const list = await screen.findByRole("dialog", { name: "流程問題" });
+    expect(within(list).getByText("目前沒有流程問題")).toBeInTheDocument();
+    expect(countButton).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(countButton);
+    await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
+  });
+
+  it("流程問題按鈕在懸浮與鍵盤聚焦時顯示名稱提示", async () => {
+    mockInspectionApi({ scenarios: validScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const countButton = within(toolbarOf()).getByRole("button", { name: "流程問題 0" });
+    await user.hover(countButton);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("流程問題 0");
+    await user.unhover(countButton);
+
+    countButton.focus();
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole("tooltip")
+          .some((tooltip) => tooltip.textContent === "流程問題 0"),
+      ).toBe(true),
+    );
   });
 
   it("完成檢測沒有問題時鎖定作業並可重新開啟", async () => {

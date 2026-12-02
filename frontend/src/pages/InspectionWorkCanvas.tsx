@@ -1241,6 +1241,8 @@ export type InspectionWorkCanvasProps = {
   flowProblems: FlowProblem[];
   flowProblemsExpanded: boolean;
   onToggleFlowProblems: () => void;
+  /** Locate one flow problem from the toolbar popover (ticket 05). */
+  onLocateFlowProblem: (problem: FlowProblem) => void;
   locateRequest: FlowProblemLocateRequest | null;
   /** Test-item common field definitions in creation order. */
   commonFields: InspectionFieldDefinition[];
@@ -1324,6 +1326,7 @@ function CanvasFlow({
   flowProblems,
   flowProblemsExpanded,
   onToggleFlowProblems,
+  onLocateFlowProblem,
   locateRequest,
   commonFields,
   commonFieldValues,
@@ -2464,9 +2467,11 @@ function CanvasFlow({
         }}
         onAddScenario={onAddScenario}
         onOpenRemoved={() => setRemovedOpen(true)}
-        flowProblemsCount={flowProblems.length}
+        flowProblems={flowProblems}
+        structure={structure}
         flowProblemsExpanded={flowProblemsExpanded}
         onToggleFlowProblems={onToggleFlowProblems}
+        onLocateFlowProblem={onLocateFlowProblem}
         onCompleteInspection={onCompleteInspection}
         completionBlocked={completionBlocked}
         locked={locked}

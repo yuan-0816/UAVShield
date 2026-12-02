@@ -249,13 +249,22 @@ describe("右側素材與作業面板", () => {
     const files = within(materials).getByRole("heading", { name: "檔案室" });
     expect(follows(files, photos)).toBe(true);
 
-    // 流程問題清單展開後位於右欄最上方，在素材區之上。
-    await user.click(await screen.findByRole("button", { name: "流程問題 0" }));
-    const flow = await within(aside).findByRole("region", { name: "流程問題" });
-    expect(follows(tools, flow)).toBe(true);
+    // 流程問題已移到工具列浮層：右欄不再有這個區塊，工具區也不再被它往下推。
+    expect(within(aside).queryByRole("region", { name: "流程問題" })).toBeNull();
+    expect(within(aside).queryByRole("heading", { name: "流程問題" })).toBeNull();
+    const sections = within(aside)
+      .getAllByRole("region")
+      .map((section) => section.getAttribute("aria-label"));
+    expect(sections[0]).toBe("本作業使用工具");
     expect(follows(judgment, tools)).toBe(true);
     expect(follows(materials, judgment)).toBe(true);
-    expect(within(flow).getByRole("button", { name: "收合清單" })).toBeInTheDocument();
+
+    // 流程問題按鈕在工具列，浮層內容不進入右欄。
+    const countButton = screen.getByRole("button", { name: "流程問題 0" });
+    await user.click(countButton);
+    const flow = await screen.findByRole("dialog", { name: "流程問題" });
+    expect(aside.contains(flow)).toBe(false);
+    expect(within(flow).getByText("目前沒有流程問題")).toBeInTheDocument();
   });
 
   it("切換檢測對象時右欄整體切換", async () => {

@@ -321,25 +321,29 @@ describe("流程問題數量與清單", () => {
 
     const countButton = await screen.findByRole("button", { name: "流程問題 1" });
     expect(countButton).toHaveAttribute("aria-expanded", "false");
-    // The list stays collapsed; the problem is only marked on the node itself.
-    expect(screen.queryByRole("region", { name: "流程問題" })).not.toBeInTheDocument();
+    expect(countButton).toHaveAttribute("aria-haspopup", "dialog");
+    // The popover stays closed; the problem is only marked on the node itself.
+    expect(screen.queryByRole("dialog", { name: "流程問題" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("complementary", { name: "素材與作業面板" })?.textContent,
+    ).not.toContain("流程問題");
 
     // Node text stays local while typing (ticket 28); the blur commit is what
-    // updates the count, and still without opening the list.
+    // updates the count, and still without opening the popover.
     const entry = within(nodeOf("entry-1")).getByLabelText("操作內容");
     await user.type(entry, "查驗文件");
     await user.tab();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "流程問題 0" })).toBeInTheDocument(),
     );
-    expect(screen.queryByRole("region", { name: "流程問題" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "流程問題" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "流程問題 0" })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
   });
 
-  it("點擊問題數量後完整清單在素材區上方展開並列出可讀原因", async () => {
+  it("點擊問題數量後在工具列浮層展開並列出可讀原因", async () => {
     const api = mockInspectionApi();
     api.server.scenarios = blankEntryScenarios();
     const user = userEvent.setup();
@@ -349,36 +353,94 @@ describe("流程問題數量與清單", () => {
     const countButton = await screen.findByRole("button", { name: "流程問題 1" });
     await user.click(countButton);
 
-    const list = await screen.findByRole("region", { name: "流程問題" });
+    const list = await screen.findByRole("dialog", { name: "流程問題" });
     expect(countButton).toHaveAttribute("aria-expanded", "true");
     expect(within(list).getByText("操作內容尚未填寫")).toBeInTheDocument();
     expect(within(list).getByText("USB 情境")).toBeInTheDocument();
-    const materials = screen.getByRole("region", { name: "素材區" });
-    expect(list.compareDocumentPosition(materials) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const toolbar = screen.getByRole("toolbar", { name: "畫布工具列" });
+    expect(toolbar.contains(list)).toBe(true);
+    expect(list.closest(".material-panel")).toBeNull();
 
-    // The blur commit updates the open list (node text stays local while
-    // typing, ticket 28).
+    // A blur commit updates the count; reopening shows the new state (node
+    // text stays local while typing, ticket 28).
+    await user.click(countButton);
+    await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
     const entry = within(nodeOf("entry-1")).getByLabelText("操作內容");
     await user.type(entry, "查驗文件");
     await user.tab();
-    await waitFor(() => expect(within(list).getByText("目前沒有流程問題")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "流程問題 0" })).toBeInTheDocument(),
+    );
+    await user.click(screen.getByRole("button", { name: "流程問題 0" }));
+    const emptyList = await screen.findByRole("dialog", { name: "流程問題" });
+    expect(within(emptyList).getByText("目前沒有流程問題")).toBeInTheDocument();
   });
 
-  it("點擊問題項目後平移縮放並選取相關節點", async () => {
+  it("再次點擊、Esc 與點擊外部都會收起浮層", async () => {
     const api = mockInspectionApi();
     api.server.scenarios = blankEntryScenarios();
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
 
+    const countButton = await screen.findByRole("button", { name: "流程問題 1" });
+    await user.click(countButton);
+    await screen.findByRole("dialog", { name: "流程問題" });
+    await user.click(countButton);
+    await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
+
+    await user.click(countButton);
+    await screen.findByRole("dialog", { name: "流程問題" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
+
+    await user.click(countButton);
+    await screen.findByRole("dialog", { name: "流程問題" });
+    const pane = document.querySelector(".react-flow__pane");
+    expect(pane).not.toBeNull();
+    await user.click(pane as Element);
+    await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
+    expect(countButton).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("清單過長時在浮層內捲動，高度不超過畫布六成", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = blankEntryScenarios();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    // jsdom has no layout: give the canvas an explicit height so the toolbar
+    // clamp has something real to measure.
+    const canvas = document.querySelector(".inspection-work-canvas");
+    expect(canvas).not.toBeNull();
+    Object.defineProperty(canvas, "clientHeight", { configurable: true, value: 500 });
+
     await user.click(await screen.findByRole("button", { name: "流程問題 1" }));
-    const list = await screen.findByRole("region", { name: "流程問題" });
+    const list = await screen.findByRole("dialog", { name: "流程問題" });
+    const items = list.querySelector("ul");
+    expect(items).not.toBeNull();
+    await waitFor(() => expect(items).toHaveStyle({ maxHeight: "300px" }));
+    expect(items?.className).toContain("inspection-flow-problems__list");
+  });
+
+  it("點擊問題項目後平移縮放、選取相關節點並收起浮層", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios = blankEntryScenarios();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const countButton = await screen.findByRole("button", { name: "流程問題 1" });
+    await user.click(countButton);
+    const list = await screen.findByRole("dialog", { name: "流程問題" });
     await user.click(within(list).getByRole("button", { name: /操作內容尚未填寫/ }));
 
     await waitFor(() => expect(flowNodeProps("entry-1")?.selected).toBe(true));
     expect(fitViewSpy).toHaveBeenCalledWith(
       expect.objectContaining({ nodes: [{ id: "entry-1" }] }),
     );
+    await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
   });
 
   it("連線問題定位時同時看到來源與目標兩端並選取連線", async () => {
@@ -389,7 +451,7 @@ describe("流程問題數量與清單", () => {
     await openWork(user);
 
     await user.click(await screen.findByRole("button", { name: "流程問題 1" }));
-    const list = await screen.findByRole("region", { name: "流程問題" });
+    const list = await screen.findByRole("dialog", { name: "流程問題" });
     await user.click(
       within(list).getByRole("button", { name: /連線的來源與目標必須屬於同一情境/ }),
     );
@@ -401,6 +463,12 @@ describe("流程問題數量與清單", () => {
       }),
     );
     expect(flowNodeProps("entry-1")?.selected ?? false).toBe(false);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "流程問題 1" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      ),
+    );
   });
 
   it("問題節點顯示紅色外框與錯誤文字，問題連線顯示紅色虛線與文字標記", async () => {
