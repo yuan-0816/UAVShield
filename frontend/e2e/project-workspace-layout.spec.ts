@@ -557,9 +557,7 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
     await expect(flowPopup).toBeVisible();
     await expect(flowPopup.getByText("目前沒有流程問題")).toBeVisible();
     await expect(
-      page
-        .locator(".material-panel")
-        .getByRole("region", { name: "流程問題" }),
+      page.locator(".material-panel").getByRole("region", { name: "流程問題" }),
       `右側面板仍有流程問題區塊 @${viewport.width}px`,
     ).toHaveCount(0);
     await page.waitForTimeout(300);

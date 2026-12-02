@@ -850,9 +850,7 @@ describe("畫布工具列", () => {
     countButton.focus();
     await waitFor(() =>
       expect(
-        screen
-          .getAllByRole("tooltip")
-          .some((tooltip) => tooltip.textContent === "流程問題 0"),
+        screen.getAllByRole("tooltip").some((tooltip) => tooltip.textContent === "流程問題 0"),
       ).toBe(true),
     );
   });
