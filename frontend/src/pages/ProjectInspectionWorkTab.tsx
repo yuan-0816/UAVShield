@@ -2189,6 +2189,43 @@ function WorkEditor({
     };
   }
 
+  /** Pure width update for one node; returns the input when unchanged. */
+  function nodeResized(source: WorkStructure, nodeId: string, width: number): WorkStructure {
+    const current =
+      source.common_steps.find((step) => step.node_id === nodeId) ??
+      source.scenarios
+        .flatMap((scenario) => scenario.nodes)
+        .find((node) => node.node_id === nodeId);
+    if (current === undefined || current.width === width) {
+      return source;
+    }
+    const rewrite = (node: InspectionCanvasNode): InspectionCanvasNode =>
+      node.node_id === nodeId ? { ...node, width } : node;
+    const inCommon = source.common_steps.some((step) => step.node_id === nodeId);
+    return {
+      common_steps: inCommon ? source.common_steps.map(rewrite) : source.common_steps,
+      scenarios: inCommon
+        ? source.scenarios
+        : source.scenarios.map((scenario) =>
+            scenario.nodes.some((node) => node.node_id === nodeId)
+              ? { ...scenario, nodes: scenario.nodes.map(rewrite) }
+              : scenario,
+          ),
+    };
+  }
+
+  /** One released resize: one save, one undo entry. */
+  function resizeNode(nodeId: string, width: number): void {
+    const before = structureRef.current;
+    const next = nodeResized(before, nodeId, width);
+    if (next === before) {
+      return;
+    }
+    recordCanvasCommand(before, next);
+    updateStructure(next);
+    scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
+  }
+
   /** One drag gesture, however many nodes it moved: one save, one undo entry. */
   function moveNodes(moves: readonly CanvasNodeMove[]): void {
     if (moves.length === 0) {
@@ -2841,6 +2878,7 @@ function WorkEditor({
         onDeleteSelection={deleteCanvasSelection}
         onEntryDeleteBlocked={blockEntryDelete}
         onMoveNodes={moveNodes}
+        onResizeNode={resizeNode}
         canUndo={canUndoCanvasHistory(historyRef.current)}
         canRedo={canRedoCanvasHistory(historyRef.current)}
         onUndo={undoCanvasCommand}

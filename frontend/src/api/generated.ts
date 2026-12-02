@@ -1792,6 +1792,8 @@ export interface components {
             options?: components["schemas"]["InspectionDecisionOption"][];
             /** Figure Groups */
             figure_groups?: components["schemas"]["InspectionFigureGroup"][];
+            /** Width */
+            width?: number | null;
             position?: components["schemas"]["CanvasPosition"] | null;
         };
         /** InspectionChapterNav */

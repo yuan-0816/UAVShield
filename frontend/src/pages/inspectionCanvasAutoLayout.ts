@@ -10,6 +10,7 @@ import {
   CANVAS_LAYOUT,
   figureBlockHeight,
   nodeSize,
+  nodeWidth,
   participatingScenarios,
   type CanvasPoint,
   type CanvasScenario,
@@ -50,7 +51,7 @@ function layoutSize(node: InspectionCanvasNode, options: AutoLayoutOptions): Can
   if (measured !== undefined && measured.height > 0) {
     return measured;
   }
-  return nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node));
+  return nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node), nodeWidth(node));
 }
 
 export type AutoLayoutScope = { kind: "scenario"; scenarioId: string } | { kind: "all" };
@@ -115,7 +116,8 @@ function buildScenarioGraph(
   const sourcePortByConnection = new Map<string, string>();
   const targetPortByConnection = new Map<string, string>();
   const children: ElkNode[] = rootedNodes.map((node) => {
-    const size = sizes.get(node.node_id) ?? nodeSize(node.kind, node.options?.length ?? 0);
+    const size =
+      sizes.get(node.node_id) ?? nodeSize(node.kind, node.options?.length ?? 0, 0, nodeWidth(node));
     const ports: ElkPort[] = [];
     const targets = incoming.get(node.node_id) ?? [];
     targets.forEach((connection, index) => {
@@ -264,7 +266,9 @@ async function layoutScenario(
   const rowY = contentBottom + CANVAS_LAYOUT.nodeGap;
   for (const orphan of orphanNodes) {
     positions[orphan.node_id] = { x: rowX, y: rowY };
-    rowX += (sizes.get(orphan.node_id) ?? nodeSize(orphan.kind)).width + CANVAS_LAYOUT.nodeGap;
+    rowX +=
+      (sizes.get(orphan.node_id) ?? nodeSize(orphan.kind, 0, 0, nodeWidth(orphan))).width +
+      CANVAS_LAYOUT.nodeGap;
   }
   return positions;
 }

@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from uavshield.errors import ApiError
 from uavshield.standards.models import CriterionLogic
@@ -22,6 +22,8 @@ MaterialPresence = Literal["normal", "missing", "missing_confirmed"]
 MAX_NOTE_LENGTH = 500
 MAX_MATERIAL_DESCRIPTION_LENGTH = 100
 MAX_FIELD_NAME_LENGTH = 100
+NODE_WIDTH_MIN = 200
+NODE_WIDTH_MAX = 480
 HANDLE_SIDES: tuple[HandleSide, ...] = ("top", "bottom", "left", "right")
 
 FigureLayout = Literal["single", "double"]
@@ -147,6 +149,10 @@ class InspectionCanvasNode(BaseModel):
     options: list[InspectionDecisionOption] = Field(default_factory=list[InspectionDecisionOption])
     # Operation nodes only: zero or more report figure groups (ticket 17).
     figure_groups: list[InspectionFigureGroup] = Field(default_factory=list[InspectionFigureGroup])
+    # Optional saved width for operation, result and shared-step nodes. `None`
+    # means the node kind's default width; decision nodes keep their fixed
+    # width and may not carry one (ticket 04).
+    width: StrictInt | None = None
     position: CanvasPosition | None = None
 
 

@@ -1046,6 +1046,110 @@ def test_delete_decision_node_skips_auto_rewire_and_clears_answer(
     assert [link["connection_id"] for link in scenario["connections"]] == ["conn-4"]
 
 
+def test_optional_node_width_round_trips_and_defaults_to_absent(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+
+    saved = save_work(
+        client,
+        target,
+        0,
+        common_steps=[{"node_id": "step-1", "kind": "operation", "text": "", "width": 320}],
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "寬度情境",
+                "nodes": [
+                    {"node_id": "entry-1", "kind": "operation", "text": "", "width": 440},
+                    {"node_id": "result-1", "kind": "result", "text": "", "result_type": "pass"},
+                ],
+            }
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert body["common_steps"][0]["width"] == 320
+    assert body["scenarios"][0]["nodes"][0]["width"] == 440
+    # Missing width means "use the kind's default"; it is not stored as a value.
+    assert body["scenarios"][0]["nodes"][1]["width"] is None
+
+    reopened = read_work(client, target)
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["common_steps"] == body["common_steps"]
+    assert reopened.json()["scenarios"] == body["scenarios"]
+
+    stored = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    work = stored["inspection_work"]["test_items"]["6.1.1"]["works"]["UAV"]
+    assert work["common_steps"][0]["width"] == 320
+    assert work["scenarios"][0]["nodes"][0]["width"] == 440
+
+
+def test_node_width_outside_bounds_is_rejected(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+
+    for width in (199, 481):
+        response = save_work(
+            client,
+            target,
+            0,
+            common_steps=[{"node_id": "step-1", "kind": "operation", "text": "", "width": width}],
+        )
+        assert response.status_code == 422, response.text
+        payload = response.json()
+        assert payload["code"] == "inspection_work_invalid"
+        assert payload["field_path"] == "common_steps.0.width"
+        assert payload["issues"][0]["message_key"] == ("errors.inspectionWork.nodeWidthOutOfRange")
+    assert read_work(client, target).json()["common_steps"] == []
+
+
+def test_decision_node_width_is_rejected(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+
+    response = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "",
+                "nodes": [
+                    {
+                        "node_id": "entry-1",
+                        "kind": "operation",
+                        "text": "",
+                        "width": 300,
+                    },
+                    {
+                        "node_id": "decision-1",
+                        "kind": "decision",
+                        "text": "",
+                        "question": "是否通過",
+                        "options": [{"option_id": "option-1", "text": "是"}],
+                        "width": 360,
+                    },
+                ],
+            }
+        ],
+    )
+    assert response.status_code == 422, response.text
+    payload = response.json()
+    assert payload["code"] == "inspection_work_invalid"
+    assert payload["field_path"] == "scenarios.0.nodes.1.width"
+    assert payload["issues"][0]["message_key"] == ("errors.inspectionWork.nodeWidthNotAllowed")
+
+
+def test_non_numeric_node_width_is_rejected(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+
+    response = save_work(
+        client,
+        target,
+        0,
+        common_steps=[{"node_id": "step-1", "kind": "operation", "text": "", "width": "wide"}],
+    )
+    assert response.status_code == 422, response.text
+
+
 def test_decision_endpoints_are_in_openapi_schema() -> None:
     from uavshield.main import create_app
 
@@ -1069,6 +1173,7 @@ def test_decision_endpoints_are_in_openapi_schema() -> None:
     node_properties = schema["components"]["schemas"]["InspectionCanvasNode"]["properties"]
     assert "question" in node_properties
     assert "options" in node_properties
+    assert "width" in node_properties
     connection_properties = schema["components"]["schemas"]["InspectionConnection"]["properties"]
     assert "source_option_id" in connection_properties
     scenario_properties = schema["components"]["schemas"]["InspectionScenario"]["properties"]

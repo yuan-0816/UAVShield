@@ -8,6 +8,9 @@ import {
   CANVAS_LAYOUT,
   innerEdgeBounds,
   nodeSize,
+  nodeWidth,
+  NODE_WIDTH_MAX,
+  NODE_WIDTH_MIN,
   normalizeWorkStructure,
   SCENARIO_CONTENT_TOP,
   type CanvasScenario,
@@ -802,5 +805,97 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", (
       height: CANVAS_LAYOUT.scenario.height,
     });
     expect(empty).toEqual(single);
+  });
+});
+
+describe("節點寬度可調（票 04）", () => {
+  it("操作與結果節點使用儲存的寬度，未設定時沿用預設", () => {
+    expect(nodeWidth({ node_id: "n", kind: "operation", text: "" })).toBe(
+      CANVAS_LAYOUT.operation.width,
+    );
+    expect(nodeWidth({ node_id: "n", kind: "result", text: "", width: 360 })).toBe(360);
+    expect(nodeSize("operation", 0, 0, 360).width).toBe(360);
+    expect(nodeSize("result", 0, 0, 360).width).toBe(360);
+  });
+
+  it("寬度限制在 200 到 480 之間", () => {
+    expect(nodeWidth({ node_id: "n", kind: "operation", text: "", width: 120 })).toBe(
+      NODE_WIDTH_MIN,
+    );
+    expect(nodeWidth({ node_id: "n", kind: "operation", text: "", width: 900 })).toBe(
+      NODE_WIDTH_MAX,
+    );
+    expect(nodeSize("operation", 0, 0, 900).width).toBe(NODE_WIDTH_MAX);
+  });
+
+  it("判定節點維持固定寬度，忽略儲存的寬度", () => {
+    expect(nodeWidth({ node_id: "d", kind: "decision", text: "", width: 400 })).toBe(
+      CANVAS_LAYOUT.decision.width,
+    );
+    expect(nodeSize("decision", 1, 0, 400).width).toBe(CANVAS_LAYOUT.decision.width);
+  });
+
+  it("變寬的操作節點把下一個預設位置節點往右推，不重疊", () => {
+    const layout = buildCanvasLayout(
+      normalizeWorkStructure({
+        common_steps: [],
+        scenarios: [
+          scenario("s1", "", [
+            { node_id: "entry-1", kind: "operation", text: "", width: 420 },
+            { node_id: "result-1", kind: "result", text: "", result_type: "pass" },
+          ]),
+        ],
+      }),
+    );
+
+    const entry = layout.operations["entry-1"];
+    const result = layout.operations["result-1"];
+    expect(entry).toBeDefined();
+    expect(result).toBeDefined();
+    if (entry === undefined || result === undefined) return;
+    expect(result.x).toBe(entry.x + 420 + CANVAS_LAYOUT.nodeGap);
+  });
+
+  it("變寬的節點讓情境框同步加寬", () => {
+    const layout = buildCanvasLayout(
+      normalizeWorkStructure({
+        common_steps: [],
+        scenarios: [
+          scenario("s1", "", [{ node_id: "entry-1", kind: "operation", text: "", width: 460 }]),
+        ],
+      }),
+    );
+
+    const frame = layout.scenarios["s1"];
+    const entry = layout.operations["entry-1"];
+    const size = layout.scenarioSizes["s1"];
+    expect(frame).toBeDefined();
+    expect(entry).toBeDefined();
+    expect(size).toBeDefined();
+    if (frame === undefined || entry === undefined || size === undefined) return;
+    expect(entry.x + 460 + CANVAS_LAYOUT.scenarioPadding).toBeLessThanOrEqual(frame.x + size.width);
+    expect(size.width).toBeGreaterThan(CANVAS_LAYOUT.scenario.width);
+  });
+
+  it("變寬的共用步驟把下一個步驟與情境欄往右推", () => {
+    const layout = buildCanvasLayout(
+      normalizeWorkStructure({
+        common_steps: [
+          { node_id: "step-1", kind: "operation", text: "", width: 440 },
+          { node_id: "step-2", kind: "operation", text: "" },
+        ],
+        scenarios: [scenario("s1")],
+      }),
+    );
+
+    const first = layout.steps["step-1"];
+    const second = layout.steps["step-2"];
+    const frame = layout.scenarios["s1"];
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    expect(frame).toBeDefined();
+    if (first === undefined || second === undefined || frame === undefined) return;
+    expect(second.x).toBe(first.x + 440 + CANVAS_LAYOUT.stepGap);
+    expect(frame.x).toBeGreaterThan(second.x + CANVAS_LAYOUT.operation.width);
   });
 });

@@ -2320,3 +2320,147 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
 });
+
+// 票 04：節點右下角拖曳調整寬度，寬度保存後重新開啟與切換測項都保留；
+// 判定節點沒有拖曳點，寬度停在 200 到 480 之間。
+test("節點拖曳右下角調整寬度並保存，判定節點維持固定寬度", async ({ page, request }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-canvas-node-width",
+    "E2E 節點寬度規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+      {
+        test_item_id: "6.1.2",
+        name: "軟體檢查",
+        targets: ["UAV"],
+        purpose: "確認軟體版本",
+        method: "檢視軟體資訊",
+        criteria: ["版本正確"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "節點寬度專案");
+
+  const operationNode = () =>
+    page.locator(".react-flow__node:has(.inspection-canvas-node--operation)");
+  const resizeNodeBy = async (deltaX: number): Promise<void> => {
+    const handle = operationNode().locator(".inspection-canvas-node__resizer");
+    await expect(handle).toHaveCount(1);
+    const box = await boxOf(handle);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + deltaX, box.y + box.height / 2, {
+      steps: 12,
+    });
+  };
+  const saveRequest = () =>
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        response.url().includes("/api/inspection-work/work"),
+      { timeout: 20_000 },
+    );
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+
+  const toolbar = toolbarOf(page);
+  await toolbar.getByRole("button", { name: "新增情境" }).click();
+  await expect(page.locator(".inspection-canvas-scenario")).toHaveCount(1);
+  await fitCanvas(page);
+  await page
+    .locator(".inspection-canvas-scenario")
+    .getByRole("button", { name: "新增第一個步驟" })
+    .click();
+  await expect(operationNode()).toHaveCount(1);
+  await fitCanvas(page);
+  await page.waitForTimeout(300);
+
+  const zoom = (await canvasTransform(page)).zoom;
+  const before = await boxOf(operationNode());
+  const firstSave = saveRequest();
+  await resizeNodeBy(90);
+  // 拖曳中即時顯示目前寬度。
+  await expect(operationNode().locator(".inspection-canvas-node__width")).toContainText("px");
+  await page.mouse.up();
+  const resized = (await (await firstSave).json()) as {
+    scenarios: Array<{ nodes: Array<{ node_id: string; width?: number | null }> }>;
+  };
+  const nodeId = await operationNode().getAttribute("data-id");
+  const savedNode = resized.scenarios
+    .flatMap((scenario) => scenario.nodes)
+    .find((node) => node.node_id === nodeId);
+  expect(savedNode?.width ?? 0).toBeGreaterThan(200);
+  const savedWidth = savedNode?.width ?? 0;
+  const after = await boxOf(operationNode());
+  expect(after.width).toBeGreaterThan(before.width + 40);
+  expect(after.width / zoom).toBeCloseTo(savedWidth, 0);
+
+  // 重新開啟專案後寬度保留。
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await fitCanvas(page);
+  await page.waitForTimeout(300);
+  const reopened = await boxOf(operationNode());
+  expect(reopened.width / (await canvasTransform(page)).zoom).toBeCloseTo(savedWidth, 0);
+
+  // 切換到另一個測項再回來，寬度仍保留。
+  await openWorkItem(page, "軟體檢查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.2 軟體檢查・UAV" })).toBeVisible();
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+  await fitCanvas(page);
+  await page.waitForTimeout(300);
+  const switchedBack = await boxOf(operationNode());
+  expect(switchedBack.width / (await canvasTransform(page)).zoom).toBeCloseTo(savedWidth, 0);
+
+  // 上下限：拖到很寬停在 480，拖到很窄停在 200。
+  const wideSave = saveRequest();
+  await resizeNodeBy(1200);
+  await page.mouse.up();
+  await wideSave;
+  await expect
+    .poll(async () => {
+      const box = await boxOf(operationNode());
+      return Math.round(box.width / (await canvasTransform(page)).zoom);
+    })
+    .toBeLessThanOrEqual(481);
+
+  const narrowSave = saveRequest();
+  await resizeNodeBy(-1200);
+  await page.mouse.up();
+  await narrowSave;
+  await expect
+    .poll(async () => {
+      const box = await boxOf(operationNode());
+      return Math.round(box.width / (await canvasTransform(page)).zoom);
+    })
+    .toBeGreaterThanOrEqual(199);
+
+  // 判定節點沒有寬度拖曳點。
+  await operationNode().getByRole("button", { name: "新增後續節點" }).click();
+  await openMenu(page).getByText("新增判斷節點").click();
+  const decision = page.locator(".react-flow__node:has(.inspection-canvas-node--decision)");
+  await expect(decision).toHaveCount(1);
+  await expect(decision.locator(".inspection-canvas-node__resizer")).toHaveCount(0);
+  await expect(operationNode().locator(".inspection-canvas-node__resizer")).toHaveCount(1);
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});

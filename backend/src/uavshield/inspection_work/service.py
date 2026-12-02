@@ -46,6 +46,8 @@ from uavshield.inspection_work.models import (
     MAX_FIELD_NAME_LENGTH,
     MAX_MATERIAL_DESCRIPTION_LENGTH,
     MAX_NOTE_LENGTH,
+    NODE_WIDTH_MAX,
+    NODE_WIDTH_MIN,
     CompletionProblem,
     InspectionAnswerRequest,
     InspectionCanvasCommandRequest,
@@ -377,6 +379,7 @@ def _node_signature(node: InspectionCanvasNode) -> tuple[Any, ...]:
         node.result_type,
         node.question,
         tuple((option.option_id, option.text) for option in node.options),
+        node.width,
         position,
     )
 
@@ -420,8 +423,22 @@ def validate_canvas(
         else:
             element_ids.add(element_id)
 
+    def check_width(field_path: str, node: InspectionCanvasNode) -> None:
+        """Optional width: only resizable kinds, always inside 200-480 (ticket 04)."""
+        if node.width is None:
+            return
+        if node.kind == "decision":
+            issues.append(
+                ProjectIssue(f"{field_path}.width", "errors.inspectionWork.nodeWidthNotAllowed")
+            )
+        elif not NODE_WIDTH_MIN <= node.width <= NODE_WIDTH_MAX:
+            issues.append(
+                ProjectIssue(f"{field_path}.width", "errors.inspectionWork.nodeWidthOutOfRange")
+            )
+
     for index, step in enumerate(common_steps):
         claim_id(step.node_id, f"common_steps.{index}.node_id")
+        check_width(f"common_steps.{index}", step)
         if step.kind != "operation":
             issues.append(
                 ProjectIssue(
@@ -475,6 +492,7 @@ def validate_canvas(
         for position, node in enumerate(scenario.nodes):
             claim_id(node.node_id, f"scenarios.{index}.nodes.{position}.node_id")
             field = f"scenarios.{index}.nodes.{position}"
+            check_width(field, node)
             if node.result_type is not None and node.kind != "result":
                 issues.append(
                     ProjectIssue(
