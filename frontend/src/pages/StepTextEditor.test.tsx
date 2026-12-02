@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,10 @@ const definitions = {
   "field-2": "序號",
 };
 
-function fieldContext(values: Record<string, string>): StepTextFieldContext {
+function fieldContext(
+  values: Record<string, string>,
+  allowCreateScenario = false,
+): StepTextFieldContext {
   const scopes: Record<string, FieldValueScope> = {
     "field-1": { kind: "common" },
     "field-2": { kind: "common" },
@@ -28,8 +31,8 @@ function fieldContext(values: Record<string, string>): StepTextFieldContext {
     values,
     scopes,
     options: Object.entries(definitions).map(([field_id, name]) => ({ field_id, name })),
-    allowCreateScenario: false,
-    scenarioId: null,
+    allowCreateScenario,
+    scenarioId: allowCreateScenario ? "scenario-1" : null,
   };
 }
 
@@ -57,12 +60,14 @@ function Harness({
   onSave = () => undefined,
   label = "操作內容",
   figures = defaultFigureNumbers,
+  allowCreateScenario = false,
 }: {
   initialText: string;
   initialValues?: Record<string, string>;
   onSave?: (text: string) => void;
   label?: string;
   figures?: Record<string, string>;
+  allowCreateScenario?: boolean;
 }) {
   const [text, setText] = useState(initialText);
   const textRef = useRef(text);
@@ -76,7 +81,7 @@ function Harness({
         placeholder="尚未填寫操作內容"
         blocked={false}
         textBlocked={false}
-        fieldContext={fieldContext(values)}
+        fieldContext={fieldContext(values, allowCreateScenario)}
         figureContext={figureContext(figures)}
         onEdit={(next) => {
           textRef.current = next;
@@ -395,5 +400,182 @@ describe("單一富文字步驟編輯器", () => {
     const editor = await editorOf();
     await user.click(screen.getByRole("button", { name: "還原" }));
     await waitFor(() => expect(editor).toHaveTextContent("外部 值"));
+  });
+});
+
+describe("插入入口與 / 選單", () => {
+  it("編輯框下方有插入欄位與插入圖號兩個入口", async () => {
+    render(<Harness initialText="查驗 " />);
+    await editorOf();
+    expect(screen.getByRole("button", { name: "插入欄位" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "插入圖號" })).toBeInTheDocument();
+  });
+
+  it("插入欄位按鈕在目前游標位置插入引用", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.type(editor, "查驗 ");
+
+    await user.click(screen.getByRole("button", { name: "插入欄位" }));
+    await user.click(await screen.findByRole("menuitem", { name: "序號" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("stored").textContent).toBe(`查驗 ${field("field-2")}`),
+    );
+  });
+
+  it("插入圖號按鈕會移除游標前手動輸入的如圖，不產生重複前綴", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.type(editor, "如圖");
+
+    await user.click(screen.getByRole("button", { name: "插入圖號" }));
+    await user.click(await screen.findByRole("menuitem", { name: "如圖6.2.1-1" }));
+
+    await waitFor(() => expect(screen.getByTestId("stored").textContent).toBe(figure("group-1")));
+    await waitFor(() => expect(editor).toHaveTextContent("如圖6.2.1-1"));
+    expect(editor.textContent).not.toContain("如圖如圖");
+  });
+
+  it("在行首輸入 / 開啟有無障礙名稱的選單，內容與按鈕列一致", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.keyboard("/");
+
+    const menu = await screen.findByRole("menu", { name: "插入欄位或圖號" });
+    expect(within(menu).getByRole("menuitem", { name: "受測設備型號" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "序號" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "如圖6.2.1-1" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "新增測項共用欄位" })).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "新增情境專用欄位" })).toBeNull();
+  });
+
+  it("在空白後輸入 / 也會開啟選單", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.type(editor, "查驗 /");
+
+    expect(await screen.findByRole("menu", { name: "插入欄位或圖號" })).toBeInTheDocument();
+  });
+
+  it("一般文字 1/2 與 http:// 不會開啟選單", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.type(editor, "1/2");
+    expect(screen.queryByRole("menu", { name: "插入欄位或圖號" })).toBeNull();
+
+    await user.clear(editor);
+    await user.type(editor, "http://");
+    expect(screen.queryByRole("menu", { name: "插入欄位或圖號" })).toBeNull();
+    expect(editor).toHaveTextContent("http://");
+  });
+
+  it("選取選單項目後 / 被移除，並在該位置插入欄位引用", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.keyboard("/");
+
+    await user.click(
+      within(await screen.findByRole("menu", { name: "插入欄位或圖號" })).getByRole("menuitem", {
+        name: "序號",
+      }),
+    );
+
+    await waitFor(() => expect(screen.getByTestId("stored").textContent).toBe(field("field-2")));
+    expect(editor.textContent).not.toContain("/");
+  });
+
+  it("從 / 選單插入圖號時同樣移除手動輸入的如圖", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.keyboard("如圖 /");
+
+    await user.click(
+      within(await screen.findByRole("menu", { name: "插入欄位或圖號" })).getByRole("menuitem", {
+        name: "如圖6.2.1-1",
+      }),
+    );
+
+    await waitFor(() => expect(screen.getByTestId("stored").textContent).toBe(figure("group-1")));
+    await waitFor(() => expect(editor).toHaveTextContent("如圖6.2.1-1"));
+    expect(editor.textContent).not.toContain("如圖如圖");
+  });
+
+  it("選單支援上下鍵移動與 Enter 選取", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.keyboard("/");
+    await screen.findByRole("menu", { name: "插入欄位或圖號" });
+
+    await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+
+    await waitFor(() => expect(screen.getByTestId("stored").textContent).toBe(field("field-1")));
+    expect(screen.queryByRole("menu", { name: "插入欄位或圖號" })).toBeNull();
+  });
+
+  it("Esc 關閉選單且不改動句子", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.keyboard("/");
+    await screen.findByRole("menu", { name: "插入欄位或圖號" });
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "插入欄位或圖號" })).toBeNull();
+    expect(editor).toHaveTextContent("/");
+
+    await user.tab();
+    await waitFor(() => expect(screen.getByTestId("stored").textContent).toBe("/"));
+  });
+
+  it("情境節點的選單才列出新增情境專用欄位", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" allowCreateScenario />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.keyboard("/");
+
+    expect(
+      within(await screen.findByRole("menu", { name: "插入欄位或圖號" })).getByRole("menuitem", {
+        name: "新增情境專用欄位",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("從 / 選單新增欄位後立即在游標位置插入引用", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.keyboard("/");
+
+    await user.click(
+      within(await screen.findByRole("menu", { name: "插入欄位或圖號" })).getByRole("menuitem", {
+        name: "新增測項共用欄位",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("欄位名稱"), "測試環境");
+    await user.click(within(dialog).getByRole("button", { name: "建立" }));
+
+    await waitFor(() => expect(screen.getByTestId("stored").textContent).toBe(field("field-new")));
+    expect(screen.queryByRole("menu", { name: "插入欄位或圖號" })).toBeNull();
   });
 });
