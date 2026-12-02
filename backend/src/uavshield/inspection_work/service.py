@@ -91,6 +91,7 @@ from uavshield.inspection_work.models import (
     InspectionScenarioFieldCreateRequest,
     InspectionScenarioFieldDeleteRequest,
     InspectionScenarioFieldUpdateRequest,
+    InspectionScenarioFieldView,
     InspectionScenarioNodeDeleteRequest,
     InspectionScenarioNodeRequest,
     InspectionScenarioOptionDeleteRequest,
@@ -3972,12 +3973,34 @@ class InspectionWorkService:
             )
             for definition in entry.common_fields.values()
         ]
+        scenario_fields = [
+            InspectionScenarioFieldView(
+                scenario_id=scenario.scenario_id,
+                scenario_name=scenario.name,
+                fields=[
+                    InspectionFieldView(
+                        field_id=definition.field_id,
+                        name=definition.name,
+                        value=scenario.field_values.get(definition.field_id, ""),
+                        references=[
+                            reference
+                            for reference in field_reference_locations(work, definition.field_id)
+                            if reference.scenario_id == scenario.scenario_id
+                        ],
+                    )
+                    for definition in scenario.fields.values()
+                ],
+            )
+            for scenario in work.scenarios
+            if not scenario.excluded
+        ]
         return InspectionFieldsResponse(
             project_id=document.project_id,
             test_item_id=test_item_id,
             target=target,
             revision=work.revision,
             common_fields=common_fields,
+            scenario_fields=scenario_fields,
         )
 
     @staticmethod
