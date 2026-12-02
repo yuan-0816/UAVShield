@@ -23,7 +23,6 @@ import type {
 import "@xyflow/react/dist/style.css";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
 import { Button, Dropdown, Input, Modal, Radio, Tooltip } from "antd";
-import type { MenuProps } from "antd";
 import {
   useCallback,
   useEffect,
@@ -37,7 +36,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { translateApiError, translateApiIssues } from "../api/messages";
 import type {
   InspectionFieldDefinition,
   InspectionFigureGroup,
@@ -71,16 +69,7 @@ import {
   type CanvasPanViewport,
 } from "./inspectionCanvasPan";
 import { canConnect, normalizeCandidate, type NormalizedConnection } from "./inspectionConnections";
-import {
-  insertFieldSegment,
-  insertFigureSegment,
-  MAX_FIELD_NAME_LENGTH,
-  parseFieldText,
-  removeFieldSegment,
-  serializeFieldSegments,
-  type FieldOption,
-  type FieldValueScope,
-} from "./inspectionFieldTokens";
+import type { FieldOption, FieldValueScope } from "./inspectionFieldTokens";
 import { draftInputProps, useNodeTextDraft } from "./inspectionTextDraft";
 import {
   figureNumbers,
@@ -90,6 +79,7 @@ import {
   type FigureTarget,
 } from "./inspectionFigureNumbers";
 import { NodeFigures } from "./InspectionNodeFigures";
+import { StepTextEditor, type StepTextFieldContext } from "./StepTextEditor";
 import { locateTargets, type FlowProblem, type ProblemLike } from "./inspectionFlowProblems";
 import { InspectionCanvasToolbar, type ToolbarScenarioOption } from "./InspectionCanvasToolbar";
 import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
@@ -103,14 +93,7 @@ type FinalData = {
 type AddMenuItem = { key: string; label: string };
 
 /** Definitions, values and scopes visible from one node's text editor. */
-type FieldRenderContext = {
-  definitions: Record<string, string>;
-  values: Record<string, string>;
-  scopes: Record<string, FieldValueScope>;
-  options: FieldOption[];
-  allowCreateScenario: boolean;
-  scenarioId: string | null;
-};
+type FieldRenderContext = StepTextFieldContext;
 
 type TextEditData = {
   text: string;
@@ -259,6 +242,11 @@ function isTextEntryElement(element: Element | null): boolean {
   if (!(element instanceof HTMLElement)) {
     return false;
   }
+  // A focused field atom is a button inside the sentence editor: Delete and
+  // shortcuts must stay with the sentence, not the canvas.
+  if (element.closest(".inspection-step-text__content") !== null) {
+    return true;
+  }
   if (element.isContentEditable || element.tagName === "TEXTAREA") {
     return true;
   }
@@ -374,353 +362,6 @@ function NodeTextInput({
   );
 }
 
-/** One field token's value box: a local draft plus composition guards, so
-  typing here neither rebuilds the canvas nor commits half-finished IME text.
-  A token whose field is not part of this context has no scope and keeps
-  showing the stored value without accepting edits. */
-function FieldTokenValueInput({
-  fieldId,
-  name,
-  scope,
-  value,
-  blocked,
-  onFieldValueInput,
-  onFieldValueCommit,
-}: {
-  fieldId: string;
-  name: string;
-  scope: FieldValueScope | undefined;
-  value: string;
-  blocked: boolean;
-  onFieldValueInput: (scope: FieldValueScope, fieldId: string, value: string) => void;
-  onFieldValueCommit: () => void;
-}) {
-  const { t } = useTranslation();
-  const draft = useNodeTextDraft(
-    value,
-    (next) => {
-      if (scope !== undefined) {
-        onFieldValueInput(scope, fieldId, next);
-      }
-    },
-    onFieldValueCommit,
-  );
-  return (
-    <input
-      className="inspection-field-token__value nodrag"
-      aria-label={t("inspectionWork.fields.valueLabel", { name })}
-      value={draft.displayed}
-      disabled={blocked}
-      onChange={(event) => {
-        if (scope !== undefined) {
-          draft.change(event.target.value);
-        }
-      }}
-      onBlur={draft.blur}
-      onCompositionStart={draft.compositionStart}
-      onCompositionEnd={draft.compositionEnd}
-    />
-  );
-}
-
-function NodeTextArea({
-  text,
-  blocked,
-  textBlocked,
-  label,
-  placeholder,
-  onEdit,
-  onCommit,
-  fieldContext,
-  figureContext,
-  onFieldValueInput,
-  onFieldValueCommit,
-  onCreateField,
-}: TextEditData & { label: string; placeholder: string }) {
-  const { t } = useTranslation();
-  const draft = useNodeTextDraft(text, onEdit, onCommit);
-  const segments = parseFieldText(draft.displayed);
-  const cursorRef = useRef({ segmentIndex: 0, offset: 0 });
-  const [createScope, setCreateScope] = useState<FieldValueScope | null>(null);
-  const [createName, setCreateName] = useState("");
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const textRunIndexes = segments.flatMap((segment, index) =>
-    segment.type === "text" ? [index] : [],
-  );
-  const firstRun = textRunIndexes[0] ?? 0;
-  const lastRun = textRunIndexes[textRunIndexes.length - 1] ?? 0;
-  const renderedRuns = new Set(
-    textRunIndexes.filter((index) => {
-      const segment = segments[index];
-      if (segment === undefined || segment.type !== "text") {
-        return false;
-      }
-      return index === firstRun || index === lastRun || segment.value !== "";
-    }),
-  );
-  const singleRun = textRunIndexes.length === 1;
-
-  function trackCursor(event: { currentTarget: HTMLTextAreaElement }, segmentIndex: number): void {
-    cursorRef.current = {
-      segmentIndex,
-      offset: event.currentTarget.selectionStart ?? 0,
-    };
-  }
-
-  function insertField(fieldId: string): void {
-    const cursor = cursorRef.current;
-    const next = insertFieldSegment(segments, cursor.segmentIndex, cursor.offset, fieldId);
-    if (next === segments) {
-      return;
-    }
-    draft.applyExternal(serializeFieldSegments(next));
-    cursorRef.current = { segmentIndex: cursor.segmentIndex + 2, offset: 0 };
-  }
-
-  function insertFigure(groupId: string): void {
-    const cursor = cursorRef.current;
-    const next = insertFigureSegment(segments, cursor.segmentIndex, cursor.offset, groupId);
-    if (next === segments) {
-      return;
-    }
-    draft.applyExternal(serializeFieldSegments(next));
-    cursorRef.current = { segmentIndex: cursor.segmentIndex + 2, offset: 0 };
-  }
-
-  function handleMenuKey(key: string): void {
-    if (key.startsWith("field:")) {
-      insertField(key.slice("field:".length));
-      return;
-    }
-    if (key.startsWith("figure:")) {
-      insertFigure(key.slice("figure:".length));
-      return;
-    }
-    setCreateName("");
-    setCreateError(null);
-    if (key === "create-scenario" && fieldContext.scenarioId !== null) {
-      setCreateScope({ kind: "scenario", scenarioId: fieldContext.scenarioId });
-      return;
-    }
-    setCreateScope({ kind: "common" });
-  }
-
-  function handleCreateCancel(): void {
-    setCreateScope(null);
-    setCreateName("");
-    setCreateError(null);
-  }
-
-  async function handleCreateSubmit(): Promise<void> {
-    if (createScope === null || creating) {
-      return;
-    }
-    const name = createName.trim();
-    if (name === "") {
-      setCreateError(t("errors.inspectionWork.fieldNameRequired"));
-      return;
-    }
-    if (name.length > MAX_FIELD_NAME_LENGTH) {
-      setCreateError(t("errors.inspectionWork.fieldNameTooLong"));
-      return;
-    }
-    setCreating(true);
-    setCreateError(null);
-    try {
-      const fieldId = await onCreateField(createScope, name);
-      setCreateScope(null);
-      setCreateName("");
-      insertField(fieldId);
-    } catch (error) {
-      const issues = translateApiIssues(t, error);
-      setCreateError(issues.length > 0 ? issues.join("；") : translateApiError(t, error));
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  const figureMenuItems = (figureContext?.options ?? []).map((option) => ({
-    key: `figure:${option.group_id}`,
-    label: option.label,
-  }));
-  const fieldMenuItems: NonNullable<MenuProps["items"]> = [
-    ...fieldContext.options.map((option) => ({
-      key: `field:${option.field_id}`,
-      label: option.name,
-    })),
-    ...(figureMenuItems.length > 0
-      ? [
-          { type: "divider" as const },
-          {
-            type: "group" as const,
-            label: t("inspectionWork.figures.insertReference"),
-            children: figureMenuItems,
-          },
-        ]
-      : []),
-    { type: "divider" },
-    { key: "create-common", label: t("inspectionWork.fields.createCommon") },
-    ...(fieldContext.allowCreateScenario
-      ? [{ key: "create-scenario", label: t("inspectionWork.fields.createScenario") }]
-      : []),
-  ];
-
-  return (
-    <div className="inspection-canvas-node__content">
-      {segments.map((segment, index) => {
-        if (segment.type === "field") {
-          const name = fieldContext.definitions[segment.fieldId] ?? segment.fieldId;
-          const scope = fieldContext.scopes[segment.fieldId];
-          return (
-            <span className="inspection-field-token" key={`field-${index}`}>
-              <span className="inspection-field-token__name">{name}</span>
-              <FieldTokenValueInput
-                fieldId={segment.fieldId}
-                name={name}
-                scope={scope}
-                value={fieldContext.values[segment.fieldId] ?? ""}
-                blocked={textBlocked}
-                onFieldValueInput={onFieldValueInput}
-                onFieldValueCommit={onFieldValueCommit}
-              />
-              <Button
-                size="small"
-                type="text"
-                className="inspection-field-token__remove nodrag"
-                disabled={blocked}
-                aria-label={t("inspectionWork.fields.removeReference", { name })}
-                onClick={() => {
-                  const next = removeFieldSegment(segments, index);
-                  if (next === segments) {
-                    return;
-                  }
-                  draft.applyExternal(serializeFieldSegments(next));
-                }}
-              >
-                ×
-              </Button>
-            </span>
-          );
-        }
-        if (segment.type === "figure") {
-          const number = figureContext?.numbers[segment.groupId];
-          const unresolved = figureContext == null || figureContext.unresolved.has(segment.groupId);
-          return (
-            <span
-              className={`inspection-figure-token${
-                unresolved ? " inspection-figure-token--unresolved" : ""
-              }`}
-              key={`figure-${index}`}
-            >
-              <span className="inspection-figure-token__label">
-                {unresolved
-                  ? t("inspectionWork.figures.unresolved")
-                  : number !== undefined
-                    ? t("inspectionWork.figures.number", { number })
-                    : t("inspectionWork.figures.unnumbered")}
-              </span>
-              <Button
-                size="small"
-                type="text"
-                className="inspection-figure-token__remove nodrag"
-                disabled={blocked}
-                aria-label={t("inspectionWork.figures.removeReference")}
-                onClick={() => {
-                  const next = removeFieldSegment(segments, index);
-                  if (next === segments) {
-                    return;
-                  }
-                  draft.applyExternal(serializeFieldSegments(next));
-                }}
-              >
-                ×
-              </Button>
-            </span>
-          );
-        }
-        if (!renderedRuns.has(index)) {
-          return null;
-        }
-        const lines = segment.value.split("\n").length;
-        return (
-          <textarea
-            key={`text-${index}`}
-            className="inspection-canvas-node__textarea nodrag"
-            value={segment.value}
-            rows={singleRun ? 3 : Math.max(1, Math.min(6, lines))}
-            aria-label={label}
-            placeholder={placeholder}
-            disabled={textBlocked}
-            onChange={(event) => {
-              const next = [...segments];
-              next[index] = { type: "text", value: event.target.value };
-              draft.change(serializeFieldSegments(next));
-            }}
-            onCompositionStart={draft.compositionStart}
-            onCompositionEnd={draft.compositionEnd}
-            onSelect={(event) => {
-              // Reading the selection mid-composition is noise at best; the
-              // tracked cursor only matters for discrete field inserts.
-              if (draft.isComposing()) {
-                return;
-              }
-              trackCursor(event, index);
-            }}
-            onBlur={(event) => {
-              if (!draft.isComposing()) {
-                trackCursor(event, index);
-              }
-              draft.blur();
-            }}
-          />
-        );
-      })}
-      <Dropdown
-        trigger={["click"]}
-        disabled={blocked}
-        menu={{ items: fieldMenuItems, onClick: ({ key }) => handleMenuKey(key) }}
-      >
-        <Button
-          size="small"
-          disabled={blocked}
-          className="nodrag"
-          aria-label={t("inspectionWork.fields.insert")}
-        >
-          {t("inspectionWork.fields.insert")}
-        </Button>
-      </Dropdown>
-      <Modal
-        open={createScope !== null}
-        title={t("inspectionWork.fields.createTitle")}
-        okText={t("inspectionWork.fields.submitCreate")}
-        cancelText={t("inspectionWork.fields.cancel")}
-        confirmLoading={creating}
-        okButtonProps={{ autoInsertSpace: false }}
-        cancelButtonProps={{ autoInsertSpace: false }}
-        onOk={() => void handleCreateSubmit()}
-        onCancel={handleCreateCancel}
-      >
-        <label className="inspection-canvas-field-create">
-          <span>{t("inspectionWork.fields.nameLabel")}</span>
-          <Input
-            value={createName}
-            placeholder={t("inspectionWork.fields.namePlaceholder")}
-            status={createError === null ? undefined : "error"}
-            onChange={(event) => setCreateName(event.target.value)}
-            onPressEnter={() => void handleCreateSubmit()}
-          />
-        </label>
-        {createError !== null && (
-          <p className="inspection-canvas-field-create__error" role="alert">
-            {createError}
-          </p>
-        )}
-      </Modal>
-    </div>
-  );
-}
-
 function InnerHandles({ source, connectable = true }: { source: boolean; connectable?: boolean }) {
   return (
     <>
@@ -773,7 +414,7 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
       <span className="inspection-canvas-node__label">
         {`${t("inspectionWork.canvas.commonStep")} ${data.index + 1}`}
       </span>
-      <NodeTextArea
+      <StepTextEditor
         text={data.text}
         blocked={data.blocked}
         textBlocked={data.textBlocked}
@@ -921,7 +562,7 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
   return (
     <div className={`inspection-canvas-node inspection-canvas-node--operation${errorClass}`}>
       {data.pathState === "pending" && <PathPendingBadge />}
-      <NodeTextArea
+      <StepTextEditor
         text={data.text}
         blocked={data.blocked}
         textBlocked={data.textBlocked}
@@ -985,7 +626,7 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
     <div className={`inspection-canvas-node inspection-canvas-node--result${errorClass}`}>
       {data.pathState === "pending" && <PathPendingBadge />}
       <span className="inspection-canvas-node__label">{resultLabel}</span>
-      <NodeTextArea
+      <StepTextEditor
         text={data.text}
         blocked={data.blocked}
         textBlocked={data.textBlocked}

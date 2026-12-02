@@ -548,27 +548,29 @@ describe("欄位值同步與自動儲存", () => {
     renderTab();
     await openWork(user);
 
-    const inputs = await screen.findAllByLabelText("欄位值：受測設備型號");
-    expect(inputs).toHaveLength(4);
-    for (const input of inputs) {
-      expect(input).toHaveValue("DJI Matrice 300");
+    const atoms = await screen.findAllByRole("button", { name: /欄位引用：受測設備型號/ });
+    expect(atoms).toHaveLength(4);
+    for (const atom of atoms) {
+      expect(atom).toHaveTextContent("DJI Matrice 300");
     }
 
-    await user.clear(inputs[0] as HTMLInputElement);
-    await user.type(inputs[0] as HTMLInputElement, "DJI Matrice 350");
+    await user.click(atoms[0] as HTMLElement);
+    const input = screen.getByLabelText("欄位值：受測設備型號");
+    await user.clear(input);
+    await user.type(input, "DJI Matrice 350");
 
-    // 打字期間只有編輯中的輸入框顯示草稿，其餘引用位置與結構要等失焦提交
-    // 才跟上（spec.md:346 文字於失焦後保存；逐鍵提交會重建整張畫布）。
-    const during = screen.getAllByLabelText("欄位值：受測設備型號");
-    expect(during[0]).toHaveValue("DJI Matrice 350");
-    expect(during[1]).toHaveValue("DJI Matrice 300");
+    // 句子立即更新：同一欄位的所有引用一起顯示新值；失焦才提交保存。
+    const during = screen.getAllByRole("button", { name: /欄位引用：受測設備型號/ });
+    for (const atom of during) {
+      expect(atom).toHaveTextContent("DJI Matrice 350");
+    }
     expect(api.putBodies).toHaveLength(0);
 
     await user.tab();
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
-    const synced = screen.getAllByLabelText("欄位值：受測設備型號");
-    for (const input of synced) {
-      expect(input).toHaveValue("DJI Matrice 350");
+    const synced = screen.getAllByRole("button", { name: /欄位引用：受測設備型號/ });
+    for (const atom of synced) {
+      expect(atom).toHaveTextContent("DJI Matrice 350");
     }
     expect(api.putBodies[0]?.["common_field_values"]).toEqual({ "field-1": "DJI Matrice 350" });
     expect(api.putBodies[0]?.["expected_revision"]).toBe(0);
@@ -581,8 +583,9 @@ describe("欄位值同步與自動儲存", () => {
     renderTab();
     await openWork(user);
 
-    const inputs = await screen.findAllByLabelText("欄位值：受測設備型號");
-    const editing = inputs[1] as HTMLInputElement;
+    const atoms = await screen.findAllByRole("button", { name: /欄位引用：受測設備型號/ });
+    await user.click(atoms[1] as HTMLElement);
+    const editing = screen.getByLabelText("欄位值：受測設備型號") as HTMLInputElement;
     editing.focus();
     fireEvent.compositionStart(editing);
     fireEvent.change(editing, { target: { value: "中" } });
@@ -604,17 +607,19 @@ describe("欄位值同步與自動儲存", () => {
     renderTab();
     await openWork(user);
 
-    const inputs = await screen.findAllByLabelText("欄位值：介面名稱");
-    expect(inputs).toHaveLength(2);
-    expect(inputs[0]).toHaveValue("USB-A");
-    expect(inputs[1]).toHaveValue("microSD");
+    const atoms = await screen.findAllByRole("button", { name: /欄位引用：介面名稱/ });
+    expect(atoms).toHaveLength(2);
+    expect(atoms[0]).toHaveTextContent("USB-A");
+    expect(atoms[1]).toHaveTextContent("microSD");
 
-    await user.clear(inputs[0] as HTMLInputElement);
-    await user.type(inputs[0] as HTMLInputElement, "USB 3.2");
+    await user.click(atoms[0] as HTMLElement);
+    const input = screen.getByLabelText("欄位值：介面名稱");
+    await user.clear(input);
+    await user.type(input, "USB 3.2");
 
-    const after = screen.getAllByLabelText("欄位值：介面名稱");
-    expect(after[0]).toHaveValue("USB 3.2");
-    expect(after[1]).toHaveValue("microSD");
+    const after = screen.getAllByRole("button", { name: /欄位引用：介面名稱/ });
+    expect(after[0]).toHaveTextContent("USB 3.2");
+    expect(after[1]).toHaveTextContent("microSD");
 
     await user.tab();
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
@@ -639,15 +644,17 @@ describe("欄位值同步與自動儲存", () => {
     renderTab();
     await openWork(user);
 
-    const inputs = await screen.findAllByLabelText("欄位值：受測設備型號");
-    await user.clear(inputs[0] as HTMLInputElement);
-    await user.type(inputs[0] as HTMLInputElement, "未儲存值");
+    const atoms = await screen.findAllByRole("button", { name: /欄位引用：受測設備型號/ });
+    await user.click(atoms[0] as HTMLElement);
+    const input = screen.getByLabelText("欄位值：受測設備型號");
+    await user.clear(input);
+    await user.type(input, "未儲存值");
     await user.tab();
 
     await waitFor(() => expect(screen.getByText("儲存失敗")).toBeInTheDocument());
-    const shown = screen.getAllByLabelText("欄位值：受測設備型號");
-    for (const input of shown) {
-      expect(input).toHaveValue("未儲存值");
+    const shown = screen.getAllByRole("button", { name: /欄位引用：受測設備型號/ });
+    for (const atom of shown) {
+      expect(atom).toHaveTextContent("未儲存值");
     }
   });
 });
@@ -668,20 +675,17 @@ describe("插入欄位與就地新增", () => {
     await openWork(user);
 
     const stepNode = await waitFor(() => nodeOf("step-1"));
-    const textarea = within(stepNode).getAllByPlaceholderText(
-      "尚未填寫操作內容",
-    )[0] as HTMLTextAreaElement;
-    textarea.focus();
-    textarea.setSelectionRange(3, 3);
+    const editor = within(stepNode).getByRole("textbox", { name: "操作內容" });
+    editor.focus();
 
     await user.click(within(stepNode).getByRole("button", { name: "插入欄位" }));
     await user.click(await screen.findByRole("menuitem", { name: "序號" }));
 
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
     const steps = api.putBodies[0]?.["common_steps"] as InspectionCanvasNode[];
-    expect(steps[0]?.text).toBe(`查驗 ${token("field-2")}${token("field-1")}`);
+    expect(steps[0]?.text).toBe(`${token("field-2")}查驗 ${token("field-1")}`);
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
-    expect(within(stepNode).getAllByLabelText("欄位值：序號")).toHaveLength(1);
+    expect(within(stepNode).getAllByRole("button", { name: /欄位引用：序號/ })).toHaveLength(1);
   });
 
   it("情境節點就地新增情境專用欄位，空白名稱顯示錯誤後成功建立並插入", async () => {
@@ -691,11 +695,8 @@ describe("插入欄位與就地新增", () => {
     await openWork(user);
 
     const entryNode = await waitFor(() => nodeOf("entry-1"));
-    const textarea = within(entryNode).getAllByPlaceholderText(
-      "尚未填寫操作內容",
-    )[0] as HTMLTextAreaElement;
-    textarea.focus();
-    textarea.setSelectionRange(0, 0);
+    const editor = within(entryNode).getByRole("textbox", { name: "操作內容" });
+    editor.focus();
 
     await user.click(within(entryNode).getByRole("button", { name: "插入欄位" }));
     await user.click(await screen.findByRole("menuitem", { name: "新增情境專用欄位" }));
@@ -713,7 +714,9 @@ describe("插入欄位與就地新增", () => {
     await user.click(within(dialog).getByRole("button", { name: "建立" }));
 
     await waitFor(() =>
-      expect(within(nodeOf("entry-1")).getByLabelText("欄位值：連接埠")).toBeInTheDocument(),
+      expect(
+        within(nodeOf("entry-1")).getByRole("button", { name: /欄位引用：連接埠/ }),
+      ).toBeInTheDocument(),
     );
     expect(api.posts.some((post) => post.path.endsWith("/inspection-work/scenario-field"))).toBe(
       true,
@@ -726,7 +729,7 @@ describe("插入欄位與就地新增", () => {
     expect(entry?.text).toContain(token("sf-new-1"));
     const created = scenarios[0]?.fields?.["sf-new-1"];
     expect(created?.name).toBe("連接埠");
-    expect(within(entryNode).getByLabelText("欄位值：連接埠")).toBeInTheDocument();
+    expect(within(entryNode).getByRole("button", { name: /欄位引用：連接埠/ })).toBeInTheDocument();
   });
 
   it("共用步驟就地新增測項共用欄位後立即插入引用", async () => {
@@ -736,11 +739,8 @@ describe("插入欄位與就地新增", () => {
     await openWork(user);
 
     const stepNode = await waitFor(() => nodeOf("step-1"));
-    const textarea = within(stepNode).getAllByPlaceholderText(
-      "尚未填寫操作內容",
-    )[0] as HTMLTextAreaElement;
-    textarea.focus();
-    textarea.setSelectionRange(0, 0);
+    const editor = within(stepNode).getByRole("textbox", { name: "操作內容" });
+    editor.focus();
 
     await user.click(within(stepNode).getByRole("button", { name: "插入欄位" }));
     await user.click(await screen.findByRole("menuitem", { name: "新增測項共用欄位" }));
@@ -750,7 +750,9 @@ describe("插入欄位與就地新增", () => {
     await user.click(within(dialog).getByRole("button", { name: "建立" }));
 
     await waitFor(() =>
-      expect(within(nodeOf("step-1")).getByLabelText("欄位值：測試環境")).toBeInTheDocument(),
+      expect(
+        within(nodeOf("step-1")).getByRole("button", { name: /欄位引用：測試環境/ }),
+      ).toBeInTheDocument(),
     );
     expect(api.posts.some((post) => post.path.endsWith("/inspection-work/field"))).toBe(true);
     await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
@@ -758,7 +760,9 @@ describe("插入欄位與就地新增", () => {
       "common_steps"
     ] as InspectionCanvasNode[];
     expect(steps[0]?.text).toContain(token("field-3"));
-    expect(within(stepNode).getByLabelText("欄位值：測試環境")).toBeInTheDocument();
+    expect(
+      within(stepNode).getByRole("button", { name: /欄位引用：測試環境/ }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -839,8 +843,12 @@ describe("管理欄位面板", () => {
     await user.click(within(dialog).getByRole("button", { name: "儲存名稱" }));
 
     expect(await within(panel).findByLabelText("欄位值：產品型號")).toBeInTheDocument();
-    expect(within(nodeOf("step-1")).getByLabelText("欄位值：產品型號")).toBeInTheDocument();
-    expect(within(nodeOf("step-1")).queryByLabelText("欄位值：受測設備型號")).toBeNull();
+    expect(
+      within(nodeOf("step-1")).getByRole("button", { name: /欄位引用：產品型號/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(nodeOf("step-1")).queryByRole("button", { name: /欄位引用：受測設備型號/ }),
+    ).toBeNull();
     // The stored token keeps the stable id, so the text is byte-identical.
     const stepText = api.server.common_steps[0]?.text ?? "";
     expect(stepText.length).toBe(before);
@@ -926,13 +934,16 @@ describe("管理欄位面板", () => {
     await openWork(user);
 
     const entryTwo = await waitFor(() => nodeOf("entry-2"));
-    await user.click(within(entryTwo).getByRole("button", { name: "移除引用：介面名稱" }));
+    await user.click(within(entryTwo).getByRole("button", { name: /欄位引用：介面名稱/ }));
+    await user.click(await screen.findByRole("button", { name: "移除引用：介面名稱" }));
     await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
     expect(api.putBodies[api.putBodies.length - 1]?.["scenarios"]).toBeDefined();
     const scenarios = api.putBodies[api.putBodies.length - 1]?.[
       "scenarios"
     ] as InspectionScenario[];
-    expect(scenarios[1]?.nodes?.[0]?.text).toBe(`記錄 ${token("field-1")} 與 `);
+    expect(scenarios[1]?.nodes?.[0]?.text?.replace(/\s+/g, " ")).toBe(
+      `記錄 ${token("field-1")} 與 `,
+    );
 
     await openFieldsPanel(user);
     const panel = await screen.findByRole("dialog", { name: "管理欄位" });
@@ -952,9 +963,7 @@ describe("管理欄位面板", () => {
     await openWork(user);
 
     const stepNode = await waitFor(() => nodeOf("step-1"));
-    const textarea = within(stepNode).getAllByPlaceholderText(
-      "尚未填寫操作內容",
-    )[0] as HTMLTextAreaElement;
+    const textarea = within(stepNode).getByRole("textbox", { name: "操作內容" });
     textarea.focus();
     expect(document.activeElement).toBe(textarea);
 

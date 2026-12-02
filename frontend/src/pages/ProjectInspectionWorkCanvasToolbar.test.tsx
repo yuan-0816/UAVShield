@@ -631,38 +631,29 @@ describe("畫布工具列", () => {
     );
   });
 
-  it("文字欄位取得焦點時 Ctrl+Z 不復原，回到畫布後才復原", async () => {
+  it("文字欄位取得焦點時 Ctrl+Z 只作用於編輯器，不觸發畫布復原", async () => {
     const api = mockInspectionApi({ scenarios: reversedScenario() });
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
 
-    const textarea = nodeElement("entry").querySelector("textarea");
-    expect(textarea).not.toBeNull();
-    await user.click(textarea as HTMLTextAreaElement);
-    await user.type(textarea as HTMLTextAreaElement, "X");
-    const typed = (textarea as HTMLTextAreaElement).value;
-    expect(typed).not.toBe("開始執行");
+    const editor = nodeElement("entry").querySelector(".inspection-step-text__content");
+    expect(editor).not.toBeNull();
+    (editor as HTMLElement).focus();
+    await user.type(editor as HTMLElement, "X");
+    expect(editor).toHaveTextContent("X");
 
     const pane = document.querySelector(".react-flow__pane");
     expect(pane).not.toBeNull();
     await user.click(pane as Element);
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(nodeInPut(0, api.putBodies, "entry")?.text).toContain("X");
 
-    // 文字欄位再次取得焦點：所有畫布快捷鍵失效。
-    await user.click(textarea as HTMLTextAreaElement);
+    // 文字欄位再次取得焦點：Ctrl+Z 只復原編輯器內容，畫布層不新增命令。
+    (editor as HTMLElement).focus();
     await user.keyboard("{Control>}z{/Control}");
     expect(api.putBodies).toHaveLength(1);
-    expect((textarea as HTMLTextAreaElement).value).toBe(typed);
-
-    // 焦點回到畫布後 Ctrl+Z 復原該次文字編輯。
-    await user.click(pane as Element);
-    await waitFor(() =>
-      expect(within(groupOf("復原與重做")).getByRole("button", { name: "復原" })).toBeEnabled(),
-    );
-    await user.keyboard("{Control>}z{/Control}");
-    await waitFor(() => expect(api.putBodies).toHaveLength(2));
-    expect(nodeInPut(1, api.putBodies, "entry")?.text).toBe("開始執行");
+    expect(editor).not.toHaveTextContent("X");
   });
 
   it("Ctrl+A 選取全部、Esc 清除，Delete 批次刪除並一次復原", async () => {
