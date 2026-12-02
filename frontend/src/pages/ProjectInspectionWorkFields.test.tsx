@@ -816,6 +816,132 @@ describe("管理欄位面板", () => {
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
   });
 
+  it("沒有專用欄位的情境仍顯示區塊，並可從該區塊建立第一個欄位", async () => {
+    const api = mockInspectionApi();
+    api.server.scenarios.push({
+      scenario_id: "scenario-3",
+      name: "空情境",
+      excluded: false,
+      fields: {},
+      field_values: {},
+      nodes: [{ node_id: "entry-3", kind: "operation", text: "" }],
+      connections: [],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await openFieldsPanel(user);
+    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    const heading = within(panel).getByRole("heading", { name: "空情境 情境專用欄位" });
+    const section = heading.closest("section") as HTMLElement;
+    expect(within(section).getByText("尚無情境專用欄位")).toBeInTheDocument();
+
+    await user.click(within(section).getByRole("button", { name: "新增情境專用欄位" }));
+    const dialog = await screen.findByRole("dialog", { name: "新增欄位" });
+    await user.type(within(dialog).getByLabelText("欄位名稱"), "第一個欄位");
+    await user.click(within(dialog).getByRole("button", { name: "建立" }));
+
+    expect(await within(section).findByLabelText("欄位值：第一個欄位")).toBeInTheDocument();
+    expect(within(section).queryByText("尚無情境專用欄位")).toBeNull();
+    expect(api.posts.some((post) => post.path.endsWith("/inspection-work/scenario-field"))).toBe(
+      true,
+    );
+  });
+
+  it("面板可建立、改名、改值並依確認規則刪除情境專用欄位", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await openFieldsPanel(user);
+    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    const usbHeading = within(panel).getByRole("heading", { name: "USB-A 情境專用欄位" });
+    const usbSection = usbHeading.closest("section") as HTMLElement;
+
+    await user.click(within(usbSection).getByRole("button", { name: "新增情境專用欄位" }));
+    const create = await screen.findByRole("dialog", { name: "新增欄位" });
+    await user.type(within(create).getByLabelText("欄位名稱"), "連接埠");
+    await user.click(within(create).getByRole("button", { name: "建立" }));
+    expect(await within(usbSection).findByLabelText("欄位值：連接埠")).toBeInTheDocument();
+
+    let newRow = within(usbSection)
+      .getAllByRole("listitem")
+      .find((row) => row.textContent?.includes("連接埠")) as HTMLElement;
+    await user.click(within(newRow).getByRole("button", { name: "重新命名" }));
+    const rename = await screen.findByRole("dialog", { name: "重新命名欄位" });
+    await user.clear(within(rename).getByLabelText("欄位名稱"));
+    await user.type(within(rename).getByLabelText("欄位名稱"), "連接埠名稱");
+    await user.click(within(rename).getByRole("button", { name: "儲存名稱" }));
+    expect(await within(usbSection).findByLabelText("欄位值：連接埠名稱")).toBeInTheDocument();
+
+    newRow = within(usbSection)
+      .getAllByRole("listitem")
+      .find((row) => row.textContent?.includes("連接埠名稱")) as HTMLElement;
+    await user.type(within(newRow).getByLabelText("欄位值：連接埠名稱"), "USB 3.2");
+    await user.tab();
+    await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
+    const savedScenarios = api.putBodies[api.putBodies.length - 1]?.[
+      "scenarios"
+    ] as InspectionScenario[];
+    expect(savedScenarios[0]?.["field_values"]).toEqual({ "sf-1": "USB-A", "sf-new-1": "USB 3.2" });
+
+    const referencedRow = within(usbSection)
+      .getAllByRole("listitem")
+      .find((row) => row.textContent?.includes("介面名稱")) as HTMLElement;
+    expect(within(referencedRow).getByRole("button", { name: "刪除" })).toBeDisabled();
+
+    await user.click(within(newRow).getByRole("button", { name: "刪除" }));
+    const confirm = await screen.findByRole("dialog", { name: "刪除欄位" });
+    expect(within(confirm).getByText(/仍有欄位值，刪除後值將永久移除/)).toBeInTheDocument();
+    await user.click(within(confirm).getByRole("button", { name: "刪除" }));
+
+    await waitFor(() =>
+      expect(
+        within(usbSection)
+          .getAllByRole("listitem")
+          .some((row) => row.textContent?.includes("連接埠名稱")),
+      ).toBe(false),
+    );
+    expect(api.posts.some((post) => post.path.endsWith("/inspection-work/scenario-field"))).toBe(
+      true,
+    );
+  });
+
+  it("欄位儲存失敗後，面板的建立、改名與刪除維持鎖定", async () => {
+    mockInspectionApi({
+      onPut: () =>
+        errorResponse(500, {
+          code: "inspection_work_write_failed",
+          message_key: "errors.inspectionWork.writeFailed",
+          field_path: null,
+          params: {},
+          issues: [],
+        }),
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    await openFieldsPanel(user);
+    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    const serialRow = within(panel)
+      .getAllByRole("listitem")
+      .find((row) => row.textContent?.includes("序號")) as HTMLElement;
+    await user.type(within(serialRow).getByLabelText("欄位值：序號"), "SN-001");
+    await user.tab();
+    await waitFor(() => expect(screen.getByText("儲存失敗")).toBeInTheDocument());
+
+    expect(within(panel).getByRole("button", { name: "新增測項共用欄位" })).toBeDisabled();
+    for (const button of within(panel).getAllByRole("button", { name: "新增情境專用欄位" })) {
+      expect(button).toBeDisabled();
+    }
+    for (const button of within(panel).getAllByRole("button", { name: "重新命名" })) {
+      expect(button).toBeDisabled();
+    }
+  });
+
   it("列出測項共用欄位與各情境專用欄位並顯示值與引用位置", async () => {
     mockInspectionApi();
     const user = userEvent.setup();

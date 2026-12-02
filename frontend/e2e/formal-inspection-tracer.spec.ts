@@ -2464,3 +2464,120 @@ test("節點拖曳右下角調整寬度並保存，判定節點維持固定寬�
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
 });
+
+test("管理欄位面板列出情境專用欄位，可改名、改值與刪除且句子引用不變", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-scenario-fields-panel",
+    "E2E 情境欄位規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "情境欄位面板專案");
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+
+  const toolbar = toolbarOf(page);
+  await toolbar.getByRole("button", { name: "新增情境" }).click();
+  const scenarioFrame = page.locator(".inspection-canvas-scenario");
+  await expect(scenarioFrame).toHaveCount(1);
+  await fitCanvas(page);
+  const scenarioName = scenarioFrame.getByLabel("情境名稱");
+  await saveAfter(page, async () => {
+    await scenarioName.fill("面板情境");
+    await scenarioName.blur();
+  });
+
+  await scenarioFrame.getByRole("button", { name: "新增第一個步驟" }).click();
+  const operationNode = page.locator(".inspection-canvas-node--operation");
+  await expect(operationNode).toHaveCount(1);
+  await fitCanvas(page);
+  const editor = operationNode.getByLabel("操作內容");
+  await saveAfter(page, async () => {
+    await editor.fill("檢查介面");
+    await editor.blur();
+  });
+
+  // 從節點建立情境專用欄位並插入引用，句子中的引用必須維持同一 token。
+  await editor.click();
+  await editor.press("End");
+  await operationNode.getByRole("button", { name: "插入欄位" }).click();
+  await openMenu(page).getByText("新增情境專用欄位", { exact: true }).click();
+  const fieldDialog = page.getByRole("dialog").filter({ hasText: "新增欄位" });
+  await fieldDialog.getByLabel("欄位名稱").fill("介面名稱");
+  await saveAfter(page, () => fieldDialog.getByRole("button", { name: "建立" }).click());
+  await expect(operationNode.getByRole("button", { name: /欄位引用：介面名稱/ })).toBeVisible();
+
+  await workHeader(page).getByRole("button", { name: "作業更多操作" }).click();
+  await page.getByRole("menuitem", { name: "管理欄位" }).click();
+  const panel = page.getByRole("dialog", { name: "管理欄位" });
+  await expect(panel).toBeVisible();
+
+  const section = panel
+    .locator(".inspection-field-panel__section")
+    .filter({ has: page.getByRole("heading", { name: "面板情境 情境專用欄位" }) });
+  await expect(section).toBeVisible();
+  await expect(section.getByLabel("欄位值：介面名稱")).toBeVisible();
+  await expect(section.getByText("已引用 1 處")).toBeVisible();
+  await expect(section.getByText(/UAV・面板情境・操作節點 1/)).toBeVisible();
+
+  // 改名只改定義，句子引用保留原 token 並立即顯示新名稱。
+  const referencedRow = section.getByRole("listitem").filter({ hasText: "介面名稱" });
+  await referencedRow.getByRole("button", { name: "重新命名" }).click();
+  const renameDialog = page.getByRole("dialog").filter({ hasText: "重新命名欄位" });
+  await renameDialog.getByLabel("欄位名稱").fill("連接埠名稱");
+  await renameDialog.getByRole("button", { name: "儲存名稱" }).click();
+  await expect(section.getByLabel("欄位值：連接埠名稱")).toBeVisible();
+  await expect(operationNode.getByRole("button", { name: /欄位引用：連接埠名稱/ })).toBeVisible();
+  await expect(
+    section
+      .getByRole("listitem")
+      .filter({ hasText: "連接埠名稱" })
+      .getByRole("button", { name: "刪除" }),
+  ).toBeDisabled();
+
+  // 未引用的欄位可改值並在確認後刪除。
+  await section.getByRole("button", { name: "新增情境專用欄位" }).click();
+  const createDialog = page.getByRole("dialog").filter({ hasText: "新增欄位" });
+  await createDialog.getByLabel("欄位名稱").fill("備用欄位");
+  await createDialog.getByRole("button", { name: "建立" }).click();
+  const spareRow = section.getByRole("listitem").filter({ hasText: "備用欄位" });
+  await expect(spareRow.getByLabel("欄位值：備用欄位")).toBeVisible();
+  const spareValue = spareRow.getByLabel("欄位值：備用欄位");
+  await saveAfter(page, async () => {
+    await spareValue.fill("備用值");
+    await spareValue.blur();
+  });
+
+  await spareRow.getByRole("button", { name: "刪除" }).click();
+  const deleteDialog = page.getByRole("dialog", { name: "刪除欄位" });
+  await expect(deleteDialog.getByText(/仍有欄位值，刪除後值將永久移除/)).toBeVisible();
+  await deleteDialog.getByRole("button", { name: "刪除" }).click();
+  await expect(section.getByRole("listitem").filter({ hasText: "備用欄位" })).toHaveCount(0);
+
+  // 重新載入後改名仍生效，句子仍指向同一個欄位定義。
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+  await expect(operationNode.getByRole("button", { name: /欄位引用：連接埠名稱/ })).toBeVisible();
+});

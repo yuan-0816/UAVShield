@@ -466,6 +466,96 @@ def test_scenario_field_values_are_isolated_per_scenario(tmp_path: Path) -> None
     assert scenarios[1]["field_values"] == {"sd-field": "microSD"}
 
 
+def test_fields_response_lists_participating_scenario_fields_in_stored_order(
+    tmp_path: Path,
+) -> None:
+    client, target = prepare(tmp_path)
+    first_token = serialize_field_token("sf-1")
+    save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "USB-A",
+                "fields": {
+                    "sf-1": {"field_id": "sf-1", "name": "介面名稱"},
+                    "sf-2": {"field_id": "sf-2", "name": "連接埠"},
+                },
+                "field_values": {"sf-1": "USB 3.2"},
+                "nodes": [
+                    {"node_id": "entry-1", "kind": "operation", "text": f"介面 {first_token}"},
+                    {
+                        "node_id": "result-1",
+                        "kind": "result",
+                        "result_type": "pass",
+                        "text": "完成",
+                    },
+                ],
+                "connections": [
+                    {
+                        "connection_id": "conn-1",
+                        "source_node_id": "entry-1",
+                        "target_node_id": "result-1",
+                        "source_handle": "right",
+                        "target_handle": "left",
+                    }
+                ],
+            },
+            {
+                "scenario_id": "scenario-2",
+                "name": "空情境",
+                "fields": {},
+                "field_values": {},
+                "nodes": [{"node_id": "entry-2", "kind": "operation", "text": ""}],
+            },
+            {
+                "scenario_id": "scenario-3",
+                "name": "已移除情境",
+                "excluded": True,
+                "fields": {"sf-3": {"field_id": "sf-3", "name": "殘留欄位"}},
+                "field_values": {"sf-3": "殘值"},
+                "nodes": [{"node_id": "entry-3", "kind": "operation", "text": ""}],
+            },
+        ],
+    )
+
+    response = fetch_fields(client, target)
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    assert [entry["scenario_id"] for entry in body["scenario_fields"]] == [
+        "scenario-1",
+        "scenario-2",
+    ]
+    first, empty = body["scenario_fields"]
+    assert first["scenario_name"] == "USB-A"
+    assert [field["field_id"] for field in first["fields"]] == ["sf-1", "sf-2"]
+    assert first["fields"][0] == {
+        "field_id": "sf-1",
+        "name": "介面名稱",
+        "value": "USB 3.2",
+        "references": [
+            {
+                "work_target": "UAV",
+                "scenario_id": "scenario-1",
+                "scenario_name": "USB-A",
+                "node_id": "entry-1",
+                "node_kind": "operation",
+                "node_index": 0,
+            }
+        ],
+    }
+    assert first["fields"][1]["value"] == ""
+    assert first["fields"][1]["references"] == []
+    assert empty == {
+        "scenario_id": "scenario-2",
+        "scenario_name": "空情境",
+        "fields": [],
+    }
+
+
 def test_scenario_field_names_and_values_are_validated_on_save(tmp_path: Path) -> None:
     client, target = prepare(tmp_path)
 
