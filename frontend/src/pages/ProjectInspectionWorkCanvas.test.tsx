@@ -402,7 +402,7 @@ describe("檢測作業畫布", () => {
     expect(screen.getByText("作業結果")).toBeInTheDocument();
     expect(screen.getByText("共用步驟 1")).toBeInTheDocument();
     expect(screen.getByDisplayValue("USB-A")).toBeInTheDocument();
-    expect(screen.getAllByPlaceholderText("尚未填寫操作內容")).toHaveLength(2);
+    expect(screen.getAllByRole("textbox", { name: "操作內容" })).toHaveLength(2);
     expect(
       within(frameOf("scenario-2")).getByPlaceholderText("請輸入情境名稱"),
     ).toBeInTheDocument();
@@ -500,7 +500,7 @@ describe("檢測作業畫布", () => {
     await waitFor(() =>
       expect(within(frame).queryByRole("button", { name: "新增第一個步驟" })).toBeNull(),
     );
-    expect(screen.getByPlaceholderText("尚未填寫操作內容")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "操作內容" })).toBeInTheDocument();
   });
 
   it("新增與刪除共用步驟後恢復起始點直連入口", async () => {
@@ -695,7 +695,7 @@ describe("檢測作業畫布選取", () => {
 
     const step = nodeOf("step-1");
     expect(step.classList).not.toContain("selected");
-    await user.click(within(step).getByPlaceholderText("尚未填寫操作內容"));
+    await user.click(within(step).getByRole("textbox", { name: "操作內容" }));
     await waitFor(() => expect(step.classList).toContain("selected"));
   });
 
@@ -737,7 +737,8 @@ describe("檢測作業畫布操作與結果節點", () => {
     await openWork(user);
     await addScenarioAndEntry(user, api);
 
-    const textarea = screen.getByPlaceholderText("尚未填寫操作內容");
+    const textarea = screen.getByRole("textbox", { name: "操作內容" });
+    textarea.focus();
     await user.type(textarea, "查驗步驟{Enter}第二行");
     expect(api.putBodies).toHaveLength(0);
     await user.tab();
@@ -746,7 +747,8 @@ describe("檢測作業畫布操作與結果節點", () => {
     expect(scenarios[0]?.nodes?.[0]?.text).toBe("查驗步驟\n第二行");
     expect(screen.getByText("已儲存")).toBeInTheDocument();
 
-    await user.clear(textarea);
+    textarea.focus();
+    await user.keyboard("{Control>}a{/Control}{Delete}");
     await user.tab();
     await waitFor(() => expect(api.putBodies).toHaveLength(2));
     const blank = api.putBodies[1]?.["scenarios"] as InspectionScenario[];
@@ -793,7 +795,7 @@ describe("檢測作業畫布操作與結果節點", () => {
     await user.click(screen.getByRole("button", { name: "新增後續節點" }));
     await user.click(await screen.findByRole("menuitem", { name: "新增操作節點" }));
     await waitFor(() => expect(api.posts).toHaveLength(3));
-    expect(screen.getAllByPlaceholderText("尚未填寫操作內容")).toHaveLength(2);
+    expect(screen.getAllByRole("textbox", { name: "操作內容" })).toHaveLength(2);
 
     await user.click(screen.getAllByRole("button", { name: "新增後續節點" })[0] as HTMLElement);
     expect(await screen.findByRole("menuitem", { name: "插入操作節點" })).toBeInTheDocument();
@@ -807,7 +809,9 @@ describe("檢測作業畫布操作與結果節點", () => {
       source_node_id: "node-2",
       kind: "operation",
     });
-    await waitFor(() => expect(screen.getAllByPlaceholderText("尚未填寫操作內容")).toHaveLength(3));
+    await waitFor(() =>
+      expect(screen.getAllByRole("textbox", { name: "操作內容" })).toHaveLength(3),
+    );
     const scenario = api.server.scenarios[0];
     expect(scenario?.nodes?.map((node) => node.node_id)).toEqual(["node-2", "node-4", "node-3"]);
     expect(scenario?.connections ?? []).toHaveLength(2);
@@ -895,7 +899,7 @@ describe("檢測作業畫布操作與結果節點", () => {
     const entryNode = nodeOf("entry-1");
     const resultNode = nodeOf("result-1");
     expect(within(resultNode).getByText("通過")).toBeInTheDocument();
-    within(resultNode).getByPlaceholderText("尚未填寫結果敘述");
+    within(resultNode).getByRole("textbox", { name: "結果敘述" });
     expect(within(resultNode).queryByRole("button", { name: "新增後續節點" })).toBeNull();
     expect(resultNode.querySelectorAll(".react-flow__handle")).toHaveLength(1);
     expect(entryNode.querySelectorAll(".react-flow__handle")).toHaveLength(2);
@@ -906,7 +910,7 @@ describe("檢測作業畫布操作與結果節點", () => {
     expect(within(entryNode).queryByRole("button", { name: "刪除節點" })).toBeNull();
     expect(within(resultNode).getByRole("button", { name: "刪除節點" })).toBeEnabled();
 
-    const narrative = within(resultNode).getByPlaceholderText("尚未填寫結果敘述");
+    const narrative = within(resultNode).getByRole("textbox", { name: "結果敘述" });
     await user.type(narrative, "查驗通過");
     await user.tab();
     await waitFor(() => {
@@ -964,7 +968,9 @@ describe("檢測作業畫布操作與結果節點", () => {
         ),
       ).toBe(true),
     );
-    await waitFor(() => expect(screen.getAllByPlaceholderText("尚未填寫操作內容")).toHaveLength(2));
+    await waitFor(() =>
+      expect(screen.getAllByRole("textbox", { name: "操作內容" })).toHaveLength(2),
+    );
     const scenario = api.server.scenarios[0];
     expect(scenario?.nodes?.map((node) => node.node_id)).toEqual(["entry-1", "op-2"]);
     expect(scenario?.connections ?? []).toHaveLength(1);
@@ -977,7 +983,9 @@ describe("檢測作業畫布操作與結果節點", () => {
         api.posts.some((post) => post.body["node_id"] === "op-2" && post.method === "DELETE"),
       ).toBe(true),
     );
-    await waitFor(() => expect(screen.getAllByPlaceholderText("尚未填寫操作內容")).toHaveLength(1));
+    await waitFor(() =>
+      expect(screen.getAllByRole("textbox", { name: "操作內容" })).toHaveLength(1),
+    );
     expect(api.server.scenarios[0]?.connections ?? []).toHaveLength(0);
   });
 
@@ -1094,7 +1102,7 @@ describe("檢測作業畫布操作與結果節點", () => {
     await openWork(user);
     await addScenarioAndEntry(user, api);
 
-    const textareas = document.querySelectorAll(".inspection-canvas-node__textarea");
+    const textareas = document.querySelectorAll(".inspection-step-text__content");
     expect(textareas.length).toBeGreaterThan(0);
     textareas.forEach((textarea) => expect(textarea.classList).toContain("nodrag"));
     // No dedicated drag handle remains anywhere on the canvas.
@@ -1182,7 +1190,7 @@ describe("檢測作業畫布動作列拖曳間隙（票 10）", () => {
     const entry = nodeOf("entry-1");
     expectOnlyButtonsBlockDrag(actionRowOf(entry));
     // 輸入、圖組與連線端點仍各自保留操作。
-    expect(entry.querySelector(".inspection-canvas-node__textarea")?.classList).toContain("nodrag");
+    expect(entry.querySelector(".inspection-step-text__content")?.classList).toContain("nodrag");
     expect(entry.querySelector(".inspection-figures")?.classList).toContain("nodrag");
     expect(entry.querySelectorAll(".react-flow__handle").length).toBeGreaterThan(0);
 
@@ -1406,7 +1414,7 @@ describe("檢測作業畫布 Ctrl 平移（票 07）", () => {
     await addScenarioAndEntry(user, api);
 
     const node = nodeOf("node-2");
-    const textarea = within(node).getByPlaceholderText("尚未填寫操作內容");
+    const textarea = within(node).getByRole("textbox", { name: "操作內容" });
     const nodeTransformBefore = node.style.transform;
     const viewportBefore = viewportPosition();
 
@@ -1464,7 +1472,7 @@ describe("檢測作業畫布 Ctrl 平移（票 07）", () => {
 
     const first = nodeOf("entry-1");
     const second = nodeOf("result-1");
-    await user.click(within(first).getByPlaceholderText("尚未填寫操作內容"));
+    await user.click(within(first).getByRole("textbox", { name: "操作內容" }));
     await waitFor(() => expect(first.classList).toContain("selected"));
 
     const firstTransform = first.style.transform;
@@ -1473,7 +1481,7 @@ describe("檢測作業畫布 Ctrl 平移（票 07）", () => {
 
     await holdCtrl();
     act(() => {
-      fireEvent.click(within(second).getByPlaceholderText("尚未填寫結果敘述"), {
+      fireEvent.click(within(second).getByRole("textbox", { name: "結果敘述" }), {
         ctrlKey: true,
       });
     });
@@ -1686,7 +1694,7 @@ describe("檢測作業畫布連線與已提交內容（票 03）", () => {
     await openWork(user);
     await addScenarioAndEntry(user, api);
 
-    const textarea = within(nodeOf("node-2")).getByPlaceholderText("尚未填寫操作內容");
+    const textarea = within(nodeOf("node-2")).getByRole("textbox", { name: "操作內容" });
     await user.type(textarea, "打字中的草稿");
     expect(frameOf("scenario-1").style.height).toBe("220px");
 
@@ -1738,7 +1746,7 @@ describe("檢測作業畫布拖曳不受儲存階段影響（票 09）", () => {
     await openWork(user);
     await addScenarioAndEntry(user, api);
 
-    const textarea = screen.getByPlaceholderText("尚未填寫操作內容");
+    const textarea = screen.getByRole("textbox", { name: "操作內容" });
     await user.type(textarea, "儲存進行中");
     await user.tab();
     expect(await screen.findByText("儲存中")).toBeInTheDocument();
@@ -1778,7 +1786,7 @@ describe("檢測作業畫布拖曳不受儲存階段影響（票 09）", () => {
     await openWork(user);
     await addScenarioAndEntry(user, api);
 
-    const textarea = screen.getByPlaceholderText("尚未填寫操作內容");
+    const textarea = screen.getByRole("textbox", { name: "操作內容" });
     await user.type(textarea, "儲存失敗後");
     await user.tab();
     expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
@@ -2077,15 +2085,12 @@ describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
     renderTab();
     await openWork(user);
 
-    const textarea = within(nodeOf("op-2")).getByPlaceholderText(
-      "尚未填寫操作內容",
-    ) as HTMLTextAreaElement;
-    await user.click(textarea);
+    const textarea = within(nodeOf("op-2")).getByRole("textbox", { name: "操作內容" });
+    textarea.focus();
     await user.type(textarea, "abc");
-    textarea.setSelectionRange(0, 0);
-    await user.keyboard("{Delete}");
+    await user.keyboard("{Control>}a{/Control}{Delete}");
 
-    expect(textarea.value).toBe("bc");
+    expect(textarea).toHaveTextContent("");
     expect(nodeDeleteRequests(api, "op-2")).toHaveLength(0);
     expect(document.querySelector('.react-flow__node[data-id="op-2"]')).not.toBeNull();
   });
@@ -2098,7 +2103,7 @@ describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
     await openWork(user);
 
     const node = nodeOf("step-1");
-    const textarea = within(node).getByPlaceholderText("尚未填寫操作內容") as HTMLTextAreaElement;
+    const textarea = within(node).getByRole("textbox", { name: "操作內容" }) as HTMLTextAreaElement;
     await user.click(textarea);
     expect(document.activeElement).toBe(textarea);
 

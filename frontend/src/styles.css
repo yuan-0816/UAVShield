@@ -1633,27 +1633,7 @@ body {
   background: #f6f8fa;
 }
 
-.inspection-canvas-node__textarea {
-  box-sizing: border-box;
-  flex: 1 1 auto;
-  min-height: 0;
-  width: 100%;
-  padding: 6px 8px;
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  background: #ffffff;
-  color: #1f2328;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.45;
-  resize: none;
-}
-
-.inspection-canvas-node__textarea::placeholder {
-  color: #8b949e;
-}
-
-/* Stacked text runs and inline field tokens inside one node's text editor. */
+/* One rich text sentence per node: the sentence is the report output. */
 .inspection-canvas-node__content {
   display: flex;
   flex: 1 1 auto;
@@ -1662,41 +1642,95 @@ body {
   min-height: 0;
 }
 
-.inspection-field-token {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-  padding: 2px 6px;
-  border: 1px solid #1f6feb;
-  border-radius: 6px;
-  background: #ddf4ff;
-  font-size: 12px;
-}
-
-.inspection-field-token__name {
-  font-weight: 600;
-  color: #0969da;
-  word-break: break-word;
-}
-
-.inspection-field-token__value {
+/* One rich text sentence per node: the sentence is the report output. */
+.inspection-step-text__content {
   box-sizing: border-box;
-  min-width: 72px;
   width: 100%;
-  padding: 1px 4px;
-  border: 1px solid #d0d7de;
-  border-radius: 4px;
+  padding: 6px 8px;
+  border: 1px solid #a9b8c1;
+  border-radius: 7px;
   background: #ffffff;
+  color: #1f2328;
   font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  cursor: text;
 }
 
-.inspection-field-token__remove {
+.inspection-step-text__content:focus {
+  border-color: var(--teal);
+  outline: 2px solid rgb(31 111 235 / 18%);
+}
+
+.inspection-step-text__content > p {
+  margin: 0;
+}
+
+.inspection-step-text__content > p + p {
+  margin-top: 2px;
+}
+
+.inspection-step-text__content:has(
+    > p:only-child > br.ProseMirror-trailingBreak:only-child
+  )::before {
+  content: attr(data-placeholder);
+  color: #8b949e;
+  pointer-events: none;
+}
+
+.inspection-step-text__atom {
+  white-space: nowrap;
+}
+
+.inspection-step-text__field {
+  display: inline;
   padding: 0 4px;
-  color: #57606a;
+  border: 0;
+  border-bottom: 1px solid var(--teal);
+  border-radius: 3px;
+  background: #e5f2ef;
+  color: #0b5e56;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
 }
 
-/* Report figure groups inside an operation node or shared step (ticket 17). */
+.inspection-step-text__field:hover {
+  background: #d3eae5;
+}
+
+.inspection-step-text__field:disabled {
+  cursor: default;
+  opacity: 0.8;
+}
+
+.inspection-step-text__field--empty {
+  border-bottom: 1px dashed #b45309;
+  background: #fff4e5;
+  color: #8a4b00;
+}
+
+.inspection-step-text__popover {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 220px;
+}
+
+.inspection-step-text__popover-name {
+  color: #57606a;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.inspection-step-text__popover-hint {
+  margin: 0;
+  color: #57606a;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .inspection-figures {
   display: flex;
   flex-direction: column;
@@ -2650,19 +2684,11 @@ body:has(.app-shell--project) {
   background: rgb(255 255 255 / 90%);
 }
 
-.inspection-canvas-node__textarea {
-  border-color: #a9b8c1;
-  border-radius: 7px;
-  font-size: 12px;
-}
-
-.inspection-field-token,
 .inspection-figure-token {
   border-color: var(--teal);
   background: #e5f2ef;
 }
 
-.inspection-field-token__name,
 .inspection-figure-token__label {
   color: var(--teal);
 }

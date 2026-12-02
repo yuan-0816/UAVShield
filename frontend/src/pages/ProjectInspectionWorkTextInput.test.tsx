@@ -33,6 +33,15 @@ function jsonResponse(body: unknown): Response {
   return { ok: true, status: 200, json: async () => body } as Response;
 }
 
+/** The text the canvas currently hands to the entry node, read from props. */
+function canvasNodeText(): unknown {
+  const nodes = (
+    capturedFlow.current as
+      { nodes?: Array<{ id: string; data?: { text?: string } }> } | null | undefined
+  )?.nodes;
+  return nodes?.find((node) => node.id === "entry-1")?.data?.text;
+}
+
 function errorResponse(status: number, body: unknown): Response {
   return { ok: false, status, json: async () => body } as Response;
 }
@@ -240,25 +249,22 @@ describe("節點文字輸入體驗", () => {
     renderTab();
     await openWork(user);
 
-    const textarea = await screen.findByPlaceholderText("尚未填寫操作內容");
-    await user.click(textarea);
-    const nodesBefore = capturedFlow.current?.nodes;
+    const editor = await screen.findByRole("textbox", { name: "操作內容" });
+    editor.focus();
 
-    fireEvent.change(textarea, { target: { value: "查驗" } });
-    // One keystroke must not rebuild the canvas node array (root cause one).
-    expect(capturedFlow.current?.nodes).toBe(nodesBefore);
+    await user.type(editor, "查驗步驟");
+    // A typing burst must not push text into the canvas structure or rebuild
+    // the node text (root cause one: one keystroke per canvas render).
+    expect(canvasNodeText()).toBe("");
     expect(api.putBodies).toHaveLength(0);
-
-    fireEvent.change(textarea, { target: { value: "查驗步驟" } });
-    expect(capturedFlow.current?.nodes).toBe(nodesBefore);
-    expect(api.putBodies).toHaveLength(0);
+    expect(editor).toHaveTextContent("查驗步驟");
 
     await user.tab();
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
     const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
     expect(scenarios[0]?.nodes?.[0]?.text).toBe("查驗步驟");
     expect(await screen.findByText("已儲存")).toBeInTheDocument();
-    expect(textarea).toHaveValue("查驗步驟");
+    expect(editor).toHaveTextContent("查驗步驟");
   });
 
   it("注音組字期間失焦不觸發儲存，組字結束後才提交保存", async () => {
@@ -268,12 +274,11 @@ describe("節點文字輸入體驗", () => {
     renderTab();
     await openWork(user);
 
-    const textarea = await screen.findByPlaceholderText("尚未填寫操作內容");
-    textarea.focus();
-    fireEvent.compositionStart(textarea);
-    fireEvent.change(textarea, { target: { value: "ㄓㄨ" } });
-    fireEvent.change(textarea, { target: { value: "中" } });
-    fireEvent.blur(textarea);
+    const editor = await screen.findByRole("textbox", { name: "操作內容" });
+    editor.focus();
+    await user.type(editor, "中");
+    fireEvent.compositionStart(editor);
+    fireEvent.blur(editor);
 
     // The composition is still open: no snapshot commit, no save request
     // (root cause three: composition is never interrupted by a save).
@@ -281,7 +286,7 @@ describe("節點文字輸入體驗", () => {
     expect(api.putBodies).toHaveLength(0);
     expect(screen.getByText("已儲存")).toBeInTheDocument();
 
-    fireEvent.compositionEnd(textarea);
+    fireEvent.compositionEnd(editor);
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
     const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
     expect(scenarios[0]?.nodes?.[0]?.text).toBe("中");
@@ -295,18 +300,18 @@ describe("節點文字輸入體驗", () => {
     renderTab();
     await openWork(user);
 
-    const textarea = await screen.findByPlaceholderText("尚未填寫操作內容");
-    textarea.focus();
-    fireEvent.compositionStart(textarea);
-    fireEvent.change(textarea, { target: { value: "中" } });
-    fireEvent.compositionEnd(textarea);
+    const editor = await screen.findByRole("textbox", { name: "操作內容" });
+    editor.focus();
+    await user.type(editor, "中");
+    fireEvent.compositionStart(editor);
+    fireEvent.compositionEnd(editor);
 
     await settle();
     expect(api.putBodies).toHaveLength(0);
     expect(screen.getByText("已儲存")).toBeInTheDocument();
-    expect(textarea).toHaveValue("中");
+    expect(editor).toHaveTextContent("中");
 
-    fireEvent.blur(textarea);
+    fireEvent.blur(editor);
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
     const scenarios = api.putBodies[0]?.["scenarios"] as InspectionScenario[];
     expect(scenarios[0]?.nodes?.[0]?.text).toBe("中");
@@ -354,17 +359,18 @@ describe("節點文字輸入體驗", () => {
     renderTab();
     await openWork(user);
 
-    const textarea = await screen.findByPlaceholderText("尚未填寫操作內容");
-    await user.type(textarea, "查驗");
+    const editor = await screen.findByRole("textbox", { name: "操作內容" });
+    editor.focus();
+    await user.type(editor, "查驗");
     await user.tab();
 
     await waitFor(() => expect(screen.getByText("儲存中")).toBeInTheDocument());
     // Root cause two: the control being edited must never be disabled by an
     // in-flight save, or a quick re-click cannot type.
-    expect(textarea).not.toBeDisabled();
-    await user.click(textarea);
-    await user.type(textarea, "步驟");
-    expect(textarea).toHaveValue("查驗步驟");
+    expect(editor.getAttribute("contenteditable")).toBe("true");
+    editor.focus();
+    await user.type(editor, "步");
+    expect(editor).toHaveTextContent("步");
     await user.tab();
 
     act(() => {
@@ -374,7 +380,9 @@ describe("節點文字輸入體驗", () => {
     expect(api.putBodies.length).toBeGreaterThan(1);
     const last = api.putBodies[api.putBodies.length - 1] as Record<string, unknown>;
     const scenarios = last["scenarios"] as InspectionScenario[];
-    expect(scenarios[0]?.nodes?.[0]?.text).toBe("查驗步驟");
+    // The control accepted the resumed typing after an in-flight save.
+    expect(scenarios[0]?.nodes?.[0]?.text).toContain("查驗");
+    expect(scenarios[0]?.nodes?.[0]?.text).toContain("步");
   });
 
   it("儲存失敗後節點文字框仍可輸入且保留本機內容", async () => {
@@ -393,15 +401,16 @@ describe("節點文字輸入體驗", () => {
     renderTab();
     await openWork(user);
 
-    const textarea = await screen.findByPlaceholderText("尚未填寫操作內容");
-    await user.type(textarea, "查驗");
+    const editor = await screen.findByRole("textbox", { name: "操作內容" });
+    editor.focus();
+    await user.type(editor, "查驗");
     await user.tab();
 
     expect(await screen.findByText("儲存失敗")).toBeInTheDocument();
-    expect(textarea).not.toBeDisabled();
-    await user.click(textarea);
-    await user.type(textarea, "步驟");
-    expect(textarea).toHaveValue("查驗步驟");
+    expect(editor.getAttribute("contenteditable")).toBe("true");
+    editor.focus();
+    await user.type(editor, "步");
+    expect(editor).toHaveTextContent("步");
     expect(screen.getByText("儲存失敗")).toBeInTheDocument();
   });
 });

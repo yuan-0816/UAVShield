@@ -551,6 +551,45 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
     await stepText.blur();
   });
 
+  // 步驟文字是單一編輯器：插入欄位、填入值，句子立即更新並存回 token。
+  await stepText.click();
+  await stepText.press("End");
+  await stepNode.getByRole("button", { name: "插入欄位" }).click();
+  await openMenu(page).getByText("新增測項共用欄位", { exact: true }).click();
+  const fieldDialog = page.getByRole("dialog").filter({ hasText: "新增欄位" });
+  await fieldDialog.getByLabel("欄位名稱").fill("檢測人員");
+  await saveAfter(page, () => fieldDialog.getByRole("button", { name: "建立" }).click());
+  const emptyFieldAtom = stepNode.getByRole("button", { name: /欄位引用：檢測人員/ });
+  await expect(emptyFieldAtom).toContainText("檢測人員");
+  await expect(emptyFieldAtom).toHaveClass(/inspection-step-text__field--empty/);
+  await saveAfter(page, async () => {
+    await emptyFieldAtom.click();
+    const valueInput = page.getByLabel("欄位值：檢測人員");
+    await valueInput.fill("王小明");
+    await valueInput.blur();
+  });
+  await expect(stepNode.getByRole("button", { name: /欄位引用：檢測人員/ })).toContainText(
+    "王小明",
+  );
+  await expect(stepText).toContainText("確認機體外觀與銘牌王小明");
+
+  // 編輯器內複製貼上保留欄位原子；復原後回到單一引用。
+  await stepText.click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+c");
+  await page.keyboard.press("End");
+  await saveAfter(page, async () => {
+    await page.keyboard.press("Control+v");
+    await stepText.blur();
+  });
+  await expect(stepNode.getByRole("button", { name: /欄位引用：檢測人員/ })).toHaveCount(2);
+  await stepText.click();
+  await page.keyboard.press("Control+z");
+  await saveAfter(page, () => stepText.blur());
+  await expect(stepNode.getByRole("button", { name: /欄位引用：檢測人員/ })).toHaveCount(1);
+  await expect(stepText).toContainText("確認機體外觀與銘牌王小明");
+
   // 情境一：入口操作與圖組證據。
   await toolbar.getByRole("button", { name: "新增情境" }).click();
   const scenarioFrames = page.locator(".inspection-canvas-scenario");
@@ -752,7 +791,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await expect(toolsSection.getByRole("radio", { name: "使用工具", exact: true })).toBeDisabled();
   await expect(customPeriod).toBeDisabled();
   await expect(judgmentSection.getByRole("checkbox", { name: "外觀無損傷" })).toBeDisabled();
-  await expect(stepText).toBeDisabled();
+  await expect(stepText).toHaveAttribute("contenteditable", "false");
   await expect(
     page.getByText("已完成作業的期間已鎖定，須先重新開啟作業後才能修改期間。", { exact: true }),
   ).toBeVisible();
@@ -781,12 +820,15 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   );
   await openWorkItem(page, "機體盤查");
   await expect(workHeading).toBeVisible();
-  await expect(stepText).toHaveValue("確認機體外觀與銘牌");
+  await expect(stepText).toContainText("確認機體外觀與銘牌");
+  await expect(stepNode.getByRole("button", { name: /欄位引用：檢測人員/ })).toContainText(
+    "王小明",
+  );
   await expect(scenarioNameOne).toHaveValue("正常情境");
   await expect(scenarioFrames).toHaveCount(2);
   await expect(question).toHaveValue("外觀是否無損傷？");
-  await expect(passText).toHaveValue("外觀符合規範");
-  await expect(failText).toHaveValue("外觀發現損傷");
+  await expect(passText).toContainText("外觀符合規範");
+  await expect(failText).toContainText("外觀發現損傷");
   await expect(operations.locator(".inspection-figure__image")).toHaveCount(1);
   await expect(caption).toHaveValue("外觀檢查示意圖");
   await expect(operations.locator(".inspection-figure-token__label")).toHaveText("圖 1");
@@ -1270,7 +1312,7 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   await expect.poll(() => page.locator(".react-flow__node.selected").count()).toBe(2);
 
   // 按住 Ctrl 從節點文字輸入拖曳：整張畫布平移，節點位置與選取不變，文字不被選取。
-  const firstTextarea = operations.nth(0).locator(".inspection-canvas-node__textarea");
+  const firstTextarea = operations.nth(0).locator(".inspection-step-text__content");
   const textareaBox = await boxOf(firstTextarea);
   const nodeTransformBefore = await operations
     .nth(0)
@@ -1296,11 +1338,6 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   ).toBe(nodeTransformBefore);
   expect(await page.locator(".react-flow__node.selected").count()).toBe(2);
   expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
-  const textareaSelection = await firstTextarea.evaluate((element) => {
-    const area = element as HTMLTextAreaElement;
-    return { start: area.selectionStart, end: area.selectionEnd };
-  });
-  expect(textareaSelection.start).toBe(textareaSelection.end);
 
   // 按住 Ctrl 拖曳空白處暫時平移畫布，選取範圍不變。
   const beforePan = await canvasTransform(page);
@@ -2134,12 +2171,9 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
   const operationText = operationNode.getByLabel("操作內容");
   await operationText.click();
   await operationText.fill("abcd");
-  await operationText.evaluate((element) => {
-    const area = element as HTMLTextAreaElement;
-    area.setSelectionRange(0, 0);
-  });
+  await operationText.press("Home");
   await page.keyboard.press("Delete");
-  await expect(operationText).toHaveValue("bcd");
+  await expect(operationText).toContainText("bcd");
   await expect(operationNode).toHaveCount(1);
   // 點擊節點的非輸入表面使文字離焦並提交；不直接呼叫 blur() 模擬。
   // 儲存階段仍維持既有命令邊界。
