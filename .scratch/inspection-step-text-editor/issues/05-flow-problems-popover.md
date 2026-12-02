@@ -6,7 +6,7 @@
 
 **Touches:** 工具列、作業頁面側欄、樣式、瀏覽器流程
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 流程問題以工具列圖示按鈕呈現，按鈕同時顯示問題數量。
 - [x] 點擊或鍵盤開啟 popover，再次點擊、Esc 或點擊外部會收起。
@@ -118,3 +118,5 @@ Error: expect(locator).toHaveAttribute(expected) failed
   `destroyOnHidden` 移除，e2e 已驗證。
 - 長清單的六成高度上限以單元測試驗證量測與內聯 `max-height`，並以 CSS
   `overflow-y: auto` 捲動；沒有另外建立含大量流程問題的瀏覽器資料夾具。
+
+2026-12-03：整合驗證通過（typecheck、後端 pytest、前端完整 Vitest、build、E2E 44 passed），標為 resolved。

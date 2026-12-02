@@ -6,7 +6,7 @@
 
 **Touches:** 圖號原子、圖號投影（前端與後端）、瀏覽器流程
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 圖號引用顯示「如圖」加上目前的圖號，例如 `如圖6.2.1-1`。
 - [x] 兩個以上緊鄰的圖號引用合併成同一組，例如 `如圖6.2.1-1、6.2.1-2`；三個以上亦同。
@@ -169,3 +169,5 @@ $env:PLAYWRIGHT_PORT="8133"; npx playwright test e2e/formal-inspection-tracer.sp
 ## Comments
 
 2026-12-02：依 `inspection-step-text-editor` spec 建立。使用者確認圖組功能不動，僅調整圖號編號規則與引用顯示。
+
+2026-12-03：整合驗證通過（typecheck、後端 pytest、前端完整 Vitest、build、E2E 44 passed），標為 resolved。

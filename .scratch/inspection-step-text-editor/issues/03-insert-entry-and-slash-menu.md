@@ -6,7 +6,7 @@
 
 **Touches:** 節點按鈕列、`/` 選單、i18n、元件測試
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 編輯框下方有「插入欄位」與「插入圖號」兩個入口，插入位置為目前游標。
 - [x] 「插入欄位」列出本節點可用的共用與情境專用欄位，以及兩個新增欄位選項。
@@ -148,3 +148,5 @@ $env:PLAYWRIGHT_PORT="8134"; npx playwright test e2e/formal-inspection-tracer.sp
 ## Comments
 
 2026-12-02：依 `inspection-step-text-editor` spec 建立。
+
+2026-12-03：整合驗證通過（typecheck、後端 pytest、前端完整 Vitest、build、E2E 44 passed），標為 resolved。

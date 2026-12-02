@@ -1,6 +1,6 @@
 # 步驟文字行內欄位與圖號編輯
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 

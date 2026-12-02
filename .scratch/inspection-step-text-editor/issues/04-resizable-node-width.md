@@ -6,7 +6,7 @@
 
 **Touches:** 後端節點模型與驗證、API 型別、畫布節點尺寸、自動排列整合、e2e
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 操作、結果與共用步驟節點顯示右下角拖曳點，拖曳時寬度即時改變並顯示目前寬度。
 - [x] 寬度下限 200、上限 480，拖曳不會超出範圍。
@@ -88,3 +88,5 @@
 - 後端對判定節點帶 `width` 採拒絕而非忽略，確保資料契約一致。
 - 未設定寬度的節點不寫入寬度值（API 回傳 `null`），沿用預設寬度。
 - Playwright 只執行 Chromium 的受影響案例，未跑完整 e2e 檔案。
+
+2026-12-03：整合驗證通過（typecheck、後端 pytest、前端完整 Vitest、build、E2E 44 passed），標為 resolved。

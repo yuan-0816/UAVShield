@@ -6,7 +6,7 @@
 
 **Touches:** 節點文字編輯、token 字串與編輯器文件的轉換、i18n、元件測試、瀏覽器流程
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 操作、結果與共用步驟節點都不再出現多個文字輸入框與堆疊的欄位 chip，只剩一個編輯框。
 - [x] 欄位引用在句中顯示目前的值；同一欄位出現多次時一起更新。
@@ -201,3 +201,5 @@ $env:PLAYWRIGHT_PORT="8131"; npx playwright test e2e/formal-inspection-tracer.sp
 2026-12-02：完成單一編輯器、欄位原子與 token 轉換；尚未合併至整合分支。
 2026-12-02：已將整合分支（`c7d90c2`，含票 05 流程問題 popover）合併回本票分支；合併後
 重新執行型別檢查、建置、受影響 Vitest 與 `formal-inspection-tracer.spec.ts`，全部通過。
+
+2026-12-03：整合驗證通過（typecheck、後端 pytest、前端完整 Vitest、build、E2E 44 passed），標為 resolved。
