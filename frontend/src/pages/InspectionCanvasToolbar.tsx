@@ -263,7 +263,7 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
             {/* 圖例按鈕只作為 popover 的定位錨點；點擊由 popover trigger
                 處理，按鈕本身仍是可聚焦、可讀的圖示控制（票 22）。 */}
             <span
-              className="inspection-canvas-toolbar__legend-anchor"
+              className="inspection-canvas-toolbar__popover-anchor"
               onKeyDown={(event: KeyboardEvent<HTMLSpanElement>) => {
                 if (event.key === "Escape") {
                   event.stopPropagation();
@@ -315,9 +315,9 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
             {/* 流程問題按鈕和圖例一樣只作為 popover 的定位錨點；點擊與鍵盤
                 開啟由 popover trigger 處理，按鈕仍保留無障礙名稱與展開狀態。 */}
             <span
-              className="inspection-canvas-toolbar__legend-anchor"
+              className="inspection-canvas-toolbar__popover-anchor"
               onKeyDown={(event: KeyboardEvent<HTMLSpanElement>) => {
-                if (event.key === "Escape") {
+                if (event.key === "Escape" && props.flowProblemsExpanded) {
                   event.stopPropagation();
                   props.onToggleFlowProblems();
                 }
@@ -330,21 +330,14 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
                 offset={[6, -6]}
                 color={flowProblemCount > 0 ? "#cf1322" : "#8c8c8c"}
               >
-                <Tooltip
-                  title={flowProblemsLabel}
-                  trigger={["hover", "focus"]}
-                  open={props.flowProblemsExpanded ? false : undefined}
-                >
-                  <Button
-                    className="inspection-canvas-toolbar__icon"
-                    aria-label={flowProblemsLabel}
-                    aria-expanded={props.flowProblemsExpanded}
-                    aria-haspopup="dialog"
-                    title={flowProblemsLabel}
-                    danger={flowProblemCount > 0}
-                    icon={<WarningOutlined />}
-                  />
-                </Tooltip>
+                <ToolButton
+                  label={flowProblemsLabel}
+                  icon={<WarningOutlined />}
+                  danger={flowProblemCount > 0}
+                  expanded={props.flowProblemsExpanded}
+                  hasPopup="dialog"
+                  tooltipOpen={props.flowProblemsExpanded ? false : undefined}
+                />
               </Badge>
             </span>
           </Popover>
@@ -389,18 +382,28 @@ function ToolButton({
   icon,
   disabled,
   danger,
+  expanded,
+  hasPopup,
+  tooltipOpen,
   onClick,
 }: {
   label: string;
   icon: ReactNode;
   disabled?: boolean;
   danger?: boolean;
-  onClick: () => void;
+  /** Popover anchor buttons expose their expanded state. */
+  expanded?: boolean;
+  hasPopup?: "dialog";
+  /** A popover anchor hides its tooltip while the popover is open. */
+  tooltipOpen?: boolean;
+  onClick?: () => void;
 }) {
   const button = (
     <Button
       className="inspection-canvas-toolbar__icon"
       aria-label={label}
+      aria-expanded={expanded}
+      aria-haspopup={hasPopup}
       title={label}
       danger={danger}
       disabled={disabled}
@@ -409,7 +412,7 @@ function ToolButton({
     />
   );
   return (
-    <Tooltip title={label} trigger={["hover", "focus"]}>
+    <Tooltip title={label} trigger={["hover", "focus"]} open={tooltipOpen}>
       {button}
     </Tooltip>
   );

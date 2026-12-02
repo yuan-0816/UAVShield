@@ -111,13 +111,45 @@ export function activeOperationIds(scenario: CanvasScenario): string[] {
   return order;
 }
 
+/** Walk every node of one work: report nodes in the order they appear in the
+  report (shared steps, then each participating scenario's effective path),
+  followed by nodes outside the report content with `inReport` false. */
+function walkWorkNodes(
+  structure: WorkStructure,
+  visit: (node: InspectionCanvasNode, inReport: boolean) => void,
+): void {
+  for (const step of structure.common_steps) {
+    visit(step, true);
+  }
+  for (const scenario of structure.scenarios) {
+    if (scenario.excluded) {
+      for (const node of scenario.nodes) {
+        visit(node, false);
+      }
+      continue;
+    }
+    const activeIds = activeOperationIds(scenario);
+    const active = new Set(activeIds);
+    for (const nodeId of activeIds) {
+      const node = scenario.nodes.find((entry) => entry.node_id === nodeId);
+      if (node !== undefined) {
+        visit(node, true);
+      }
+    }
+    for (const node of scenario.nodes) {
+      if (!active.has(node.node_id)) {
+        visit(node, false);
+      }
+    }
+  }
+}
+
 /** Ordered group ids of every numbered figure group: shared steps first, then
   each participating scenario's effective path; empty groups take no slot. */
 export function figureNumberOrder(structure: WorkStructure): string[] {
   const order: string[] = [];
-
-  const visit = (node: InspectionCanvasNode): void => {
-    if (node.kind !== "operation") {
+  walkWorkNodes(structure, (node, inReport) => {
+    if (!inReport || node.kind !== "operation") {
       return;
     }
     for (const group of node.figure_groups ?? []) {
@@ -125,22 +157,7 @@ export function figureNumberOrder(structure: WorkStructure): string[] {
         order.push(group.group_id);
       }
     }
-  };
-
-  for (const step of structure.common_steps) {
-    visit(step);
-  }
-  for (const scenario of structure.scenarios) {
-    if (scenario.excluded) {
-      continue;
-    }
-    for (const nodeId of activeOperationIds(scenario)) {
-      const node = scenario.nodes.find((entry) => entry.node_id === nodeId);
-      if (node !== undefined) {
-        visit(node);
-      }
-    }
-  }
+  });
   return order;
 }
 
@@ -169,21 +186,13 @@ export function figureNumbers(
 export function collectUnresolvedFigureIds(structure: WorkStructure): ReadonlySet<string> {
   const numbered = new Set(figureNumberOrder(structure));
   const existing = new Map<string, number>();
-  const consider = (node: InspectionCanvasNode): void => {
+  walkWorkNodes(structure, (node) => {
     for (const group of node.figure_groups ?? []) {
       existing.set(group.group_id, (group.usages ?? []).length);
     }
-  };
-  for (const step of structure.common_steps) {
-    consider(step);
-  }
-  for (const scenario of structure.scenarios) {
-    for (const node of scenario.nodes) {
-      consider(node);
-    }
-  }
+  });
   const unresolved = new Set<string>();
-  const scan = (node: InspectionCanvasNode, inReport: boolean): void => {
+  walkWorkNodes(structure, (node, inReport) => {
     for (const groupId of figureIdsIn(node.text ?? "")) {
       const missingOrEmpty = (existing.get(groupId) ?? 0) === 0;
       const unnumbered = !numbered.has(groupId);
@@ -191,21 +200,6 @@ export function collectUnresolvedFigureIds(structure: WorkStructure): ReadonlySe
         unresolved.add(groupId);
       }
     }
-  };
-  for (const step of structure.common_steps) {
-    scan(step, true);
-  }
-  for (const scenario of structure.scenarios) {
-    if (scenario.excluded) {
-      for (const node of scenario.nodes) {
-        scan(node, false);
-      }
-      continue;
-    }
-    const active = new Set(activeOperationIds(scenario));
-    for (const node of scenario.nodes) {
-      scan(node, active.has(node.node_id));
-    }
-  }
+  });
   return unresolved;
 }

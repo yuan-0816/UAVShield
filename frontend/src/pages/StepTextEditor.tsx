@@ -18,7 +18,6 @@ import { history, redo, undo } from "@tiptap/pm/history";
 import { EditorContent, useEditor } from "@tiptap/react";
 import type { EditorView } from "@tiptap/pm/view";
 import { Button, Dropdown, Input, Modal } from "antd";
-import type { MenuProps } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -31,9 +30,19 @@ import {
   STEP_TEXT_FIGURE_NODE,
   stepTextToDoc,
 } from "./inspectionStepText";
+import {
+  buildInsertEntries,
+  fieldDropdownItems,
+  figureDropdownItems,
+  insertEntryForKey,
+  type InsertEntry,
+  type InsertEntryGroups,
+} from "./inspectionStepTextInsert";
 import { StepTextFieldRef, StepTextFigureRef } from "./inspectionStepTextNodes";
+import { caretParagraphStart, slashAnchorPosition } from "./inspectionStepTextSlash";
 import { StepTextAtomProvider } from "./inspectionStepTextViews";
 import type { StepTextFieldContext } from "./inspectionStepTextViews";
+import { StepTextSlashMenu, type SlashMenuPosition } from "./StepTextSlashMenu";
 
 export type { StepTextFieldContext } from "./inspectionStepTextViews";
 
@@ -63,6 +72,46 @@ const STEP_TEXT_EXTENSIONS = [
   StepTextFigureRef,
 ];
 
+/** Our atom markup marks a copy that came from this editor; plain external
+  HTML never carries it even when a generic `data-pm-slice` attribute is there. */
+function carriesStepTextAtoms(html: string): boolean {
+  return /\bdata-(?:field|group)-id\s*=/.test(html);
+}
+
+/** Last-resort plain text when a clipboard provides HTML but no text flavor. */
+function htmlToPlainText(html: string): string {
+  const container = document.createElement("div");
+  container.innerHTML = html;
+  const parts: string[] = [];
+  const visit = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parts.push(node.textContent ?? "");
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return;
+    }
+    const element = node as HTMLElement;
+    if (element.tagName === "BR") {
+      parts.push("\n");
+      return;
+    }
+    const block = /^(P|DIV|LI|TR|H[1-6]|BLOCKQUOTE|PRE|UL|OL|TABLE)$/.test(element.tagName);
+    if (block && parts.length > 0 && !parts[parts.length - 1]?.endsWith("\n")) {
+      parts.push("\n");
+    }
+    element.childNodes.forEach(visit);
+    if (block && !parts[parts.length - 1]?.endsWith("\n")) {
+      parts.push("\n");
+    }
+  };
+  container.childNodes.forEach(visit);
+  return parts
+    .join("")
+    .replace(/\n{2,}/g, "\n")
+    .replace(/\n+$/, "");
+}
+
 export type StepTextEditorProps = {
   text: string;
   /** Accessible name of the editor, e.g. 操作內容 or 結果敘述. */
@@ -81,54 +130,6 @@ export type StepTextEditorProps = {
   /** Create one field definition in place and resolve its stable id. */
   onCreateField: (scope: FieldValueScope, name: string) => Promise<string>;
 };
-
-/** One row of the slash menu: a field, a figure or a create-field action. */
-type InsertEntry = {
-  key: string;
-  label: string;
-  select: () => void;
-};
-
-type SlashMenuState = {
-  left: number;
-  top: number;
-};
-
-/** Slash opens only at a paragraph start or after whitespace. */
-function slashTriggered(instance: Editor): boolean {
-  const { selection } = instance.state;
-  if (!selection.empty) {
-    return false;
-  }
-  const { $from } = selection;
-  if ($from.parent.type.name !== "paragraph") {
-    return false;
-  }
-  const text = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
-  if (!text.endsWith("/")) {
-    return false;
-  }
-  const before = text.length > 1 ? (text[text.length - 2] ?? "") : "";
-  return before === "" || /\s/.test(before);
-}
-
-/** Same rule used when removing a clicked slash: only the authored slash goes. */
-function slashRemovable(instance: Editor): boolean {
-  const { selection } = instance.state;
-  if (!selection.empty) {
-    return false;
-  }
-  const { $from } = selection;
-  if ($from.parent.type.name !== "paragraph") {
-    return false;
-  }
-  const text = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
-  if (!text.endsWith("/")) {
-    return false;
-  }
-  const before = text.length > 1 ? (text[text.length - 2] ?? "") : "";
-  return before === "" || /\s/.test(before);
-}
 
 export function StepTextEditor({
   text,
@@ -156,11 +157,15 @@ export function StepTextEditor({
   const [createName, setCreateName] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [slash, setSlash] = useState<SlashMenuState | null>(null);
+  const [slash, setSlash] = useState<SlashMenuPosition | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const slashOpenRef = useRef(false);
   const slashIndexRef = useRef(0);
   const slashEntriesRef = useRef<InsertEntry[]>([]);
+  /** Document position of the slash that opened the menu. */
+  const slashAnchorRef = useRef<number | null>(null);
+  /** Paragraph start at open time; moving to another line closes the menu. */
+  const slashParagraphRef = useRef<number | null>(null);
 
   useEffect(() => {
     textRef.current = text;
@@ -225,16 +230,20 @@ export function StepTextEditor({
   /** Only an internal copy keeps its atoms; external HTML becomes plain text. */
   function handlePaste(_view: EditorView, event: ClipboardEvent): boolean {
     const html = event.clipboardData?.getData("text/html") ?? "";
-    if (html.includes("data-pm-slice")) {
+    if (html !== "" && carriesStepTextAtoms(html)) {
       return false;
     }
     const plain = event.clipboardData?.getData("text/plain") ?? "";
+    const text = plain !== "" ? plain : html !== "" ? htmlToPlainText(html) : "";
     const instance = editorRef.current;
-    if (plain === "" || instance === null) {
+    if (instance === null) {
       return false;
     }
     event.preventDefault();
-    const blocks = stepTextToDoc(plain).content ?? [];
+    if (text === "") {
+      return true;
+    }
+    const blocks = stepTextToDoc(text).content ?? [];
     if (blocks.length === 1) {
       instance
         .chain()
@@ -249,7 +258,7 @@ export function StepTextEditor({
   }
 
   /** Where the inline slash menu should appear, relative to this editor. */
-  function slashMenuPosition(instance: Editor): SlashMenuState {
+  function slashMenuPosition(instance: Editor): SlashMenuPosition {
     const container = containerRef.current;
     const rect = container?.getBoundingClientRect();
     try {
@@ -334,11 +343,36 @@ export function StepTextEditor({
       },
     },
     onUpdate: ({ editor: instance }) => {
-      if (!slashTriggered(instance)) {
+      const anchor = slashAnchorPosition(instance);
+      if (anchor === null) {
+        slashAnchorRef.current = null;
+        slashParagraphRef.current = null;
         setSlash(null);
         return;
       }
+      slashAnchorRef.current = anchor;
+      slashParagraphRef.current = caretParagraphStart(instance);
       setSlashIndex(0);
+      setSlash(slashMenuPosition(instance));
+    },
+    onSelectionUpdate: ({ editor: instance }) => {
+      if (!slashOpenRef.current) {
+        return;
+      }
+      const anchor = slashAnchorRef.current;
+      const paragraph = slashParagraphRef.current;
+      const { selection } = instance.state;
+      if (
+        anchor === null ||
+        paragraph === null ||
+        !selection.empty ||
+        selection.$from.start() !== paragraph
+      ) {
+        slashAnchorRef.current = null;
+        slashParagraphRef.current = null;
+        setSlash(null);
+        return;
+      }
       setSlash(slashMenuPosition(instance));
     },
     onBlur: () => {
@@ -428,24 +462,41 @@ export function StepTextEditor({
     emitAndSave();
   }
 
-  /** Remove only the authored slash that opened the inline menu. */
+  /** Remove the slash that opened the menu, wherever the caret has moved. */
   function removeSlash(): void {
     const instance = editorRef.current;
-    if (instance === null || !slashRemovable(instance)) {
+    const position = slashAnchorRef.current;
+    slashAnchorRef.current = null;
+    slashParagraphRef.current = null;
+    if (instance === null || position === null) {
       return;
     }
-    const from = instance.state.selection.from;
+    if (instance.state.doc.textBetween(position, position + 1, undefined, "\ufffc") !== "/") {
+      return;
+    }
     instance
       .chain()
       .focus()
-      .deleteRange({ from: from - 1, to: from })
+      .deleteRange({ from: position, to: position + 1 })
       .run();
+  }
+
+  function runInsertEntry(entry: InsertEntry): void {
+    if (entry.kind === "field") {
+      insertField(entry.fieldId);
+      return;
+    }
+    if (entry.kind === "figure") {
+      insertFigure(entry.groupId);
+      return;
+    }
+    beginCreateField(entry.scope);
   }
 
   function chooseSlashEntry(entry: InsertEntry): void {
     setSlash(null);
     removeSlash();
-    entry.select();
+    runInsertEntry(entry);
   }
 
   function beginCreateField(scope: "common" | "scenario"): void {
@@ -459,19 +510,10 @@ export function StepTextEditor({
   }
 
   function handleMenuKey(key: string): void {
-    if (key.startsWith("field:")) {
-      insertField(key.slice("field:".length));
-      return;
+    const entry = insertEntryForKey(insertEntries, key);
+    if (entry !== undefined) {
+      runInsertEntry(entry);
     }
-    if (key.startsWith("figure:")) {
-      insertFigure(key.slice("figure:".length));
-      return;
-    }
-    if (key === "create-scenario") {
-      beginCreateField("scenario");
-      return;
-    }
-    beginCreateField("common");
   }
 
   function handleCreateCancel(): void {
@@ -508,33 +550,15 @@ export function StepTextEditor({
     }
   }
 
-  const fieldInsertEntries: InsertEntry[] = fieldContext.options.map((option) => ({
-    key: `field:${option.field_id}`,
-    label: option.name,
-    select: () => insertField(option.field_id),
-  }));
-  const figureInsertEntries: InsertEntry[] = (figureContext?.options ?? []).map((option) => ({
-    key: `figure:${option.group_id}`,
-    label: option.label,
-    select: () => insertFigure(option.group_id),
-  }));
-  const createInsertEntries: InsertEntry[] = [
-    {
-      key: "create-common",
-      label: t("inspectionWork.fields.createCommon"),
-      select: () => beginCreateField("common"),
+  const insertEntries: InsertEntryGroups = buildInsertEntries({
+    fieldContext,
+    figureContext,
+    labels: {
+      createCommon: t("inspectionWork.fields.createCommon"),
+      createScenario: t("inspectionWork.fields.createScenario"),
     },
-    ...(fieldContext.allowCreateScenario
-      ? [
-          {
-            key: "create-scenario",
-            label: t("inspectionWork.fields.createScenario"),
-            select: () => beginCreateField("scenario"),
-          },
-        ]
-      : []),
-  ];
-  const slashEntries = [...fieldInsertEntries, ...figureInsertEntries, ...createInsertEntries];
+  });
+  const slashEntries = insertEntries.all;
 
   useEffect(() => {
     slashEntriesRef.current = slashEntries;
@@ -542,45 +566,11 @@ export function StepTextEditor({
     slashOpenRef.current = slash !== null;
   });
 
-  const fieldMenuItems: NonNullable<MenuProps["items"]> = [
-    ...fieldContext.options.map((option) => ({
-      key: `field:${option.field_id}`,
-      label: option.name,
-    })),
-    { type: "divider" },
-    { key: "create-common", label: t("inspectionWork.fields.createCommon") },
-    ...(fieldContext.allowCreateScenario
-      ? [{ key: "create-scenario", label: t("inspectionWork.fields.createScenario") }]
-      : []),
-  ];
-  const figureMenuItems: NonNullable<MenuProps["items"]> = figureInsertEntries.map((entry) => ({
-    key: entry.key,
-    label: entry.label,
-  }));
-  const figureDropdownItems: NonNullable<MenuProps["items"]> =
-    figureMenuItems.length > 0
-      ? figureMenuItems
-      : [{ key: "no-figures", label: t("inspectionWork.figures.emptyOptions"), disabled: true }];
-
-  function renderSlashEntry(entry: InsertEntry): React.ReactNode {
-    const active = slashEntries.indexOf(entry) === slashIndex;
-    return (
-      <button
-        key={entry.key}
-        type="button"
-        role="menuitem"
-        tabIndex={-1}
-        className={`inspection-step-text__slash-item${
-          active ? " inspection-step-text__slash-item--active" : ""
-        }`}
-        aria-current={active ? "true" : undefined}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => chooseSlashEntry(entry)}
-      >
-        {entry.label}
-      </button>
-    );
-  }
+  const fieldMenuItems = fieldDropdownItems(insertEntries);
+  const figureMenuItems = figureDropdownItems(
+    insertEntries,
+    t("inspectionWork.figures.emptyOptions"),
+  );
 
   return (
     <div ref={containerRef} className="inspection-canvas-node__content">
@@ -597,31 +587,19 @@ export function StepTextEditor({
         <EditorContent editor={editor} />
       </StepTextAtomProvider>
       {slash !== null && (
-        <div
-          ref={slashMenuRef}
-          className="inspection-step-text__slash-menu"
-          role="menu"
-          aria-label={t("inspectionWork.fields.slashMenuLabel")}
-          style={{ left: slash.left, top: slash.top }}
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          {fieldInsertEntries.length > 0 && (
-            <div className="inspection-step-text__slash-heading" role="presentation">
-              {t("inspectionWork.fields.slashFieldsGroup")}
-            </div>
-          )}
-          {fieldInsertEntries.map(renderSlashEntry)}
-          {figureInsertEntries.length > 0 && (
-            <div className="inspection-step-text__slash-heading" role="presentation">
-              {t("inspectionWork.figures.slashFiguresGroup")}
-            </div>
-          )}
-          {figureInsertEntries.map(renderSlashEntry)}
-          <div className="inspection-step-text__slash-heading" role="presentation">
-            {t("inspectionWork.fields.slashCreateGroup")}
-          </div>
-          {createInsertEntries.map(renderSlashEntry)}
-        </div>
+        <StepTextSlashMenu
+          menuRef={slashMenuRef}
+          position={slash}
+          groups={insertEntries}
+          activeKey={slashEntries[slashIndex]?.key ?? null}
+          labels={{
+            menu: t("inspectionWork.fields.slashMenuLabel"),
+            fields: t("inspectionWork.fields.slashFieldsGroup"),
+            figures: t("inspectionWork.figures.slashFiguresGroup"),
+            create: t("inspectionWork.fields.slashCreateGroup"),
+          }}
+          onChoose={chooseSlashEntry}
+        />
       )}
       <div className="inspection-step-text__actions">
         <Dropdown
@@ -642,7 +620,7 @@ export function StepTextEditor({
           <Dropdown
             trigger={["click"]}
             disabled={blocked}
-            menu={{ items: figureDropdownItems, onClick: ({ key }) => handleMenuKey(key) }}
+            menu={{ items: figureMenuItems, onClick: ({ key }) => handleMenuKey(key) }}
           >
             <Button
               size="small"

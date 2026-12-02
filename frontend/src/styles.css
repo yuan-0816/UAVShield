@@ -1349,7 +1349,7 @@ body {
 
 /* 票 22：圖例收成工具列圖示按鈕，popover 內的線段樣式沿用路徑顏色，
    四種說明直接可讀且不佔畫布版面。 */
-.inspection-canvas-toolbar__legend-anchor {
+.inspection-canvas-toolbar__popover-anchor {
   display: inline-flex;
 }
 

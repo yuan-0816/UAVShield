@@ -2090,7 +2090,7 @@ describe("檢測作業畫布 Delete 刪除單一選取（票 12）", () => {
     await user.type(textarea, "abc");
     await user.keyboard("{Control>}a{/Control}{Delete}");
 
-    expect(textarea).toHaveTextContent("");
+    expect(textarea.textContent).toBe("");
     expect(nodeDeleteRequests(api, "op-2")).toHaveLength(0);
     expect(document.querySelector('.react-flow__node[data-id="op-2"]')).not.toBeNull();
   });

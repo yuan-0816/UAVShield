@@ -264,7 +264,9 @@ export function FigureRefView({ node, editor, getPos, updateAttributes }: NodeVi
     };
   }, [editor, getPos, node.nodeSize, figures]);
 
-  const showPrefix = number !== undefined && (runPosition.first || !runPosition.previousNumbered);
+  // The first numbered figure of a run carries "如圖"; an unnumbered previous
+  // atom does not take the lead, so this one starts the readable phrase.
+  const firstOfRun = number !== undefined && !runPosition.previousNumbered;
   const showSeparator = number !== undefined && runPosition.nextNumbered;
 
   function remove(): void {
@@ -294,7 +296,7 @@ export function FigureRefView({ node, editor, getPos, updateAttributes }: NodeVi
       contentEditable={false}
       style={{ whiteSpace: "nowrap" }}
     >
-      {showPrefix && (
+      {firstOfRun && (
         <span className="inspection-figure-token__prefix">
           {t("inspectionWork.figures.prefix")}
         </span>
@@ -349,7 +351,7 @@ export function FigureRefView({ node, editor, getPos, updateAttributes }: NodeVi
         <button
           type="button"
           className={`inspection-figure-token${
-            runPosition.first ? " inspection-figure-token--first" : ""
+            firstOfRun ? " inspection-figure-token--first" : ""
           }${runPosition.trailingSeparator ? " inspection-figure-token--trailing" : ""}${
             unresolved ? " inspection-figure-token--unresolved" : ""
           }`}
