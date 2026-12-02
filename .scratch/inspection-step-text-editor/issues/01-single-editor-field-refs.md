@@ -153,14 +153,14 @@ npx vitest run src/pages/ProjectInspectionWorkCanvas.test.tsx    -> 52 passed
 npx vitest run src/pages/ProjectInspectionWorkFields.test.tsx    -> 13 passed
 npx vitest run src/pages/ProjectInspectionWorkFigures.test.tsx   -> 7 passed
 npx vitest run src/pages/ProjectInspectionWorkTextInput.test.tsx -> 10 passed
-npx vitest run src/pages/ProjectInspectionWorkCanvasToolbar.test.tsx -> 18 passed
+npx vitest run src/pages/ProjectInspectionWorkCanvasToolbar.test.tsx -> 18 passed（合併整合分支後 20 passed）
 npx vitest run src/pages/ProjectInspectionWorkTab.test.tsx       -> 16 passed
 npx vitest run src/pages/ProjectInspectionWorkDecision.test.tsx  -> 8 passed
 npx vitest run src/pages/ProjectInspectionWorkCopy.test.tsx      -> 5 passed
 npx vitest run src/pages/ProjectInspectionWorkScenarioLifecycle.test.tsx -> 8 passed
 npx vitest run src/pages/ProjectInspectionWorkSidePanel.test.tsx -> 4 passed
 npx vitest run src/pages/ProjectInspectionWorkTabNavigation.test.tsx -> 11 passed
-npx vitest run src/pages/ProjectInspectionWorkFlowProblems.test.tsx -> 6 passed
+npx vitest run src/pages/ProjectInspectionWorkFlowProblems.test.tsx -> 6 passed（合併整合分支後 8 passed）
 npx vitest run src/pages/ProjectInspectionWorkCompletion.test.tsx -> 4 passed
 ```
 
@@ -199,3 +199,5 @@ $env:PLAYWRIGHT_PORT="8131"; npx playwright test e2e/formal-inspection-tracer.sp
 
 2026-12-02：依 `inspection-step-text-editor` spec 建立。
 2026-12-02：完成單一編輯器、欄位原子與 token 轉換；尚未合併至整合分支。
+2026-12-02：已將整合分支（`c7d90c2`，含票 05 流程問題 popover）合併回本票分支；合併後
+重新執行型別檢查、建置、受影響 Vitest 與 `formal-inspection-tracer.spec.ts`，全部通過。
