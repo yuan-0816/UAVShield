@@ -2797,6 +2797,7 @@ function WorkEditor({
       />
       <InspectionWorkCanvas
         structure={structure}
+        testItemId={work.test_item_id}
         fieldErrors={fieldErrors}
         commandsBlocked={commandsBlocked}
         focusScenarioId={focusScenarioId}

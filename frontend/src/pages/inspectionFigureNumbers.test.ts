@@ -122,12 +122,20 @@ function structure(): WorkStructure {
 
 describe("圖號即時投影", () => {
   it("共用步驟優先、空圖組不佔號、只計算有效路徑與參與情境", () => {
-    expect(figureNumbers(structure())).toEqual({
-      g1: "1",
-      g3: "2",
-      g4: "3",
-      g6: "4",
+    expect(figureNumbers(structure(), "6.2.1")).toEqual({
+      g1: "6.2.1-1",
+      g3: "6.2.1-2",
+      g4: "6.2.1-3",
+      g6: "6.2.1-4",
     });
+  });
+
+  it("圖號格式為測項編號-序號，與後端使用相同的順序與起算方式", () => {
+    // The backend test test_figure_numbers_follow_shared_steps_scenario_order_and_effective_path
+    // asserts the same values for this fixture, so both projections stay in step.
+    const numbers = figureNumbers(structure(), "6.1.1");
+    expect(Object.values(numbers)).toEqual(["6.1.1-1", "6.1.1-2", "6.1.1-3", "6.1.1-4"]);
+    expect(numbers["g1"]).toBe("6.1.1-1");
   });
 
   it("情境重排後圖號立即更新", () => {
@@ -136,11 +144,11 @@ describe("圖號即時投影", () => {
       common_steps: base.common_steps,
       scenarios: [base.scenarios[1]!, base.scenarios[0]!, base.scenarios[2]!],
     };
-    expect(figureNumbers(reordered)).toEqual({
-      g1: "1",
-      g6: "2",
-      g3: "3",
-      g4: "4",
+    expect(figureNumbers(reordered, "6.2.1")).toEqual({
+      g1: "6.2.1-1",
+      g6: "6.2.1-2",
+      g3: "6.2.1-3",
+      g4: "6.2.1-4",
     });
   });
 
@@ -154,11 +162,11 @@ describe("圖號即時投影", () => {
         base.scenarios[2]!,
       ],
     };
-    expect(figureNumbers(switched)).toEqual({
-      g1: "1",
-      g3: "2",
-      g5: "3",
-      g6: "4",
+    expect(figureNumbers(switched, "6.2.1")).toEqual({
+      g1: "6.2.1-1",
+      g3: "6.2.1-2",
+      g5: "6.2.1-3",
+      g6: "6.2.1-4",
     });
   });
 
@@ -170,10 +178,10 @@ describe("圖號即時投影", () => {
       ],
       scenarios: base.scenarios,
     };
-    expect(figureNumbers(emptied)).toEqual({
-      g3: "1",
-      g4: "2",
-      g6: "3",
+    expect(figureNumbers(emptied, "6.2.1")).toEqual({
+      g3: "6.2.1-1",
+      g4: "6.2.1-2",
+      g6: "6.2.1-3",
     });
   });
 

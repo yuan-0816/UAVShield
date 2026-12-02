@@ -1122,7 +1122,7 @@ def figure_completion_issues(work: InspectionWorkData) -> list[ProjectIssue]:
     command's full problem list.
     """
     issues: list[ProjectIssue] = []
-    numbered = set(figure_numbers(work))
+    numbered = set(figure_number_order(work))
 
     def check_node(field_base: str, node: InspectionCanvasNode, text_path: str) -> None:
         if node.kind == "operation":
@@ -1432,24 +1432,21 @@ def effective_operation_ids(scenario: InspectionScenario) -> list[str]:
     return order
 
 
-def figure_numbers(work: InspectionWorkData) -> dict[str, str]:
-    """Live figure number projection: group id -> sequential number (ticket 17).
+def figure_number_order(work: InspectionWorkData) -> list[str]:
+    """Ordered group ids of every numbered figure group (ticket 17).
 
     Shared steps come first, then each participating scenario in stored
     order along its effective path; only non-empty groups receive a number,
     so an empty group never takes a slot and reordering renumbers live.
     """
-    numbers: dict[str, str] = {}
-    counter = 0
+    order: list[str] = []
 
     def visit(node: InspectionCanvasNode) -> None:
-        nonlocal counter
         if node.kind != "operation":
             return
         for group in node.figure_groups:
             if group.usages:
-                counter += 1
-                numbers[group.group_id] = str(counter)
+                order.append(group.group_id)
 
     for step in work.common_steps:
         visit(step)
@@ -1461,7 +1458,19 @@ def figure_numbers(work: InspectionWorkData) -> dict[str, str]:
             node = by_id.get(node_id)
             if node is not None:
                 visit(node)
-    return numbers
+    return order
+
+
+def figure_numbers(work: InspectionWorkData, test_item_id: str) -> dict[str, str]:
+    """Live figure number projection: group id -> `{test item id}-{n}` (ticket 02).
+
+    The ordering is `figure_number_order`, shared with the frontend projection,
+    so both ends read e.g. `6.2.1-1`.
+    """
+    return {
+        group_id: f"{test_item_id}-{index}"
+        for index, group_id in enumerate(figure_number_order(work), start=1)
+    }
 
 
 def work_figure_usages(work: InspectionWorkData) -> list[InspectionFigureUsage]:
@@ -3887,7 +3896,7 @@ class InspectionWorkService:
             tools_state=work.tools_state,
             tool_ids=list(work.tool_ids),
             common_field_values=dict(work.common_field_values),
-            figure_numbers=figure_numbers(work),
+            figure_numbers=figure_numbers(work, test_item_id),
             criteria=list(item.criteria),
             criteria_logic=item.criteria_logic,
             condition_values=dict(work.condition_values),

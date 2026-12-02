@@ -50,12 +50,13 @@ export type FigureContext = FigureActions & {
 /** DnD payload key carrying a photo material id from the material area. */
 export const FIGURE_MATERIAL_MIME = "application/x-uavshield-material";
 
-/** Live figure number projection for one work (ticket 17).
+/** Live figure number projection for one work (ticket 17, ticket 02).
 
   Shared steps come first, then each participating scenario in stored order
   along its effective path; only non-empty groups receive a number, so an
   empty group never takes a slot, reordering renumbers immediately, and the
-  backend computes the same numbers from the same saved structure.
+  backend computes the same numbers from the same saved structure. A number
+  reads `{test item id}-{n}`, e.g. `6.2.1-1` (ticket 02).
 */
 
 /** Operation nodes on the scenario's effective path, in walk order.
@@ -110,10 +111,10 @@ export function activeOperationIds(scenario: CanvasScenario): string[] {
   return order;
 }
 
-/** Group id -> sequential figure number for every non-empty group. */
-export function figureNumbers(structure: WorkStructure): Record<string, string> {
-  const numbers: Record<string, string> = {};
-  let counter = 0;
+/** Ordered group ids of every numbered figure group: shared steps first, then
+  each participating scenario's effective path; empty groups take no slot. */
+export function figureNumberOrder(structure: WorkStructure): string[] {
+  const order: string[] = [];
 
   const visit = (node: InspectionCanvasNode): void => {
     if (node.kind !== "operation") {
@@ -121,8 +122,7 @@ export function figureNumbers(structure: WorkStructure): Record<string, string> 
     }
     for (const group of node.figure_groups ?? []) {
       if ((group.usages ?? []).length > 0) {
-        counter += 1;
-        numbers[group.group_id] = String(counter);
+        order.push(group.group_id);
       }
     }
   };
@@ -141,6 +141,18 @@ export function figureNumbers(structure: WorkStructure): Record<string, string> 
       }
     }
   }
+  return order;
+}
+
+/** Group id -> figure number `{test item id}-{n}` for every non-empty group. */
+export function figureNumbers(
+  structure: WorkStructure,
+  testItemId: string,
+): Record<string, string> {
+  const numbers: Record<string, string> = {};
+  figureNumberOrder(structure).forEach((groupId, index) => {
+    numbers[groupId] = `${testItemId}-${index + 1}`;
+  });
   return numbers;
 }
 
@@ -155,7 +167,7 @@ export function figureNumbers(structure: WorkStructure): Record<string, string> 
   while a merely unnumbered group shows its unnumbered label instead.
 */
 export function collectUnresolvedFigureIds(structure: WorkStructure): ReadonlySet<string> {
-  const numbers = figureNumbers(structure);
+  const numbered = new Set(figureNumberOrder(structure));
   const existing = new Map<string, number>();
   const consider = (node: InspectionCanvasNode): void => {
     for (const group of node.figure_groups ?? []) {
@@ -174,7 +186,7 @@ export function collectUnresolvedFigureIds(structure: WorkStructure): ReadonlySe
   const scan = (node: InspectionCanvasNode, inReport: boolean): void => {
     for (const groupId of figureIdsIn(node.text ?? "")) {
       const missingOrEmpty = (existing.get(groupId) ?? 0) === 0;
-      const unnumbered = numbers[groupId] === undefined;
+      const unnumbered = !numbered.has(groupId);
       if (missingOrEmpty || (inReport && unnumbered)) {
         unresolved.add(groupId);
       }
