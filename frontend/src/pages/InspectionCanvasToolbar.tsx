@@ -13,10 +13,13 @@ import {
 } from "@ant-design/icons";
 import { useReactFlow, useStore } from "@xyflow/react";
 import { Badge, Button, Popover, Select, Tooltip } from "antd";
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { InspectionFlowProblemsContent } from "./InspectionFlowProblemsContent";
 import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
+import type { WorkStructure } from "./inspectionCanvasLayout";
+import type { FlowProblem } from "./inspectionFlowProblems";
 
 export type ToolbarScenarioOption = { value: string; label: string };
 
@@ -32,9 +35,13 @@ export type InspectionCanvasToolbarProps = {
   onAutoLayout: (scope: AutoLayoutScope) => void;
   onAddScenario: () => void;
   onOpenRemoved: () => void;
-  flowProblemsCount: number;
+  /** Live flow problems of the current structure (ticket 08). */
+  flowProblems: FlowProblem[];
+  /** Structure supplies the readable scenario context of each problem. */
+  structure: WorkStructure;
   flowProblemsExpanded: boolean;
   onToggleFlowProblems: () => void;
+  onLocateFlowProblem: (problem: FlowProblem) => void;
   onCompleteInspection: () => void;
   /** A failed save, an invalid draft or a busy request blocks the command. */
   completionBlocked: boolean;
@@ -57,9 +64,24 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
   const zoom = useStore((state) => state.transform[2]);
   const [missingScenario, setMissingScenario] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
+  const [flowListMaxHeight, setFlowListMaxHeight] = useState<number | undefined>(undefined);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const blocked = props.commandsBlocked;
   const percent = Math.round(zoom * 100);
+  const flowProblemCount = props.flowProblems.length;
+  const flowProblemsLabel = t("inspectionWork.flow.countButton", { count: flowProblemCount });
+
+  // Long problem lists scroll inside the popover. Measure the canvas instead
+  // of the viewport so the clamped list stays below the header and clear of
+  // the toolbar it opens from.
+  useEffect(() => {
+    if (!props.flowProblemsExpanded) {
+      return;
+    }
+    const canvas = toolbarRef.current?.closest(".inspection-work-canvas");
+    const height = canvas instanceof HTMLElement ? canvas.clientHeight : 0;
+    setFlowListMaxHeight(height > 0 ? Math.round(height * 0.6) : undefined);
+  }, [props.flowProblemsExpanded]);
 
   function changeZoom(delta: number): void {
     const next = Math.min(2, Math.max(0.2, Math.round((zoom + delta) * 10) / 10));
@@ -265,21 +287,67 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
               </Tooltip>
             </span>
           </Popover>
-          <Badge
-            count={props.flowProblemsCount}
-            size="small"
-            showZero
-            offset={[6, -6]}
-            color={props.flowProblemsCount > 0 ? "#cf1322" : "#8c8c8c"}
+          <Popover
+            open={props.flowProblemsExpanded}
+            onOpenChange={(open) => {
+              if (open !== props.flowProblemsExpanded) {
+                props.onToggleFlowProblems();
+              }
+            }}
+            trigger="click"
+            placement="topRight"
+            destroyOnHidden
+            arrow={false}
+            getPopupContainer={() => toolbarRef.current ?? document.body}
+            title={t("inspectionWork.flow.listTitle")}
+            content={
+              <InspectionFlowProblemsContent
+                structure={props.structure}
+                problems={props.flowProblems}
+                listMaxHeight={flowListMaxHeight}
+                onLocate={(problem) => {
+                  props.onLocateFlowProblem(problem);
+                  props.onToggleFlowProblems();
+                }}
+              />
+            }
           >
-            <ToolButton
-              label={t("inspectionWork.flow.countButton", { count: props.flowProblemsCount })}
-              icon={<WarningOutlined />}
-              danger={props.flowProblemsCount > 0}
-              expanded={props.flowProblemsExpanded}
-              onClick={props.onToggleFlowProblems}
-            />
-          </Badge>
+            {/* 流程問題按鈕和圖例一樣只作為 popover 的定位錨點；點擊與鍵盤
+                開啟由 popover trigger 處理，按鈕仍保留無障礙名稱與展開狀態。 */}
+            <span
+              className="inspection-canvas-toolbar__legend-anchor"
+              onKeyDown={(event: KeyboardEvent<HTMLSpanElement>) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  props.onToggleFlowProblems();
+                }
+              }}
+            >
+              <Badge
+                count={flowProblemCount}
+                size="small"
+                showZero
+                offset={[6, -6]}
+                color={flowProblemCount > 0 ? "#cf1322" : "#8c8c8c"}
+              >
+                <Tooltip
+                  title={flowProblemsLabel}
+                  trigger={["hover", "focus"]}
+                  open={props.flowProblemsExpanded ? false : undefined}
+                >
+                  <Button
+                    className="inspection-canvas-toolbar__icon"
+                    aria-label={flowProblemsLabel}
+                    aria-expanded={props.flowProblemsExpanded}
+                    aria-haspopup="dialog"
+                    title={flowProblemsLabel}
+                    danger={flowProblemCount > 0}
+                    icon={<WarningOutlined />}
+                  />
+                </Tooltip>
+              </Badge>
+            </span>
+          </Popover>
         </div>
         <div
           className="inspection-canvas-toolbar__group inspection-canvas-toolbar__complete"
@@ -321,21 +389,18 @@ function ToolButton({
   icon,
   disabled,
   danger,
-  expanded,
   onClick,
 }: {
   label: string;
   icon: ReactNode;
   disabled?: boolean;
   danger?: boolean;
-  expanded?: boolean;
   onClick: () => void;
 }) {
   const button = (
     <Button
       className="inspection-canvas-toolbar__icon"
       aria-label={label}
-      aria-expanded={expanded}
       title={label}
       danger={danger}
       disabled={disabled}

@@ -82,7 +82,6 @@ import { legalSources } from "./inspectionCopySources";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 import { InspectionCompletionProblemList } from "./InspectionCompletionProblemList";
-import { InspectionFlowProblemList } from "./InspectionFlowProblemList";
 import {
   InspectionWorkCanvas,
   type CanvasDeleteSelection,
@@ -2804,6 +2803,7 @@ function WorkEditor({
         flowProblems={flowProblems}
         flowProblemsExpanded={flowProblemsExpanded}
         onToggleFlowProblems={() => setFlowProblemsExpanded((open) => !open)}
+        onLocateFlowProblem={locateFlowProblem}
         locateRequest={locateRequest}
         commonFields={fieldsQuery.data?.common_fields ?? []}
         commonFieldValues={commonFieldValues}
@@ -2928,13 +2928,6 @@ function WorkEditor({
       {sideHost !== null &&
         createPortal(
           <>
-            <InspectionFlowProblemList
-              structure={structure}
-              problems={flowProblems}
-              expanded={flowProblemsExpanded}
-              onToggle={() => setFlowProblemsExpanded((open) => !open)}
-              onLocate={locateFlowProblem}
-            />
             <section aria-label={t("inspectionWork.tools.areaLabel")}>
               <h4>{t("inspectionWork.tools.title")}</h4>
               <div role="group" aria-label={t("inspectionWork.tools.stateLabel")}>

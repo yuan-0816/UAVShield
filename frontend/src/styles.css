@@ -2282,6 +2282,32 @@ body {
   font-size: 12px;
 }
 
+/* 票 05：流程問題改成工具列浮層。內容不再帶右欄的卡片外框，長清單在
+   浮層內捲動，內距與最大寬度跟著工具列與畫布走。 */
+.inspection-flow-problems--popover {
+  width: 320px;
+  max-width: min(320px, calc(100vw - 48px));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  white-space: normal;
+}
+
+.inspection-flow-problems--popover p {
+  margin: 0 0 6px;
+}
+
+.inspection-flow-problems--popover p:last-child {
+  margin-bottom: 0;
+}
+
+.inspection-flow-problems__list {
+  max-height: 60vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* 圖片編輯器與可點擊縮圖（ticket 18） */
 .inspection-figure__preview {
   display: block;

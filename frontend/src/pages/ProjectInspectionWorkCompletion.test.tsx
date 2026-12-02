@@ -365,11 +365,12 @@ describe("完成檢測與重新開啟", () => {
     expect(within(list).getByText("參與情境的名稱尚未填寫")).toBeInTheDocument();
     expect(within(list).getByText("有照片的圖組必須填寫圖說")).toBeInTheDocument();
     expect(within(list).getByText("欄位「測試欄位」的值尚未填寫")).toBeInTheDocument();
-    // 沒有流程問題時不展開流程清單。
+    // 沒有流程問題時不展開工具列的流程問題浮層。
     expect(within(toolbarOf()).getByRole("button", { name: /流程問題/ })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
+    expect(screen.queryByRole("dialog", { name: "流程問題" })).not.toBeInTheDocument();
     // 缺漏仍在時作業尚未鎖定，仍可繼續編輯。
     expect(screen.getByRole("radio", { name: "使用工具" })).toBeEnabled();
   });
