@@ -1083,20 +1083,23 @@ function CanvasFlow({
   // React Flow reports real node sizes through dimension changes; frames are
   // sized from these instead of the estimated constants (ticket 27).
   const [measuredSizes, setMeasuredSizes] = useState<Record<string, CanvasSize>>({});
-  // Live width of the node being resized. The released width is committed once
-  // through onResizeNode; this state keeps the node and its neighbours reflowing
-  // while the pointer is still down (ticket 04).
-  const [resizeWidths, setResizeWidths] = useState<Record<string, number>>({});
+  // Live width while one node is being resized. The released width is
+  // committed through onResizeNode; outside an active gesture the width comes
+  // from the saved structure so undo, redo and save rollbacks all show the
+  // stored value (ticket 04).
+  const [resizeDrag, setResizeDrag] = useState<{ nodeId: string; width: number } | null>(null);
   const resizeWidthOf = (node: InspectionCanvasNode): number =>
-    resizeWidths[node.node_id] ?? nodeWidth(node);
+    resizeDrag?.nodeId === node.node_id ? resizeDrag.width : nodeWidth(node);
   const changeNodeWidth = (nodeId: string, width: number, commit: boolean): void => {
     const next = clampNodeWidth(width);
-    setResizeWidths((previous) =>
-      previous[nodeId] === next ? previous : { ...previous, [nodeId]: next },
-    );
     if (commit) {
+      setResizeDrag(null);
       onResizeNode(nodeId, next);
+      return;
     }
+    setResizeDrag((previous) =>
+      previous?.nodeId === nodeId && previous.width === next ? previous : { nodeId, width: next },
+    );
   };
   // Session-only column origin shift: while a node is dragged the live pointer
   // position drives it, and after the drop the final shift is kept so the frame

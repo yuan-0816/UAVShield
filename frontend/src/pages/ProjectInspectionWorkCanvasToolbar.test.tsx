@@ -836,6 +836,24 @@ describe("畫布工具列", () => {
     await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
   });
 
+  it("流程問題按鈕按 Esc 不會開啟浮層，已開啟時只關閉", async () => {
+    mockInspectionApi({ scenarios: validScenario() });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const countButton = within(toolbarOf()).getByRole("button", { name: "流程問題 0" });
+    countButton.focus();
+    await user.keyboard("{Escape}");
+    expect(countButton).toHaveAttribute("aria-expanded", "false");
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "true"));
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
+  });
+
   it("流程問題按鈕在懸浮與鍵盤聚焦時顯示名稱提示", async () => {
     mockInspectionApi({ scenarios: validScenario() });
     const user = userEvent.setup();

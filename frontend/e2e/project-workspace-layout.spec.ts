@@ -613,6 +613,7 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
       await expect(page.getByRole("dialog", { name: "路徑圖例" })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(legendButton).toHaveAttribute("aria-expanded", "false");
+      await expect(page.getByRole("dialog", { name: "路徑圖例" })).toHaveCount(0);
 
       // 懸浮與鍵盤聚焦都能取得圖例名稱提示。
       await page.mouse.move(0, 0);

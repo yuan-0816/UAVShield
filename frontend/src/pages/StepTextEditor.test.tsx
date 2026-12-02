@@ -343,6 +343,18 @@ describe("單一富文字步驟編輯器", () => {
     expect(editor.innerHTML).not.toContain("strong");
   });
 
+  it("貼上只有 HTML 而沒有純文字時仍降為純文字並解析既有 token", async () => {
+    render(<Harness initialText="" initialValues={{ "field-1": "值" }} />);
+    const editor = await editorOf();
+    editor.focus();
+    const pasted = field("field-1");
+    paste(editor, { html: `<p data-pm-slice="1 1 []">${pasted}</p>` });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /欄位引用：受測設備型號/ })).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("stored").textContent).toBe(pasted);
+  });
+
   it("貼上的純文字若含既有 token 仍解析為欄位與圖號引用", async () => {
     render(<Harness initialText="" initialValues={{ "field-1": "值" }} />);
     const editor = await editorOf();
@@ -543,6 +555,20 @@ describe("插入入口與 / 選單", () => {
 
     await user.tab();
     await waitFor(() => expect(screen.getByTestId("stored").textContent).toBe("/"));
+  });
+
+  it("選單開啟後移動游標再按 Enter，仍移除原本的 /", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText="" />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.keyboard("/");
+    await screen.findByRole("menu", { name: "插入欄位或圖號" });
+
+    await user.keyboard("{ArrowLeft}{Enter}");
+
+    await waitFor(() => expect(screen.getByTestId("stored").textContent).toBe(field("field-1")));
+    expect(editor.textContent).not.toContain("/");
   });
 
   it("情境節點的選單才列出新增情境專用欄位", async () => {

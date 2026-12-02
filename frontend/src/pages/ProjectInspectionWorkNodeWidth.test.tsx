@@ -68,7 +68,7 @@ function node(
   };
 }
 
-function structure(): WorkStructure {
+function structure(operationWidth = 320): WorkStructure {
   return {
     common_steps: [node("step-1", "operation")],
     scenarios: [
@@ -79,7 +79,7 @@ function structure(): WorkStructure {
         field_values: {},
         excluded: false,
         nodes: [
-          node("op-1", "operation", 320),
+          node("op-1", "operation", operationWidth),
           node("decision-1", "decision"),
           node("result-1", "result"),
         ],
@@ -90,15 +90,14 @@ function structure(): WorkStructure {
   };
 }
 
-function renderCanvas(): {
-  onResizeNode: ReturnType<typeof vi.fn>;
-  flowNodes: () => Array<Record<string, unknown>>;
-} {
-  const onResizeNode = vi.fn();
+function canvasElement(
+  structureValue: WorkStructure,
+  onResizeNode: (nodeId: string, width: number) => void,
+) {
   const noop = vi.fn();
-  render(
+  return (
     <InspectionWorkCanvas
-      structure={structure()}
+      structure={structureValue}
       testItemId="6.1.1"
       judgment={{ result: "pass", missing: [] }}
       fieldErrors={{}}
@@ -151,12 +150,24 @@ function renderCanvas(): {
       completionBlocked={false}
       locked={false}
       onReopenInspection={noop}
-    />,
+    />
   );
+}
+
+function renderCanvas(structureValue: WorkStructure = structure()): {
+  onResizeNode: ReturnType<typeof vi.fn>;
+  flowNodes: () => Array<Record<string, unknown>>;
+  rerender: (next: WorkStructure) => void;
+} {
+  const onResizeNode = vi.fn();
+  const view = render(canvasElement(structureValue, onResizeNode));
   return {
     onResizeNode,
     flowNodes: () =>
       (capturedFlow.current?.["nodes"] as Array<Record<string, unknown>> | undefined) ?? [],
+    rerender: (next: WorkStructure) => {
+      view.rerender(canvasElement(next, onResizeNode));
+    },
   };
 }
 
@@ -182,6 +193,28 @@ describe("節點寬度拖曳（票 04）", () => {
     fireEvent.click(screen.getByTestId("resize-end-op-1"));
     expect(canvas.onResizeNode).toHaveBeenCalledTimes(1);
     expect(canvas.onResizeNode).toHaveBeenCalledWith("op-1", 360);
+  });
+
+  it("復原後寬度回到儲存結構的值，重做再套用調整後寬度", () => {
+    resizeHarness.nextWidth = 360;
+    const canvas = renderCanvas();
+
+    fireEvent.click(screen.getByTestId("resize-live-op-1"));
+    fireEvent.click(screen.getByTestId("resize-end-op-1"));
+    canvas.rerender(structure(360));
+    let operation = canvas.flowNodes().find((entry) => entry["id"] === "op-1");
+    expect((operation?.["style"] as Record<string, unknown> | undefined)?.["width"]).toBe(360);
+
+    // Undo restores the saved structure; the width must follow it rather than
+    // the width cache left behind by the drag.
+    canvas.rerender(structure(320));
+    operation = canvas.flowNodes().find((entry) => entry["id"] === "op-1");
+    expect((operation?.["style"] as Record<string, unknown> | undefined)?.["width"]).toBe(320);
+
+    // Redo applies the resized structure again.
+    canvas.rerender(structure(360));
+    operation = canvas.flowNodes().find((entry) => entry["id"] === "op-1");
+    expect((operation?.["style"] as Record<string, unknown> | undefined)?.["width"]).toBe(360);
   });
 
   it("拖曳超出範圍時停在 200 到 480 之間", () => {
