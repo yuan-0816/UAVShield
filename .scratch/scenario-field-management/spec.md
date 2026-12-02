@@ -1,6 +1,6 @@
 # 情境專用欄位管理
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 

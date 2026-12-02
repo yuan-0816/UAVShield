@@ -6,7 +6,7 @@
 
 **Touches:** 欄位管理讀取模型（後端）、欄位面板（前端）、欄位面板測試、瀏覽器流程
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 欄位管理回應包含每個參與中情境的專用欄位，順序與專案儲存的情境順序一致。
 - [ ] 沒有欄位的情境仍會回傳一筆空清單，面板因此顯示該情境區塊與「新增情境專用欄位」。
@@ -116,3 +116,5 @@ cd frontend; $env:PLAYWRIGHT_PORT="8138"; pnpm exec playwright test e2e/formal-i
 ## Comments
 
 2026-12-03：使用者確認情境專用欄位沒有管理畫面後建立。後端讀取模型目前只填 `common_fields`，前端面板已有情境區塊但永遠收不到資料。
+
+2026-12-03：合併並驗證通過（後端 62、前端欄位面板 17、tsc、build、lint），標為 resolved。
