@@ -688,6 +688,29 @@ describe("插入欄位與就地新增", () => {
     expect(within(stepNode).getAllByRole("button", { name: /欄位引用：序號/ })).toHaveLength(1);
   });
 
+  it("在節點文字輸入 / 開啟選單，選取後移除 / 並在該位置插入引用", async () => {
+    const api = mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const stepNode = await waitFor(() => nodeOf("step-1"));
+    const editor = within(stepNode).getByRole("textbox", { name: "操作內容" });
+    editor.focus();
+    await user.clear(editor);
+    await user.type(editor, "查驗 /");
+
+    const menu = await screen.findByRole("menu", { name: "插入欄位或圖號" });
+    await user.click(within(menu).getByRole("menuitem", { name: "序號" }));
+
+    await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
+    const steps = api.putBodies[api.putBodies.length - 1]?.[
+      "common_steps"
+    ] as InspectionCanvasNode[];
+    expect(steps[0]?.text).toBe(`查驗 ${token("field-2")}`);
+    expect(within(stepNode).queryByRole("menu", { name: "插入欄位或圖號" })).toBeNull();
+  });
+
   it("情境節點就地新增情境專用欄位，空白名稱顯示錯誤後成功建立並插入", async () => {
     const api = mockInspectionApi();
     const user = userEvent.setup();

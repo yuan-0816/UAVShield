@@ -498,7 +498,7 @@ describe("報告圖組", () => {
       ).toBe(true),
     );
 
-    await user.click(within(nodeOf("step-1")).getByRole("button", { name: "插入欄位" }));
+    await user.click(within(nodeOf("step-1")).getByRole("button", { name: "插入圖號" }));
     await user.click(await screen.findByRole("menuitem", { name: "共用步驟 1 的圖組 1" }));
     await waitFor(() =>
       expect(
@@ -541,9 +541,9 @@ describe("報告圖組", () => {
     await openWork(user);
     const node = within(nodeOf("step-1"));
 
-    await user.click(node.getByRole("button", { name: "插入欄位" }));
+    await user.click(node.getByRole("button", { name: "插入圖號" }));
     await user.click(await screen.findByRole("menuitem", { name: "圖 6.1.1-1" }));
-    await user.click(node.getByRole("button", { name: "插入欄位" }));
+    await user.click(node.getByRole("button", { name: "插入圖號" }));
     await user.click(await screen.findByRole("menuitem", { name: "圖 6.1.1-2" }));
 
     const editor = node.getByRole("textbox", { name: "操作內容" });

@@ -82,6 +82,54 @@ export type StepTextEditorProps = {
   onCreateField: (scope: FieldValueScope, name: string) => Promise<string>;
 };
 
+/** One row of the slash menu: a field, a figure or a create-field action. */
+type InsertEntry = {
+  key: string;
+  label: string;
+  select: () => void;
+};
+
+type SlashMenuState = {
+  left: number;
+  top: number;
+};
+
+/** Slash opens only at a paragraph start or after whitespace. */
+function slashTriggered(instance: Editor): boolean {
+  const { selection } = instance.state;
+  if (!selection.empty) {
+    return false;
+  }
+  const { $from } = selection;
+  if ($from.parent.type.name !== "paragraph") {
+    return false;
+  }
+  const text = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
+  if (!text.endsWith("/")) {
+    return false;
+  }
+  const before = text.length > 1 ? (text[text.length - 2] ?? "") : "";
+  return before === "" || /\s/.test(before);
+}
+
+/** Same rule used when removing a clicked slash: only the authored slash goes. */
+function slashRemovable(instance: Editor): boolean {
+  const { selection } = instance.state;
+  if (!selection.empty) {
+    return false;
+  }
+  const { $from } = selection;
+  if ($from.parent.type.name !== "paragraph") {
+    return false;
+  }
+  const text = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
+  if (!text.endsWith("/")) {
+    return false;
+  }
+  const before = text.length > 1 ? (text[text.length - 2] ?? "") : "";
+  return before === "" || /\s/.test(before);
+}
+
 export function StepTextEditor({
   text,
   label,
@@ -98,6 +146,8 @@ export function StepTextEditor({
 }: StepTextEditorProps) {
   const { t } = useTranslation();
   const editorRef = useRef<Editor | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const slashMenuRef = useRef<HTMLDivElement | null>(null);
   const textRef = useRef(text);
   const callbacksRef = useRef({ onEdit, onCommit });
   const composingRef = useRef(false);
@@ -106,6 +156,11 @@ export function StepTextEditor({
   const [createName, setCreateName] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [slash, setSlash] = useState<SlashMenuState | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const slashOpenRef = useRef(false);
+  const slashIndexRef = useRef(0);
+  const slashEntriesRef = useRef<InsertEntry[]>([]);
 
   useEffect(() => {
     textRef.current = text;
@@ -193,6 +248,58 @@ export function StepTextEditor({
     return true;
   }
 
+  /** Where the inline slash menu should appear, relative to this editor. */
+  function slashMenuPosition(instance: Editor): SlashMenuState {
+    const container = containerRef.current;
+    const rect = container?.getBoundingClientRect();
+    try {
+      const coords = instance.view.coordsAtPos(instance.state.selection.from);
+      return {
+        left: Math.max(0, coords.left - (rect?.left ?? 0)),
+        top: Math.max(0, coords.bottom - (rect?.top ?? 0) + 4),
+      };
+    } catch {
+      return { left: 0, top: container?.clientHeight ?? 0 };
+    }
+  }
+
+  function moveSlashSelection(delta: number): void {
+    setSlashIndex((current) => {
+      const count = slashEntriesRef.current.length;
+      if (count === 0) {
+        return 0;
+      }
+      return (current + delta + count) % count;
+    });
+  }
+
+  /** Up/Down/Enter/Esc belong to the slash menu while it is open. */
+  function handleEditorKeyDown(view: EditorView, event: KeyboardEvent): boolean {
+    if (slashOpenRef.current) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSlash(null);
+        return true;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        moveSlashSelection(event.key === "ArrowDown" ? 1 : -1);
+        return true;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const entry = slashEntriesRef.current[slashIndexRef.current];
+        if (entry === undefined) {
+          setSlash(null);
+        } else {
+          chooseSlashEntry(entry);
+        }
+        return true;
+      }
+    }
+    return handleAtomKeyDown(view, event);
+  }
+
   const editor = useEditor({
     extensions: STEP_TEXT_EXTENSIONS,
     content: stepTextToDoc(text),
@@ -206,7 +313,7 @@ export function StepTextEditor({
         "data-placeholder": placeholder,
         spellcheck: "false",
       },
-      handleKeyDown: handleAtomKeyDown,
+      handleKeyDown: handleEditorKeyDown,
       handlePaste,
       // The node grows with its content (no internal scrolling), so ProseMirror
       // never needs to measure and scroll the caret into view.
@@ -225,6 +332,14 @@ export function StepTextEditor({
           return false;
         },
       },
+    },
+    onUpdate: ({ editor: instance }) => {
+      if (!slashTriggered(instance)) {
+        setSlash(null);
+        return;
+      }
+      setSlashIndex(0);
+      setSlash(slashMenuPosition(instance));
     },
     onBlur: () => {
       if (composingRef.current) {
@@ -256,6 +371,25 @@ export function StepTextEditor({
     editor.commands.setContent(stepTextToDoc(text), { emitUpdate: false });
   }, [editor, text]);
 
+  // The editor blurs before a menu item's click reaches React, so the menu
+  // stays open across that blur and closes on an outside mousedown instead.
+  useEffect(() => {
+    if (slash === null) {
+      return;
+    }
+    function handleOutside(event: MouseEvent): void {
+      const target = event.target;
+      if (target instanceof Node && slashMenuRef.current?.contains(target)) {
+        return;
+      }
+      setSlash(null);
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+    };
+  }, [slash]);
+
   function insertField(fieldId: string): void {
     const instance = editorRef.current;
     if (instance === null) {
@@ -274,12 +408,54 @@ export function StepTextEditor({
     if (instance === null) {
       return;
     }
+    let chain = instance.chain().focus();
+    const { selection } = instance.state;
+    if (selection.empty) {
+      const { $from } = selection;
+      // The figure atom renders "如圖"; if the author typed it already (with
+      // optional trailing spaces), remove that copy so the sentence never
+      // reads "如圖如圖6.2.1-1".
+      const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
+      const typedPrefix = /如圖[ \t\u00a0\u3000]*$/.exec(textBefore);
+      if (typedPrefix !== null) {
+        chain = chain.deleteRange({
+          from: $from.pos - typedPrefix[0].length,
+          to: $from.pos,
+        });
+      }
+    }
+    chain.insertContent({ type: STEP_TEXT_FIGURE_NODE, attrs: { groupId } }).run();
+    emitAndSave();
+  }
+
+  /** Remove only the authored slash that opened the inline menu. */
+  function removeSlash(): void {
+    const instance = editorRef.current;
+    if (instance === null || !slashRemovable(instance)) {
+      return;
+    }
+    const from = instance.state.selection.from;
     instance
       .chain()
       .focus()
-      .insertContent({ type: STEP_TEXT_FIGURE_NODE, attrs: { groupId } })
+      .deleteRange({ from: from - 1, to: from })
       .run();
-    emitAndSave();
+  }
+
+  function chooseSlashEntry(entry: InsertEntry): void {
+    setSlash(null);
+    removeSlash();
+    entry.select();
+  }
+
+  function beginCreateField(scope: "common" | "scenario"): void {
+    setCreateName("");
+    setCreateError(null);
+    if (scope === "scenario" && fieldContext.scenarioId !== null) {
+      setCreateScope({ kind: "scenario", scenarioId: fieldContext.scenarioId });
+      return;
+    }
+    setCreateScope({ kind: "common" });
   }
 
   function handleMenuKey(key: string): void {
@@ -291,13 +467,11 @@ export function StepTextEditor({
       insertFigure(key.slice("figure:".length));
       return;
     }
-    setCreateName("");
-    setCreateError(null);
-    if (key === "create-scenario" && fieldContext.scenarioId !== null) {
-      setCreateScope({ kind: "scenario", scenarioId: fieldContext.scenarioId });
+    if (key === "create-scenario") {
+      beginCreateField("scenario");
       return;
     }
-    setCreateScope({ kind: "common" });
+    beginCreateField("common");
   }
 
   function handleCreateCancel(): void {
@@ -334,34 +508,82 @@ export function StepTextEditor({
     }
   }
 
-  const figureMenuItems = (figureContext?.options ?? []).map((option) => ({
+  const fieldInsertEntries: InsertEntry[] = fieldContext.options.map((option) => ({
+    key: `field:${option.field_id}`,
+    label: option.name,
+    select: () => insertField(option.field_id),
+  }));
+  const figureInsertEntries: InsertEntry[] = (figureContext?.options ?? []).map((option) => ({
     key: `figure:${option.group_id}`,
     label: option.label,
+    select: () => insertFigure(option.group_id),
   }));
-  const menuItems: NonNullable<MenuProps["items"]> = [
+  const createInsertEntries: InsertEntry[] = [
+    {
+      key: "create-common",
+      label: t("inspectionWork.fields.createCommon"),
+      select: () => beginCreateField("common"),
+    },
+    ...(fieldContext.allowCreateScenario
+      ? [
+          {
+            key: "create-scenario",
+            label: t("inspectionWork.fields.createScenario"),
+            select: () => beginCreateField("scenario"),
+          },
+        ]
+      : []),
+  ];
+  const slashEntries = [...fieldInsertEntries, ...figureInsertEntries, ...createInsertEntries];
+
+  useEffect(() => {
+    slashEntriesRef.current = slashEntries;
+    slashIndexRef.current = slashIndex;
+    slashOpenRef.current = slash !== null;
+  });
+
+  const fieldMenuItems: NonNullable<MenuProps["items"]> = [
     ...fieldContext.options.map((option) => ({
       key: `field:${option.field_id}`,
       label: option.name,
     })),
-    ...(figureMenuItems.length > 0
-      ? [
-          { type: "divider" as const },
-          {
-            type: "group" as const,
-            label: t("inspectionWork.figures.insertReference"),
-            children: figureMenuItems,
-          },
-        ]
-      : []),
     { type: "divider" },
     { key: "create-common", label: t("inspectionWork.fields.createCommon") },
     ...(fieldContext.allowCreateScenario
       ? [{ key: "create-scenario", label: t("inspectionWork.fields.createScenario") }]
       : []),
   ];
+  const figureMenuItems: NonNullable<MenuProps["items"]> = figureInsertEntries.map((entry) => ({
+    key: entry.key,
+    label: entry.label,
+  }));
+  const figureDropdownItems: NonNullable<MenuProps["items"]> =
+    figureMenuItems.length > 0
+      ? figureMenuItems
+      : [{ key: "no-figures", label: t("inspectionWork.figures.emptyOptions"), disabled: true }];
+
+  function renderSlashEntry(entry: InsertEntry): React.ReactNode {
+    const active = slashEntries.indexOf(entry) === slashIndex;
+    return (
+      <button
+        key={entry.key}
+        type="button"
+        role="menuitem"
+        tabIndex={-1}
+        className={`inspection-step-text__slash-item${
+          active ? " inspection-step-text__slash-item--active" : ""
+        }`}
+        aria-current={active ? "true" : undefined}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => chooseSlashEntry(entry)}
+      >
+        {entry.label}
+      </button>
+    );
+  }
 
   return (
-    <div className="inspection-canvas-node__content">
+    <div ref={containerRef} className="inspection-canvas-node__content">
       <StepTextAtomProvider
         value={{
           fields: fieldContext,
@@ -374,20 +596,65 @@ export function StepTextEditor({
       >
         <EditorContent editor={editor} />
       </StepTextAtomProvider>
-      <Dropdown
-        trigger={["click"]}
-        disabled={blocked}
-        menu={{ items: menuItems, onClick: ({ key }) => handleMenuKey(key) }}
-      >
-        <Button
-          size="small"
-          disabled={blocked}
-          className="nodrag"
-          aria-label={t("inspectionWork.fields.insert")}
+      {slash !== null && (
+        <div
+          ref={slashMenuRef}
+          className="inspection-step-text__slash-menu"
+          role="menu"
+          aria-label={t("inspectionWork.fields.slashMenuLabel")}
+          style={{ left: slash.left, top: slash.top }}
+          onMouseDown={(event) => event.preventDefault()}
         >
-          {t("inspectionWork.fields.insert")}
-        </Button>
-      </Dropdown>
+          {fieldInsertEntries.length > 0 && (
+            <div className="inspection-step-text__slash-heading" role="presentation">
+              {t("inspectionWork.fields.slashFieldsGroup")}
+            </div>
+          )}
+          {fieldInsertEntries.map(renderSlashEntry)}
+          {figureInsertEntries.length > 0 && (
+            <div className="inspection-step-text__slash-heading" role="presentation">
+              {t("inspectionWork.figures.slashFiguresGroup")}
+            </div>
+          )}
+          {figureInsertEntries.map(renderSlashEntry)}
+          <div className="inspection-step-text__slash-heading" role="presentation">
+            {t("inspectionWork.fields.slashCreateGroup")}
+          </div>
+          {createInsertEntries.map(renderSlashEntry)}
+        </div>
+      )}
+      <div className="inspection-step-text__actions">
+        <Dropdown
+          trigger={["click"]}
+          disabled={blocked}
+          menu={{ items: fieldMenuItems, onClick: ({ key }) => handleMenuKey(key) }}
+        >
+          <Button
+            size="small"
+            disabled={blocked}
+            className="nodrag"
+            aria-label={t("inspectionWork.fields.insert")}
+          >
+            {t("inspectionWork.fields.insert")}
+          </Button>
+        </Dropdown>
+        {figureContext !== null && (
+          <Dropdown
+            trigger={["click"]}
+            disabled={blocked}
+            menu={{ items: figureDropdownItems, onClick: ({ key }) => handleMenuKey(key) }}
+          >
+            <Button
+              size="small"
+              disabled={blocked}
+              className="nodrag"
+              aria-label={t("inspectionWork.figures.insert")}
+            >
+              {t("inspectionWork.figures.insert")}
+            </Button>
+          </Dropdown>
+        )}
+      </div>
       <Modal
         open={createScope !== null}
         title={t("inspectionWork.fields.createTitle")}

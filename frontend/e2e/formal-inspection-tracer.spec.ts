@@ -659,16 +659,43 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await saveAfter(page, () => buttonRadioOption(operations, "雙欄").click());
   await fitCanvas(page);
   await expect(operations.locator(".inspection-figure__number")).toHaveText("圖 6.1.1-1");
-  await operations.getByRole("button", { name: "插入欄位" }).click();
+  // 按鈕列插入圖號前先手動輸入「如圖」：插入後不得出現「如圖如圖」。
+  await entryText.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText("如圖");
+  await saveAfter(page, () => entryText.blur());
+  await expect(operations.getByRole("button", { name: "插入圖號" })).toBeVisible();
+  await operations.getByRole("button", { name: "插入圖號" }).click();
   await saveAfter(page, () => openMenu(page).getByText("圖 6.1.1-1", { exact: true }).click());
+  await expect(entryText).not.toContainText("如圖如圖");
   await expect(operations.locator(".inspection-figure-token__prefix")).toHaveText("如圖");
   await expect(operations.locator(".inspection-figure-token__label")).toHaveText("6.1.1-1");
   await expect(entryText).toContainText("如圖6.1.1-1");
 
+  // `/` 選單：一般文字不觸發，行首或空白後才開啟；鍵盤可操作。
+  await entryText.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" 1/2");
+  const slashMenu = page.getByRole("menu", { name: "插入欄位或圖號" });
+  await expect(slashMenu).toHaveCount(0);
+  for (let index = 0; index < 4; index += 1) {
+    await page.keyboard.press("Backspace");
+  }
+  await page.keyboard.insertText(" /");
+  await expect(slashMenu).toBeVisible();
+  await expect(slashMenu.getByRole("menuitem", { name: "圖 6.1.1-1", exact: true })).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Escape");
+  await expect(slashMenu).toHaveCount(0);
+  await page.keyboard.press("Backspace");
+  await page.keyboard.insertText("/");
+  await expect(slashMenu).toBeVisible();
+  await saveAfter(page, () =>
+    slashMenu.getByRole("menuitem", { name: "圖 6.1.1-1", exact: true }).click(),
+  );
+
   // 相鄰圖號合併：尾端再插入同一圖組，如圖只出現一次，「、」由系統補上。
-  await entryText.press("End");
-  await operations.getByRole("button", { name: "插入欄位" }).click();
-  await saveAfter(page, () => openMenu(page).getByText("圖 6.1.1-1", { exact: true }).click());
   await expect(operations.locator(".inspection-figure-token")).toHaveCount(2);
   await expect(operations.locator(".inspection-figure-token__prefix")).toHaveCount(1);
   await expect(operations.locator(".inspection-figure-token__separator")).toHaveText("、");
