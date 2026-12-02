@@ -382,4 +382,25 @@ describe("畫布自動排列同層頂端對齊（票 23）", () => {
       }
     }
   });
+
+  it("尚未量測時以儲存寬度排列，寬節點不與後續層重疊（票 04）", async () => {
+    const structure = structureOf(
+      scenarioOf({
+        scenario_id: "scenario-1",
+        nodes: [{ ...operation("entry", "開始"), width: 460 }, result("done")],
+        connections: [link("c1", "entry", "done")],
+      }),
+    );
+    const positions = await layoutWorkStructure(structure, {
+      kind: "scenario",
+      scenarioId: "scenario-1",
+    });
+
+    const entry = positions["entry"];
+    const done = positions["done"];
+    expect(entry).toBeDefined();
+    expect(done).toBeDefined();
+    if (entry === undefined || done === undefined) return;
+    expect(done.x).toBeGreaterThanOrEqual(entry.x + 460 + CANVAS_LAYOUT.columnGap);
+  });
 });

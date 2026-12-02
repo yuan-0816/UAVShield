@@ -1633,6 +1633,38 @@ body {
   background: #f6f8fa;
 }
 
+/* Bottom-right width handle: visible square grip, width-only resize (ticket 04). */
+.inspection-canvas-node__resizer {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #ffffff;
+  border-radius: 3px;
+  background: var(--teal);
+  box-shadow: 0 0 0 1px rgb(25 44 55 / 28%);
+  z-index: 2;
+}
+
+.inspection-canvas-node__resizer-grip {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Live width readout while dragging; pointer events stay with the handle. */
+.inspection-canvas-node__width {
+  position: absolute;
+  right: 0;
+  bottom: 16px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgb(25 44 55 / 88%);
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 /* One rich text sentence per node: the sentence is the report output. */
 .inspection-canvas-node__content {
   position: relative;

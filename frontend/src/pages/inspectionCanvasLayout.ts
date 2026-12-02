@@ -141,6 +141,32 @@ export const SYSTEM_START_ID = "system-start";
 export const SYSTEM_FINAL_ID = "system-final";
 export const ADD_COMMON_STEP_ID = "system-add-common-step";
 
+/** Resizable node width bounds shared by the canvas UI and the backend (ticket 04). */
+export const NODE_WIDTH_MIN = 200;
+export const NODE_WIDTH_MAX = 480;
+
+/** Clamp a requested width into the editable range. */
+export function clampNodeWidth(width: number): number {
+  if (!Number.isFinite(width)) {
+    return NODE_WIDTH_MIN;
+  }
+  return Math.min(NODE_WIDTH_MAX, Math.max(NODE_WIDTH_MIN, Math.round(width)));
+}
+
+/** Width of one node: its saved width when present, else the kind's default.
+
+  Decision nodes always keep their fixed width; only operation, result and
+  shared-step nodes can be resized (ticket 04).
+  */
+export function nodeWidth(node: InspectionCanvasNode): number {
+  if (node.kind === "decision") {
+    return CANVAS_LAYOUT.decision.width;
+  }
+  const fallback =
+    node.kind === "result" ? CANVAS_LAYOUT.result.width : CANVAS_LAYOUT.operation.width;
+  return node.width === null || node.width === undefined ? fallback : clampNodeWidth(node.width);
+}
+
 /** First content row starts below the scenario title bar plus the fixed padding. */
 export const SCENARIO_CONTENT_TOP = CANVAS_LAYOUT.scenarioHeader + CANVAS_LAYOUT.scenarioPadding;
 
@@ -170,14 +196,23 @@ export function figureBlockHeight(node: InspectionCanvasNode): number {
   return height + CANVAS_LAYOUT.figureGroupGap;
 }
 
-/** Fixed size used by layout math for one inner node of the given kind. */
+/** Fixed size used by layout math for one inner node of the given kind.
+
+  `width` is the saved width of a resizable node; omitted falls back to the
+  kind's default. Decision nodes ignore it and stay fixed (ticket 04).
+  */
 export function nodeSize(
   kind: InspectionCanvasNode["kind"],
   optionCount = 0,
   figureHeight = 0,
+  width?: number | null,
 ): CanvasSize {
   if (kind === "result") {
-    return CANVAS_LAYOUT.result;
+    return {
+      width:
+        width === undefined || width === null ? CANVAS_LAYOUT.result.width : clampNodeWidth(width),
+      height: CANVAS_LAYOUT.result.height,
+    };
   }
   if (kind === "decision") {
     return {
@@ -189,15 +224,31 @@ export function nodeSize(
     };
   }
   const base = CANVAS_LAYOUT.operation;
-  return { width: base.width, height: base.height + figureHeight };
+  return {
+    width: width === undefined || width === null ? base.width : clampNodeWidth(width),
+    height: base.height + figureHeight,
+  };
 }
 
-/** Default in-frame position for a node without a saved position. */
-export function defaultNodePosition(index: number): CanvasPoint {
+/** Default in-frame position for a node without a saved position.
+
+  Earlier nodes reserve their real widths so a widened neighbour never makes
+  the next default-position node overlap it (ticket 04).
+  */
+export function defaultNodePosition(index: number, nodes?: InspectionCanvasNode[]): CanvasPoint {
+  let x = CANVAS_LAYOUT.scenarioPadding;
+  if (nodes === undefined) {
+    x += index * (CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.nodeGap);
+  } else {
+    for (let position = 0; position < index; position += 1) {
+      const previous = nodes[position];
+      if (previous !== undefined) {
+        x += nodeWidth(previous) + CANVAS_LAYOUT.nodeGap;
+      }
+    }
+  }
   return {
-    x:
-      CANVAS_LAYOUT.scenarioPadding +
-      index * (CANVAS_LAYOUT.operation.width + CANVAS_LAYOUT.nodeGap),
+    x,
     y: CANVAS_LAYOUT.scenarioHeader + CANVAS_LAYOUT.scenarioPadding,
   };
 }
@@ -216,7 +267,7 @@ export function innerNodePosition(
   return {
     point:
       stored === null || stored === undefined
-        ? defaultNodePosition(index)
+        ? defaultNodePosition(index, nodes)
         : { x: stored.x, y: stored.y },
     index: index < 0 ? 0 : index,
   };
@@ -373,7 +424,7 @@ function placeScenario(
     nodes[node.node_id] = point;
     const size =
       options.nodeSizes?.[node.node_id] ??
-      nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node));
+      nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node), nodeWidth(node));
     rects[node.node_id] = { position: point, size };
     contentRight = Math.max(contentRight, point.x + size.width);
     contentBottom = Math.max(contentBottom, point.y + size.height);
@@ -384,27 +435,46 @@ function placeScenario(
   return { origin, size: frameSizeFor(contentRight, contentBottom), nodes };
 }
 
-function flowEndXOf(steps: InspectionCanvasNode[]): number {
-  return steps.length > 0
-    ? CANVAS_LAYOUT.start.width +
-        CANVAS_LAYOUT.columnGap +
-        (steps.length - 1) * (CANVAS_LAYOUT.step.width + CANVAS_LAYOUT.stepGap) +
-        CANVAS_LAYOUT.step.width
-    : CANVAS_LAYOUT.start.width;
+/** Right edge of the shared-step row. Each step reserves its real width so a
+  widened step pushes the next step and the scenario column right (ticket 04). */
+function stepWidthOf(step: InspectionCanvasNode, options: CanvasLayoutOptions): number {
+  const measured = options.nodeSizes?.[step.node_id]?.width;
+  return measured !== undefined && measured > 0 ? measured : nodeWidth(step);
+}
+
+function flowEndXOf(steps: InspectionCanvasNode[], options: CanvasLayoutOptions = {}): number {
+  if (steps.length === 0) {
+    return CANVAS_LAYOUT.start.width;
+  }
+  let x = CANVAS_LAYOUT.start.width + CANVAS_LAYOUT.columnGap;
+  steps.forEach((step, index) => {
+    x += stepWidthOf(step, options);
+    if (index < steps.length - 1) {
+      x += CANVAS_LAYOUT.stepGap;
+    }
+  });
+  return x;
 }
 
 /** Left edge of the scenario column before any leftward growth (ticket 08). */
-export function scenarioColumnX(structure: WorkStructure): number {
-  const flowEndX = flowEndXOf(structure.common_steps);
+export function scenarioColumnX(
+  structure: WorkStructure,
+  options: CanvasLayoutOptions = {},
+): number {
+  const flowEndX = flowEndXOf(structure.common_steps, options);
   return structure.common_steps.length === 0
     ? flowEndX + CANVAS_LAYOUT.columnGap + CANVAS_LAYOUT.addEntry.width + CANVAS_LAYOUT.columnGap
     : flowEndX + CANVAS_LAYOUT.columnGap;
 }
 
 /** Smallest absolute x a scenario node may reach once the left gap is used up. */
-export function clampScenarioNodeX(structure: WorkStructure, x: number): number {
+export function clampScenarioNodeX(
+  structure: WorkStructure,
+  x: number,
+  options: CanvasLayoutOptions = {},
+): number {
   return Math.max(
-    scenarioColumnX(structure) - CANVAS_LAYOUT.columnGap + CANVAS_LAYOUT.scenarioPadding,
+    scenarioColumnX(structure, options) - CANVAS_LAYOUT.columnGap + CANVAS_LAYOUT.scenarioPadding,
     x,
   );
 }
@@ -431,7 +501,7 @@ function scenarioDraggedLeft(
   for (const node of scenario.nodes) {
     const size =
       options.nodeSizes?.[node.node_id] ??
-      nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node));
+      nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node), nodeWidth(node));
     const dragged = drag[node.node_id];
     const position =
       dragged === undefined
@@ -484,7 +554,7 @@ export function scenarioColumnShift(
   if (scenarios.length === 0) {
     return { left: 0 };
   }
-  const scenarioX = scenarioColumnX(structure);
+  const scenarioX = scenarioColumnX(structure, options);
   // First measure the unshifted column to learn how far dragged content reaches
   // outside the left padding, then move the whole column by that amount.
   const preliminary = stackPlacements(scenarios, scenarioX, 0, options);
@@ -509,12 +579,18 @@ export function buildCanvasLayout(
 ): CanvasLayout {
   const { common_steps: steps } = structure;
   const scenarios = participatingScenarios(structure.scenarios);
-  const stepX = (index: number): number =>
-    CANVAS_LAYOUT.start.width +
-    CANVAS_LAYOUT.columnGap +
-    index * (CANVAS_LAYOUT.step.width + CANVAS_LAYOUT.stepGap);
-  const flowEndX = flowEndXOf(steps);
-  const scenarioX = scenarioColumnX(structure);
+  const stepX = (index: number): number => {
+    let x = CANVAS_LAYOUT.start.width + CANVAS_LAYOUT.columnGap;
+    for (let position = 0; position < index; position += 1) {
+      const step = steps[position];
+      if (step !== undefined) {
+        x += stepWidthOf(step, options) + CANVAS_LAYOUT.stepGap;
+      }
+    }
+    return x;
+  };
+  const flowEndX = flowEndXOf(steps, options);
+  const scenarioX = scenarioColumnX(structure, options);
 
   const baseShift = scenarioColumnShift(structure, options);
   const drag = options.dragPositions ?? {};

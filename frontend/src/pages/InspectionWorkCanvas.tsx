@@ -3,6 +3,7 @@ import {
   EdgeLabelRenderer,
   Handle,
   MarkerType,
+  NodeResizeControl,
   Panel,
   Position,
   ReactFlow,
@@ -37,6 +38,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import type {
+  InspectionCanvasNode,
   InspectionFieldDefinition,
   InspectionFigureGroup,
   InspectionResultType,
@@ -47,10 +49,14 @@ import {
   buildCanvasLayout,
   buildInnerEdges,
   CANVAS_LAYOUT,
+  clampNodeWidth,
   clampScenarioNodeX,
   clampScenarioNodeY,
   figureBlockHeight,
+  NODE_WIDTH_MAX,
+  NODE_WIDTH_MIN,
   nodeSize,
+  nodeWidth,
   participatingScenarios,
   scenarioColumnShift,
   SYSTEM_FINAL_ID,
@@ -112,16 +118,26 @@ type TextEditData = {
   onCreateField: (scope: FieldValueScope, name: string) => Promise<string>;
 };
 
-type StepData = TextEditData & {
-  index: number;
-  figureContext: FigureContext;
-  figureTarget: FigureTarget;
-  figureGroups: InspectionFigureGroup[];
-  /** Flow problems drawn on this node while editing (ticket 08). */
-  errors: string[];
-  onAddNext: () => void;
-  onDelete: () => void;
+type WidthResizeData = {
+  /** Stable node id addressed by the committed width command (ticket 04). */
+  nodeId: string;
+  /** Current effective width in canvas units (ticket 04). */
+  width: number;
+  /** Live resize and commit; `commit` marks the released gesture. */
+  onResizeWidth: (width: number, commit: boolean) => void;
 };
+
+type StepData = TextEditData &
+  WidthResizeData & {
+    index: number;
+    figureContext: FigureContext;
+    figureTarget: FigureTarget;
+    figureGroups: InspectionFigureGroup[];
+    /** Flow problems drawn on this node while editing (ticket 08). */
+    errors: string[];
+    onAddNext: () => void;
+    onDelete: () => void;
+  };
 
 type ScenarioData = {
   index: number;
@@ -146,24 +162,26 @@ type ScenarioData = {
   onMoveDown: () => void;
 };
 
-type OperationData = TextEditData & {
-  isEntry: boolean;
-  figureContext: FigureContext;
-  figureTarget: FigureTarget;
-  figureGroups: InspectionFigureGroup[];
-  pathState: PathState;
-  errors: string[];
-  menuItems: AddMenuItem[];
-  onAdd: (key: string) => void;
-  onDelete: () => void;
-};
+type OperationData = TextEditData &
+  WidthResizeData & {
+    isEntry: boolean;
+    figureContext: FigureContext;
+    figureTarget: FigureTarget;
+    figureGroups: InspectionFigureGroup[];
+    pathState: PathState;
+    errors: string[];
+    menuItems: AddMenuItem[];
+    onAdd: (key: string) => void;
+    onDelete: () => void;
+  };
 
-type ResultData = TextEditData & {
-  resultType: InspectionResultType | null;
-  pathState: PathState;
-  errors: string[];
-  onDelete: () => void;
-};
+type ResultData = TextEditData &
+  WidthResizeData & {
+    resultType: InspectionResultType | null;
+    pathState: PathState;
+    errors: string[];
+    onDelete: () => void;
+  };
 
 type DecisionOptionView = { option_id: string; text: string };
 
@@ -373,6 +391,45 @@ function InnerHandles({ source, connectable = true }: { source: boolean; connect
   );
 }
 
+/** Bottom-right width handle for operation, result and shared-step nodes.
+
+  Only the width changes; height stays content-driven. The live label shows the
+  width while dragging, and the released width is committed as one canvas
+  command through the page's existing auto-save path (ticket 04).
+  */
+function NodeWidthResizer({ data }: { data: WidthResizeData }) {
+  const { t } = useTranslation();
+  const [liveWidth, setLiveWidth] = useState<number | null>(null);
+  return (
+    <>
+      <NodeResizeControl
+        nodeId={data.nodeId}
+        className="inspection-canvas-node__resizer"
+        position="bottom-right"
+        resizeDirection="horizontal"
+        minWidth={NODE_WIDTH_MIN}
+        maxWidth={NODE_WIDTH_MAX}
+        onResize={(_event, params) => {
+          const next = clampNodeWidth(params.width);
+          setLiveWidth(next);
+          data.onResizeWidth(next, false);
+        }}
+        onResizeEnd={(_event, params) => {
+          setLiveWidth(null);
+          data.onResizeWidth(clampNodeWidth(params.width), true);
+        }}
+      >
+        <span className="inspection-canvas-node__resizer-grip" aria-hidden="true" />
+      </NodeResizeControl>
+      {liveWidth !== null && (
+        <span className="inspection-canvas-node__width" role="status">
+          {t("inspectionWork.canvas.nodeWidthLive", { width: liveWidth })}
+        </span>
+      )}
+    </>
+  );
+}
+
 function StartNode() {
   const { t } = useTranslation();
   return (
@@ -448,6 +505,7 @@ function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
         </Button>
       </div>
       <NodeErrorList errors={data.errors} />
+      {!data.blocked && <NodeWidthResizer data={data} />}
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>
@@ -612,6 +670,7 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
         )}
       </div>
       <NodeErrorList errors={data.errors} />
+      {!data.blocked && <NodeWidthResizer data={data} />}
       <InnerHandles source />
     </div>
   );
@@ -651,6 +710,7 @@ function ResultNode({ data }: NodeProps<ResultFlowNode>) {
         </Button>
       </div>
       <NodeErrorList errors={data.errors} />
+      {!data.blocked && <NodeWidthResizer data={data} />}
       <InnerHandles source={false} />
     </div>
   );
@@ -930,6 +990,8 @@ export type InspectionWorkCanvasProps = {
   /** A Delete attempt on a scenario entry node; the page shows the header hint. */
   onEntryDeleteBlocked: () => void;
   onMoveNodes: (moves: CanvasNodeMove[]) => void;
+  /** One released width gesture: persisted as one canvas command (ticket 04). */
+  onResizeNode: (nodeId: string, width: number) => void;
   /** Session undo/redo of canvas commands; history lives in the page (ticket 09). */
   canUndo: boolean;
   canRedo: boolean;
@@ -1004,6 +1066,7 @@ function CanvasFlow({
   onDeleteSelection,
   onEntryDeleteBlocked,
   onMoveNodes,
+  onResizeNode,
   canUndo,
   canRedo,
   onUndo,
@@ -1020,6 +1083,21 @@ function CanvasFlow({
   // React Flow reports real node sizes through dimension changes; frames are
   // sized from these instead of the estimated constants (ticket 27).
   const [measuredSizes, setMeasuredSizes] = useState<Record<string, CanvasSize>>({});
+  // Live width of the node being resized. The released width is committed once
+  // through onResizeNode; this state keeps the node and its neighbours reflowing
+  // while the pointer is still down (ticket 04).
+  const [resizeWidths, setResizeWidths] = useState<Record<string, number>>({});
+  const resizeWidthOf = (node: InspectionCanvasNode): number =>
+    resizeWidths[node.node_id] ?? nodeWidth(node);
+  const changeNodeWidth = (nodeId: string, width: number, commit: boolean): void => {
+    const next = clampNodeWidth(width);
+    setResizeWidths((previous) =>
+      previous[nodeId] === next ? previous : { ...previous, [nodeId]: next },
+    );
+    if (commit) {
+      onResizeNode(nodeId, next);
+    }
+  };
   // Session-only column origin shift: while a node is dragged the live pointer
   // position drives it, and after the drop the final shift is kept so the frame
   // does not snap back to its old left edge (ticket 08). The frame top never
@@ -1588,7 +1666,7 @@ function CanvasFlow({
         const scenarioTop =
           scenario === undefined ? 0 : (layout.scenarios[scenario.scenario_id]?.y ?? 0);
         positions[change.id] = {
-          x: clampScenarioNodeX(structure, change.position.x),
+          x: clampScenarioNodeX(structure, change.position.x, { nodeSizes: measuredSizes }),
           y: clampScenarioNodeY(scenarioTop, change.position.y),
         };
       }
@@ -1753,6 +1831,7 @@ function CanvasFlow({
   });
   structure.common_steps.forEach((step, index) => {
     const id = step.node_id;
+    const width = resizeWidthOf(step);
     nodes.push({
       id,
       type: "commonStep",
@@ -1763,6 +1842,9 @@ function CanvasFlow({
         text: step.text,
         blocked: commandsBlocked,
         textBlocked: locked,
+        nodeId: id,
+        width,
+        onResizeWidth: (next: number, commit: boolean) => changeNodeWidth(id, next, commit),
         errors: nodeProblems.get(id) ?? [],
         onEdit: (text: string) => onEditText(id, text),
         onCommit: onCommitText,
@@ -1777,15 +1859,15 @@ function CanvasFlow({
         onCreateField,
       },
       zIndex: 1,
-      width: CANVAS_LAYOUT.step.width,
+      width,
       // 共用步驟排成固定線性列，位置由 buildCanvasLayout 依順序算出；拖曳
       // 只會讓節點暫時移動後又回首，因此不提供拖曳（票 35 後續回報）。
       draggable: false,
-      // US78: 固定寬度、高度依內容增高。initialHeight 只是量測前的預估值，
+      // US78: 高度依內容增高。initialHeight 只是量測前的預估值，
       // React Flow 量測到實際高度後會以 dimension change 回報（ticket 27）。
       initialHeight: CANVAS_LAYOUT.step.height + figureBlockHeight(step),
       measured: measuredSizes[id],
-      style: { width: CANVAS_LAYOUT.step.width },
+      style: { width },
     });
   });
   if (structure.common_steps.length === 0) {
@@ -1899,7 +1981,8 @@ function CanvasFlow({
     scenario.nodes.forEach((node) => {
       const id = node.node_id;
       const isEntry = scenario.nodes[0]?.node_id === id;
-      const size = nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node));
+      const width = resizeWidthOf(node);
+      const size = nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node), width);
       const pathState: PathState = scenarioPath.nodes[id] ?? "inactive";
       const base = {
         id,
@@ -1907,9 +1990,9 @@ function CanvasFlow({
         selected: selectedIds.has(id),
         className: `inspection-path--${pathState}`,
         zIndex: 1,
-        // US78: 固定寬度、高度依內容增高。寬度寫死，高度只在量測前用
-        // initialHeight 估算；量測後由 React Flow 回報的 dimension change 接管，
-        // 情境框再依實測值擴張（ticket 27）。
+        // US78: 高度依內容增高。寬度使用儲存值或該種類預設；高度只在量測前
+        // 用 initialHeight 估算，量測後由 React Flow 回報的 dimension change
+        // 接管，情境框再依實測值擴張（ticket 27、ticket 04）。
         width: size.width,
         initialHeight: size.height,
         measured: measuredSizes[id],
@@ -1923,6 +2006,9 @@ function CanvasFlow({
             text: node.text,
             blocked: commandsBlocked,
             textBlocked: locked,
+            nodeId: id,
+            width: size.width,
+            onResizeWidth: (next: number, commit: boolean) => changeNodeWidth(id, next, commit),
             resultType: node.result_type ?? null,
             pathState,
             errors: nodeProblems.get(id) ?? [],
@@ -1971,6 +2057,9 @@ function CanvasFlow({
             text: node.text,
             blocked: commandsBlocked,
             textBlocked: locked,
+            nodeId: id,
+            width: size.width,
+            onResizeWidth: (next: number, commit: boolean) => changeNodeWidth(id, next, commit),
             isEntry,
             pathState,
             errors: nodeProblems.get(id) ?? [],
