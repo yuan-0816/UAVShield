@@ -39,22 +39,30 @@ function figureContext(numbers: Record<string, string> = {}): FigureContext {
     options: Object.entries(numbers).map(([group_id, number]) => ({
       group_id,
       node_id: "node-1",
-      label: `圖 ${number}`,
+      label: `如圖${number}`,
     })),
     unresolved: new Set<string>(),
   } as unknown as FigureContext;
 }
+
+const defaultFigureNumbers = {
+  "group-1": "6.2.1-1",
+  "group-2": "6.2.1-2",
+  "group-3": "6.2.1-3",
+};
 
 function Harness({
   initialText,
   initialValues = {},
   onSave = () => undefined,
   label = "操作內容",
+  figures = defaultFigureNumbers,
 }: {
   initialText: string;
   initialValues?: Record<string, string>;
   onSave?: (text: string) => void;
   label?: string;
+  figures?: Record<string, string>;
 }) {
   const [text, setText] = useState(initialText);
   const textRef = useRef(text);
@@ -69,7 +77,7 @@ function Harness({
         blocked={false}
         textBlocked={false}
         fieldContext={fieldContext(values)}
-        figureContext={figureContext({ "group-1": "1" })}
+        figureContext={figureContext(figures)}
         onEdit={(next) => {
           textRef.current = next;
           setText(next);
@@ -194,10 +202,97 @@ describe("單一富文字步驟編輯器", () => {
     expect(screen.queryByRole("button", { name: /欄位引用：序號/ })).toBeNull();
   });
 
-  it("既有圖號引用仍以目前的圖號樣式顯示", async () => {
+  it("既有圖號引用顯示如圖加上目前圖號", async () => {
     render(<Harness initialText={`外觀 ${figure("group-1")}`} />);
-    const atom = await screen.findByText("圖 1");
-    expect(atom).toBeInTheDocument();
+    const editor = await editorOf();
+    await waitFor(() => expect(editor).toHaveTextContent("外觀 如圖6.2.1-1"));
+  });
+
+  it("緊鄰的兩個圖號合併成一組，如圖只出現一次、由系統補上、", async () => {
+    render(<Harness initialText={`外觀 ${figure("group-1")}${figure("group-2")}`} />);
+    const editor = await editorOf();
+    await waitFor(() => expect(editor).toHaveTextContent("外觀 如圖6.2.1-1、6.2.1-2"));
+    expect(screen.getAllByText("如圖")).toHaveLength(1);
+    expect(screen.getAllByText("、")).toHaveLength(1);
+    // The prefix and the trailing separator live in the same nowrap unit, so a
+    // line can never end with a bare "如圖" or start with "、".
+    const firstAtom = screen.getAllByRole("button", { name: /圖號引用/ })[0] as HTMLElement;
+    const host = firstAtom.closest(".inspection-step-text__figure-atom");
+    expect(host).not.toBeNull();
+    expect(host?.textContent).toBe("如圖6.2.1-1、");
+  });
+
+  it("三個以上緊鄰的圖號仍合併成一組", async () => {
+    render(
+      <Harness initialText={`${figure("group-1")}${figure("group-2")}${figure("group-3")}`} />,
+    );
+    const editor = await editorOf();
+    await waitFor(() => expect(editor).toHaveTextContent("如圖6.2.1-1、6.2.1-2、6.2.1-3"));
+    expect(screen.getAllByText("如圖")).toHaveLength(1);
+    expect(screen.getAllByText("、")).toHaveLength(2);
+  });
+
+  it("圖號之間有文字或空白時分成不同組，各自帶如圖", async () => {
+    render(<Harness initialText={`${figure("group-1")} 與 ${figure("group-2")}`} />);
+    const editor = await editorOf();
+    await waitFor(() => expect(editor).toHaveTextContent("如圖6.2.1-1 與 如圖6.2.1-2"));
+    expect(screen.getAllByText("如圖")).toHaveLength(2);
+    expect(screen.queryByText("、")).toBeNull();
+  });
+
+  it("換行也會切開圖號組", async () => {
+    render(<Harness initialText={`${figure("group-1")}\n${figure("group-2")}`} />);
+    const editor = await editorOf();
+    await waitFor(() => expect(screen.getAllByText("如圖")).toHaveLength(2));
+    expect(editor.textContent?.replace(/\s+/g, "")).toBe("如圖6.2.1-1如圖6.2.1-2");
+  });
+
+  it("刪除同組第一個圖號後，下一個自動成為開頭並顯示如圖", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText={`${figure("group-1")}${figure("group-2")}`} />);
+    await waitFor(() => expect(screen.getAllByText("如圖")).toHaveLength(1));
+    await user.click(await screen.findByRole("button", { name: /圖號引用：如圖6\.2\.1-1/ }));
+    await user.click(screen.getByRole("button", { name: "移除圖號引用" }));
+    await waitFor(() => expect(screen.getByTestId("stored").textContent).toBe(figure("group-2")));
+    expect(screen.getAllByText("如圖")).toHaveLength(1);
+    expect(
+      await screen.findByRole("button", { name: /圖號引用：如圖6\.2\.1-2/ }),
+    ).toHaveTextContent("6.2.1-2");
+    expect(screen.queryByText("、")).toBeNull();
+  });
+
+  it("點擊圖號可換成同一作業的其他圖組", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialText={`${figure("group-1")} 與 ${figure("group-2")}`} />);
+    await user.click(await screen.findByRole("button", { name: /圖號引用：如圖6\.2\.1-1/ }));
+    await user.click(await screen.findByRole("button", { name: "如圖6.2.1-2" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("stored").textContent).toBe(
+        `${figure("group-2")} 與 ${figure("group-2")}`,
+      ),
+    );
+    expect(screen.getAllByRole("button", { name: /圖號引用：如圖6\.2\.1-2/ })).toHaveLength(2);
+  });
+
+  it("未編號的圖組顯示紅色提示，句子其餘內容不變", async () => {
+    render(<Harness initialText={`查驗 ${figure("group-9")} 後記錄`} figures={{}} />);
+    const label = await screen.findByText("尚未編號");
+    expect(label.closest(".inspection-figure-token")).toHaveClass(
+      "inspection-figure-token--unresolved",
+    );
+    expect(await editorOf()).toHaveTextContent("查驗 尚未編號 後記錄");
+  });
+
+  it("如圖與、只出現在畫面，存回字串仍只有圖號引用", async () => {
+    const onSave = vi.fn();
+    const user = userEvent.setup();
+    const text = `${figure("group-1")}${figure("group-2")}`;
+    render(<Harness initialText={text} onSave={onSave} />);
+    const editor = await editorOf();
+    editor.focus();
+    await user.tab();
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls.at(-1)?.[0]).toBe(text);
   });
 
   it("載入既有步驟文字後，未修改就失焦存回相同字串", async () => {
@@ -252,7 +347,7 @@ describe("單一富文字步驟編輯器", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /欄位引用：受測設備型號/ })).toBeInTheDocument(),
     );
-    expect(screen.getByText("圖 1")).toBeInTheDocument();
+    expect(screen.getByText("6.2.1-1")).toBeInTheDocument();
     expect(screen.getByTestId("stored").textContent).toBe(pasted);
   });
 

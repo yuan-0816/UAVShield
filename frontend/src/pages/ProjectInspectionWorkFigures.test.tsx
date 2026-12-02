@@ -513,6 +513,52 @@ describe("報告圖組", () => {
     expect(await within(nodeOf("step-1")).findByText("圖號引用未解決")).toBeInTheDocument();
   });
 
+  it("相鄰插入的圖號引用在畫布上合併顯示，刪除第一個後下一個補上如圖", async () => {
+    const api = mockInspectionApi({ photos: [photo("photo-1", 1), photo("photo-2", 2)] });
+    api.server.common_steps = [
+      {
+        node_id: "step-1",
+        kind: "operation",
+        text: "",
+        figure_groups: [
+          {
+            group_id: "group-a",
+            layout: "single",
+            caption: "圖組一",
+            usages: [{ usage_id: "usage-1", material_id: "photo-1" }],
+          },
+          {
+            group_id: "group-b",
+            layout: "single",
+            caption: "圖組二",
+            usages: [{ usage_id: "usage-2", material_id: "photo-2" }],
+          },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    const node = within(nodeOf("step-1"));
+
+    await user.click(node.getByRole("button", { name: "插入欄位" }));
+    await user.click(await screen.findByRole("menuitem", { name: "圖 6.1.1-1" }));
+    await user.click(node.getByRole("button", { name: "插入欄位" }));
+    await user.click(await screen.findByRole("menuitem", { name: "圖 6.1.1-2" }));
+
+    const editor = node.getByRole("textbox", { name: "操作內容" });
+    await waitFor(() => expect(editor).toHaveTextContent("如圖6.1.1-1、6.1.1-2"));
+    expect(within(nodeOf("step-1")).getAllByText("如圖")).toHaveLength(1);
+
+    await user.click(
+      await within(nodeOf("step-1")).findByRole("button", { name: /圖號引用：如圖6\.1\.1-1/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "移除圖號引用" }));
+    await waitFor(() => expect(editor).toHaveTextContent("如圖6.1.1-2"));
+    expect(within(nodeOf("step-1")).getAllByText("如圖")).toHaveLength(1);
+    expect(within(nodeOf("step-1")).queryByText("、")).toBeNull();
+  });
+
   it("從照片區拖入照片建立使用關聯，縮圖帶順序標記且素材顯示已使用", async () => {
     const api = mockInspectionApi();
     const user = userEvent.setup();
@@ -542,7 +588,7 @@ describe("報告圖組", () => {
     const image = await within(nodeOf("step-1")).findByRole("img", { name: "第 1 張圖片" });
     expect(image.getAttribute("src")).toContain("photo-1");
     expect(within(nodeOf("step-1")).getByText("1")).toBeInTheDocument();
-    expect(within(nodeOf("step-1")).getByText("圖 1")).toBeInTheDocument();
+    expect(within(nodeOf("step-1")).getByText("圖 6.1.1-1")).toBeInTheDocument();
     // A group with a picture still lacks its shared caption.
     expect(within(nodeOf("step-1")).getByText("有照片的圖組必須填寫圖說")).toBeInTheDocument();
     expect(await screen.findByText("已使用")).toBeInTheDocument();
@@ -630,7 +676,7 @@ describe("報告圖組", () => {
     });
     const moveButtons = within(nodeOf("step-1")).getAllByRole("button", { name: "移動圖片" });
     await user.click(moveButtons[0] as HTMLElement);
-    await user.click(await screen.findByRole("menuitem", { name: "移至 圖 2" }));
+    await user.click(await screen.findByRole("menuitem", { name: "移至 圖 6.1.1-2" }));
     await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
     const moved = api.putBodies[api.putBodies.length - 1]?.[
       "common_steps"

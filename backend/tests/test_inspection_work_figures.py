@@ -73,7 +73,7 @@ def test_figure_groups_round_trip_with_usages_and_live_figure_numbers(
     assert group["layout"] == "double"
     assert group["caption"] == "外觀照片"
     assert group["usages"] == [{"usage_id": "usage-1", "material_id": photo["material_id"]}]
-    assert body["figure_numbers"] == {"group-a": "1"}
+    assert body["figure_numbers"] == {"group-a": "6.1.1-1"}
 
     listed = material_list(client, target)
     assert listed.status_code == 200, listed.text
@@ -89,7 +89,7 @@ def test_figure_groups_round_trip_with_usages_and_live_figure_numbers(
     reopened = read_work(client, target)
     assert reopened.status_code == 200, reopened.text
     assert reopened.json()["common_steps"] == body["common_steps"]
-    assert reopened.json()["figure_numbers"] == {"group-a": "1"}
+    assert reopened.json()["figure_numbers"] == {"group-a": "6.1.1-1"}
 
 
 def decision_work_structure(material_id: str) -> dict[str, Any]:
@@ -220,10 +220,10 @@ def test_figure_numbers_follow_shared_steps_scenario_order_and_effective_path(
     # g2 and the excluded scenario's g7 take no number; the inactive branch
     # of the unanswered-out path stays unnumbered until its answer selects it.
     assert saved.json()["figure_numbers"] == {
-        "g1": "1",
-        "g3": "2",
-        "g4": "3",
-        "g6": "4",
+        "g1": "6.1.1-1",
+        "g3": "6.1.1-2",
+        "g4": "6.1.1-3",
+        "g6": "6.1.1-4",
     }
 
     reordered = client.post(
@@ -238,10 +238,10 @@ def test_figure_numbers_follow_shared_steps_scenario_order_and_effective_path(
     )
     assert reordered.status_code == 200, reordered.text
     assert reordered.json()["figure_numbers"] == {
-        "g1": "1",
-        "g6": "2",
-        "g3": "3",
-        "g4": "4",
+        "g1": "6.1.1-1",
+        "g6": "6.1.1-2",
+        "g3": "6.1.1-3",
+        "g4": "6.1.1-4",
     }
 
     answered = client.post(
@@ -258,10 +258,10 @@ def test_figure_numbers_follow_shared_steps_scenario_order_and_effective_path(
     )
     assert answered.status_code == 200, answered.text
     assert answered.json()["figure_numbers"] == {
-        "g1": "1",
-        "g6": "2",
-        "g3": "3",
-        "g5": "4",
+        "g1": "6.1.1-1",
+        "g6": "6.1.1-2",
+        "g3": "6.1.1-3",
+        "g5": "6.1.1-4",
     }
 
     reopened = read_work(client, target)
@@ -448,7 +448,7 @@ def test_figure_structure_and_reference_validation(tmp_path: Path) -> None:
     )
     assert valid.status_code == 200, valid.text
     assert valid.json()["common_steps"][0]["text"] == f"查驗 {token} 外觀"
-    assert valid.json()["figure_numbers"] == {"group-x": "1"}
+    assert valid.json()["figure_numbers"] == {"group-x": "6.1.1-1"}
 
 
 def test_figure_references_never_cross_target_works(tmp_path: Path) -> None:

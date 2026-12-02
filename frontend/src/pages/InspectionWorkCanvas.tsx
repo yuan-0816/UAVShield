@@ -872,6 +872,8 @@ export type CanvasDeleteSelection = {
 
 export type InspectionWorkCanvasProps = {
   structure: WorkStructure;
+  /** Test item id of this work; figure numbers read `{testItemId}-{n}`. */
+  testItemId: string;
   /** Live working result and missing items drawn on the final node (ticket 20). */
   judgment: { result: InspectionResultType; missing: string[] };
   /** Validation issues keyed by backend field path, e.g. scenarios.0.name. */
@@ -960,6 +962,7 @@ function scenarioOfNode(structure: WorkStructure, nodeId: string) {
 
 function CanvasFlow({
   structure,
+  testItemId,
   judgment,
   fieldErrors,
   commandsBlocked,
@@ -1246,7 +1249,7 @@ function CanvasFlow({
   const emptyPath: ScenarioPath = { nodes: {}, edges: {} };
   const pathOf = (scenarioId: string): ScenarioPath => pathByScenario.get(scenarioId) ?? emptyPath;
 
-  const figureNumbersMap = figureNumbers(structure);
+  const figureNumbersMap = figureNumbers(structure, testItemId);
 
   function figureOptionLabel(groupId: string): string {
     const number = figureNumbersMap[groupId];

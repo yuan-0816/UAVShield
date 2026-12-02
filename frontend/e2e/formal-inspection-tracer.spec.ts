@@ -658,10 +658,35 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await fitCanvas(page);
   await saveAfter(page, () => buttonRadioOption(operations, "雙欄").click());
   await fitCanvas(page);
-  await expect(operations.locator(".inspection-figure__number")).toHaveText("圖 1");
+  await expect(operations.locator(".inspection-figure__number")).toHaveText("圖 6.1.1-1");
   await operations.getByRole("button", { name: "插入欄位" }).click();
-  await saveAfter(page, () => openMenu(page).getByText("圖 1", { exact: true }).click());
-  await expect(operations.locator(".inspection-figure-token__label")).toHaveText("圖 1");
+  await saveAfter(page, () => openMenu(page).getByText("圖 6.1.1-1", { exact: true }).click());
+  await expect(operations.locator(".inspection-figure-token__prefix")).toHaveText("如圖");
+  await expect(operations.locator(".inspection-figure-token__label")).toHaveText("6.1.1-1");
+  await expect(entryText).toContainText("如圖6.1.1-1");
+
+  // 相鄰圖號合併：尾端再插入同一圖組，如圖只出現一次，「、」由系統補上。
+  await entryText.press("End");
+  await operations.getByRole("button", { name: "插入欄位" }).click();
+  await saveAfter(page, () => openMenu(page).getByText("圖 6.1.1-1", { exact: true }).click());
+  await expect(operations.locator(".inspection-figure-token")).toHaveCount(2);
+  await expect(operations.locator(".inspection-figure-token__prefix")).toHaveCount(1);
+  await expect(operations.locator(".inspection-figure-token__separator")).toHaveText("、");
+  await expect(entryText).toContainText("如圖6.1.1-1、6.1.1-1");
+  // 前綴、號碼與尾隨的「、」同屬一個 nowrap 單位，不會斷在如圖或、之後。
+  const figureHost = operations.locator(".inspection-step-text__figure-atom").first();
+  expect(await figureHost.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe(
+    "nowrap",
+  );
+  await expect(figureHost.locator(".inspection-figure-token__separator")).toHaveCount(1);
+
+  // 點擊圖號可移除引用；第一個消失後，下一個自動成為開頭並補上如圖。
+  await operations.locator(".inspection-figure-token").first().click();
+  await saveAfter(page, () => page.getByRole("button", { name: "移除圖號引用" }).click());
+  await expect(operations.locator(".inspection-figure-token")).toHaveCount(1);
+  await expect(operations.locator(".inspection-figure-token__prefix")).toHaveCount(1);
+  await expect(operations.locator(".inspection-figure-token__separator")).toHaveCount(0);
+  await expect(entryText).toContainText("如圖6.1.1-1");
   await expect(materials.getByText("照片_002", { exact: true })).toBeVisible();
 
   // 判斷節點與答案。
@@ -831,7 +856,8 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await expect(failText).toContainText("外觀發現損傷");
   await expect(operations.locator(".inspection-figure__image")).toHaveCount(1);
   await expect(caption).toHaveValue("外觀檢查示意圖");
-  await expect(operations.locator(".inspection-figure-token__label")).toHaveText("圖 1");
+  await expect(operations.locator(".inspection-figure-token__prefix")).toHaveText("如圖");
+  await expect(operations.locator(".inspection-figure-token__label").first()).toHaveText("6.1.1-1");
   await expect(toolsSection.getByRole("checkbox", { name: "Wireshark／4.4.5" })).toBeChecked();
   await expect(customPeriod).toBeChecked();
   await expect(judgmentSection.getByRole("checkbox", { name: "外觀無損傷" })).toBeChecked();
