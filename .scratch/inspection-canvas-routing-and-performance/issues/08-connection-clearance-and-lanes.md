@@ -84,7 +84,7 @@ Test Files  1 failed
 
 ## Result
 
-**Status:** resolved（未結案）
+實作完成，待合併驗收。
 
 ### 做法
 
