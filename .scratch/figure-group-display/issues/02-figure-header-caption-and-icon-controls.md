@@ -108,3 +108,4 @@ $env:PLAYWRIGHT_PORT="8140"; npx playwright test e2e/formal-inspection-tracer.sp
 - tracer 原本透過 `/` 選單插入第二個圖號來驗證相鄰合併；斜線觸發會留下作者輸入的空白，兩個原子不再直接相鄰。現在 tracer 仍驗證 `/` 選單的開啟、清單、鍵盤操作與 Escape，第二個相鄰圖號改由按鈕列插入；「從斜線選單選擇圖號」這條路徑在 E2E 不再涵蓋（選單與插入程式碼未改動）。
 - 停用的圖示按鈕收不到 hover／focus 事件，因此不顯示提示；所有可用狀態的圖示按鈕都會顯示。
 - 未進行人工視覺確認，且未勾選票面核取方塊、未將狀態改為 resolved。
+- 合併 `figure-group-display` 後重跑：`npx vitest run src/pages/ProjectInspectionWorkFigures.test.tsx` 14 passed、`npx tsc --noEmit` 結束碼 0、`pnpm build` 成功、`pnpm lint` 通過。正式 tracer spec 的 11 項中 10 項通過；`自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移與群組移動` 失敗（情境框高度未如預期增加），已在 `figure-group-display` 的 detached worktree 單獨重現，屬票 01 合併帶來的既有失敗，與票 02 無關。`已連線的結果節點可直接刪除並以一次復原還原節點與連線` 在該次串接中因前一個失敗而逾時，單獨重跑通過。
