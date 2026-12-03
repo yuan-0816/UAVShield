@@ -24,7 +24,9 @@ import type {
 import "@xyflow/react/dist/style.css";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
 import { Button, Dropdown, Input, Modal, Radio, Tooltip } from "antd";
+import type { TFunction } from "i18next";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -82,6 +84,7 @@ import {
   collectUnresolvedFigureIds,
   type FigureActions,
   type FigureContext,
+  type FigureGroupOption,
   type FigureTarget,
 } from "./inspectionFigureNumbers";
 import { NodeFigures } from "./InspectionNodeFigures";
@@ -121,9 +124,11 @@ type TextEditData = {
 type WidthResizeData = {
   /** Stable node id addressed by the committed width command (ticket 04). */
   nodeId: string;
-  /** Current effective width in canvas units (ticket 04). */
-  width: number;
-  /** Live resize and commit; `commit` marks the released gesture. */
+  /** Live resize and commit; `commit` marks the released gesture.
+
+    The live width itself is applied on the node box (style/width), not through
+    this data object, so a resize gesture does not rebuild every node's data.
+  */
   onResizeWidth: (width: number, commit: boolean) => void;
 };
 
@@ -235,6 +240,48 @@ type CanvasFlowNode =
 type ScenarioEdgeData = { onDelete: () => void; hasProblem?: boolean };
 type ScenarioFlowEdge = Edge<ScenarioEdgeData, "scenarioFlow">;
 
+/** Per-node data built once per structure/state change, shared across drag frames. */
+type CanvasNodeDataMaps = {
+  steps: Map<string, StepData>;
+  operations: Map<string, OperationData>;
+  results: Map<string, ResultData>;
+  decisions: Map<string, DecisionData>;
+  scenarios: Map<string, ScenarioData>;
+  final: FinalData;
+  addEntry: AddEntryData;
+};
+
+/** Whether two candidate nodes render the same React Flow wrapper and content.
+
+  Data identity carries every callback and scalar a node component reads; the
+  remaining fields are the React Flow wrapper contract. Reusing the previous
+  node object when they all match lets React Flow keep its internal node and
+  skip the wrapper for every node a drag did not move.
+  */
+function sameNodeRender(previous: CanvasFlowNode, next: CanvasFlowNode): boolean {
+  if (previous.data !== next.data) return false;
+  if (previous.type !== next.type) return false;
+  if (previous.position.x !== next.position.x || previous.position.y !== next.position.y) {
+    return false;
+  }
+  if (previous.selected !== next.selected) return false;
+  if (previous.width !== next.width || previous.height !== next.height) return false;
+  if (previous.initialHeight !== next.initialHeight) return false;
+  if (previous.measured?.width !== next.measured?.width) return false;
+  if (previous.measured?.height !== next.measured?.height) return false;
+  if (previous.draggable !== next.draggable) return false;
+  if (previous.selectable !== next.selectable) return false;
+  if (previous.deletable !== next.deletable) return false;
+  if (previous.zIndex !== next.zIndex) return false;
+  if (previous.className !== next.className) return false;
+  const previousStyle = previous.style as Record<string, unknown> | undefined;
+  const nextStyle = next.style as Record<string, unknown> | undefined;
+  if (previousStyle?.width !== nextStyle?.width) return false;
+  if (previousStyle?.height !== nextStyle?.height) return false;
+  if (previousStyle?.pointerEvents !== nextStyle?.pointerEvents) return false;
+  return true;
+}
+
 /** One locate click on a problem list item; `token` retriggers equal problems. */
 export type FlowProblemLocateRequest = {
   problem: ProblemLike;
@@ -253,6 +300,206 @@ const RESULT_ORDER = [
   "fail",
   "not_applicable",
 ] as const satisfies readonly InspectionResultType[];
+
+/** Shared empty references keep node data identity stable when a node has none. */
+const EMPTY_ERRORS: string[] = [];
+const EMPTY_FIGURE_GROUPS: InspectionFigureGroup[] = [];
+const EMPTY_DECISION_OPTIONS: DecisionOptionView[] = [];
+const EMPTY_MENU_ITEMS: AddMenuItem[] = [];
+const EMPTY_SCENARIO_PATH: ScenarioPath = { nodes: {}, edges: {} };
+const EMPTY_START_DATA: StartData = {};
+
+/** Definitions, values and scopes visible from the shared-step editor. */
+function buildCommonFieldContext(
+  commonFields: InspectionFieldDefinition[],
+  commonFieldValues: Record<string, string>,
+): FieldRenderContext {
+  const definitions: Record<string, string> = {};
+  const values: Record<string, string> = {};
+  const scopes: Record<string, FieldValueScope> = {};
+  const options: FieldOption[] = [];
+  for (const field of commonFields) {
+    definitions[field.field_id] = field.name;
+    values[field.field_id] = commonFieldValues[field.field_id] ?? "";
+    scopes[field.field_id] = { kind: "common" };
+    options.push({ field_id: field.field_id, name: field.name });
+  }
+  return { definitions, values, scopes, options, allowCreateScenario: false, scenarioId: null };
+}
+
+/** Shared-step context plus the scenario's own fields (one object per frame). */
+function buildScenarioFieldContext(
+  scenario: CanvasScenario,
+  commonFields: InspectionFieldDefinition[],
+  commonFieldValues: Record<string, string>,
+): FieldRenderContext {
+  const context = buildCommonFieldContext(commonFields, commonFieldValues);
+  for (const [fieldId, definition] of Object.entries(scenario.fields)) {
+    context.definitions[fieldId] = definition.name;
+    context.values[fieldId] = scenario.field_values[fieldId] ?? "";
+    context.scopes[fieldId] = { kind: "scenario", scenarioId: scenario.scenario_id };
+    context.options.push({ field_id: fieldId, name: definition.name });
+  }
+  context.allowCreateScenario = true;
+  context.scenarioId = scenario.scenario_id;
+  return context;
+}
+
+/** Display label of one figure group: its number when it has one, else where it lives. */
+function figureOptionLabel(
+  structure: WorkStructure,
+  numbers: Record<string, string>,
+  groupId: string,
+  t: TFunction,
+): string {
+  const number = numbers[groupId];
+  if (number !== undefined) {
+    return t("inspectionWork.figures.number", { number });
+  }
+  for (let index = 0; index < structure.common_steps.length; index += 1) {
+    const groups = structure.common_steps[index]?.figure_groups ?? [];
+    if (groups.some((entry) => entry.group_id === groupId)) {
+      return t("inspectionWork.figures.unnumberedStep", {
+        index: index + 1,
+        group: groups.findIndex((entry) => entry.group_id === groupId) + 1,
+      });
+    }
+  }
+  for (const scenario of structure.scenarios) {
+    for (const node of scenario.nodes) {
+      const groups = node.figure_groups ?? [];
+      if (groups.some((entry) => entry.group_id === groupId)) {
+        return t("inspectionWork.figures.unnumberedScenario", {
+          scenario: scenario.name || scenario.scenario_id,
+          group: groups.findIndex((entry) => entry.group_id === groupId) + 1,
+        });
+      }
+    }
+  }
+  return t("inspectionWork.figures.unnumbered");
+}
+
+/** Every figure group of this work, in document order, with its label and owner. */
+function buildFigureOptions(
+  structure: WorkStructure,
+  numbers: Record<string, string>,
+  t: TFunction,
+): FigureGroupOption[] {
+  const options: FigureGroupOption[] = [];
+  for (const step of structure.common_steps) {
+    for (const group of step.figure_groups ?? []) {
+      options.push({
+        group_id: group.group_id,
+        label: figureOptionLabel(structure, numbers, group.group_id, t),
+        target: { scenarioId: null, nodeId: step.node_id },
+      });
+    }
+  }
+  for (const scenario of structure.scenarios) {
+    for (const node of scenario.nodes) {
+      for (const group of node.figure_groups ?? []) {
+        options.push({
+          group_id: group.group_id,
+          label: figureOptionLabel(structure, numbers, group.group_id, t),
+          target: { scenarioId: scenario.scenario_id, nodeId: node.node_id },
+        });
+      }
+    }
+  }
+  return options;
+}
+
+type ProblemModel = {
+  nodeProblems: Map<string, string[]>;
+  scenarioProblems: Map<string, string[]>;
+  problemEdgeIds: Set<string>;
+};
+
+/** Flow problem messages keyed by the canvas element they mark (ticket 08). */
+function buildProblemModel(flowProblems: FlowProblem[], t: TFunction): ProblemModel {
+  const nodeProblems = new Map<string, string[]>();
+  const scenarioProblems = new Map<string, string[]>();
+  const problemEdgeIds = new Set<string>();
+  for (const flowProblem of flowProblems) {
+    const message = t(flowProblem.message_key, flowProblem.params ?? {});
+    for (const elementId of flowProblem.element_ids ?? []) {
+      if (flowProblem.element_kind === "connection") {
+        problemEdgeIds.add(elementId);
+      } else {
+        const target = flowProblem.element_kind === "scenario" ? scenarioProblems : nodeProblems;
+        target.set(elementId, [...(target.get(elementId) ?? []), message]);
+      }
+    }
+  }
+  return { nodeProblems, scenarioProblems, problemEdgeIds };
+}
+
+/** Stable cache key of one add-menu: the node's own menu or one decision option. */
+function menuKey(scenarioId: string, nodeId: string, optionId: string | null): string {
+  return optionId === null
+    ? `${scenarioId}\u0000${nodeId}`
+    : `${scenarioId}\u0000${nodeId}\u0000${optionId}`;
+}
+
+/** Every add-next menu of this structure, built once per structure/language.
+
+  Menus only depend on the saved flow (successors and used result types), so
+  rebuilding them per pointer move was pure churn: the arrays now stay identical
+  while only a position changes.
+  */
+function buildMenuItemsModel(structure: WorkStructure, t: TFunction): Map<string, AddMenuItem[]> {
+  const menus = new Map<string, AddMenuItem[]>();
+  for (const scenario of structure.scenarios) {
+    if (scenario.excluded) {
+      continue;
+    }
+    const existingResults = new Set(
+      scenario.nodes
+        .filter((node) => node.kind === "result" && node.result_type !== null)
+        .map((node) => node.result_type)
+        .filter((resultType) => resultType !== null),
+    );
+    const hasSuccessor = (nodeId: string, optionId: string | null): boolean =>
+      scenario.connections.some(
+        (link) =>
+          link.source_node_id === nodeId &&
+          (optionId === null
+            ? link.source_option_id === null || link.source_option_id === undefined
+            : link.source_option_id === optionId),
+      );
+    const items = (nodeId: string, optionId: string | null): AddMenuItem[] => {
+      if (hasSuccessor(nodeId, optionId)) {
+        return [
+          { key: "operation", label: t("inspectionWork.canvas.insertOperation") },
+          { key: "decision", label: t("inspectionWork.canvas.insertDecision") },
+        ];
+      }
+      return [
+        { key: "operation", label: t("inspectionWork.canvas.addOperation") },
+        { key: "decision", label: t("inspectionWork.canvas.addDecision") },
+        ...RESULT_ORDER.map((resultType) => {
+          const resultLabel = t(`inspectionWork.canvas.result.${resultType}`);
+          return {
+            key: `result:${resultType}`,
+            label: existingResults.has(resultType)
+              ? t("inspectionWork.canvas.connectResult", { result: resultLabel })
+              : t("inspectionWork.canvas.addResult", { result: resultLabel }),
+          };
+        }),
+      ];
+    };
+    for (const node of scenario.nodes) {
+      menus.set(menuKey(scenario.scenario_id, node.node_id, null), items(node.node_id, null));
+      for (const option of node.options ?? []) {
+        menus.set(
+          menuKey(scenario.scenario_id, node.node_id, option.option_id),
+          items(node.node_id, option.option_id),
+        );
+      }
+    }
+  }
+  return menus;
+}
 
 /** Text-entry controls keep their own browser shortcuts (US92). */
 function isTextEntryElement(element: Element | null): boolean {
@@ -439,224 +686,281 @@ function StartNode() {
   );
 }
 
-function FinalNode({ data }: NodeProps<FinalFlowNode>) {
-  const { t } = useTranslation();
-  return (
-    <div
-      className="inspection-canvas-node inspection-canvas-node--final"
-      title={data.missing.length > 0 ? data.missing.join("\n") : undefined}
-    >
-      <Handle type="target" position={Position.Left} isConnectable={false} />
-      <span>{t("inspectionWork.canvas.finalResult")}</span>
-      <span className="inspection-canvas-node__final-result">
-        {`${t("inspectionWork.judgment.finalResultLabel")}：${t(`inspectionWork.canvas.result.${data.result}`)}`}
-      </span>
-      <span className="inspection-canvas-node__final-missing">
-        {data.missing.length === 0
-          ? t("inspectionWork.judgment.noMissing")
-          : t("inspectionWork.judgment.missingCount", { count: data.missing.length })}
-      </span>
-    </div>
-  );
-}
-
-function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
-  const { t } = useTranslation();
-  const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
-  return (
-    <div
-      className={`inspection-canvas-node inspection-canvas-node--step nodrag nopan${errorClass}`}
-    >
-      <span className="inspection-canvas-node__label">
-        {`${t("inspectionWork.canvas.commonStep")} ${data.index + 1}`}
-      </span>
-      <StepTextEditor
-        text={data.text}
-        blocked={data.blocked}
-        textBlocked={data.textBlocked}
-        label={t("inspectionWork.canvas.operationLabel")}
-        placeholder={t("inspectionWork.canvas.operationPlaceholder")}
-        onEdit={data.onEdit}
-        onCommit={data.onCommit}
-        fieldContext={data.fieldContext}
-        figureContext={data.figureContext}
-        onFieldValueInput={data.onFieldValueInput}
-        onFieldValueCommit={data.onFieldValueCommit}
-        onCreateField={data.onCreateField}
-      />
-      <NodeFigures
-        target={data.figureTarget}
-        groups={data.figureGroups}
-        context={data.figureContext}
-      />
-      <div className="inspection-canvas-node__actions">
-        <Button size="small" className="nodrag" disabled={data.blocked} onClick={data.onAddNext}>
-          {t("inspectionWork.canvas.addNextCommonStep")}
-        </Button>
-        <Button
-          size="small"
-          danger
-          className="nodrag"
-          disabled={data.blocked}
-          onClick={data.onDelete}
-        >
-          {t("inspectionWork.canvas.deleteCommonStep")}
-        </Button>
+const FinalNode = memo(
+  function FinalNode({ data }: NodeProps<FinalFlowNode>) {
+    const { t } = useTranslation();
+    return (
+      <div
+        className="inspection-canvas-node inspection-canvas-node--final"
+        title={data.missing.length > 0 ? data.missing.join("\n") : undefined}
+      >
+        <Handle type="target" position={Position.Left} isConnectable={false} />
+        <span>{t("inspectionWork.canvas.finalResult")}</span>
+        <span className="inspection-canvas-node__final-result">
+          {`${t("inspectionWork.judgment.finalResultLabel")}：${t(`inspectionWork.canvas.result.${data.result}`)}`}
+        </span>
+        <span className="inspection-canvas-node__final-missing">
+          {data.missing.length === 0
+            ? t("inspectionWork.judgment.noMissing")
+            : t("inspectionWork.judgment.missingCount", { count: data.missing.length })}
+        </span>
       </div>
-      <NodeErrorList errors={data.errors} />
-      {!data.blocked && <NodeWidthResizer data={data} />}
-      <Handle type="target" position={Position.Left} isConnectable={false} />
-      <Handle type="source" position={Position.Right} isConnectable={false} />
-    </div>
-  );
-}
+    );
+  },
+  (previous, next) => previous.data === next.data,
+);
 
-function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
-  const { t } = useTranslation();
-  const errorClass = data.errors.length > 0 ? " inspection-canvas-scenario--error" : "";
-  // 情境名稱也走本地草稿：逐鍵更新結構會重建整張畫布，組字中的失焦則要等
-  // compositionend 才提交（code review 2 第 1 項）。
-  const nameDraft = useNodeTextDraft(data.name, data.onRename, data.onCommitRename);
-  return (
-    <div className={`inspection-canvas-scenario nopan${errorClass}`}>
-      <div className="inspection-canvas-scenario__bar">
-        <div className="inspection-canvas-scenario__header nodrag">
-          <Input
-            size="small"
-            {...draftInputProps(nameDraft)}
-            placeholder={t("inspectionWork.canvas.scenarioPlaceholder")}
-            aria-label={t("inspectionWork.canvas.scenarioNameLabel")}
-            disabled={data.textBlocked}
-            status={data.fieldError === null ? undefined : "error"}
-          />
-        </div>
-        <div
-          className="inspection-canvas-scenario__order"
-          role="group"
-          aria-label={t("inspectionWork.canvas.scenarioOrderGroup")}
-        >
-          <Tooltip title={t("inspectionWork.canvas.scenarioMoveUp")} trigger={["hover", "focus"]}>
-            <Button
-              size="small"
-              type="text"
-              className="nodrag inspection-canvas-scenario__order-button"
-              disabled={data.blocked || data.orderIndex <= 0}
-              autoInsertSpace={false}
-              aria-label={t("inspectionWork.canvas.scenarioMoveUp")}
-              title={t("inspectionWork.canvas.scenarioMoveUp")}
-              icon={<ArrowUpOutlined />}
-              onClick={data.onMoveUp}
-            />
-          </Tooltip>
-          <Tooltip title={t("inspectionWork.canvas.scenarioMoveDown")} trigger={["hover", "focus"]}>
-            <Button
-              size="small"
-              type="text"
-              className="nodrag inspection-canvas-scenario__order-button"
-              disabled={data.blocked || data.orderIndex >= data.orderCount - 1}
-              autoInsertSpace={false}
-              aria-label={t("inspectionWork.canvas.scenarioMoveDown")}
-              title={t("inspectionWork.canvas.scenarioMoveDown")}
-              icon={<ArrowDownOutlined />}
-              onClick={data.onMoveDown}
-            />
-          </Tooltip>
-        </div>
-        <Dropdown
-          trigger={["click"]}
-          disabled={data.blocked}
-          menu={{
-            items: [
-              { key: "exclude", label: t("inspectionWork.canvas.excludeScenario") },
-              { key: "delete", label: t("inspectionWork.canvas.deleteScenario") },
-            ],
-            onClick: ({ key }) => {
-              if (key === "exclude") {
-                data.onExclude();
-              } else if (key === "delete") {
-                data.onDelete();
-              }
-            },
-          }}
-        >
-          <Button
-            size="small"
-            className="nodrag inspection-canvas-scenario__more"
-            disabled={data.blocked}
-            autoInsertSpace={false}
-            aria-label={t("inspectionWork.canvas.scenarioMoreLabel")}
-          >
-            {t("inspectionWork.canvas.scenarioMore")}
+const CommonStepNode = memo(
+  function CommonStepNode({ data }: NodeProps<StepFlowNode>) {
+    const { t } = useTranslation();
+    const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
+    return (
+      <div
+        className={`inspection-canvas-node inspection-canvas-node--step nodrag nopan${errorClass}`}
+      >
+        <span className="inspection-canvas-node__label">
+          {`${t("inspectionWork.canvas.commonStep")} ${data.index + 1}`}
+        </span>
+        <StepTextEditor
+          text={data.text}
+          blocked={data.blocked}
+          textBlocked={data.textBlocked}
+          label={t("inspectionWork.canvas.operationLabel")}
+          placeholder={t("inspectionWork.canvas.operationPlaceholder")}
+          onEdit={data.onEdit}
+          onCommit={data.onCommit}
+          fieldContext={data.fieldContext}
+          figureContext={data.figureContext}
+          onFieldValueInput={data.onFieldValueInput}
+          onFieldValueCommit={data.onFieldValueCommit}
+          onCreateField={data.onCreateField}
+        />
+        <NodeFigures
+          target={data.figureTarget}
+          groups={data.figureGroups}
+          context={data.figureContext}
+        />
+        <div className="inspection-canvas-node__actions">
+          <Button size="small" className="nodrag" disabled={data.blocked} onClick={data.onAddNext}>
+            {t("inspectionWork.canvas.addNextCommonStep")}
           </Button>
-        </Dropdown>
-      </div>
-      {data.fieldError !== null && (
-        <p className="inspection-canvas-scenario__error" role="alert">
-          {data.fieldError}
-        </p>
-      )}
-      <NodeErrorList errors={data.errors} />
-      {!data.hasNodes && (
-        <div className="inspection-canvas-scenario__body">
-          <Button
-            className="inspection-canvas-scenario__add"
-            disabled={data.blocked}
-            onClick={data.onAddFirstStep}
-          >
-            {t("inspectionWork.canvas.addFirstStep")}
-          </Button>
-        </div>
-      )}
-      <Handle type="target" position={Position.Left} isConnectable={false} />
-      <Handle type="source" position={Position.Right} isConnectable={false} />
-    </div>
-  );
-}
-
-function OperationNode({ data }: NodeProps<OperationFlowNode>) {
-  const { t } = useTranslation();
-  const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
-  return (
-    <div className={`inspection-canvas-node inspection-canvas-node--operation${errorClass}`}>
-      {data.pathState === "pending" && <PathPendingBadge />}
-      <StepTextEditor
-        text={data.text}
-        blocked={data.blocked}
-        textBlocked={data.textBlocked}
-        label={t("inspectionWork.canvas.operationLabel")}
-        placeholder={t("inspectionWork.canvas.operationPlaceholder")}
-        onEdit={data.onEdit}
-        onCommit={data.onCommit}
-        fieldContext={data.fieldContext}
-        figureContext={data.figureContext}
-        onFieldValueInput={data.onFieldValueInput}
-        onFieldValueCommit={data.onFieldValueCommit}
-        onCreateField={data.onCreateField}
-      />
-      <NodeFigures
-        target={data.figureTarget}
-        groups={data.figureGroups}
-        context={data.figureContext}
-      />
-      <div className="inspection-canvas-node__actions">
-        <Dropdown
-          trigger={["click"]}
-          disabled={data.blocked}
-          menu={{
-            items: data.menuItems,
-            onClick: ({ key }) => data.onAdd(key),
-          }}
-        >
           <Button
             size="small"
+            danger
             className="nodrag"
             disabled={data.blocked}
-            aria-label={t("inspectionWork.canvas.addNextLabel")}
+            onClick={data.onDelete}
           >
-            ＋
+            {t("inspectionWork.canvas.deleteCommonStep")}
           </Button>
-        </Dropdown>
-        {!data.isEntry && (
+        </div>
+        <NodeErrorList errors={data.errors} />
+        {!data.blocked && <NodeWidthResizer data={data} />}
+        <Handle type="target" position={Position.Left} isConnectable={false} />
+        <Handle type="source" position={Position.Right} isConnectable={false} />
+      </div>
+    );
+  },
+  (previous, next) => previous.data === next.data,
+);
+
+const ScenarioFrameNode = memo(
+  function ScenarioFrameNode({ data }: NodeProps<ScenarioFlowNode>) {
+    const { t } = useTranslation();
+    const errorClass = data.errors.length > 0 ? " inspection-canvas-scenario--error" : "";
+    // 情境名稱也走本地草稿：逐鍵更新結構會重建整張畫布，組字中的失焦則要等
+    // compositionend 才提交（code review 2 第 1 項）。
+    const nameDraft = useNodeTextDraft(data.name, data.onRename, data.onCommitRename);
+    return (
+      <div className={`inspection-canvas-scenario nopan${errorClass}`}>
+        <div className="inspection-canvas-scenario__bar">
+          <div className="inspection-canvas-scenario__header nodrag">
+            <Input
+              size="small"
+              {...draftInputProps(nameDraft)}
+              placeholder={t("inspectionWork.canvas.scenarioPlaceholder")}
+              aria-label={t("inspectionWork.canvas.scenarioNameLabel")}
+              disabled={data.textBlocked}
+              status={data.fieldError === null ? undefined : "error"}
+            />
+          </div>
+          <div
+            className="inspection-canvas-scenario__order"
+            role="group"
+            aria-label={t("inspectionWork.canvas.scenarioOrderGroup")}
+          >
+            <Tooltip title={t("inspectionWork.canvas.scenarioMoveUp")} trigger={["hover", "focus"]}>
+              <Button
+                size="small"
+                type="text"
+                className="nodrag inspection-canvas-scenario__order-button"
+                disabled={data.blocked || data.orderIndex <= 0}
+                autoInsertSpace={false}
+                aria-label={t("inspectionWork.canvas.scenarioMoveUp")}
+                title={t("inspectionWork.canvas.scenarioMoveUp")}
+                icon={<ArrowUpOutlined />}
+                onClick={data.onMoveUp}
+              />
+            </Tooltip>
+            <Tooltip
+              title={t("inspectionWork.canvas.scenarioMoveDown")}
+              trigger={["hover", "focus"]}
+            >
+              <Button
+                size="small"
+                type="text"
+                className="nodrag inspection-canvas-scenario__order-button"
+                disabled={data.blocked || data.orderIndex >= data.orderCount - 1}
+                autoInsertSpace={false}
+                aria-label={t("inspectionWork.canvas.scenarioMoveDown")}
+                title={t("inspectionWork.canvas.scenarioMoveDown")}
+                icon={<ArrowDownOutlined />}
+                onClick={data.onMoveDown}
+              />
+            </Tooltip>
+          </div>
+          <Dropdown
+            trigger={["click"]}
+            disabled={data.blocked}
+            menu={{
+              items: [
+                { key: "exclude", label: t("inspectionWork.canvas.excludeScenario") },
+                { key: "delete", label: t("inspectionWork.canvas.deleteScenario") },
+              ],
+              onClick: ({ key }) => {
+                if (key === "exclude") {
+                  data.onExclude();
+                } else if (key === "delete") {
+                  data.onDelete();
+                }
+              },
+            }}
+          >
+            <Button
+              size="small"
+              className="nodrag inspection-canvas-scenario__more"
+              disabled={data.blocked}
+              autoInsertSpace={false}
+              aria-label={t("inspectionWork.canvas.scenarioMoreLabel")}
+            >
+              {t("inspectionWork.canvas.scenarioMore")}
+            </Button>
+          </Dropdown>
+        </div>
+        {data.fieldError !== null && (
+          <p className="inspection-canvas-scenario__error" role="alert">
+            {data.fieldError}
+          </p>
+        )}
+        <NodeErrorList errors={data.errors} />
+        {!data.hasNodes && (
+          <div className="inspection-canvas-scenario__body">
+            <Button
+              className="inspection-canvas-scenario__add"
+              disabled={data.blocked}
+              onClick={data.onAddFirstStep}
+            >
+              {t("inspectionWork.canvas.addFirstStep")}
+            </Button>
+          </div>
+        )}
+        <Handle type="target" position={Position.Left} isConnectable={false} />
+        <Handle type="source" position={Position.Right} isConnectable={false} />
+      </div>
+    );
+  },
+  (previous, next) => previous.data === next.data,
+);
+
+const OperationNode = memo(
+  function OperationNode({ data }: NodeProps<OperationFlowNode>) {
+    const { t } = useTranslation();
+    const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
+    return (
+      <div className={`inspection-canvas-node inspection-canvas-node--operation${errorClass}`}>
+        {data.pathState === "pending" && <PathPendingBadge />}
+        <StepTextEditor
+          text={data.text}
+          blocked={data.blocked}
+          textBlocked={data.textBlocked}
+          label={t("inspectionWork.canvas.operationLabel")}
+          placeholder={t("inspectionWork.canvas.operationPlaceholder")}
+          onEdit={data.onEdit}
+          onCommit={data.onCommit}
+          fieldContext={data.fieldContext}
+          figureContext={data.figureContext}
+          onFieldValueInput={data.onFieldValueInput}
+          onFieldValueCommit={data.onFieldValueCommit}
+          onCreateField={data.onCreateField}
+        />
+        <NodeFigures
+          target={data.figureTarget}
+          groups={data.figureGroups}
+          context={data.figureContext}
+        />
+        <div className="inspection-canvas-node__actions">
+          <Dropdown
+            trigger={["click"]}
+            disabled={data.blocked}
+            menu={{
+              items: data.menuItems,
+              onClick: ({ key }) => data.onAdd(key),
+            }}
+          >
+            <Button
+              size="small"
+              className="nodrag"
+              disabled={data.blocked}
+              aria-label={t("inspectionWork.canvas.addNextLabel")}
+            >
+              ＋
+            </Button>
+          </Dropdown>
+          {!data.isEntry && (
+            <Button
+              size="small"
+              danger
+              className="nodrag"
+              disabled={data.blocked}
+              onClick={data.onDelete}
+            >
+              {t("inspectionWork.canvas.deleteNode")}
+            </Button>
+          )}
+        </div>
+        <NodeErrorList errors={data.errors} />
+        {!data.blocked && <NodeWidthResizer data={data} />}
+        <InnerHandles source />
+      </div>
+    );
+  },
+  (previous, next) => previous.data === next.data,
+);
+
+const ResultNode = memo(
+  function ResultNode({ data }: NodeProps<ResultFlowNode>) {
+    const { t } = useTranslation();
+    const resultLabel =
+      data.resultType === null ? "" : t(`inspectionWork.canvas.result.${data.resultType}`);
+    const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
+    return (
+      <div className={`inspection-canvas-node inspection-canvas-node--result${errorClass}`}>
+        {data.pathState === "pending" && <PathPendingBadge />}
+        <span className="inspection-canvas-node__label">{resultLabel}</span>
+        <StepTextEditor
+          text={data.text}
+          blocked={data.blocked}
+          textBlocked={data.textBlocked}
+          label={t("inspectionWork.canvas.resultLabel")}
+          placeholder={t("inspectionWork.canvas.resultPlaceholder")}
+          onEdit={data.onEdit}
+          onCommit={data.onCommit}
+          fieldContext={data.fieldContext}
+          onFieldValueInput={data.onFieldValueInput}
+          onFieldValueCommit={data.onFieldValueCommit}
+          onCreateField={data.onCreateField}
+        />
+        <div className="inspection-canvas-node__actions">
           <Button
             size="small"
             danger
@@ -666,193 +970,165 @@ function OperationNode({ data }: NodeProps<OperationFlowNode>) {
           >
             {t("inspectionWork.canvas.deleteNode")}
           </Button>
-        )}
+        </div>
+        <NodeErrorList errors={data.errors} />
+        {!data.blocked && <NodeWidthResizer data={data} />}
+        <InnerHandles source={false} />
       </div>
-      <NodeErrorList errors={data.errors} />
-      {!data.blocked && <NodeWidthResizer data={data} />}
-      <InnerHandles source />
-    </div>
-  );
-}
+    );
+  },
+  (previous, next) => previous.data === next.data,
+);
 
-function ResultNode({ data }: NodeProps<ResultFlowNode>) {
-  const { t } = useTranslation();
-  const resultLabel =
-    data.resultType === null ? "" : t(`inspectionWork.canvas.result.${data.resultType}`);
-  const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
-  return (
-    <div className={`inspection-canvas-node inspection-canvas-node--result${errorClass}`}>
-      {data.pathState === "pending" && <PathPendingBadge />}
-      <span className="inspection-canvas-node__label">{resultLabel}</span>
-      <StepTextEditor
-        text={data.text}
-        blocked={data.blocked}
-        textBlocked={data.textBlocked}
-        label={t("inspectionWork.canvas.resultLabel")}
-        placeholder={t("inspectionWork.canvas.resultPlaceholder")}
-        onEdit={data.onEdit}
-        onCommit={data.onCommit}
-        fieldContext={data.fieldContext}
-        onFieldValueInput={data.onFieldValueInput}
-        onFieldValueCommit={data.onFieldValueCommit}
-        onCreateField={data.onCreateField}
-      />
-      <div className="inspection-canvas-node__actions">
-        <Button
-          size="small"
-          danger
-          className="nodrag"
-          disabled={data.blocked}
-          onClick={data.onDelete}
+const DecisionNode = memo(
+  function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
+    const { t } = useTranslation();
+    const dragFromRef = useRef<number | null>(null);
+
+    const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
+    return (
+      <div className={`inspection-canvas-node inspection-canvas-node--decision${errorClass}`}>
+        {data.pathState === "pending" && <PathPendingBadge />}
+        <span className="inspection-canvas-node__label">
+          {t("inspectionWork.canvas.decisionQuestionLabel")}
+        </span>
+        <NodeTextInput
+          className="inspection-canvas-node__question nodrag"
+          value={data.question}
+          aria-label={t("inspectionWork.canvas.decisionQuestionLabel")}
+          placeholder={t("inspectionWork.canvas.decisionQuestionPlaceholder")}
+          disabled={data.textBlocked}
+          onEdit={data.onEditQuestion}
+          onCommit={data.onCommit}
+        />
+        <div
+          className="inspection-canvas-node__options"
+          role="radiogroup"
+          aria-label={t("inspectionWork.canvas.answerGroupLabel")}
         >
-          {t("inspectionWork.canvas.deleteNode")}
-        </Button>
-      </div>
-      <NodeErrorList errors={data.errors} />
-      {!data.blocked && <NodeWidthResizer data={data} />}
-      <InnerHandles source={false} />
-    </div>
-  );
-}
-
-function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
-  const { t } = useTranslation();
-  const dragFromRef = useRef<number | null>(null);
-
-  const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
-  return (
-    <div className={`inspection-canvas-node inspection-canvas-node--decision${errorClass}`}>
-      {data.pathState === "pending" && <PathPendingBadge />}
-      <span className="inspection-canvas-node__label">
-        {t("inspectionWork.canvas.decisionQuestionLabel")}
-      </span>
-      <NodeTextInput
-        className="inspection-canvas-node__question nodrag"
-        value={data.question}
-        aria-label={t("inspectionWork.canvas.decisionQuestionLabel")}
-        placeholder={t("inspectionWork.canvas.decisionQuestionPlaceholder")}
-        disabled={data.textBlocked}
-        onEdit={data.onEditQuestion}
-        onCommit={data.onCommit}
-      />
-      <div
-        className="inspection-canvas-node__options"
-        role="radiogroup"
-        aria-label={t("inspectionWork.canvas.answerGroupLabel")}
-      >
-        {data.options.map((option, index) => (
-          <div
-            key={option.option_id}
-            className="inspection-canvas-option nodrag"
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={(event) => {
-              event.preventDefault();
-              const from = dragFromRef.current;
-              dragFromRef.current = null;
-              if (from !== null && from !== index) {
-                data.onReorderOption(from, index);
-              }
-            }}
-          >
-            <Radio
-              checked={data.answer === option.option_id}
-              aria-label={t("inspectionWork.canvas.optionAnswerLabel", {
-                label:
-                  option.text.trim() === ""
-                    ? t("inspectionWork.canvas.optionLabel", { index: index + 1 })
-                    : option.text,
-              })}
-              onChange={() => data.onAnswer(option.option_id)}
-            />
-            <span
-              className="inspection-canvas-option__grip"
-              draggable
-              aria-hidden="true"
-              title={t("inspectionWork.canvas.optionDragHandle")}
-              onDragStart={(event) => {
-                dragFromRef.current = index;
-                event.dataTransfer.effectAllowed = "move";
-                event.dataTransfer.setData("text/plain", String(index));
-              }}
-              onDragEnd={() => {
+          {data.options.map((option, index) => (
+            <div
+              key={option.option_id}
+              className="inspection-canvas-option nodrag"
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                const from = dragFromRef.current;
                 dragFromRef.current = null;
-              }}
-            />
-            <NodeTextInput
-              className="inspection-canvas-option__text nodrag"
-              value={option.text}
-              aria-label={t("inspectionWork.canvas.optionLabel", { index: index + 1 })}
-              placeholder={t("inspectionWork.canvas.optionPlaceholder")}
-              disabled={data.textBlocked}
-              onEdit={(next) => data.onEditOption(option.option_id, next)}
-              onCommit={data.onCommit}
-            />
-            <Dropdown
-              trigger={["click"]}
-              disabled={data.blocked}
-              menu={{
-                items: data.optionMenuItems(option.option_id),
-                onClick: ({ key }) => data.onAddOptionNode(option.option_id, key),
+                if (from !== null && from !== index) {
+                  data.onReorderOption(from, index);
+                }
               }}
             >
+              <Radio
+                checked={data.answer === option.option_id}
+                aria-label={t("inspectionWork.canvas.optionAnswerLabel", {
+                  label:
+                    option.text.trim() === ""
+                      ? t("inspectionWork.canvas.optionLabel", { index: index + 1 })
+                      : option.text,
+                })}
+                onChange={() => data.onAnswer(option.option_id)}
+              />
+              <span
+                className="inspection-canvas-option__grip"
+                draggable
+                aria-hidden="true"
+                title={t("inspectionWork.canvas.optionDragHandle")}
+                onDragStart={(event) => {
+                  dragFromRef.current = index;
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("text/plain", String(index));
+                }}
+                onDragEnd={() => {
+                  dragFromRef.current = null;
+                }}
+              />
+              <NodeTextInput
+                className="inspection-canvas-option__text nodrag"
+                value={option.text}
+                aria-label={t("inspectionWork.canvas.optionLabel", { index: index + 1 })}
+                placeholder={t("inspectionWork.canvas.optionPlaceholder")}
+                disabled={data.textBlocked}
+                onEdit={(next) => data.onEditOption(option.option_id, next)}
+                onCommit={data.onCommit}
+              />
+              <Dropdown
+                trigger={["click"]}
+                disabled={data.blocked}
+                menu={{
+                  items: data.optionMenuItems(option.option_id),
+                  onClick: ({ key }) => data.onAddOptionNode(option.option_id, key),
+                }}
+              >
+                <Button
+                  size="small"
+                  className="nodrag"
+                  disabled={data.blocked}
+                  aria-label={t("inspectionWork.canvas.addNextLabel")}
+                >
+                  ＋
+                </Button>
+              </Dropdown>
               <Button
                 size="small"
+                danger
                 className="nodrag"
                 disabled={data.blocked}
-                aria-label={t("inspectionWork.canvas.addNextLabel")}
+                onClick={() => data.onDeleteOption(option.option_id)}
               >
-                ＋
+                {t("inspectionWork.canvas.deleteOption")}
               </Button>
-            </Dropdown>
-            <Button
-              size="small"
-              danger
-              className="nodrag"
-              disabled={data.blocked}
-              onClick={() => data.onDeleteOption(option.option_id)}
-            >
-              {t("inspectionWork.canvas.deleteOption")}
-            </Button>
-            <Handle
-              type="source"
-              id={`option:${option.option_id}`}
-              position={Position.Right}
-              isConnectable={!data.blocked}
-            />
-          </div>
-        ))}
+              <Handle
+                type="source"
+                id={`option:${option.option_id}`}
+                position={Position.Right}
+                isConnectable={!data.blocked}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="inspection-canvas-node__actions">
+          <Button
+            size="small"
+            className="nodrag"
+            disabled={data.blocked}
+            onClick={data.onAddOption}
+          >
+            {t("inspectionWork.canvas.addOption")}
+          </Button>
+          <Button
+            size="small"
+            danger
+            className="nodrag"
+            disabled={data.blocked}
+            onClick={data.onDelete}
+          >
+            {t("inspectionWork.canvas.deleteNode")}
+          </Button>
+        </div>
+        <NodeErrorList errors={data.errors} />
+        {!data.blocked && <NodeWidthResizer data={data} />}
+        <InnerHandles source={false} />
       </div>
-      <div className="inspection-canvas-node__actions">
-        <Button size="small" className="nodrag" disabled={data.blocked} onClick={data.onAddOption}>
-          {t("inspectionWork.canvas.addOption")}
-        </Button>
-        <Button
-          size="small"
-          danger
-          className="nodrag"
-          disabled={data.blocked}
-          onClick={data.onDelete}
-        >
-          {t("inspectionWork.canvas.deleteNode")}
-        </Button>
-      </div>
-      <NodeErrorList errors={data.errors} />
-      {!data.blocked && <NodeWidthResizer data={data} />}
-      <InnerHandles source={false} />
-    </div>
-  );
-}
+    );
+  },
+  (previous, next) => previous.data === next.data,
+);
 
-function AddCommonStepEntryNode({ data }: NodeProps<AddEntryFlowNode>) {
-  const { t } = useTranslation();
-  return (
-    <div className="inspection-canvas-add-entry nodrag nopan">
-      <Button block disabled={data.blocked} onClick={data.onAdd}>
-        {t("inspectionWork.canvas.addFirstCommonStep")}
-      </Button>
-    </div>
-  );
-}
+const AddCommonStepEntryNode = memo(
+  function AddCommonStepEntryNode({ data }: NodeProps<AddEntryFlowNode>) {
+    const { t } = useTranslation();
+    return (
+      <div className="inspection-canvas-add-entry nodrag nopan">
+        <Button block disabled={data.blocked} onClick={data.onAdd}>
+          {t("inspectionWork.canvas.addFirstCommonStep")}
+        </Button>
+      </div>
+    );
+  },
+  (previous, next) => previous.data === next.data,
+);
 
 function ScenarioEdge({
   id,
@@ -1090,30 +1366,39 @@ function CanvasFlow({
   const [resizeDrag, setResizeDrag] = useState<{ nodeId: string; width: number } | null>(null);
   const resizeWidthOf = (node: InspectionCanvasNode): number =>
     resizeDrag?.nodeId === node.node_id ? resizeDrag.width : nodeWidth(node);
-  const changeNodeWidth = (nodeId: string, width: number, commit: boolean): void => {
-    const next = clampNodeWidth(width);
-    if (commit) {
-      setResizeDrag(null);
-      onResizeNode(nodeId, next);
-      return;
-    }
-    setResizeDrag((previous) =>
-      previous?.nodeId === nodeId && previous.width === next ? previous : { nodeId, width: next },
-    );
-  };
+  // Stable: node data keeps this callback across renders, so a live width
+  // gesture only redraws the node whose width actually changed.
+  const changeNodeWidth = useCallback(
+    (nodeId: string, width: number, commit: boolean): void => {
+      const next = clampNodeWidth(width);
+      if (commit) {
+        setResizeDrag(null);
+        onResizeNode(nodeId, next);
+        return;
+      }
+      setResizeDrag((previous) =>
+        previous?.nodeId === nodeId && previous.width === next ? previous : { nodeId, width: next },
+      );
+    },
+    [onResizeNode],
+  );
   // Session-only column origin shift: while a node is dragged the live pointer
   // position drives it, and after the drop the final shift is kept so the frame
   // does not snap back to its old left edge (ticket 08). The frame top never
   // moves, so there is no vertical component (ticket 20).
   // Adding, deleting or reordering scenarios/nodes invalidates a kept shift;
   // moving existing nodes only changes positions, so the shift survives a save.
-  const structureSignature = [
-    ...structure.common_steps.map((step) => `c:${step.node_id}`),
-    ...structure.scenarios.map(
-      (scenario) =>
-        `s:${scenario.scenario_id}:${scenario.nodes.map((node) => node.node_id).join(",")}`,
-    ),
-  ].join("|");
+  const structureSignature = useMemo(
+    () =>
+      [
+        ...structure.common_steps.map((step) => `c:${step.node_id}`),
+        ...structure.scenarios.map(
+          (scenario) =>
+            `s:${scenario.scenario_id}:${scenario.nodes.map((node) => node.node_id).join(",")}`,
+        ),
+      ].join("|"),
+    [structure],
+  );
   const [shiftState, setShiftState] = useState<{ signature: string; left: number }>({
     signature: structureSignature,
     left: 0,
@@ -1165,10 +1450,13 @@ function CanvasFlow({
   useEffect(() => {
     presentStateRef.current = { signature: presentSignature, ids: presentIds };
   });
-  const selectedIds =
-    selectionState.signature === presentSignature
-      ? selectionState.ids
-      : new Set([...selectionState.ids].filter((id) => presentIds.has(id)));
+  const selectedIds = useMemo(
+    () =>
+      selectionState.signature === presentSignature
+        ? selectionState.ids
+        : new Set([...selectionState.ids].filter((id) => presentIds.has(id))),
+    [selectionState, presentSignature, presentIds],
+  );
   // Stable setter: the structure values are read from the ref at call time, so
   // effects and keyboard handlers can call it without re-subscribing.
   const setSelectedIds = useCallback(
@@ -1324,89 +1612,53 @@ function CanvasFlow({
     };
   }, []);
 
-  const pathByScenario = new Map(
-    structure.scenarios.map((scenario) => [scenario.scenario_id, computeScenarioPath(scenario)]),
+  const pathByScenario = useMemo(
+    () =>
+      new Map(
+        structure.scenarios.map((scenario) => [
+          scenario.scenario_id,
+          computeScenarioPath(scenario),
+        ]),
+      ),
+    [structure],
   );
-  const emptyPath: ScenarioPath = { nodes: {}, edges: {} };
-  const pathOf = (scenarioId: string): ScenarioPath => pathByScenario.get(scenarioId) ?? emptyPath;
 
-  const figureNumbersMap = figureNumbers(structure, testItemId);
+  const figureNumbersMap = useMemo(
+    () => figureNumbers(structure, testItemId),
+    [structure, testItemId],
+  );
+  const figureOptions = useMemo(
+    () => buildFigureOptions(structure, figureNumbersMap, t),
+    [structure, figureNumbersMap, t],
+  );
+  const unresolvedFigureIds = useMemo(() => collectUnresolvedFigureIds(structure), [structure]);
+  const figureContext = useMemo<FigureContext>(
+    () => ({
+      ...figureActions,
+      numbers: figureNumbersMap,
+      options: figureOptions,
+      unresolved: unresolvedFigureIds,
+    }),
+    [figureActions, figureNumbersMap, figureOptions, unresolvedFigureIds],
+  );
 
-  function figureOptionLabel(groupId: string): string {
-    const number = figureNumbersMap[groupId];
-    if (number !== undefined) {
-      return t("inspectionWork.figures.number", { number });
-    }
-    for (let index = 0; index < structure.common_steps.length; index += 1) {
-      const groups = structure.common_steps[index]?.figure_groups ?? [];
-      if (groups.some((entry) => entry.group_id === groupId)) {
-        return t("inspectionWork.figures.unnumberedStep", {
-          index: index + 1,
-          group: groups.findIndex((entry) => entry.group_id === groupId) + 1,
-        });
-      }
-    }
+  const commonFieldContext = useMemo(
+    () => buildCommonFieldContext(commonFields, commonFieldValues),
+    [commonFields, commonFieldValues],
+  );
+  const scenarioFieldContexts = useMemo(() => {
+    const contexts = new Map<string, FieldRenderContext>();
     for (const scenario of structure.scenarios) {
-      for (const node of scenario.nodes) {
-        const groups = node.figure_groups ?? [];
-        if (groups.some((entry) => entry.group_id === groupId)) {
-          return t("inspectionWork.figures.unnumberedScenario", {
-            scenario: scenario.name || scenario.scenario_id,
-            group: groups.findIndex((entry) => entry.group_id === groupId) + 1,
-          });
-        }
-      }
+      contexts.set(
+        scenario.scenario_id,
+        buildScenarioFieldContext(scenario, commonFields, commonFieldValues),
+      );
     }
-    return t("inspectionWork.figures.unnumbered");
-  }
+    return contexts;
+  }, [structure, commonFields, commonFieldValues]);
 
-  function figureOptions(): FigureContext["options"] {
-    const options: FigureContext["options"] = [];
-    for (const step of structure.common_steps) {
-      for (const group of step.figure_groups ?? []) {
-        options.push({
-          group_id: group.group_id,
-          label: figureOptionLabel(group.group_id),
-          target: { scenarioId: null, nodeId: step.node_id },
-        });
-      }
-    }
-    for (const scenario of structure.scenarios) {
-      for (const node of scenario.nodes) {
-        for (const group of node.figure_groups ?? []) {
-          options.push({
-            group_id: group.group_id,
-            label: figureOptionLabel(group.group_id),
-            target: { scenarioId: scenario.scenario_id, nodeId: node.node_id },
-          });
-        }
-      }
-    }
-    return options;
-  }
-
-  const figureContext: FigureContext = {
-    ...figureActions,
-    numbers: figureNumbersMap,
-    options: figureOptions(),
-    unresolved: collectUnresolvedFigureIds(structure),
-  };
-
-  /** Flow problem messages keyed by the canvas element they mark (ticket 08). */
-  const nodeProblems = new Map<string, string[]>();
-  const scenarioProblems = new Map<string, string[]>();
-  const problemEdgeIds = new Set<string>();
-  for (const flowProblem of flowProblems) {
-    const message = t(flowProblem.message_key, flowProblem.params ?? {});
-    for (const elementId of flowProblem.element_ids ?? []) {
-      if (flowProblem.element_kind === "connection") {
-        problemEdgeIds.add(elementId);
-      } else {
-        const target = flowProblem.element_kind === "scenario" ? scenarioProblems : nodeProblems;
-        target.set(elementId, [...(target.get(elementId) ?? []), message]);
-      }
-    }
-  }
+  const problemModel = useMemo(() => buildProblemModel(flowProblems, t), [flowProblems, t]);
+  const menuItemsModel = useMemo(() => buildMenuItemsModel(structure, t), [structure, t]);
 
   const flowRef = useRef(flow);
   const structureRef = useRef(structure);
@@ -1739,24 +1991,6 @@ function CanvasFlow({
     setDragPositions({});
   }
 
-  /** Move one participating scenario by one slot; the parent saves the order as
-    a single command (ticket 14). */
-  function moveScenario(scenarioId: string, offset: number): void {
-    const order = participatingScenarios(structure.scenarios).map((entry) => entry.scenario_id);
-    const from = order.indexOf(scenarioId);
-    const to = from + offset;
-    if (from < 0 || to < 0 || to >= order.length) {
-      return;
-    }
-    const next = [...order];
-    const [moved] = next.splice(from, 1);
-    if (moved === undefined) {
-      return;
-    }
-    next.splice(to, 0, moved);
-    onReorderScenarios(next);
-  }
-
   function isValidConnection(connection: Edge | Connection): boolean {
     return canConnect(
       structure,
@@ -1791,39 +2025,238 @@ function CanvasFlow({
     onReconnect(scenario.scenario_id, oldEdge.id, candidate);
   }
 
-  function commonStepFieldContext(): FieldRenderContext {
-    const definitions: Record<string, string> = {};
-    const values: Record<string, string> = {};
-    const scopes: Record<string, FieldValueScope> = {};
-    const options: FieldOption[] = [];
-    for (const field of commonFields) {
-      definitions[field.field_id] = field.name;
-      values[field.field_id] = commonFieldValues[field.field_id] ?? "";
-      scopes[field.field_id] = { kind: "common" };
-      options.push({ field_id: field.field_id, name: field.name });
-    }
-    return { definitions, values, scopes, options, allowCreateScenario: false, scenarioId: null };
-  }
+  /** Node data is rebuilt only when its inputs change, never per drag frame. */
+  const nodeData = useMemo<CanvasNodeDataMaps>(() => {
+    const moveScenario = (scenarioId: string, offset: number): void => {
+      const order = participatingScenarios(structure.scenarios).map((entry) => entry.scenario_id);
+      const from = order.indexOf(scenarioId);
+      const to = from + offset;
+      if (from < 0 || to < 0 || to >= order.length) {
+        return;
+      }
+      const next = [...order];
+      const [moved] = next.splice(from, 1);
+      if (moved === undefined) {
+        return;
+      }
+      next.splice(to, 0, moved);
+      onReorderScenarios(next);
+    };
+    const handleMenuAdd = (
+      scenarioId: string,
+      sourceId: string,
+      key: string,
+      sourceOptionId: string | null,
+    ): void => {
+      if (key === "operation" || key === "decision") {
+        onAddNode(scenarioId, sourceId, key, null, sourceOptionId);
+      } else if (key.startsWith("result:")) {
+        onAddNode(
+          scenarioId,
+          sourceId,
+          "result",
+          key.slice("result:".length) as InspectionResultType,
+          sourceOptionId,
+        );
+      }
+    };
 
-  function scenarioFieldContext(scenario: CanvasScenario): FieldRenderContext {
-    const context = commonStepFieldContext();
-    for (const [fieldId, definition] of Object.entries(scenario.fields)) {
-      context.definitions[fieldId] = definition.name;
-      context.values[fieldId] = scenario.field_values[fieldId] ?? "";
-      context.scopes[fieldId] = { kind: "scenario", scenarioId: scenario.scenario_id };
-      context.options.push({ field_id: fieldId, name: definition.name });
-    }
-    context.allowCreateScenario = true;
-    context.scenarioId = scenario.scenario_id;
-    return context;
-  }
+    const steps = new Map<string, StepData>();
+    structure.common_steps.forEach((step, index) => {
+      const id = step.node_id;
+      steps.set(id, {
+        index,
+        text: step.text,
+        blocked: commandsBlocked,
+        textBlocked: locked,
+        nodeId: id,
+        onResizeWidth: (next, commit) => changeNodeWidth(id, next, commit),
+        errors: problemModel.nodeProblems.get(id) ?? EMPTY_ERRORS,
+        onEdit: (text) => onEditText(id, text),
+        onCommit: onCommitText,
+        onAddNext: onAddCommonStep,
+        onDelete: () => onDeleteCommonStep(id),
+        fieldContext: commonFieldContext,
+        figureContext,
+        figureTarget: { scenarioId: null, nodeId: id },
+        figureGroups: step.figure_groups ?? EMPTY_FIGURE_GROUPS,
+        onFieldValueInput,
+        onFieldValueCommit,
+        onCreateField,
+      });
+    });
 
+    const scenarios = new Map<string, ScenarioData>();
+    const operations = new Map<string, OperationData>();
+    const results = new Map<string, ResultData>();
+    const decisions = new Map<string, DecisionData>();
+    const order = participatingScenarios(structure.scenarios);
+    const orderIndexById = new Map(order.map((entry, index) => [entry.scenario_id, index]));
+
+    structure.scenarios.forEach((scenario, index) => {
+      if (scenario.excluded) {
+        return;
+      }
+      const scenarioId = scenario.scenario_id;
+      const fieldContext = scenarioFieldContexts.get(scenarioId) ?? commonFieldContext;
+      scenarios.set(scenarioId, {
+        index,
+        name: scenario.name,
+        hasNodes: scenario.nodes.length > 0,
+        blocked: commandsBlocked,
+        textBlocked: locked,
+        fieldError: fieldErrors[`scenarios.${index}.name`] ?? null,
+        errors: problemModel.scenarioProblems.get(scenarioId) ?? EMPTY_ERRORS,
+        orderIndex: orderIndexById.get(scenarioId) ?? 0,
+        orderCount: order.length,
+        onRename: (name) => onRenameScenario(scenarioId, name),
+        onCommitRename: onCommitScenarioRename,
+        onAddFirstStep: () => onAddFirstStep(scenarioId),
+        onExclude: () => onExcludeScenario(scenarioId),
+        onDelete: () => onDeleteScenario(scenarioId),
+        onMoveUp: () => moveScenario(scenarioId, -1),
+        onMoveDown: () => moveScenario(scenarioId, 1),
+      });
+
+      const scenarioPath = pathByScenario.get(scenarioId) ?? EMPTY_SCENARIO_PATH;
+      scenario.nodes.forEach((node) => {
+        const id = node.node_id;
+        const pathState: PathState = scenarioPath.nodes[id] ?? "inactive";
+        const errors = problemModel.nodeProblems.get(id) ?? EMPTY_ERRORS;
+        if (node.kind === "result") {
+          results.set(id, {
+            text: node.text,
+            blocked: commandsBlocked,
+            textBlocked: locked,
+            nodeId: id,
+            onResizeWidth: (next, commit) => changeNodeWidth(id, next, commit),
+            resultType: node.result_type ?? null,
+            pathState,
+            errors,
+            onEdit: (text) => onEditText(id, text),
+            onCommit: onCommitText,
+            onDelete: () => onDeleteNode(scenarioId, id),
+            fieldContext,
+            onFieldValueInput,
+            onFieldValueCommit,
+            onCreateField,
+          });
+        } else if (node.kind === "decision") {
+          decisions.set(id, {
+            nodeId: id,
+            onResizeWidth: (next, commit) => changeNodeWidth(id, next, commit),
+            question: node.question ?? "",
+            options: node.options ?? EMPTY_DECISION_OPTIONS,
+            answer: scenario.answers[id] ?? null,
+            pathState,
+            errors,
+            blocked: commandsBlocked,
+            textBlocked: locked,
+            onEditQuestion: (value) => onEditQuestion(id, value),
+            onEditOption: (optionId, value) => onEditOption(id, optionId, value),
+            onCommit: onCommitText,
+            onAnswer: (optionId) => onAnswer(scenarioId, id, optionId),
+            onAddOption: () => onAddOption(scenarioId, id),
+            onDeleteOption: (optionId) => onDeleteOption(scenarioId, id, optionId),
+            onReorderOption: (fromIndex, toIndex) =>
+              onReorderOption(scenarioId, id, fromIndex, toIndex),
+            optionMenuItems: (optionId) =>
+              menuItemsModel.get(menuKey(scenarioId, id, optionId)) ?? EMPTY_MENU_ITEMS,
+            onAddOptionNode: (optionId, key) => handleMenuAdd(scenarioId, id, key, optionId),
+            onDelete: () => onDeleteNode(scenarioId, id),
+          });
+        } else {
+          operations.set(id, {
+            text: node.text,
+            blocked: commandsBlocked,
+            textBlocked: locked,
+            nodeId: id,
+            onResizeWidth: (next, commit) => changeNodeWidth(id, next, commit),
+            isEntry: scenario.nodes[0]?.node_id === id,
+            pathState,
+            errors,
+            menuItems: menuItemsModel.get(menuKey(scenarioId, id, null)) ?? EMPTY_MENU_ITEMS,
+            onAdd: (key) => handleMenuAdd(scenarioId, id, key, null),
+            onEdit: (text) => onEditText(id, text),
+            onCommit: onCommitText,
+            onDelete: () => onDeleteNode(scenarioId, id),
+            fieldContext,
+            figureContext,
+            figureTarget: { scenarioId, nodeId: id },
+            figureGroups: node.figure_groups ?? EMPTY_FIGURE_GROUPS,
+            onFieldValueInput,
+            onFieldValueCommit,
+            onCreateField,
+          });
+        }
+      });
+    });
+
+    return {
+      steps,
+      operations,
+      results,
+      decisions,
+      scenarios,
+      final: { result: judgment.result, missing: judgment.missing },
+      addEntry: { blocked: commandsBlocked, onAdd: onAddCommonStep },
+    };
+  }, [
+    structure,
+    judgment,
+    fieldErrors,
+    commandsBlocked,
+    locked,
+    pathByScenario,
+    figureContext,
+    commonFieldContext,
+    scenarioFieldContexts,
+    problemModel,
+    menuItemsModel,
+    changeNodeWidth,
+    onEditText,
+    onCommitText,
+    onFieldValueInput,
+    onFieldValueCommit,
+    onCreateField,
+    onAddCommonStep,
+    onDeleteCommonStep,
+    onAddFirstStep,
+    onAddNode,
+    onEditQuestion,
+    onEditOption,
+    onAddOption,
+    onDeleteOption,
+    onReorderOption,
+    onAnswer,
+    onDeleteNode,
+    onRenameScenario,
+    onCommitScenarioRename,
+    onExcludeScenario,
+    onDeleteScenario,
+    onReorderScenarios,
+  ]);
+
+  // A node object survives every render whose render-significant values are
+  // unchanged. The cache lives on the component instance (lazy state, never
+  // set), so React Flow can keep internal node identity between drag frames.
+  const [nodeCache] = useState(() => new Map<string, CanvasFlowNode>());
   const nodes: CanvasFlowNode[] = [];
-  nodes.push({
+  const pushNode = (candidate: CanvasFlowNode): void => {
+    const previous = nodeCache.get(candidate.id);
+    if (previous !== undefined && sameNodeRender(previous, candidate)) {
+      nodes.push(previous);
+      return;
+    }
+    nodeCache.set(candidate.id, candidate);
+    nodes.push(candidate);
+  };
+
+  pushNode({
     id: SYSTEM_START_ID,
     type: "systemStart",
     position: layout.start,
-    data: {},
+    data: EMPTY_START_DATA,
     zIndex: 1,
     deletable: false,
     draggable: false,
@@ -1832,35 +2265,19 @@ function CanvasFlow({
     height: CANVAS_LAYOUT.start.height,
     style: { width: CANVAS_LAYOUT.start.width, height: CANVAS_LAYOUT.start.height },
   });
-  structure.common_steps.forEach((step, index) => {
+  structure.common_steps.forEach((step) => {
     const id = step.node_id;
+    const data = nodeData.steps.get(id);
+    if (data === undefined) {
+      return;
+    }
     const width = resizeWidthOf(step);
-    nodes.push({
+    pushNode({
       id,
       type: "commonStep",
       position: dragPositions[id] ?? layout.steps[id] ?? { x: 0, y: 0 },
       selected: selectedIds.has(id),
-      data: {
-        index,
-        text: step.text,
-        blocked: commandsBlocked,
-        textBlocked: locked,
-        nodeId: id,
-        width,
-        onResizeWidth: (next: number, commit: boolean) => changeNodeWidth(id, next, commit),
-        errors: nodeProblems.get(id) ?? [],
-        onEdit: (text: string) => onEditText(id, text),
-        onCommit: onCommitText,
-        onAddNext: onAddCommonStep,
-        onDelete: () => onDeleteCommonStep(id),
-        fieldContext: commonStepFieldContext(),
-        figureContext,
-        figureTarget: { scenarioId: null, nodeId: id },
-        figureGroups: step.figure_groups ?? [],
-        onFieldValueInput,
-        onFieldValueCommit,
-        onCreateField,
-      },
+      data,
       zIndex: 1,
       width,
       // 共用步驟排成固定線性列，位置由 buildCanvasLayout 依順序算出；拖曳
@@ -1874,11 +2291,11 @@ function CanvasFlow({
     });
   });
   if (structure.common_steps.length === 0) {
-    nodes.push({
+    pushNode({
       id: ADD_COMMON_STEP_ID,
       type: "addCommonStepEntry",
       position: layout.addCommonStep,
-      data: { blocked: commandsBlocked, onAdd: onAddCommonStep },
+      data: nodeData.addEntry,
       zIndex: 1,
       deletable: false,
       draggable: false,
@@ -1887,103 +2304,41 @@ function CanvasFlow({
       style: { width: CANVAS_LAYOUT.addEntry.width, height: CANVAS_LAYOUT.addEntry.height },
     });
   }
-  const scenarioOrder = participatingScenarios(structure.scenarios);
-  structure.scenarios.forEach((scenario, index) => {
+  structure.scenarios.forEach((scenario) => {
     if (scenario.excluded) {
       return;
     }
     const scenarioId = scenario.scenario_id;
-    const orderIndex = scenarioOrder.findIndex((entry) => entry.scenario_id === scenarioId);
-    nodes.push({
+    const frameData = nodeData.scenarios.get(scenarioId);
+    if (frameData === undefined) {
+      return;
+    }
+    const frameWidth = layout.scenarioSizes[scenarioId]?.width ?? CANVAS_LAYOUT.scenario.width;
+    const frameHeight = layout.scenarioSizes[scenarioId]?.height ?? CANVAS_LAYOUT.scenario.height;
+    pushNode({
       id: scenarioId,
       type: "scenarioFrame",
       position: layout.scenarios[scenarioId] ?? { x: 0, y: 0 },
       draggable: false,
       selectable: false,
-      data: {
-        index,
-        name: scenario.name,
-        hasNodes: scenario.nodes.length > 0,
-        blocked: commandsBlocked,
-        textBlocked: locked,
-        fieldError: fieldErrors[`scenarios.${index}.name`] ?? null,
-        errors: scenarioProblems.get(scenarioId) ?? [],
-        orderIndex,
-        orderCount: scenarioOrder.length,
-        onRename: (name: string) => onRenameScenario(scenarioId, name),
-        onCommitRename: onCommitScenarioRename,
-        onAddFirstStep: () => onAddFirstStep(scenarioId),
-        onExclude: () => onExcludeScenario(scenarioId),
-        onDelete: () => onDeleteScenario(scenarioId),
-        onMoveUp: () => moveScenario(scenarioId, -1),
-        onMoveDown: () => moveScenario(scenarioId, 1),
-      },
+      data: frameData,
       zIndex: 0,
       deletable: false,
-      width: layout.scenarioSizes[scenarioId]?.width ?? CANVAS_LAYOUT.scenario.width,
-      height: layout.scenarioSizes[scenarioId]?.height ?? CANVAS_LAYOUT.scenario.height,
+      width: frameWidth,
+      height: frameHeight,
       style: {
-        width: layout.scenarioSizes[scenarioId]?.width ?? CANVAS_LAYOUT.scenario.width,
-        height: layout.scenarioSizes[scenarioId]?.height ?? CANVAS_LAYOUT.scenario.height,
+        width: frameWidth,
+        height: frameHeight,
         // React Flow writes pointer-events inline on the node wrapper; this
         // node style is the only way to let blank frame space reach the pane.
         pointerEvents: "none",
       },
     });
 
-    const existingResults = new Set(
-      scenario.nodes
-        .filter((node) => node.kind === "result" && node.result_type !== null)
-        .map((node) => node.result_type)
-        .filter((resultType) => resultType !== null),
-    );
-    const hasSuccessor = (nodeId: string, optionId: string | null): boolean =>
-      scenario.connections.some(
-        (link) =>
-          link.source_node_id === nodeId &&
-          (optionId === null
-            ? link.source_option_id === null || link.source_option_id === undefined
-            : link.source_option_id === optionId),
-      );
-    const menuItems = (nodeId: string, optionId: string | null): AddMenuItem[] => {
-      if (hasSuccessor(nodeId, optionId)) {
-        return [
-          { key: "operation", label: t("inspectionWork.canvas.insertOperation") },
-          { key: "decision", label: t("inspectionWork.canvas.insertDecision") },
-        ];
-      }
-      return [
-        { key: "operation", label: t("inspectionWork.canvas.addOperation") },
-        { key: "decision", label: t("inspectionWork.canvas.addDecision") },
-        ...RESULT_ORDER.map((resultType) => {
-          const resultLabel = t(`inspectionWork.canvas.result.${resultType}`);
-          return {
-            key: `result:${resultType}`,
-            label: existingResults.has(resultType)
-              ? t("inspectionWork.canvas.connectResult", { result: resultLabel })
-              : t("inspectionWork.canvas.addResult", { result: resultLabel }),
-          };
-        }),
-      ];
-    };
-    const handleMenuAdd = (sourceId: string, key: string, sourceOptionId: string | null): void => {
-      if (key === "operation" || key === "decision") {
-        onAddNode(scenarioId, sourceId, key, null, sourceOptionId);
-      } else if (key.startsWith("result:")) {
-        onAddNode(
-          scenarioId,
-          sourceId,
-          "result",
-          key.slice("result:".length) as InspectionResultType,
-          sourceOptionId,
-        );
-      }
-    };
-    const scenarioPath = pathOf(scenarioId);
+    const scenarioPath = pathByScenario.get(scenarioId) ?? EMPTY_SCENARIO_PATH;
 
     scenario.nodes.forEach((node) => {
       const id = node.node_id;
-      const isEntry = scenario.nodes[0]?.node_id === id;
       const width = resizeWidthOf(node);
       const size = nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node), width);
       const pathState: PathState = scenarioPath.nodes[id] ?? "inactive";
@@ -2002,94 +2357,31 @@ function CanvasFlow({
         style: { width: size.width },
       };
       if (node.kind === "result") {
-        nodes.push({
-          ...base,
-          type: "result",
-          data: {
-            text: node.text,
-            blocked: commandsBlocked,
-            textBlocked: locked,
-            nodeId: id,
-            width: size.width,
-            onResizeWidth: (next: number, commit: boolean) => changeNodeWidth(id, next, commit),
-            resultType: node.result_type ?? null,
-            pathState,
-            errors: nodeProblems.get(id) ?? [],
-            onEdit: (text: string) => onEditText(id, text),
-            onCommit: onCommitText,
-            onDelete: () => onDeleteNode(scenarioId, id),
-            fieldContext: scenarioFieldContext(scenario),
-            onFieldValueInput,
-            onFieldValueCommit,
-            onCreateField,
-          },
-        });
+        const data = nodeData.results.get(id);
+        if (data === undefined) {
+          return;
+        }
+        pushNode({ ...base, type: "result", data });
       } else if (node.kind === "decision") {
-        const options = node.options ?? [];
-        const question = node.question ?? "";
-        nodes.push({
-          ...base,
-          type: "decision",
-          data: {
-            nodeId: id,
-            width: size.width,
-            onResizeWidth: (next: number, commit: boolean) => changeNodeWidth(id, next, commit),
-            question,
-            options,
-            answer: scenario.answers[id] ?? null,
-            pathState,
-            errors: nodeProblems.get(id) ?? [],
-            blocked: commandsBlocked,
-            textBlocked: locked,
-            onEditQuestion: (value: string) => onEditQuestion(id, value),
-            onEditOption: (optionId: string, value: string) => onEditOption(id, optionId, value),
-            onCommit: onCommitText,
-            onAnswer: (optionId: string) => onAnswer(scenarioId, id, optionId),
-            onAddOption: () => onAddOption(scenarioId, id),
-            onDeleteOption: (optionId: string) => onDeleteOption(scenarioId, id, optionId),
-            onReorderOption: (fromIndex: number, toIndex: number) =>
-              onReorderOption(scenarioId, id, fromIndex, toIndex),
-            optionMenuItems: (optionId: string) => menuItems(id, optionId),
-            onAddOptionNode: (optionId: string, key: string) => handleMenuAdd(id, key, optionId),
-            onDelete: () => onDeleteNode(scenarioId, id),
-          },
-        });
+        const data = nodeData.decisions.get(id);
+        if (data === undefined) {
+          return;
+        }
+        pushNode({ ...base, type: "decision", data });
       } else {
-        nodes.push({
-          ...base,
-          type: "operation",
-          data: {
-            text: node.text,
-            blocked: commandsBlocked,
-            textBlocked: locked,
-            nodeId: id,
-            width: size.width,
-            onResizeWidth: (next: number, commit: boolean) => changeNodeWidth(id, next, commit),
-            isEntry,
-            pathState,
-            errors: nodeProblems.get(id) ?? [],
-            menuItems: menuItems(id, null),
-            onAdd: (key: string) => handleMenuAdd(id, key, null),
-            onEdit: (text: string) => onEditText(id, text),
-            onCommit: onCommitText,
-            onDelete: () => onDeleteNode(scenarioId, id),
-            fieldContext: scenarioFieldContext(scenario),
-            figureContext,
-            figureTarget: { scenarioId, nodeId: id },
-            figureGroups: node.figure_groups ?? [],
-            onFieldValueInput,
-            onFieldValueCommit,
-            onCreateField,
-          },
-        });
+        const data = nodeData.operations.get(id);
+        if (data === undefined) {
+          return;
+        }
+        pushNode({ ...base, type: "operation", data });
       }
     });
   });
-  nodes.push({
+  pushNode({
     id: SYSTEM_FINAL_ID,
     type: "systemFinal",
     position: layout.final,
-    data: { result: judgment.result, missing: judgment.missing },
+    data: nodeData.final,
     zIndex: 1,
     deletable: false,
     draggable: false,
@@ -2099,37 +2391,47 @@ function CanvasFlow({
     style: { width: CANVAS_LAYOUT.final.width, height: CANVAS_LAYOUT.final.height },
   });
 
-  const edges: Edge[] = buildCanvasEdges(structure).map((edge) => ({
-    id: edge.id,
-    source: edge.source,
-    target: edge.target,
-    type: "smoothstep",
-    deletable: false,
-    markerEnd: { type: MarkerType.ArrowClosed },
-  }));
-  for (const scenario of structure.scenarios) {
-    if (scenario.excluded) {
-      continue;
+  const edges = useMemo<Edge[]>(() => {
+    const next: Edge[] = buildCanvasEdges(structure).map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      type: "smoothstep",
+      deletable: false,
+      markerEnd: { type: MarkerType.ArrowClosed },
+    }));
+    for (const scenario of structure.scenarios) {
+      if (scenario.excluded) {
+        continue;
+      }
+      const scenarioPath = pathByScenario.get(scenario.scenario_id) ?? EMPTY_SCENARIO_PATH;
+      for (const edge of buildInnerEdges(scenario)) {
+        const id = edge.id;
+        const hasProblem = problemModel.problemEdgeIds.has(id);
+        next.push({
+          id,
+          source: edge.source,
+          target: edge.target,
+          sourceHandle: edge.sourceHandle,
+          targetHandle: edge.targetHandle,
+          type: "scenarioFlow",
+          className: `inspection-path--${scenarioPath.edges[id] ?? "inactive"}${hasProblem ? " inspection-path--error" : ""}`,
+          selected: selectedIds.has(id),
+          reconnectable: !locked,
+          markerEnd: { type: MarkerType.ArrowClosed },
+          data: { onDelete: () => onDeleteConnection(scenario.scenario_id, id), hasProblem },
+        });
+      }
     }
-    const scenarioPath = pathOf(scenario.scenario_id);
-    for (const edge of buildInnerEdges(scenario)) {
-      const id = edge.id;
-      const hasProblem = problemEdgeIds.has(id);
-      edges.push({
-        id,
-        source: edge.source,
-        target: edge.target,
-        sourceHandle: edge.sourceHandle,
-        targetHandle: edge.targetHandle,
-        type: "scenarioFlow",
-        className: `inspection-path--${scenarioPath.edges[id] ?? "inactive"}${hasProblem ? " inspection-path--error" : ""}`,
-        selected: selectedIds.has(id),
-        reconnectable: !locked,
-        markerEnd: { type: MarkerType.ArrowClosed },
-        data: { onDelete: () => onDeleteConnection(scenario.scenario_id, id), hasProblem },
-      });
-    }
-  }
+    return next;
+  }, [
+    structure,
+    pathByScenario,
+    problemModel.problemEdgeIds,
+    selectedIds,
+    locked,
+    onDeleteConnection,
+  ]);
 
   const scenarioOptions: ToolbarScenarioOption[] = participatingScenarios(structure.scenarios).map(
     (scenario) => ({
