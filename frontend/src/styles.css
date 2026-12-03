@@ -1,6 +1,14 @@
 :root {
   color: #1f2328;
   background: #f7f8fa;
+
+  /* 畫布節點色調：實際色值集中在變數，元件只套用對應類別（票 04）。
+     淡底色由專案既有的 teal、amber、綠、紅、灰混白而成。 */
+  --inspection-node-tone-operation: #e5f2ef;
+  --inspection-node-tone-decision: #fff4e5;
+  --inspection-node-tone-result-pass: #edf9f6;
+  --inspection-node-tone-result-fail: #ffebe9;
+  --inspection-node-tone-result-not-applicable: #eef2f3;
 }
 
 * {
@@ -1531,6 +1539,7 @@ body {
 }
 
 .inspection-canvas-node__label {
+  color: #1f2328;
   font-weight: 600;
 }
 
@@ -1627,10 +1636,6 @@ body {
   flex: 1;
   align-items: center;
   justify-content: center;
-}
-
-.inspection-canvas-node--operation {
-  background: #f6f8fa;
 }
 
 /* Bottom-right width handle: visible square grip, width-only resize (ticket 04). */
@@ -2298,6 +2303,28 @@ body {
 
 .inspection-canvas-node {
   position: relative;
+}
+
+/* 節點色調只改卡片底色：不加左側色條、不改文字顏色，也不改中性灰邊框。
+   錯誤的紅色虛線框與選取藍色外框由後續規則負責，優先於這裡的底色。 */
+.inspection-canvas-node--tone-operation {
+  background: var(--inspection-node-tone-operation);
+}
+
+.inspection-canvas-node--tone-decision {
+  background: var(--inspection-node-tone-decision);
+}
+
+.inspection-canvas-node--tone-result-pass {
+  background: var(--inspection-node-tone-result-pass);
+}
+
+.inspection-canvas-node--tone-result-fail {
+  background: var(--inspection-node-tone-result-fail);
+}
+
+.inspection-canvas-node--tone-result-not-applicable {
+  background: var(--inspection-node-tone-result-not-applicable);
 }
 
 .inspection-canvas-node--decision {

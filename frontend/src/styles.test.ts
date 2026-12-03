@@ -110,6 +110,51 @@ describe("檢測作業畫布樣式", () => {
   });
 });
 
+describe("節點種類與結果狀態色調（票 04）", () => {
+  const tones = [
+    ["operation", "--inspection-node-tone-operation", "#e5f2ef"],
+    ["decision", "--inspection-node-tone-decision", "#fff4e5"],
+    ["result-pass", "--inspection-node-tone-result-pass", "#edf9f6"],
+    ["result-fail", "--inspection-node-tone-result-fail", "#ffebe9"],
+    ["result-not-applicable", "--inspection-node-tone-result-not-applicable", "#eef2f3"],
+  ] as const;
+
+  it("實際色值集中在樣式變數，並由種類類別套用到卡片底色", () => {
+    const root = ruleBody(":root");
+
+    for (const [tone, variable, color] of tones) {
+      expect(root).toContain(`${variable}: ${color}`);
+      const body = ruleBody(`.inspection-canvas-node--tone-${tone}`);
+      expect(body).toContain(`background: var(${variable})`);
+    }
+  });
+
+  it("色調只改卡片底色，不加左側色條、不改文字顏色或中性灰邊框", () => {
+    for (const [tone] of tones) {
+      const body = ruleBody(`.inspection-canvas-node--tone-${tone}`);
+      expect(body).not.toContain("border");
+      expect(body).not.toContain("color:");
+      expect(body).not.toContain("box-shadow");
+      expect(body).not.toContain("::before");
+    }
+
+    expect(ruleBody(".inspection-canvas-node")).toContain("border: 1px solid #d0d7de");
+    expect(ruleBody(".inspection-canvas-node__label")).toContain("color: #1f2328");
+  });
+
+  it("錯誤紅色虛線框與選取藍色外框仍優先於色調", () => {
+    expect(ruleBody(".inspection-canvas-node.inspection-canvas-node--error")).toContain(
+      "border-color: var(--inspection-path-error)",
+    );
+    expect(ruleBody(".inspection-canvas-node.inspection-canvas-node--error")).toContain(
+      "border-style: dashed",
+    );
+    expect(ruleBody(".react-flow__node.selectable.selected .inspection-canvas-node")).toContain(
+      "outline: 3px solid var(--canvas-selection)",
+    );
+  });
+});
+
 describe("三欄工作台樣式（票 29、票 35）", () => {
   it("工作台為導覽欄、畫布主體、右欄的三欄格線", () => {
     const body = ruleBody(".workbench-layout-a");

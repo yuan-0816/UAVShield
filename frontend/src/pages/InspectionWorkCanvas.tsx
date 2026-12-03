@@ -79,6 +79,7 @@ import {
 } from "./inspectionCanvasRouting";
 import { computeScenarioPath, type PathState, type ScenarioPath } from "./inspectionActivePath";
 import { isScenarioEntryNode } from "./inspectionCanvasDelete";
+import { withNodeTone } from "./inspectionNodeTone";
 import {
   panActivationReached,
   panViewport,
@@ -925,8 +926,13 @@ const OperationNode = memo(
   function OperationNode({ data }: NodeProps<OperationFlowNode>) {
     const { t } = useTranslation();
     const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
+    const cardClass = withNodeTone(
+      "inspection-canvas-node inspection-canvas-node--operation",
+      "operation",
+      null,
+    );
     return (
-      <div className={`inspection-canvas-node inspection-canvas-node--operation${errorClass}`}>
+      <div className={`${cardClass}${errorClass}`}>
         {data.pathState === "pending" && <PathPendingBadge />}
         <StepTextEditor
           text={data.text}
@@ -992,8 +998,13 @@ const ResultNode = memo(
     const resultLabel =
       data.resultType === null ? "" : t(`inspectionWork.canvas.result.${data.resultType}`);
     const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
+    const cardClass = withNodeTone(
+      "inspection-canvas-node inspection-canvas-node--result",
+      "result",
+      data.resultType,
+    );
     return (
-      <div className={`inspection-canvas-node inspection-canvas-node--result${errorClass}`}>
+      <div className={`${cardClass}${errorClass}`}>
         {data.pathState === "pending" && <PathPendingBadge />}
         <span className="inspection-canvas-node__label">{resultLabel}</span>
         <StepTextEditor
@@ -1035,8 +1046,13 @@ const DecisionNode = memo(
     const dragFromRef = useRef<number | null>(null);
 
     const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
+    const cardClass = withNodeTone(
+      "inspection-canvas-node inspection-canvas-node--decision",
+      "decision",
+      null,
+    );
     return (
-      <div className={`inspection-canvas-node inspection-canvas-node--decision${errorClass}`}>
+      <div className={`${cardClass}${errorClass}`}>
         {data.pathState === "pending" && <PathPendingBadge />}
         <span className="inspection-canvas-node__label">
           {t("inspectionWork.canvas.decisionQuestionLabel")}

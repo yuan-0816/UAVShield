@@ -363,6 +363,14 @@ async function emptyCanvasPoint(
   throw new Error("找不到畫布空白點");
 }
 
+/** 節點色調只改卡片底色；以瀏覽器實際算出的背景色驗證樣式已套用。 */
+async function expectCardBackground(card: Locator, expected: string): Promise<void> {
+  const background = await card.evaluate(
+    (element) => window.getComputedStyle(element).backgroundColor,
+  );
+  expect(background).toBe(expected);
+}
+
 function resultNode(page: Page, resultLabel: string): Locator {
   return page.locator(".inspection-canvas-node--result").filter({
     has: page.locator(".inspection-canvas-node__label", {
@@ -631,6 +639,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
     await entryText.fill("執行外觀檢查並記錄");
     await entryText.blur();
   });
+  await expectCardBackground(operations.first(), "rgb(229, 242, 239)");
 
   // 本機證據：素材區上傳。
   const materials = page.getByRole("region", { name: "素材區" });
@@ -744,6 +753,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await openMenu(page).getByText("新增判斷節點", { exact: true }).click();
   const decision = page.locator(".inspection-canvas-node--decision");
   await expect(decision).toHaveCount(1);
+  await expectCardBackground(decision, "rgb(255, 244, 229)");
   await fitCanvas(page);
   const question = decision.getByLabel("判斷問題");
   await saveAfter(page, async () => {
@@ -774,6 +784,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await openMenu(page).getByText("新增通過結果", { exact: true }).click();
   const passResult = resultNode(page, "通過");
   await expect(passResult).toHaveCount(1);
+  await expectCardBackground(passResult, "rgb(237, 249, 246)");
   await fitCanvas(page);
   const passText = passResult.getByLabel("結果敘述");
   await saveAfter(page, async () => {
@@ -789,6 +800,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await openMenu(page).getByText("新增未通過結果", { exact: true }).click();
   const failResult = resultNode(page, "未通過");
   await expect(failResult).toHaveCount(1);
+  await expectCardBackground(failResult, "rgb(255, 235, 233)");
   await fitCanvas(page);
   const failText = failResult.nth(0).getByLabel("結果敘述");
   await saveAfter(page, async () => {
