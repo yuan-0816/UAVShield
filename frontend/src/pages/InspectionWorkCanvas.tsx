@@ -185,8 +185,7 @@ type ResultData = TextEditData &
 
 type DecisionOptionView = { option_id: string; text: string };
 
-type DecisionData = {
-  nodeId: string;
+type DecisionData = WidthResizeData & {
   question: string;
   options: DecisionOptionView[];
   answer: string | null;
@@ -838,6 +837,7 @@ function DecisionNode({ data }: NodeProps<DecisionFlowNode>) {
         </Button>
       </div>
       <NodeErrorList errors={data.errors} />
+      {!data.blocked && <NodeWidthResizer data={data} />}
       <InnerHandles source={false} />
     </div>
   );
@@ -2032,6 +2032,8 @@ function CanvasFlow({
           type: "decision",
           data: {
             nodeId: id,
+            width: size.width,
+            onResizeWidth: (next: number, commit: boolean) => changeNodeWidth(id, next, commit),
             question,
             options,
             answer: scenario.answers[id] ?? null,

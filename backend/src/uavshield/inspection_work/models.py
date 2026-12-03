@@ -149,9 +149,9 @@ class InspectionCanvasNode(BaseModel):
     options: list[InspectionDecisionOption] = Field(default_factory=list[InspectionDecisionOption])
     # Operation nodes only: zero or more report figure groups (ticket 17).
     figure_groups: list[InspectionFigureGroup] = Field(default_factory=list[InspectionFigureGroup])
-    # Optional saved width for operation, result and shared-step nodes. `None`
-    # means the node kind's default width; decision nodes keep their fixed
-    # width and may not carry one (ticket 04).
+    # Optional saved width for every node kind. `None` means the kind's default
+    # width; operation, result, shared-step and decision nodes share the
+    # 200-480 resizable range (figure-group-display ticket 01).
     width: StrictInt | None = None
     position: CanvasPosition | None = None
 
