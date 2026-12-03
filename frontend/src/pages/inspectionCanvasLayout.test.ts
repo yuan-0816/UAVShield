@@ -7,15 +7,16 @@ import {
   buildInnerEdges,
   CANVAS_LAYOUT,
   figureBlockHeight,
-  innerEdgeBounds,
   nodeSize,
   nodeWidth,
   NODE_WIDTH_MAX,
   NODE_WIDTH_MIN,
   normalizeWorkStructure,
   SCENARIO_CONTENT_TOP,
+  scenarioConnectionBounds,
   type CanvasScenario,
 } from "./inspectionCanvasLayout";
+import { ROUTE_CLEARANCE } from "./inspectionCanvasRouting";
 
 function step(nodeId: string): InspectionCanvasNode {
   return { node_id: nodeId, kind: "operation", text: "" };
@@ -648,7 +649,7 @@ describe("檢測作業畫布情境框往左成長與上內距停止（票 08、�
     expect(layout.final.y).toBe(base.final.y);
   });
 
-  it("拖曳節點的左側連線 stub 超出左緣時也推動整欄左移", () => {
+  it("拖曳節點的左側連線留在內容區內，不再推動整欄左移", () => {
     const nodes: InspectionCanvasNode[] = [
       { node_id: "entry-1", kind: "operation", text: "", position: { x: 16, y: 64 } },
       { node_id: "entry-2", kind: "operation", text: "", position: { x: 500, y: 64 } },
@@ -670,9 +671,8 @@ describe("檢測作業畫布情境框往左成長與上內距停止（票 08、�
       dragPositions: { "entry-1": target },
     });
 
-    // 節點本身仍在內距上，但左側 handle stub 再往外 20 + 12。
-    const stubReach = CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance;
-    expect(layout.scenarios["s1"]?.x).toBe(baseX - stubReach);
+    // 繞線被限制在情境框內容區內；框維持原位，節點停在固定內距。
+    expect(layout.scenarios["s1"]?.x).toBe(baseX);
     expect(layout.operations["entry-1"]).toEqual(target);
   });
 });
@@ -697,12 +697,14 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", (
     });
   }
 
-  it("連線 stub 超出節點右緣時，框同時包住線路、箭頭與固定內距", () => {
+  it("連線淨空超出節點右緣時，框包住繞線邊界與固定內距", () => {
     const layout = buildCanvasLayout(routedStructure([connection]));
     const nodeRight = 400 + CANVAS_LAYOUT.operation.width;
-    const edgeRight = nodeRight + CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance;
+    const routeClearanceRight = nodeRight + ROUTE_CLEARANCE;
 
-    expect(layout.scenarioSizes["s1"]?.width).toBe(edgeRight + CANVAS_LAYOUT.scenarioPadding);
+    expect(layout.scenarioSizes["s1"]?.width).toBe(
+      routeClearanceRight + CANVAS_LAYOUT.scenarioPadding,
+    );
     expect(layout.scenarioSizes["s1"]?.width).toBeGreaterThan(
       nodeRight + CANVAS_LAYOUT.scenarioPadding,
     );
@@ -744,7 +746,7 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", (
     expect(shrunk.scenarioSizes["s1"]?.width).toBe(measured.scenarioSizes["s1"]?.width);
   });
 
-  it("決策選項連線自節點右緣計算，端點不超出統一框寬", () => {
+  it("決策選項連線自節點右緣繞行，框包住繞線邊界", () => {
     const decisionNode = {
       node_id: "decision-1",
       kind: "decision" as const,
@@ -753,7 +755,7 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", (
       options: [{ option_id: "option-1", text: "" }],
       position: { x: 500, y: 64 },
     };
-    const bounds = innerEdgeBounds(
+    const bounds = scenarioConnectionBounds(
       scenario(
         "s1",
         "",
@@ -777,12 +779,11 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", (
       },
     );
 
-    expect(bounds.right).toBe(
-      500 +
-        nodeSize("decision", 1).width +
-        CANVAS_LAYOUT.edgeRouteOffset +
-        CANVAS_LAYOUT.edgeArrowAllowance,
+    // 來源連接點在卡片右緣外 8px；繞線可再往右留一段轉彎空間。
+    expect(bounds.right).toBeGreaterThanOrEqual(
+      500 + nodeSize("decision", 1).width + ROUTE_CLEARANCE,
     );
+    expect(bounds.bottom).toBeGreaterThanOrEqual(64 + nodeSize("decision", 1).height / 2);
   });
 
   it("無連線、單節點與空情境仍維持最小尺寸與一致內距", () => {

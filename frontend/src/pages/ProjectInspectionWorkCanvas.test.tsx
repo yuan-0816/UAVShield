@@ -10,6 +10,7 @@ import type {
   InspectionScenario,
 } from "../api/inspectionWork";
 import { CANVAS_LAYOUT, SCENARIO_CONTENT_TOP } from "./inspectionCanvasLayout";
+import { ROUTE_CLEARANCE } from "./inspectionCanvasRouting";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 
 // React Flow rendering makes these interaction tests heavier than average, and
@@ -1679,11 +1680,7 @@ describe("檢測作業畫布連線與已提交內容（票 03）", () => {
     await openWork(user);
 
     const nodeRight = 400 + CANVAS_LAYOUT.operation.width;
-    const expected =
-      nodeRight +
-      CANVAS_LAYOUT.edgeRouteOffset +
-      CANVAS_LAYOUT.edgeArrowAllowance +
-      CANVAS_LAYOUT.scenarioPadding;
+    const expected = nodeRight + ROUTE_CLEARANCE + CANVAS_LAYOUT.scenarioPadding;
     expect(frameOf("scenario-1").style.width).toBe(`${expected}px`);
   });
 

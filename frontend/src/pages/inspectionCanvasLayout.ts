@@ -5,6 +5,7 @@ import type {
   InspectionHandleSide,
   InspectionScenario,
 } from "../api/inspectionWork";
+import { routeOrthogonalPath, type RouteBounds, type RouteRect } from "./inspectionCanvasRouting";
 
 /** Pure layout for the formal inspection work canvas (tickets 05, 06 and 07).
 
@@ -105,6 +106,8 @@ export type CanvasLayoutOptions = {
     column (ticket 20), so there is no vertical component to keep.
   */
   columnShift?: { left: number };
+  /** Per-scenario routed-bounds cache; unchanged scenarios skip routing. */
+  routeBoundsCache?: Map<string, { signature: string; right: number; bottom: number }>;
 };
 
 export const CANVAS_LAYOUT = {
@@ -124,11 +127,9 @@ export const CANVAS_LAYOUT = {
   decisionFooter: 64,
   nodeGap: 48,
   final: { width: 160, height: 96 },
-  // Inner connection routing: smooth-step stubs leave each handle outwards,
-  // and the closed arrow marker sits at the target. Both are added to the
-  // content bounds so a frame covers the drawn line and arrow, not just nodes.
-  edgeRouteOffset: 20,
-  edgeArrowAllowance: 12,
+  // Left inset of the frame content area for routed connections. The header
+  // and control bars sit above SCENARIO_CONTENT_TOP and must stay uncovered.
+  routeContentLeft: 4,
   // Report figure blocks inside an operation node or shared step (ticket 17).
   // The caption row moved into the header, and the layout/order controls now
   // sit in their own 28px row below the drop zone (figure-group-display 02).
@@ -297,15 +298,6 @@ function frameSizeFor(contentRight: number, contentBottom: number): CanvasSize {
   };
 }
 
-const HANDLE_SIDES: readonly InspectionHandleSide[] = ["top", "bottom", "left", "right"];
-
-const HANDLE_OUTWARD: Record<InspectionHandleSide, CanvasPoint> = {
-  top: { x: 0, y: -1 },
-  bottom: { x: 0, y: 1 },
-  left: { x: -1, y: 0 },
-  right: { x: 1, y: 0 },
-};
-
 /** Point on a node's border where a handle sits, in frame-relative coordinates. */
 function handlePoint(
   position: CanvasPoint,
@@ -324,21 +316,43 @@ function handlePoint(
   return { x: position.x + size.width, y: position.y + size.height / 2 };
 }
 
-/** Deterministic geometric extent of one scenario's visible connections.
+/** One node card as a routing rectangle in frame-relative coordinates. */
+export function scenarioNodeRect(entry: { position: CanvasPoint; size: CanvasSize }): RouteRect {
+  return {
+    x: entry.position.x,
+    y: entry.position.y,
+    width: entry.size.width,
+    height: entry.size.height,
+  };
+}
 
-  Each connection is drawn from a source handle to a target handle with a
-  smooth-step stub leaving each handle outwards; the closed arrow marker sits at
-  the target. The extent therefore unions both handle points plus a stub of
-  `edgeRouteOffset + edgeArrowAllowance` in the handle's outward direction. No
-  SVG DOM is measured, so the result is testable and stable across renders.
+type ScenarioNodeLayout = Record<string, { position: CanvasPoint; size: CanvasSize }>;
+
+/** Routed extent of every committed inner connection, relative to its frame.
+
+  The router keeps 8px clear of sibling cards, never covers the frame header /
+  control bar, and gives each edge the same deterministic geometry the canvas
+  renders. Frame width and height union these bounds with the node content.
   */
-export function innerEdgeBounds(
+export function scenarioConnectionBounds(
   scenario: CanvasScenario,
-  nodeLayout: Record<string, { position: CanvasPoint; size: CanvasSize }>,
-  includeEndpoint: (nodeId: string) => boolean = () => true,
-): { left: number | null; top: number | null; right: number; bottom: number } {
-  let left: number | null = null;
-  let top: number | null = null;
+  nodeLayout: ScenarioNodeLayout,
+  cache?: Map<string, { signature: string; right: number; bottom: number }>,
+): { right: number; bottom: number } {
+  const signature = [
+    ...Object.entries(nodeLayout).map(
+      ([nodeId, entry]) =>
+        `${nodeId}:${entry.position.x},${entry.position.y},${entry.size.width},${entry.size.height}`,
+    ),
+    ...scenario.connections.map(
+      (connection) =>
+        `${connection.connection_id}:${connection.source_node_id}>${connection.target_node_id}`,
+    ),
+  ].join("|");
+  const cached = cache?.get(scenario.scenario_id);
+  if (cached !== undefined && cached.signature === signature) {
+    return { right: cached.right, bottom: cached.bottom };
+  }
   let right = 0;
   let bottom = 0;
   for (const connection of scenario.connections) {
@@ -348,39 +362,39 @@ export function innerEdgeBounds(
     if (source === undefined || target === undefined) {
       continue;
     }
-    const sourceSide: InspectionHandleSide =
-      normalized.source_option_id !== null && normalized.source_option_id !== undefined
-        ? "right"
-        : normalized.source_handle;
-    const targetSide: InspectionHandleSide = normalized.target_handle;
-    if (!HANDLE_SIDES.includes(sourceSide) || !HANDLE_SIDES.includes(targetSide)) {
-      continue;
+    const sourceCard = scenarioNodeRect(source);
+    const targetCard = scenarioNodeRect(target);
+    const obstacles: RouteRect[] = [];
+    for (const [nodeId, entry] of Object.entries(nodeLayout)) {
+      if (nodeId === normalized.source_node_id || nodeId === normalized.target_node_id) {
+        continue;
+      }
+      obstacles.push(scenarioNodeRect(entry));
     }
-    const reach = CANVAS_LAYOUT.edgeRouteOffset + CANVAS_LAYOUT.edgeArrowAllowance;
-    const endpoints: { point: CanvasPoint; side: InspectionHandleSide }[] = [];
-    if (includeEndpoint(connection.source_node_id)) {
-      endpoints.push({
-        point: handlePoint(source.position, source.size, sourceSide),
-        side: sourceSide,
-      });
-    }
-    if (includeEndpoint(connection.target_node_id)) {
-      endpoints.push({
-        point: handlePoint(target.position, target.size, targetSide),
-        side: targetSide,
-      });
-    }
-    for (const { point, side } of endpoints) {
-      const outward = HANDLE_OUTWARD[side];
-      const x = point.x + outward.x * reach;
-      const y = point.y + outward.y * reach;
-      left = left === null ? x : Math.min(left, x);
-      top = top === null ? y : Math.min(top, y);
-      right = Math.max(right, x);
-      bottom = Math.max(bottom, y);
-    }
+    const bounds: RouteBounds = {
+      left: CANVAS_LAYOUT.routeContentLeft,
+      top: SCENARIO_CONTENT_TOP,
+    };
+    const route = routeOrthogonalPath({
+      source: {
+        point: handlePoint(source.position, source.size, "right"),
+        side: "right",
+        card: sourceCard,
+      },
+      target: {
+        point: handlePoint(target.position, target.size, "left"),
+        side: "left",
+        card: targetCard,
+      },
+      obstacles,
+      bounds,
+    });
+    right = Math.max(right, route.bounds.right);
+    bottom = Math.max(bottom, route.bounds.bottom);
   }
-  return { left, top, right, bottom };
+  const result = { right, bottom };
+  cache?.set(scenario.scenario_id, { signature, ...result });
+  return result;
 }
 
 type ScenarioPlacement = {
@@ -433,9 +447,9 @@ function placeScenario(
     contentRight = Math.max(contentRight, point.x + size.width);
     contentBottom = Math.max(contentBottom, point.y + size.height);
   }
-  const edge = innerEdgeBounds(scenario, rects);
-  contentRight = Math.max(contentRight, edge.right);
-  contentBottom = Math.max(contentBottom, edge.bottom);
+  const routeBounds = scenarioConnectionBounds(scenario, rects, options.routeBoundsCache);
+  contentRight = Math.max(contentRight, routeBounds.right);
+  contentBottom = Math.max(contentBottom, routeBounds.bottom);
   return { origin, size: frameSizeFor(contentRight, contentBottom), nodes };
 }
 
@@ -499,32 +513,20 @@ function scenarioDraggedLeft(
   options: CanvasLayoutOptions,
 ): number | null {
   const drag = options.dragPositions ?? {};
-  const rects: Record<string, { position: CanvasPoint; size: CanvasSize }> = {};
   let left = Number.POSITIVE_INFINITY;
   let hasDragged = false;
   for (const node of scenario.nodes) {
-    const size =
-      options.nodeSizes?.[node.node_id] ??
-      nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node), nodeWidth(node));
     const dragged = drag[node.node_id];
     const position =
       dragged === undefined
         ? innerNodePosition(scenario.nodes, node.node_id).point
         : { x: dragged.x - origin.x, y: dragged.y - origin.y };
-    rects[node.node_id] = { position, size };
     if (dragged !== undefined) {
       left = Math.min(left, position.x);
       hasDragged = true;
     }
   }
-  if (!hasDragged) {
-    return null;
-  }
-  const edge = innerEdgeBounds(scenario, rects, (id) => drag[id] !== undefined);
-  if (edge.left !== null) {
-    left = Math.min(left, edge.left);
-  }
-  return left;
+  return hasDragged ? left : null;
 }
 
 function stackPlacements(

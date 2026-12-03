@@ -1,0 +1,255 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  orthogonalPathData,
+  routeOrthogonalPath,
+  routePathMidpoint,
+  type RouteBounds,
+  type RoutePoint,
+  type RouteRect,
+  type RouteSide,
+} from "./inspectionCanvasRouting";
+
+/** A route point is on the border of an inflated obstacle only when touching it. */
+function insideRect(point: RoutePoint, rect: RouteRect, clearance: number): boolean {
+  const left = rect.x - clearance;
+  const top = rect.y - clearance;
+  const right = rect.x + rect.width + clearance;
+  const bottom = rect.y + rect.height + clearance;
+  return (
+    point.x > left + 0.001 &&
+    point.x < right - 0.001 &&
+    point.y > top + 0.001 &&
+    point.y < bottom - 0.001
+  );
+}
+
+/** A segment enters an obstacle when its interior crosses the inflated interior. */
+function segmentCrossesRect(
+  from: RoutePoint,
+  to: RoutePoint,
+  rect: RouteRect,
+  clearance: number,
+): boolean {
+  const left = rect.x - clearance;
+  const top = rect.y - clearance;
+  const right = rect.x + rect.width + clearance;
+  const bottom = rect.y + rect.height + clearance;
+  if (Math.abs(from.y - to.y) < 0.001) {
+    const segmentLeft = Math.min(from.x, to.x);
+    const segmentRight = Math.max(from.x, to.x);
+    return (
+      from.y > top + 0.001 &&
+      from.y < bottom - 0.001 &&
+      segmentRight > left + 0.001 &&
+      segmentLeft < right - 0.001
+    );
+  }
+  if (Math.abs(from.x - to.x) < 0.001) {
+    const segmentTop = Math.min(from.y, to.y);
+    const segmentBottom = Math.max(from.y, to.y);
+    return (
+      from.x > left + 0.001 &&
+      from.x < right - 0.001 &&
+      segmentBottom > top + 0.001 &&
+      segmentTop < bottom - 0.001
+    );
+  }
+  throw new Error(`not an orthogonal segment: ${JSON.stringify([from, to])}`);
+}
+
+function assertOrthogonal(points: RoutePoint[]): void {
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1]!;
+    const current = points[index]!;
+    const horizontal = Math.abs(previous.y - current.y) < 0.001;
+    const vertical = Math.abs(previous.x - current.x) < 0.001;
+    expect(horizontal || vertical, `segment ${index} is orthogonal`).toBe(true);
+  }
+}
+
+function assertAvoids(points: RoutePoint[], obstacles: RouteRect[], clearance: number): void {
+  for (const obstacle of obstacles) {
+    for (let index = 1; index < points.length; index += 1) {
+      expect(
+        segmentCrossesRect(points[index - 1]!, points[index]!, obstacle, clearance),
+        `segment ${index} crosses ${JSON.stringify(obstacle)} at clearance ${clearance}`,
+      ).toBe(false);
+    }
+  }
+}
+
+function assertWithin(points: RoutePoint[], bounds: RouteBounds): void {
+  for (const point of points) {
+    if (bounds.left !== undefined) expect(point.x).toBeGreaterThanOrEqual(bounds.left - 0.001);
+    if (bounds.top !== undefined) expect(point.y).toBeGreaterThanOrEqual(bounds.top - 0.001);
+    if (bounds.right !== undefined) expect(point.x).toBeLessThanOrEqual(bounds.right + 0.001);
+    if (bounds.bottom !== undefined) expect(point.y).toBeLessThanOrEqual(bounds.bottom + 0.001);
+  }
+}
+
+function sourceAt(point: RoutePoint, side: RouteSide) {
+  return { point, side };
+}
+
+describe("連線直角繞線（票 02）", () => {
+  it("沒有障礙時走直線，起點與終點接在指定方向的連接點", () => {
+    const route = routeOrthogonalPath({
+      source: sourceAt({ x: 0, y: 50 }, "right"),
+      target: sourceAt({ x: 200, y: 50 }, "left"),
+      obstacles: [],
+    });
+
+    expect(route.points[0]).toEqual({ x: 0, y: 50 });
+    expect(route.points[route.points.length - 1]).toEqual({ x: 200, y: 50 });
+    assertOrthogonal(route.points);
+    expect(route.fallback).toBe("none");
+  });
+
+  it("避開擴張 8px 的卡片，從右側離開並由左側進入", () => {
+    const obstacle: RouteRect = { x: 80, y: 20, width: 40, height: 60 };
+    const route = routeOrthogonalPath({
+      source: sourceAt({ x: 0, y: 50 }, "right"),
+      target: sourceAt({ x: 200, y: 50 }, "left"),
+      obstacles: [obstacle],
+    });
+
+    expect(route.clearance).toBe(8);
+    expect(route.points[0]).toEqual({ x: 0, y: 50 });
+    expect(route.points[route.points.length - 1]).toEqual({ x: 200, y: 50 });
+    assertOrthogonal(route.points);
+    assertAvoids(route.points, [obstacle], 8);
+    // 第一段離開來源連接點往右，最後一段由左側進入目標。
+    expect(route.points[1]!.x).toBeGreaterThan(0);
+    expect(route.points[1]!.y).toBe(50);
+    const beforeTarget = route.points[route.points.length - 2]!;
+    expect(beforeTarget.x).toBeLessThan(200);
+    expect(beforeTarget.y).toBe(50);
+  });
+
+  it("上方與下方連接點也沿著指定方向離開與進入", () => {
+    const route = routeOrthogonalPath({
+      source: sourceAt({ x: 50, y: 200 }, "bottom"),
+      target: sourceAt({ x: 50, y: 0 }, "top"),
+      obstacles: [],
+    });
+
+    expect(route.points[0]).toEqual({ x: 50, y: 200 });
+    expect(route.points[1]!.y).toBeGreaterThan(200);
+    expect(route.points[route.points.length - 1]).toEqual({ x: 50, y: 0 });
+    const beforeTarget = route.points[route.points.length - 2]!;
+    expect(beforeTarget.y).toBeLessThan(0);
+  });
+
+  it("路徑留在指定範圍內，遇到整排障礙時繞行", () => {
+    const obstacle: RouteRect = { x: 80, y: 20, width: 40, height: 60 };
+    const bounds: RouteBounds = { left: 0, top: 0, right: 200, bottom: 100 };
+    const route = routeOrthogonalPath({
+      source: sourceAt({ x: 0, y: 50 }, "right"),
+      target: sourceAt({ x: 200, y: 50 }, "left"),
+      obstacles: [obstacle],
+      bounds,
+    });
+
+    assertWithin(route.points, bounds);
+    assertAvoids(route.points, [obstacle], 8);
+  });
+
+  it("同一組輸入產生完全相同的路徑與邊界", () => {
+    const input = {
+      source: sourceAt({ x: 0, y: 50 }, "right" as const),
+      target: sourceAt({ x: 200, y: 50 }, "left" as const),
+      obstacles: [
+        { x: 80, y: 20, width: 40, height: 60 },
+        { x: 120, y: 70, width: 40, height: 30 },
+      ],
+    };
+    const first = routeOrthogonalPath(input);
+    const second = routeOrthogonalPath(input);
+
+    expect(second).toEqual(first);
+    expect(second.points).toEqual(first.points);
+  });
+
+  it("輸出邊界正好包住所有路徑點", () => {
+    const route = routeOrthogonalPath({
+      source: sourceAt({ x: 0, y: 50 }, "right"),
+      target: sourceAt({ x: 200, y: 50 }, "left"),
+      obstacles: [{ x: 80, y: 20, width: 40, height: 60 }],
+    });
+
+    const xs = route.points.map((point) => point.x);
+    const ys = route.points.map((point) => point.y);
+    expect(route.bounds).toEqual({
+      left: Math.min(...xs),
+      top: Math.min(...ys),
+      right: Math.max(...xs),
+      bottom: Math.max(...ys),
+    });
+  });
+
+  it("8px 淨空無路時退回 0px 淨空，仍避開原始卡片", () => {
+    // 兩張卡片的中間只留 10px 縫隙：8px 淨空會封死，0px 淨空可以直線通過。
+    const upper: RouteRect = { x: 50, y: 0, width: 100, height: 45 };
+    const lower: RouteRect = { x: 50, y: 55, width: 100, height: 45 };
+    const bounds: RouteBounds = { left: 0, top: 0, right: 200, bottom: 100 };
+    const route = routeOrthogonalPath({
+      source: sourceAt({ x: 0, y: 50 }, "right"),
+      target: sourceAt({ x: 200, y: 50 }, "left"),
+      obstacles: [upper, lower],
+      bounds,
+    });
+
+    expect(route.fallback).toBe("zero-clearance");
+    expect(route.clearance).toBe(0);
+    assertAvoids(route.points, [upper, lower], 0);
+    assertWithin(route.points, bounds);
+  });
+
+  it("完全無路時退回最短直角路徑，端點維持不動", () => {
+    const wallTop: RouteRect = { x: 90, y: -20, width: 20, height: 72 };
+    const wallBottom: RouteRect = { x: 90, y: 48, width: 20, height: 72 };
+    const bounds: RouteBounds = { left: 0, top: 0, right: 200, bottom: 100 };
+    const route = routeOrthogonalPath({
+      source: sourceAt({ x: 0, y: 50 }, "right"),
+      target: sourceAt({ x: 200, y: 50 }, "left"),
+      obstacles: [wallTop, wallBottom],
+      bounds,
+    });
+
+    expect(route.fallback).toBe("shortest");
+    expect(route.points[0]).toEqual({ x: 0, y: 50 });
+    expect(route.points[route.points.length - 1]).toEqual({ x: 200, y: 50 });
+    assertOrthogonal(route.points);
+  });
+
+  it("來源與目標卡片不會被自己的路徑穿過", () => {
+    const sourceCard: RouteRect = { x: 0, y: 20, width: 40, height: 60 };
+    const targetCard: RouteRect = { x: 160, y: 20, width: 40, height: 60 };
+    const route = routeOrthogonalPath({
+      source: { point: { x: 40, y: 50 }, side: "right", card: sourceCard },
+      target: { point: { x: 160, y: 50 }, side: "left", card: targetCard },
+      obstacles: [{ x: 80, y: 20, width: 40, height: 60 }],
+    });
+
+    for (const point of route.points) {
+      expect(insideRect(point, sourceCard, 0)).toBe(false);
+      expect(insideRect(point, targetCard, 0)).toBe(false);
+    }
+  });
+
+  it("把路徑點轉成帶小圓角的 SVG path，中點落在實際路徑上", () => {
+    const points: RoutePoint[] = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+      { x: 200, y: 100 },
+    ];
+    const path = orthogonalPathData(points, 12);
+    expect(path.startsWith("M 0 0")).toBe(true);
+    expect(path).toContain("Q");
+    const midpoint = routePathMidpoint(points);
+    expect(midpoint.x).toBe(100);
+    expect(midpoint.y).toBeCloseTo(50, 5);
+  });
+});
