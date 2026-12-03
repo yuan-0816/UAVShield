@@ -5,18 +5,21 @@ import {
   buildCanvasEdges,
   buildCanvasLayout,
   buildInnerEdges,
+  canvasHandlePoint,
   CANVAS_LAYOUT,
+  DECISION_OPTION_HANDLE_GEOMETRY,
   figureBlockHeight,
   nodeSize,
   nodeWidth,
   NODE_WIDTH_MAX,
   NODE_WIDTH_MIN,
   normalizeWorkStructure,
+  outerEdgeGeometryKey,
   SCENARIO_CONTENT_TOP,
   scenarioConnectionBounds,
   type CanvasScenario,
 } from "./inspectionCanvasLayout";
-import { ROUTE_CLEARANCE } from "./inspectionCanvasRouting";
+import { ROUTE_CLEARANCE, routeOrthogonalPath } from "./inspectionCanvasRouting";
 
 function step(nodeId: string): InspectionCanvasNode {
   return { node_id: nodeId, kind: "operation", text: "" };
@@ -53,6 +56,37 @@ describe("檢測作業畫布外層連線", () => {
       "outer:s1->system-final",
       "outer:s2->system-final",
     ]);
+  });
+
+  it("外層連線快取只看自己的端點框與共用步驟幾何", () => {
+    const stepRects = {
+      "step-1": { x: 140, y: 0, width: 200, height: 150 },
+    };
+    const frameRects = {
+      s1: { x: 500, y: 0, width: 480, height: 220 },
+      s2: { x: 500, y: 268, width: 480, height: 220 },
+    };
+    const edge = { source: "s1", target: "system-final" };
+
+    const initial = outerEdgeGeometryKey(edge, frameRects, stepRects);
+    const movedUnrelated = outerEdgeGeometryKey(
+      edge,
+      { ...frameRects, s2: { ...frameRects.s2, width: 620 } },
+      stepRects,
+    );
+    const movedConnected = outerEdgeGeometryKey(
+      edge,
+      { ...frameRects, s1: { ...frameRects.s1, width: 620 } },
+      stepRects,
+    );
+    const movedStep = outerEdgeGeometryKey(edge, frameRects, {
+      ...stepRects,
+      "step-1": { ...stepRects["step-1"], width: 260 },
+    });
+
+    expect(movedUnrelated).toBe(initial);
+    expect(movedConnected).not.toBe(initial);
+    expect(movedStep).not.toBe(initial);
   });
 
   it("有共用步驟時外層連線依序穿過共用步驟再分送情境", () => {
@@ -713,6 +747,42 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", (
     );
   });
 
+  it("情境框右緣等於實際繞線邊界加上固定內距", () => {
+    const layout = buildCanvasLayout(routedStructure([connection]));
+    const origin = layout.scenarios["s1"];
+    const sourcePosition = layout.operations["entry-1"];
+    const targetPosition = layout.operations["entry-2"];
+    expect(origin).toBeDefined();
+    expect(sourcePosition).toBeDefined();
+    expect(targetPosition).toBeDefined();
+    if (origin === undefined || sourcePosition === undefined || targetPosition === undefined)
+      return;
+    const sourceSize = nodeSize("operation");
+    const targetSize = nodeSize("operation");
+    const route = routeOrthogonalPath({
+      source: {
+        point: canvasHandlePoint({ position: sourcePosition, size: sourceSize }, "right"),
+        side: "right",
+        card: { ...sourcePosition, ...sourceSize },
+      },
+      target: {
+        point: canvasHandlePoint({ position: targetPosition, size: targetSize }, "left"),
+        side: "left",
+        card: { ...targetPosition, ...targetSize },
+      },
+      obstacles: [],
+      bounds: {
+        left: origin.x + CANVAS_LAYOUT.routeContentLeft,
+        top: origin.y + SCENARIO_CONTENT_TOP,
+      },
+    });
+
+    expect(layout.scenarioSizes["s1"]?.width).toBeCloseTo(
+      route.bounds.right - origin.x + CANVAS_LAYOUT.scenarioPadding,
+      5,
+    );
+  });
+
   it("刪除連線後框依節點邊界收斂，順序與統一寬度不變", () => {
     const withEdge = buildCanvasLayout(routedStructure([connection]));
     const withoutEdge = buildCanvasLayout(routedStructure([]));
@@ -746,44 +816,145 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", (
     expect(shrunk.scenarioSizes["s1"]?.width).toBe(measured.scenarioSizes["s1"]?.width);
   });
 
-  it("決策選項連線自節點右緣繞行，框包住繞線邊界", () => {
+  it("決策選項連線自該選項列繞行，框邊界等於實際路徑邊界", () => {
+    const optionIds = ["option-1", "option-2", "option-3"];
     const decisionNode = {
       node_id: "decision-1",
       kind: "decision" as const,
       text: "",
       question: "",
-      options: [{ option_id: "option-1", text: "" }],
+      options: optionIds.map((optionId) => ({ option_id: optionId, text: "" })),
       position: { x: 500, y: 64 },
+    };
+    const targetNode = {
+      node_id: "target-1",
+      kind: "operation" as const,
+      text: "",
+      position: { x: 1000, y: 64 },
+    };
+    const decisionEntry = {
+      position: { x: 500, y: 64 },
+      size: nodeSize("decision", optionIds.length),
+      kind: "decision" as const,
+      optionIds,
+    };
+    const targetEntry = {
+      position: { x: 1000, y: 64 },
+      size: nodeSize("operation"),
+      kind: "operation" as const,
     };
     const bounds = scenarioConnectionBounds(
       scenario(
         "s1",
         "",
-        [decisionNode],
+        [decisionNode, targetNode],
         [
           {
             connection_id: "conn-option",
             source_node_id: "decision-1",
-            source_option_id: "option-1",
-            target_node_id: "decision-1",
+            source_option_id: "option-3",
+            target_node_id: "target-1",
             source_handle: "right",
-            target_handle: "bottom",
+            target_handle: "left",
           },
         ],
       ),
-      {
-        "decision-1": {
-          position: { x: 500, y: 64 },
-          size: nodeSize("decision", 1),
+      { "decision-1": decisionEntry, "target-1": targetEntry },
+    );
+    const route = routeOrthogonalPath({
+      source: {
+        point: canvasHandlePoint(decisionEntry, "right", "option-3"),
+        side: "right",
+        card: {
+          x: 500,
+          y: 64,
+          width: decisionEntry.size.width,
+          height: decisionEntry.size.height,
         },
       },
+      target: {
+        point: canvasHandlePoint(targetEntry, "left"),
+        side: "left",
+        card: {
+          x: 1000,
+          y: 64,
+          width: targetEntry.size.width,
+          height: targetEntry.size.height,
+        },
+      },
+      obstacles: [],
+      bounds: { left: CANVAS_LAYOUT.routeContentLeft, top: SCENARIO_CONTENT_TOP },
+    });
+
+    expect(bounds.right).toBeCloseTo(route.bounds.right, 5);
+    expect(bounds.bottom).toBeCloseTo(route.bounds.bottom, 5);
+  });
+
+  it("決策選項不是中間列時使用該列高度，換選項不會重用舊框邊界", () => {
+    const optionIds = ["option-1", "option-2", "option-3"];
+    const decisionEntry = {
+      position: { x: 500, y: 64 },
+      size: nodeSize("decision", optionIds.length),
+      kind: "decision" as const,
+      optionIds,
+    };
+    const targetEntry = {
+      position: { x: 1000, y: 64 },
+      size: nodeSize("operation"),
+      kind: "operation" as const,
+    };
+    const targetNode = {
+      node_id: "target-1",
+      kind: "operation" as const,
+      text: "",
+      position: { x: 1000, y: 64 },
+    };
+    const decisionNode = {
+      node_id: "decision-1",
+      kind: "decision" as const,
+      text: "",
+      question: "",
+      options: optionIds.map((optionId) => ({ option_id: optionId, text: "" })),
+      position: { x: 500, y: 64 },
+    };
+    const cache = new Map<string, { signature: string; right: number; bottom: number }>();
+    const boundsFor = (optionId: string) =>
+      scenarioConnectionBounds(
+        scenario(
+          "s1",
+          "",
+          [decisionNode, targetNode],
+          [
+            {
+              connection_id: "conn-option",
+              source_node_id: "decision-1",
+              source_option_id: optionId,
+              target_node_id: "target-1",
+              source_handle: "right",
+              target_handle: "left",
+            },
+          ],
+        ),
+        { "decision-1": decisionEntry, "target-1": targetEntry },
+        cache,
+      );
+    const expectedThirdY =
+      64 +
+      DECISION_OPTION_HANDLE_GEOMETRY.top +
+      DECISION_OPTION_HANDLE_GEOMETRY.row * 2 +
+      DECISION_OPTION_HANDLE_GEOMETRY.row / 2;
+
+    expect(canvasHandlePoint(decisionEntry, "right", "option-3")).toEqual({
+      x: 500 + decisionEntry.size.width,
+      y: expectedThirdY,
+    });
+    expect(canvasHandlePoint(decisionEntry, "right", "option-3").y).not.toBe(
+      canvasHandlePoint(decisionEntry, "right", "option-1").y,
     );
 
-    // 來源連接點在卡片右緣外 8px；繞線可再往右留一段轉彎空間。
-    expect(bounds.right).toBeGreaterThanOrEqual(
-      500 + nodeSize("decision", 1).width + ROUTE_CLEARANCE,
-    );
-    expect(bounds.bottom).toBeGreaterThanOrEqual(64 + nodeSize("decision", 1).height / 2);
+    const first = boundsFor("option-1");
+    const third = boundsFor("option-3");
+    expect(third.bottom).toBeGreaterThan(first.bottom);
   });
 
   it("無連線、單節點與空情境仍維持最小尺寸與一致內距", () => {

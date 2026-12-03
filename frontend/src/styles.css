@@ -6,7 +6,7 @@
      淡底色由專案既有的 teal、amber、綠、紅、灰混白而成。 */
   --inspection-node-tone-operation: #e5f2ef;
   --inspection-node-tone-decision: #fff4e5;
-  --inspection-node-tone-result-pass: #edf9f6;
+  --inspection-node-tone-result-pass: #e6f4ea;
   --inspection-node-tone-result-fail: #ffebe9;
   --inspection-node-tone-result-not-applicable: #eef2f3;
 }

@@ -49,21 +49,25 @@ import {
   buildCanvasEdges,
   buildCanvasLayout,
   buildInnerEdges,
+  canvasHandlePoint,
   CANVAS_LAYOUT,
   clampNodeWidth,
   clampScenarioNodeX,
   clampScenarioNodeY,
   figureBlockHeight,
+  geometrySignature,
   NODE_WIDTH_MAX,
   NODE_WIDTH_MIN,
   nodeSize,
   nodeWidth,
+  outerEdgeGeometryKey,
   participatingScenarios,
   scenarioColumnShift,
   scenarioNodeRect,
   SCENARIO_CONTENT_TOP,
   SYSTEM_FINAL_ID,
   SYSTEM_START_ID,
+  type CanvasHandleNode,
   type CanvasPoint,
   type CanvasScenario,
   type CanvasSize,
@@ -79,7 +83,7 @@ import {
 } from "./inspectionCanvasRouting";
 import { computeScenarioPath, type PathState, type ScenarioPath } from "./inspectionActivePath";
 import { isScenarioEntryNode } from "./inspectionCanvasDelete";
-import { withNodeTone } from "./inspectionNodeTone";
+import { nodeToneClass } from "./inspectionNodeTone";
 import {
   panActivationReached,
   panViewport,
@@ -257,6 +261,11 @@ type ScenarioEdgeData = {
   obstacleRects?: RouteObstacle[];
   /** Inner edges stay inside their frame content area; outer edges are free. */
   bounds?: RouteBounds;
+  /** Handle anchors shared with layout frame bounds. */
+  sourcePoint?: CanvasPoint;
+  targetPoint?: CanvasPoint;
+  sourceSide?: RouteSide;
+  targetSide?: RouteSide;
 };
 type ScenarioFlowEdge = Edge<ScenarioEdgeData, "scenarioFlow">;
 
@@ -280,6 +289,36 @@ type CanvasNodeDataMaps = {
   addEntry: AddEntryData;
 };
 
+/** Compare the wrapper fields a node or edge identity depends on. */
+function sameProperties<T, K extends keyof T>(previous: T, next: T, keys: readonly K[]): boolean {
+  return keys.every((key) => previous[key] === next[key]);
+}
+
+const NODE_IDENTITY_KEYS = [
+  "type",
+  "selected",
+  "width",
+  "height",
+  "initialHeight",
+  "draggable",
+  "selectable",
+  "deletable",
+  "zIndex",
+  "className",
+] as const;
+
+const EDGE_IDENTITY_KEYS = [
+  "type",
+  "source",
+  "target",
+  "sourceHandle",
+  "targetHandle",
+  "className",
+  "selected",
+  "reconnectable",
+  "deletable",
+] as const;
+
 /** Whether two candidate nodes render the same React Flow wrapper and content.
 
   Data identity carries every callback and scalar a node component reads; the
@@ -289,20 +328,14 @@ type CanvasNodeDataMaps = {
   */
 function sameNodeRender(previous: CanvasFlowNode, next: CanvasFlowNode): boolean {
   if (previous.data !== next.data) return false;
-  if (previous.type !== next.type) return false;
+  if (!sameProperties(previous, next, NODE_IDENTITY_KEYS)) {
+    return false;
+  }
   if (previous.position.x !== next.position.x || previous.position.y !== next.position.y) {
     return false;
   }
-  if (previous.selected !== next.selected) return false;
-  if (previous.width !== next.width || previous.height !== next.height) return false;
-  if (previous.initialHeight !== next.initialHeight) return false;
   if (previous.measured?.width !== next.measured?.width) return false;
   if (previous.measured?.height !== next.measured?.height) return false;
-  if (previous.draggable !== next.draggable) return false;
-  if (previous.selectable !== next.selectable) return false;
-  if (previous.deletable !== next.deletable) return false;
-  if (previous.zIndex !== next.zIndex) return false;
-  if (previous.className !== next.className) return false;
   const previousStyle = previous.style as Record<string, unknown> | undefined;
   const nextStyle = next.style as Record<string, unknown> | undefined;
   if (previousStyle?.width !== nextStyle?.width) return false;
@@ -318,18 +351,7 @@ function sameNodeRender(previous: CanvasFlowNode, next: CanvasFlowNode): boolean
   identity stays stable through another node's drag frames.
   */
 function sameEdgeRender(previous: Edge, next: Edge): boolean {
-  return (
-    previous.data === next.data &&
-    previous.type === next.type &&
-    previous.source === next.source &&
-    previous.target === next.target &&
-    previous.sourceHandle === next.sourceHandle &&
-    previous.targetHandle === next.targetHandle &&
-    previous.className === next.className &&
-    previous.selected === next.selected &&
-    previous.reconnectable === next.reconnectable &&
-    previous.deletable === next.deletable
-  );
+  return previous.data === next.data && sameProperties(previous, next, EDGE_IDENTITY_KEYS);
 }
 
 /** One locate click on a problem list item; `token` retriggers equal problems. */
@@ -926,11 +948,7 @@ const OperationNode = memo(
   function OperationNode({ data }: NodeProps<OperationFlowNode>) {
     const { t } = useTranslation();
     const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
-    const cardClass = withNodeTone(
-      "inspection-canvas-node inspection-canvas-node--operation",
-      "operation",
-      null,
-    );
+    const cardClass = nodeToneClass("operation", null);
     return (
       <div className={`${cardClass}${errorClass}`}>
         {data.pathState === "pending" && <PathPendingBadge />}
@@ -998,11 +1016,7 @@ const ResultNode = memo(
     const resultLabel =
       data.resultType === null ? "" : t(`inspectionWork.canvas.result.${data.resultType}`);
     const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
-    const cardClass = withNodeTone(
-      "inspection-canvas-node inspection-canvas-node--result",
-      "result",
-      data.resultType,
-    );
+    const cardClass = nodeToneClass("result", data.resultType);
     return (
       <div className={`${cardClass}${errorClass}`}>
         {data.pathState === "pending" && <PathPendingBadge />}
@@ -1046,11 +1060,7 @@ const DecisionNode = memo(
     const dragFromRef = useRef<number | null>(null);
 
     const errorClass = data.errors.length > 0 ? " inspection-canvas-node--error" : "";
-    const cardClass = withNodeTone(
-      "inspection-canvas-node inspection-canvas-node--decision",
-      "decision",
-      null,
-    );
+    const cardClass = nodeToneClass("decision", null);
     return (
       <div className={`${cardClass}${errorClass}`}>
         {data.pathState === "pending" && <PathPendingBadge />}
@@ -1219,13 +1229,13 @@ function ScenarioEdge({
       .map((entry) => entry.rect);
     return routeOrthogonalPath({
       source: {
-        point: { x: sourceX, y: sourceY },
-        side: routeSideOf(sourcePosition),
+        point: data?.sourcePoint ?? { x: sourceX, y: sourceY },
+        side: data?.sourceSide ?? routeSideOf(sourcePosition),
         card: sourceCard,
       },
       target: {
-        point: { x: targetX, y: targetY },
-        side: routeSideOf(targetPosition),
+        point: data?.targetPoint ?? { x: targetX, y: targetY },
+        side: data?.targetSide ?? routeSideOf(targetPosition),
         card: targetCard,
       },
       obstacles,
@@ -1487,23 +1497,37 @@ function CanvasFlow({
     signature: structureSignature,
     left: 0,
   });
-  const columnShift =
-    shiftState.signature === structureSignature ? { left: shiftState.left } : { left: 0 };
+  const columnShift = useMemo(
+    () => (shiftState.signature === structureSignature ? { left: shiftState.left } : { left: 0 }),
+    [shiftState, structureSignature],
+  );
   const setColumnShift = (next: { left: number }): void => {
     setShiftState({ signature: structureSignature, left: next.left });
   };
   const [routeBoundsCache] = useState(
     () => new Map<string, { signature: string; right: number; bottom: number }>(),
   );
-  const layout = buildCanvasLayout(structure, {
-    nodeSizes: measuredSizes,
-    dragPositions,
-    columnShift,
-    routeBoundsCache,
-  });
+  const layout = useMemo(
+    () =>
+      buildCanvasLayout(structure, {
+        nodeSizes: measuredSizes,
+        dragPositions,
+        columnShift,
+        routeBoundsCache,
+      }),
+    [structure, measuredSizes, dragPositions, columnShift, routeBoundsCache],
+  );
   const [scenarioRoutingCache] = useState(
     () =>
-      new Map<string, { signature: string; obstacleRects: RouteObstacle[]; bounds: RouteBounds }>(),
+      new Map<
+        string,
+        {
+          signature: string;
+          obstacleRects: RouteObstacle[];
+          bounds: RouteBounds;
+          entries: Map<string, CanvasHandleNode>;
+        }
+      >(),
   );
   const [outerRoutingCache] = useState(
     () => new Map<string, { signature: string; obstacleRects: RouteObstacle[] }>(),
@@ -2528,181 +2552,272 @@ function CanvasFlow({
     style: { width: CANVAS_LAYOUT.final.width, height: CANVAS_LAYOUT.final.height },
   });
 
-  const cardSizeOf = (node: InspectionCanvasNode): CanvasSize => {
-    const measured = measuredSizes[node.node_id];
-    const width = resizeWidthOf(node);
-    if (measured !== undefined && measured.height > 0) {
-      return { width, height: measured.height };
-    }
-    return nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node), width);
-  };
-
-  const stepSizeOf = (step: InspectionCanvasNode): CanvasSize => {
-    const measured = measuredSizes[step.node_id];
-    return {
-      width: measured?.width ?? nodeWidth(step),
-      height: measured?.height ?? CANVAS_LAYOUT.step.height + figureBlockHeight(step),
-    };
-  };
-
-  /** Routing cards and frame content bounds of one scenario, cached by geometry.
-
-    A drag only changes one scenario; every other scenario keeps the same
-    obstacle array and bounds object, so its edges keep their data identity.
-    */
-  const scenarioRoutingFor = (
-    scenario: CanvasScenario,
-  ): { signature: string; obstacleRects: RouteObstacle[]; bounds: RouteBounds } | null => {
-    const scenarioId = scenario.scenario_id;
-    const origin = layout.scenarios[scenarioId];
-    const size = layout.scenarioSizes[scenarioId];
-    if (origin === undefined || size === undefined) {
-      return null;
-    }
-    const entries = scenario.nodes.flatMap((node) => {
-      const position = layout.operations[node.node_id];
-      if (position === undefined) {
-        return [];
+  const edges = useMemo<Edge[]>(() => {
+    const cardSizeOf = (node: InspectionCanvasNode): CanvasSize => {
+      const measured = measuredSizes[node.node_id];
+      const width = resizeDrag?.nodeId === node.node_id ? resizeDrag.width : nodeWidth(node);
+      if (measured !== undefined && measured.height > 0) {
+        return { width, height: measured.height };
       }
-      return [{ id: node.node_id, position, size: cardSizeOf(node) }];
-    });
-    const signature = [
-      origin.x,
-      origin.y,
-      size.width,
-      size.height,
-      ...entries.map(
-        (entry) =>
-          `${entry.id}:${entry.position.x},${entry.position.y},${entry.size.width},${entry.size.height}`,
-      ),
-      ...scenario.connections.map(
-        (connection) =>
-          `${connection.connection_id}:${connection.source_node_id}>${connection.target_node_id}`,
-      ),
-    ].join("|");
-    const cached = scenarioRoutingCache.get(scenarioId);
-    if (cached !== undefined && cached.signature === signature) {
-      return cached;
-    }
-    const obstacleRects = entries.map((entry) => ({ id: entry.id, rect: scenarioNodeRect(entry) }));
-    const bounds: RouteBounds = {
-      left: origin.x + CANVAS_LAYOUT.routeContentLeft,
-      top: origin.y + SCENARIO_CONTENT_TOP,
-      right: origin.x + size.width - CANVAS_LAYOUT.routeContentLeft,
-      bottom: origin.y + size.height - CANVAS_LAYOUT.routeContentLeft,
+      return nodeSize(node.kind, node.options?.length ?? 0, figureBlockHeight(node), width);
     };
-    const value = { signature, obstacleRects, bounds };
-    scenarioRoutingCache.set(scenarioId, value);
-    return value;
-  };
 
-  /** Outer edges avoid common-step cards and every frame except their own. */
-  const outerRouting = (): { signature: string; obstacleRects: RouteObstacle[] } => {
-    const steps = structure.common_steps.flatMap((step) => {
+    const stepSizeOf = (step: InspectionCanvasNode): CanvasSize => {
+      const measured = measuredSizes[step.node_id];
+      return {
+        width: measured?.width ?? nodeWidth(step),
+        height: measured?.height ?? CANVAS_LAYOUT.step.height + figureBlockHeight(step),
+      };
+    };
+
+    /** Routing cards and frame content bounds of one scenario, cached by geometry.
+
+      A drag only changes one scenario; every other scenario keeps the same
+      obstacle array and bounds object, so its edges keep their data identity.
+      */
+    const scenarioRoutingFor = (
+      scenario: CanvasScenario,
+    ): {
+      signature: string;
+      obstacleRects: RouteObstacle[];
+      bounds: RouteBounds;
+      entries: Map<string, CanvasHandleNode>;
+    } | null => {
+      const scenarioId = scenario.scenario_id;
+      const origin = layout.scenarios[scenarioId];
+      const size = layout.scenarioSizes[scenarioId];
+      if (origin === undefined || size === undefined) {
+        return null;
+      }
+      const entries: Array<CanvasHandleNode & { id: string }> = scenario.nodes.flatMap((node) => {
+        const position = layout.operations[node.node_id];
+        if (position === undefined) {
+          return [];
+        }
+        return [
+          {
+            id: node.node_id,
+            position,
+            size: cardSizeOf(node),
+            optionIds: node.options?.map((option) => option.option_id),
+          },
+        ];
+      });
+      const signature = geometrySignature(entries, scenario.connections, [
+        origin.x,
+        origin.y,
+        size.width,
+        size.height,
+      ]);
+      const cached = scenarioRoutingCache.get(scenarioId);
+      if (cached !== undefined && cached.signature === signature) {
+        return cached;
+      }
+      const obstacleRects = entries.map((entry) => ({
+        id: entry.id,
+        rect: scenarioNodeRect(entry),
+      }));
+      const bounds: RouteBounds = {
+        left: origin.x + CANVAS_LAYOUT.routeContentLeft,
+        top: origin.y + SCENARIO_CONTENT_TOP,
+        right: origin.x + size.width - CANVAS_LAYOUT.routeContentLeft,
+        bottom: origin.y + size.height - CANVAS_LAYOUT.routeContentLeft,
+      };
+      const value = {
+        signature,
+        obstacleRects,
+        bounds,
+        entries: new Map(entries.map((entry) => [entry.id, entry])),
+      };
+      scenarioRoutingCache.set(scenarioId, value);
+      return value;
+    };
+
+    /** Outer edges avoid common-step cards and every frame except their own. */
+    const startNode: CanvasHandleNode = {
+      position: layout.start,
+      size: CANVAS_LAYOUT.start,
+    };
+    const finalNode: CanvasHandleNode = {
+      position: layout.final,
+      size: CANVAS_LAYOUT.final,
+    };
+    const stepNodes = structure.common_steps.flatMap((step) => {
       const position = layout.steps[step.node_id];
       if (position === undefined) {
         return [];
       }
-      return [{ id: step.node_id, rect: { ...position, ...stepSizeOf(step) } }];
+      return [
+        {
+          id: step.node_id,
+          position,
+          size: stepSizeOf(step),
+        } satisfies CanvasHandleNode & { id: string },
+      ];
     });
-    const frames = participatingScenarios(structure.scenarios).flatMap((scenario) => {
+    const frameNodes = participatingScenarios(structure.scenarios).flatMap((scenario) => {
       const position = layout.scenarios[scenario.scenario_id];
       const size = layout.scenarioSizes[scenario.scenario_id];
       if (position === undefined || size === undefined) {
         return [];
       }
-      return [{ id: scenario.scenario_id, rect: { ...position, ...size } }];
+      return [
+        {
+          id: scenario.scenario_id,
+          position,
+          size,
+        } satisfies CanvasHandleNode & { id: string },
+      ];
     });
-    const obstacleRects = [...steps, ...frames];
-    const signature = obstacleRects
-      .map(
-        (entry) =>
-          `${entry.id}:${entry.rect.x},${entry.rect.y},${entry.rect.width},${entry.rect.height}`,
-      )
-      .join("|");
-    const cached = outerRoutingCache.get("outer");
-    if (cached !== undefined && cached.signature === signature) {
-      return cached;
+    const nodeById = new Map<string, CanvasHandleNode>([
+      [SYSTEM_START_ID, startNode],
+      [SYSTEM_FINAL_ID, finalNode],
+      ...stepNodes.map((entry) => [entry.id, entry] as const),
+      ...frameNodes.map((entry) => [entry.id, entry] as const),
+    ]);
+    const frameRects: Record<string, RouteRect> = {};
+    for (const frame of frameNodes) {
+      frameRects[frame.id] = scenarioNodeRect(frame);
     }
-    const value = { signature, obstacleRects };
-    outerRoutingCache.set("outer", value);
-    return value;
-  };
-
-  const edgeDataFor = (
-    edgeId: string,
-    key: string,
-    create: () => ScenarioEdgeData,
-  ): ScenarioEdgeData => {
-    const cached = edgeDataCache.get(edgeId);
-    if (cached !== undefined && cached.key === key) {
-      return cached.data;
+    const stepRects: Record<string, RouteRect> = {};
+    for (const step of stepNodes) {
+      stepRects[step.id] = scenarioNodeRect(step);
     }
-    const data = create();
-    edgeDataCache.set(edgeId, { key, data });
-    return data;
-  };
-
-  const edges: Edge[] = [];
-  const pushEdge = (candidate: Edge): void => {
-    const previous = edgeObjectCache.get(candidate.id);
-    if (previous !== undefined && sameEdgeRender(previous, candidate)) {
-      edges.push(previous);
-      return;
-    }
-    edgeObjectCache.set(candidate.id, candidate);
-    edges.push(candidate);
-  };
-
-  const outer = outerRouting();
-  for (const edge of buildCanvasEdges(structure)) {
-    const data = edgeDataFor(`outer:${edge.id}`, outer.signature, () => ({
-      obstacleRects: outer.obstacleRects,
+    const systemRects: Record<string, RouteRect> = {
+      [SYSTEM_START_ID]: scenarioNodeRect(startNode),
+      [SYSTEM_FINAL_ID]: scenarioNodeRect(finalNode),
+    };
+    const outerObstacles: RouteObstacle[] = [...stepNodes, ...frameNodes].map((entry) => ({
+      id: entry.id,
+      rect: scenarioNodeRect(entry),
     }));
-    pushEdge({
-      id: edge.id,
-      source: edge.source,
-      target: edge.target,
-      type: "scenarioFlow",
-      deletable: false,
-      markerEnd: ARROW_MARKER,
-      data,
-    });
-  }
-  for (const scenario of structure.scenarios) {
-    if (scenario.excluded) {
-      continue;
-    }
-    const scenarioPath = pathByScenario.get(scenario.scenario_id) ?? EMPTY_SCENARIO_PATH;
-    const routing = scenarioRoutingFor(scenario);
-    if (routing === null) {
-      continue;
-    }
-    const scenarioId = scenario.scenario_id;
-    for (const edge of buildInnerEdges(scenario)) {
-      const id = edge.id;
-      const hasProblem = problemModel.problemEdgeIds.has(id);
-      const data = edgeDataFor(id, `${routing.signature}|${hasProblem ? "problem" : "ok"}`, () => ({
-        onDelete: () => deleteConnectionRef.current(scenarioId, id),
-        hasProblem,
+    const outerRoutingFor = (edge: {
+      id: string;
+      source: string;
+      target: string;
+    }): { signature: string; obstacleRects: RouteObstacle[] } => {
+      const signature = outerEdgeGeometryKey(edge, frameRects, stepRects, systemRects);
+      const cached = outerRoutingCache.get(edge.id);
+      if (cached !== undefined && cached.signature === signature) {
+        return cached;
+      }
+      const value = { signature, obstacleRects: outerObstacles };
+      outerRoutingCache.set(edge.id, value);
+      return value;
+    };
+
+    const edgeDataFor = (
+      edgeId: string,
+      key: string,
+      create: () => ScenarioEdgeData,
+    ): ScenarioEdgeData => {
+      const cached = edgeDataCache.get(edgeId);
+      if (cached !== undefined && cached.key === key) {
+        return cached.data;
+      }
+      const data = create();
+      edgeDataCache.set(edgeId, { key, data });
+      return data;
+    };
+
+    const nextEdges: Edge[] = [];
+    const pushEdge = (candidate: Edge): void => {
+      const previous = edgeObjectCache.get(candidate.id);
+      if (previous !== undefined && sameEdgeRender(previous, candidate)) {
+        nextEdges.push(previous);
+        return;
+      }
+      edgeObjectCache.set(candidate.id, candidate);
+      nextEdges.push(candidate);
+    };
+
+    for (const edge of buildCanvasEdges(structure)) {
+      const routing = outerRoutingFor(edge);
+      const sourceNode = nodeById.get(edge.source);
+      const targetNode = nodeById.get(edge.target);
+      const data = edgeDataFor(`outer:${edge.id}`, routing.signature, () => ({
         obstacleRects: routing.obstacleRects,
-        bounds: routing.bounds,
+        sourcePoint: sourceNode === undefined ? undefined : canvasHandlePoint(sourceNode, "right"),
+        targetPoint: targetNode === undefined ? undefined : canvasHandlePoint(targetNode, "left"),
+        sourceSide: "right",
+        targetSide: "left",
       }));
       pushEdge({
-        id,
+        id: edge.id,
         source: edge.source,
         target: edge.target,
-        sourceHandle: edge.sourceHandle,
-        targetHandle: edge.targetHandle,
         type: "scenarioFlow",
-        className: `inspection-path--${scenarioPath.edges[id] ?? "inactive"}${hasProblem ? " inspection-path--error" : ""}`,
-        selected: selectedIds.has(id),
-        reconnectable: !locked,
+        deletable: false,
         markerEnd: ARROW_MARKER,
         data,
       });
     }
-  }
+    for (const scenario of structure.scenarios) {
+      if (scenario.excluded) {
+        continue;
+      }
+      const scenarioPath = pathByScenario.get(scenario.scenario_id) ?? EMPTY_SCENARIO_PATH;
+      const routing = scenarioRoutingFor(scenario);
+      if (routing === null) {
+        continue;
+      }
+      const scenarioId = scenario.scenario_id;
+      for (const edge of buildInnerEdges(scenario)) {
+        const id = edge.id;
+        const hasProblem = problemModel.problemEdgeIds.has(id);
+        const optionId = edge.sourceHandle.startsWith("option:")
+          ? edge.sourceHandle.slice("option:".length)
+          : null;
+        const sourceEntry = routing.entries.get(edge.source);
+        const targetEntry = routing.entries.get(edge.target);
+        const data = edgeDataFor(
+          id,
+          `${routing.signature}|${hasProblem ? "problem" : "ok"}`,
+          () => ({
+            onDelete: () => deleteConnectionRef.current(scenarioId, id),
+            hasProblem,
+            obstacleRects: routing.obstacleRects,
+            bounds: routing.bounds,
+            sourcePoint:
+              sourceEntry === undefined
+                ? undefined
+                : canvasHandlePoint(sourceEntry, "right", optionId),
+            targetPoint:
+              targetEntry === undefined ? undefined : canvasHandlePoint(targetEntry, "left"),
+            sourceSide: "right",
+            targetSide: "left",
+          }),
+        );
+        pushEdge({
+          id,
+          source: edge.source,
+          target: edge.target,
+          sourceHandle: edge.sourceHandle,
+          targetHandle: edge.targetHandle,
+          type: "scenarioFlow",
+          className: `inspection-path--${scenarioPath.edges[id] ?? "inactive"}${hasProblem ? " inspection-path--error" : ""}`,
+          selected: selectedIds.has(id),
+          reconnectable: !locked,
+          markerEnd: ARROW_MARKER,
+          data,
+        });
+      }
+    }
+    return nextEdges;
+  }, [
+    structure,
+    layout,
+    pathByScenario,
+    problemModel,
+    selectedIds,
+    locked,
+    measuredSizes,
+    resizeDrag,
+    scenarioRoutingCache,
+    outerRoutingCache,
+    edgeDataCache,
+    edgeObjectCache,
+  ]);
 
   const scenarioOptions: ToolbarScenarioOption[] = participatingScenarios(structure.scenarios).map(
     (scenario) => ({

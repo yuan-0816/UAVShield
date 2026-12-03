@@ -326,7 +326,121 @@ export function scenarioNodeRect(entry: { position: CanvasPoint; size: CanvasSiz
   };
 }
 
-type ScenarioNodeLayout = Record<string, { position: CanvasPoint; size: CanvasSize }>;
+/** A node participating in handle geometry; option ids give decision row order. */
+export type CanvasHandleNode = {
+  position: CanvasPoint;
+  size: CanvasSize;
+  optionIds?: string[];
+};
+
+/** Pixel geometry of decision option handles inside their card.
+
+  Mirrors the CSS card: 69px covers the top padding, label, question input and
+  their gaps; each option row plus the flex gap is 39px tall. These are the
+  anchors React Flow renders, so frame bounds and edge paths stay attached to
+  the option row the user connected instead of the card midpoint.
+  */
+export const DECISION_OPTION_HANDLE_GEOMETRY = { top: 69, row: 39 } as const;
+
+/** Vertical offset of one decision option's source handle inside its card. */
+function decisionOptionOffset(optionIndex: number): number {
+  return (
+    DECISION_OPTION_HANDLE_GEOMETRY.top +
+    optionIndex * DECISION_OPTION_HANDLE_GEOMETRY.row +
+    DECISION_OPTION_HANDLE_GEOMETRY.row / 2
+  );
+}
+
+/** Point on a node's border where a handle sits.
+
+  `optionId` selects the exact decision option row; without it the side's
+  midpoint is used. Layout sizing and edge rendering both call this function so
+  frame bounds always describe the real routed path.
+  */
+export function canvasHandlePoint(
+  node: CanvasHandleNode,
+  side: InspectionHandleSide,
+  optionId: string | null = null,
+): CanvasPoint {
+  if (side === "right" && optionId !== null && node.optionIds !== undefined) {
+    const optionIndex = node.optionIds.indexOf(optionId);
+    if (optionIndex >= 0) {
+      return {
+        x: node.position.x + node.size.width,
+        y: node.position.y + decisionOptionOffset(optionIndex),
+      };
+    }
+  }
+  return handlePoint(node.position, node.size, side);
+}
+
+type ScenarioNodeLayout = Record<string, CanvasHandleNode>;
+
+/** Cache key of one card rectangle. */
+export function rectGeometryKey(id: string, rect: RouteRect): string {
+  return `${id}:${rect.x},${rect.y},${rect.width},${rect.height}`;
+}
+
+/** Cache key of one node's position, size and decision option order. */
+export function nodeGeometryKey(
+  id: string,
+  entry: { position: CanvasPoint; size: CanvasSize; optionIds?: string[] },
+): string {
+  const options =
+    entry.optionIds === undefined || entry.optionIds.length === 0
+      ? ""
+      : `:${entry.optionIds.join(",")}`;
+  return `${id}:${entry.position.x},${entry.position.y},${entry.size.width},${entry.size.height}${options}`;
+}
+
+/** Cache key of one connection including both handles and its option row. */
+export function connectionGeometryKey(connection: InspectionConnection): string {
+  const normalized = normalizeConnectionHandles(connection);
+  const option =
+    normalized.source_option_id === null || normalized.source_option_id === undefined
+      ? ""
+      : `#${normalized.source_option_id}`;
+  return `${normalized.connection_id}:${normalized.source_node_id}>${normalized.target_node_id}@${normalized.source_handle}>${normalized.target_handle}${option}`;
+}
+
+/** Shared geometry signature for layout frame bounds and canvas route caches. */
+export function geometrySignature(
+  entries: ReadonlyArray<{
+    id: string;
+    position: CanvasPoint;
+    size: CanvasSize;
+    optionIds?: string[];
+  }>,
+  connections: readonly InspectionConnection[],
+  prefix: ReadonlyArray<string | number> = [],
+): string {
+  return [
+    ...prefix.map(String),
+    ...entries.map((entry) => nodeGeometryKey(entry.id, entry)),
+    ...connections.map(connectionGeometryKey),
+  ].join("|");
+}
+
+/** Outer-edge cache key: common steps plus only the frames this edge connects.
+
+  Dragging a node inside one frame changes that frame's outer edges while every
+  unrelated outer edge keeps its cached geometry and edge identity.
+  */
+export function outerEdgeGeometryKey(
+  edge: { source: string; target: string },
+  frameRects: Record<string, RouteRect>,
+  stepRects: Record<string, RouteRect>,
+  systemRects: Record<string, RouteRect> = {},
+): string {
+  const steps = Object.keys(stepRects)
+    .sort()
+    .map((id) => rectGeometryKey(id, stepRects[id]!));
+  const endpoints = [edge.source, edge.target].flatMap((id) => {
+    const rect = frameRects[id] ?? systemRects[id];
+    return rect === undefined ? [] : [rectGeometryKey(id, rect)];
+  });
+  return [...steps, ...endpoints, `edge:${edge.source}>${edge.target}`].join("|");
+}
 
 /** Routed extent of every committed inner connection, relative to its frame.
 
@@ -339,34 +453,34 @@ export function scenarioConnectionBounds(
   nodeLayout: ScenarioNodeLayout,
   cache?: Map<string, { signature: string; right: number; bottom: number }>,
 ): { right: number; bottom: number } {
-  const signature = [
-    ...Object.entries(nodeLayout).map(
-      ([nodeId, entry]) =>
-        `${nodeId}:${entry.position.x},${entry.position.y},${entry.size.width},${entry.size.height}`,
-    ),
-    ...scenario.connections.map(
-      (connection) =>
-        `${connection.connection_id}:${connection.source_node_id}>${connection.target_node_id}`,
-    ),
-  ].join("|");
+  const optionsById = new Map(
+    scenario.nodes.map((node) => [node.node_id, node.options?.map((option) => option.option_id)]),
+  );
+  const entries = Object.entries(nodeLayout).map(([nodeId, entry]) => ({
+    id: nodeId,
+    ...entry,
+    optionIds: entry.optionIds ?? optionsById.get(nodeId),
+  }));
+  const signature = geometrySignature(entries, scenario.connections);
   const cached = cache?.get(scenario.scenario_id);
   if (cached !== undefined && cached.signature === signature) {
     return { right: cached.right, bottom: cached.bottom };
   }
+  const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
   let right = 0;
   let bottom = 0;
   for (const connection of scenario.connections) {
     const normalized = normalizeConnectionHandles(connection);
-    const source = nodeLayout[normalized.source_node_id];
-    const target = nodeLayout[normalized.target_node_id];
+    const source = entriesById.get(normalized.source_node_id);
+    const target = entriesById.get(normalized.target_node_id);
     if (source === undefined || target === undefined) {
       continue;
     }
     const sourceCard = scenarioNodeRect(source);
     const targetCard = scenarioNodeRect(target);
     const obstacles: RouteRect[] = [];
-    for (const [nodeId, entry] of Object.entries(nodeLayout)) {
-      if (nodeId === normalized.source_node_id || nodeId === normalized.target_node_id) {
+    for (const entry of entries) {
+      if (entry.id === normalized.source_node_id || entry.id === normalized.target_node_id) {
         continue;
       }
       obstacles.push(scenarioNodeRect(entry));
@@ -377,13 +491,13 @@ export function scenarioConnectionBounds(
     };
     const route = routeOrthogonalPath({
       source: {
-        point: handlePoint(source.position, source.size, "right"),
-        side: "right",
+        point: canvasHandlePoint(source, normalized.source_handle, normalized.source_option_id),
+        side: normalized.source_handle,
         card: sourceCard,
       },
       target: {
-        point: handlePoint(target.position, target.size, "left"),
-        side: "left",
+        point: canvasHandlePoint(target, normalized.target_handle),
+        side: normalized.target_handle,
         card: targetCard,
       },
       obstacles,

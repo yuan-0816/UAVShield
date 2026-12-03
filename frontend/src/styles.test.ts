@@ -114,7 +114,7 @@ describe("節點種類與結果狀態色調（票 04）", () => {
   const tones = [
     ["operation", "--inspection-node-tone-operation", "#e5f2ef"],
     ["decision", "--inspection-node-tone-decision", "#fff4e5"],
-    ["result-pass", "--inspection-node-tone-result-pass", "#edf9f6"],
+    ["result-pass", "--inspection-node-tone-result-pass", "#e6f4ea"],
     ["result-fail", "--inspection-node-tone-result-fail", "#ffebe9"],
     ["result-not-applicable", "--inspection-node-tone-result-not-applicable", "#eef2f3"],
   ] as const;
