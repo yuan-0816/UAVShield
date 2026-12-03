@@ -74,12 +74,14 @@ import {
   type WorkStructure,
 } from "./inspectionCanvasLayout";
 import {
-  orthogonalPathData,
+  computeRouteCrossingGaps,
+  orthogonalPathDataWithGaps,
   routeOrthogonalPath,
   routeOrthogonalPaths,
   routePathMidpoint,
   type OrthogonalRouteRequest,
   type RouteBounds,
+  type RouteCrossingGap,
   type RoutePoint,
   type RouteRect,
   type RouteSide,
@@ -271,12 +273,38 @@ type ScenarioEdgeData = {
   targetSide?: RouteSide;
   /** Precomputed multi-edge route, so every edge agrees on its lane. */
   routePoints?: RoutePoint[];
+  /** Visible breaks this edge owns at proper crossings (ticket 09). */
+  routeGaps?: RouteCrossingGap[];
 };
 
 /** Content key of a route, used to keep unchanged edges on their old data object. */
 function routePointsKey(points: readonly RoutePoint[] | undefined): string {
   if (points === undefined) return "";
   return points.map((point) => `${point.x},${point.y}`).join(";");
+}
+
+/** Content key of the gaps one edge owns, so crossing moves invalidate its data. */
+function routeGapsKey(gaps: readonly RouteCrossingGap[] | undefined): string {
+  if (gaps === undefined || gaps.length === 0) return "";
+  return gaps
+    .map((gap) => `${gap.otherId}:${gap.start.x},${gap.start.y}:${gap.end.x},${gap.end.y}`)
+    .join(";");
+}
+
+/** Assign each crossing gap to the edge that draws it. */
+function groupRouteCrossingGaps(
+  routes: ReadonlyArray<{ id: string; points: readonly RoutePoint[] }>,
+): Map<string, RouteCrossingGap[]> {
+  const grouped = new Map<string, RouteCrossingGap[]>();
+  for (const gap of computeRouteCrossingGaps(routes)) {
+    const list = grouped.get(gap.edgeId);
+    if (list === undefined) {
+      grouped.set(gap.edgeId, [gap]);
+    } else {
+      list.push(gap);
+    }
+  }
+  return grouped;
 }
 type ScenarioFlowEdge = Edge<ScenarioEdgeData, "scenarioFlow">;
 
@@ -1256,7 +1284,7 @@ function ScenarioEdge({
       bounds: data?.bounds,
     }).points;
   }, [data, source, sourcePosition, sourceX, sourceY, target, targetPosition, targetX, targetY]);
-  const path = orthogonalPathData(routePoints);
+  const path = orthogonalPathDataWithGaps(routePoints, data?.routeGaps ?? []);
   const midpoint = routePathMidpoint(routePoints);
   const labelX = midpoint.x;
   const labelY = midpoint.y;
@@ -1545,6 +1573,7 @@ function CanvasFlow({
           bounds: RouteBounds;
           entries: Map<string, CanvasHandleNode>;
           routes: Map<string, RoutePoint[]>;
+          gaps: Map<string, RouteCrossingGap[]>;
         }
       >(),
   );
@@ -1556,6 +1585,7 @@ function CanvasFlow({
           signature: string;
           obstacleRects: RouteObstacle[];
           routes: Map<string, RoutePoint[]>;
+          gaps: Map<string, RouteCrossingGap[]>;
         }
       >(),
   );
@@ -2610,6 +2640,7 @@ function CanvasFlow({
       bounds: RouteBounds;
       entries: Map<string, CanvasHandleNode>;
       routes: Map<string, RoutePoint[]>;
+      gaps: Map<string, RouteCrossingGap[]>;
     } | null => {
       const scenarioId = scenario.scenario_id;
       const origin = layout.scenarios[scenarioId];
@@ -2670,6 +2701,7 @@ function CanvasFlow({
         bounds,
         entries: entriesById,
         routes,
+        gaps: groupRouteCrossingGaps([...routes].map(([id, points]) => ({ id, points }))),
       };
       scenarioRoutingCache.set(scenarioId, value);
       return value;
@@ -2748,9 +2780,11 @@ function CanvasFlow({
     ].join("|");
     const cachedOuter = outerRoutingCache.get("outer");
     let outerRoutes: Map<string, RoutePoint[]>;
+    let outerRouteGaps: Map<string, RouteCrossingGap[]>;
     let outerObstacleRects = outerObstacles;
     if (cachedOuter !== undefined && cachedOuter.signature === outerSignature) {
       outerRoutes = cachedOuter.routes;
+      outerRouteGaps = cachedOuter.gaps;
       outerObstacleRects = cachedOuter.obstacleRects;
     } else {
       const requests: OrthogonalRouteRequest[] = [];
@@ -2772,10 +2806,14 @@ function CanvasFlow({
       outerRoutes = new Map(
         routeOrthogonalPaths(requests).map((route) => [route.id, route.points] as const),
       );
+      outerRouteGaps = groupRouteCrossingGaps(
+        [...outerRoutes].map(([id, points]) => ({ id, points })),
+      );
       outerRoutingCache.set("outer", {
         signature: outerSignature,
         obstacleRects: outerObstacleRects,
         routes: outerRoutes,
+        gaps: outerRouteGaps,
       });
     }
 
@@ -2812,11 +2850,10 @@ function CanvasFlow({
       const targetPoint =
         targetNode === undefined ? undefined : canvasHandlePoint(targetNode, "left");
       const routePoints = outerRoutes.get(edge.id);
+      const routeGaps = outerRouteGaps.get(edge.id);
       const data = edgeDataFor(
         `outer:${edge.id}`,
-        routePoints === undefined
-          ? `fallback:${sourcePoint?.x},${sourcePoint?.y},${targetPoint?.x},${targetPoint?.y}`
-          : routePointsKey(routePoints),
+        `${routePoints === undefined ? `fallback:${sourcePoint?.x},${sourcePoint?.y},${targetPoint?.x},${targetPoint?.y}` : routePointsKey(routePoints)}|gaps:${routeGapsKey(routeGaps)}`,
         () => ({
           obstacleRects: outerObstacleRects,
           sourcePoint,
@@ -2824,6 +2861,7 @@ function CanvasFlow({
           sourceSide: "right",
           targetSide: "left",
           routePoints,
+          routeGaps,
         }),
       );
       pushEdge({
@@ -2855,9 +2893,10 @@ function CanvasFlow({
         const sourceEntry = routing.entries.get(edge.source);
         const targetEntry = routing.entries.get(edge.target);
         const routePoints = routing.routes.get(id);
+        const routeGaps = routing.gaps.get(id);
         const data = edgeDataFor(
           id,
-          `${routePoints === undefined ? routing.signature : routePointsKey(routePoints)}|${hasProblem ? "problem" : "ok"}`,
+          `${routePoints === undefined ? routing.signature : routePointsKey(routePoints)}|${hasProblem ? "problem" : "ok"}|gaps:${routeGapsKey(routeGaps)}`,
           () => ({
             onDelete: () => deleteConnectionRef.current(scenarioId, id),
             hasProblem,
@@ -2872,6 +2911,7 @@ function CanvasFlow({
             sourceSide: "right",
             targetSide: "left",
             routePoints,
+            routeGaps,
           }),
         );
         pushEdge({
