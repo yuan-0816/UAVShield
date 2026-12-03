@@ -1006,7 +1006,6 @@ export const zhTW = {
         entryNotDeletable: "情境入口節點不能刪除",
         duplicateElementId: "畫布元素識別碼重複，請重新載入後再試",
         nodeWidthOutOfRange: "節點寬度必須介於 200 到 480 之間",
-        nodeWidthNotAllowed: "判定節點維持固定寬度，不能指定寬度",
         questionOnlyOnDecision: "只有判斷節點可以填寫判斷問題",
         optionsOnlyOnDecision: "只有判斷節點可以設定選項",
         nodeMustBeDecision: "此操作只能用於判斷節點",

@@ -1101,7 +1101,7 @@ def test_node_width_outside_bounds_is_rejected(tmp_path: Path) -> None:
     assert read_work(client, target).json()["common_steps"] == []
 
 
-def test_decision_node_width_is_rejected(tmp_path: Path) -> None:
+def test_decision_node_width_round_trips_inside_bounds(tmp_path: Path) -> None:
     client, target = prepare(tmp_path)
 
     response = save_work(
@@ -1131,11 +1131,95 @@ def test_decision_node_width_is_rejected(tmp_path: Path) -> None:
             }
         ],
     )
-    assert response.status_code == 422, response.text
-    payload = response.json()
-    assert payload["code"] == "inspection_work_invalid"
-    assert payload["field_path"] == "scenarios.0.nodes.1.width"
-    assert payload["issues"][0]["message_key"] == ("errors.inspectionWork.nodeWidthNotAllowed")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["scenarios"][0]["nodes"][1]["width"] == 360
+
+    reopened = read_work(client, target)
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["scenarios"] == body["scenarios"]
+
+    stored = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    work = stored["inspection_work"]["test_items"]["6.1.1"]["works"]["UAV"]
+    assert work["scenarios"][0]["nodes"][1]["width"] == 360
+
+
+def test_decision_node_width_outside_bounds_is_rejected(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+
+    for width in (199, 481):
+        response = save_work(
+            client,
+            target,
+            0,
+            scenarios=[
+                {
+                    "scenario_id": "scenario-1",
+                    "name": "",
+                    "nodes": [
+                        {
+                            "node_id": "entry-1",
+                            "kind": "operation",
+                            "text": "",
+                        },
+                        {
+                            "node_id": "decision-1",
+                            "kind": "decision",
+                            "text": "",
+                            "question": "是否通過",
+                            "options": [{"option_id": "option-1", "text": "是"}],
+                            "width": width,
+                        },
+                    ],
+                }
+            ],
+        )
+        assert response.status_code == 422, response.text
+        payload = response.json()
+        assert payload["code"] == "inspection_work_invalid"
+        assert payload["field_path"] == "scenarios.0.nodes.1.width"
+        assert payload["issues"][0]["message_key"] == ("errors.inspectionWork.nodeWidthOutOfRange")
+    assert read_work(client, target).json()["scenarios"] == []
+
+
+def test_existing_project_without_decision_width_still_loads(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+
+    saved = save_work(
+        client,
+        target,
+        0,
+        scenarios=[
+            {
+                "scenario_id": "scenario-1",
+                "name": "舊專案",
+                "nodes": [
+                    {"node_id": "entry-1", "kind": "operation", "text": ""},
+                    {
+                        "node_id": "decision-1",
+                        "kind": "decision",
+                        "text": "",
+                        "question": "是否通過",
+                        "options": [{"option_id": "option-1", "text": "是"}],
+                    },
+                ],
+            }
+        ],
+    )
+    assert saved.status_code == 200, saved.text
+
+    # Older projects stored decision nodes without any width key at all.
+    document = json.loads((target / "project.json").read_text(encoding="utf-8"))
+    work = document["inspection_work"]["test_items"]["6.1.1"]["works"]["UAV"]
+    for node in work["scenarios"][0]["nodes"]:
+        node.pop("width", None)
+    (target / "project.json").write_text(
+        json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    reopened = read_work(client, target)
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["scenarios"][0]["nodes"][1]["width"] is None
 
 
 def test_non_numeric_node_width_is_rejected(tmp_path: Path) -> None:
