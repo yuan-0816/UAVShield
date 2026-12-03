@@ -11,6 +11,12 @@
  * When no route keeps the requested clearance the caller-visible result falls
  * back to 0px clearance and finally to the shortest orthogonal path. Nodes are
  * never moved.
+ *
+ * This router is intentionally a small point-to-point search rather than elkjs.
+ * elkjs is a whole-graph layout engine: running it on every drag frame would
+ * re-layout the entire canvas just to move one fixed-position card. Live edge
+ * routing only needs obstacles, two anchors and a bounded grid, so a local
+ * Dijkstra keeps node positions untouched and the per-frame cost small.
  */
 
 export type RouteSide = "top" | "right" | "bottom" | "left";
@@ -510,8 +516,7 @@ export function routeOrthogonalPath(input: OrthogonalRouteInput): OrthogonalRout
 }
 
 function formatCoordinate(value: number): string {
-  const rounded = Math.round(value * 1000) / 1000;
-  return Number.isInteger(rounded) ? `${rounded}` : `${rounded}`;
+  return `${Math.round(value * 1000) / 1000}`;
 }
 
 /** Convert ordered orthogonal points to an SVG path with small rounded corners. */
