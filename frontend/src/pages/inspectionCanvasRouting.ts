@@ -1,0 +1,584 @@
+/**
+ * Pure orthogonal connection routing for the inspection canvas (ticket 02).
+ *
+ * The router has no React or DOM dependency: callers pass handle anchors,
+ * obstacle cards, an optional routing rectangle and a clearance. It returns an
+ * ordered list of orthogonal points plus their bounding rectangle. The route is
+ * deterministic for one input, so layout bounds and rendered edges agree.
+ *
+ * Obstacles are inflated by the clearance; source and target cards are only
+ * used to keep the line from crossing them, never to push the anchors away.
+ * When no route keeps the requested clearance the caller-visible result falls
+ * back to 0px clearance and finally to the shortest orthogonal path. Nodes are
+ * never moved.
+ */
+
+export type RouteSide = "top" | "right" | "bottom" | "left";
+
+export type RoutePoint = { x: number; y: number };
+
+export type RouteRect = { x: number; y: number; width: number; height: number };
+
+export type RouteBounds = {
+  left?: number;
+  top?: number;
+  right?: number;
+  bottom?: number;
+};
+
+export type ResolvedRouteBounds = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};
+
+export type RouteAnchor = {
+  point: RoutePoint;
+  side: RouteSide;
+  /** The card the anchor belongs to; the route never crosses its interior. */
+  card?: RouteRect;
+};
+
+export type OrthogonalRouteInput = {
+  source: RouteAnchor;
+  target: RouteAnchor;
+  /** Raw card rectangles; the router applies the clearance itself. */
+  obstacles: RouteRect[];
+  bounds?: RouteBounds;
+  clearance?: number;
+};
+
+export type RouteFallback = "none" | "zero-clearance" | "shortest";
+
+export type OrthogonalRoute = {
+  points: RoutePoint[];
+  bounds: ResolvedRouteBounds;
+  /** Clearance the returned route actually keeps. */
+  clearance: number;
+  fallback: RouteFallback;
+};
+
+export const ROUTE_CLEARANCE = 8;
+
+const EPSILON = 0.01;
+const BEND_PENALTY = 24;
+
+const SIDE_VECTOR: Record<RouteSide, RoutePoint> = {
+  top: { x: 0, y: -1 },
+  right: { x: 1, y: 0 },
+  bottom: { x: 0, y: 1 },
+  left: { x: -1, y: 0 },
+};
+
+export function inflateRect(rect: RouteRect, clearance: number): RouteRect {
+  return {
+    x: rect.x - clearance,
+    y: rect.y - clearance,
+    width: rect.width + clearance * 2,
+    height: rect.height + clearance * 2,
+  };
+}
+
+function normalizeRect(rect: RouteRect): RouteRect {
+  const x = Math.min(rect.x, rect.x + rect.width);
+  const y = Math.min(rect.y, rect.y + rect.height);
+  return {
+    x,
+    y,
+    width: Math.abs(rect.width),
+    height: Math.abs(rect.height),
+  };
+}
+
+function pointInsideRect(point: RoutePoint, rect: RouteRect): boolean {
+  return (
+    point.x > rect.x + EPSILON &&
+    point.x < rect.x + rect.width - EPSILON &&
+    point.y > rect.y + EPSILON &&
+    point.y < rect.y + rect.height - EPSILON
+  );
+}
+
+/** True when a horizontal or vertical segment crosses the rectangle interior. */
+function segmentCrossesRect(from: RoutePoint, to: RoutePoint, rect: RouteRect): boolean {
+  if (Math.abs(from.y - to.y) <= EPSILON) {
+    const segmentLeft = Math.min(from.x, to.x);
+    const segmentRight = Math.max(from.x, to.x);
+    return (
+      from.y > rect.y + EPSILON &&
+      from.y < rect.y + rect.height - EPSILON &&
+      segmentRight > rect.x + EPSILON &&
+      segmentLeft < rect.x + rect.width - EPSILON
+    );
+  }
+  if (Math.abs(from.x - to.x) <= EPSILON) {
+    const segmentTop = Math.min(from.y, to.y);
+    const segmentBottom = Math.max(from.y, to.y);
+    return (
+      from.x > rect.x + EPSILON &&
+      from.x < rect.x + rect.width - EPSILON &&
+      segmentBottom > rect.y + EPSILON &&
+      segmentTop < rect.y + rect.height - EPSILON
+    );
+  }
+  // Non-orthogonal segments are never produced, but treat them as crossing so
+  // a bug cannot silently pass the obstacle check.
+  return true;
+}
+
+function pointWithinBounds(x: number, y: number, bounds: RouteBounds | undefined): boolean {
+  if (bounds === undefined) {
+    return true;
+  }
+  if (bounds.left !== undefined && x < bounds.left - EPSILON) return false;
+  if (bounds.top !== undefined && y < bounds.top - EPSILON) return false;
+  if (bounds.right !== undefined && x > bounds.right + EPSILON) return false;
+  if (bounds.bottom !== undefined && y > bounds.bottom + EPSILON) return false;
+  return true;
+}
+
+function offsetPoint(point: RoutePoint, side: RouteSide, distance: number): RoutePoint {
+  const vector = SIDE_VECTOR[side];
+  return { x: point.x + vector.x * distance, y: point.y + vector.y * distance };
+}
+
+function uniqueSorted(values: number[]): number[] {
+  const sorted = [...values].sort((a, b) => a - b);
+  const unique: number[] = [];
+  for (const value of sorted) {
+    const previous = unique[unique.length - 1];
+    if (previous === undefined || Math.abs(value - previous) > 1e-6) {
+      unique.push(value);
+    }
+  }
+  return unique;
+}
+
+/** Merge duplicate and collinear points while preserving the two anchors. */
+function mergeRoutePoints(points: RoutePoint[]): RoutePoint[] {
+  const deduped: RoutePoint[] = [];
+  for (const point of points) {
+    const previous = deduped[deduped.length - 1];
+    if (
+      previous !== undefined &&
+      Math.abs(previous.x - point.x) <= EPSILON &&
+      Math.abs(previous.y - point.y) <= EPSILON
+    ) {
+      continue;
+    }
+    deduped.push(point);
+  }
+  const merged: RoutePoint[] = [];
+  for (const point of deduped) {
+    const previous = merged[merged.length - 1];
+    const beforePrevious = merged[merged.length - 2];
+    if (previous !== undefined && beforePrevious !== undefined) {
+      const horizontal =
+        Math.abs(beforePrevious.y - previous.y) <= EPSILON &&
+        Math.abs(previous.y - point.y) <= EPSILON;
+      const vertical =
+        Math.abs(beforePrevious.x - previous.x) <= EPSILON &&
+        Math.abs(previous.x - point.x) <= EPSILON;
+      if (horizontal || vertical) {
+        merged[merged.length - 1] = point;
+        continue;
+      }
+    }
+    merged.push(point);
+  }
+  return merged;
+}
+
+type HeapEntry = { cost: number; state: number };
+
+function heapPush(heap: HeapEntry[], entry: HeapEntry): void {
+  heap.push(entry);
+  let index = heap.length - 1;
+  while (index > 0) {
+    const parent = (index - 1) >> 1;
+    const parentEntry = heap[parent];
+    const current = heap[index];
+    if (parentEntry === undefined || current === undefined) break;
+    if (
+      parentEntry.cost < current.cost ||
+      (parentEntry.cost === current.cost && parentEntry.state <= current.state)
+    ) {
+      break;
+    }
+    heap[parent] = current;
+    heap[index] = parentEntry;
+    index = parent;
+  }
+}
+
+function heapPop(heap: HeapEntry[]): HeapEntry | undefined {
+  const first = heap[0];
+  const last = heap.pop();
+  if (first === undefined || heap.length === 0 || last === undefined) {
+    return first;
+  }
+  heap[0] = last;
+  let index = 0;
+  while (true) {
+    const left = index * 2 + 1;
+    const right = left + 1;
+    let smallest = index;
+    const smallestEntry = heap[smallest];
+    const leftEntry = heap[left];
+    if (
+      leftEntry !== undefined &&
+      (smallestEntry === undefined ||
+        leftEntry.cost < smallestEntry.cost ||
+        (leftEntry.cost === smallestEntry.cost && leftEntry.state < smallestEntry.state))
+    ) {
+      smallest = left;
+    }
+    const smallestNow = heap[smallest];
+    const rightEntry = heap[right];
+    if (
+      rightEntry !== undefined &&
+      (smallestNow === undefined ||
+        rightEntry.cost < smallestNow.cost ||
+        (rightEntry.cost === smallestNow.cost && rightEntry.state < smallestNow.state))
+    ) {
+      smallest = right;
+    }
+    if (smallest === index) break;
+    const current = heap[index];
+    const target = heap[smallest];
+    if (current === undefined || target === undefined) break;
+    heap[index] = target;
+    heap[smallest] = current;
+    index = smallest;
+  }
+  return first;
+}
+
+const DIRECTION_VECTORS: readonly RoutePoint[] = [
+  { x: 1, y: 0 },
+  { x: -1, y: 0 },
+  { x: 0, y: 1 },
+  { x: 0, y: -1 },
+];
+const OPPOSITE_DIRECTION = [1, 0, 3, 2] as const;
+
+function directionOfSide(side: RouteSide): number {
+  if (side === "right") return 0;
+  if (side === "left") return 1;
+  if (side === "bottom") return 2;
+  return 3;
+}
+
+type SearchResult = { points: RoutePoint[] } | null;
+
+/** A* is unnecessary: the grid is small, so deterministic Dijkstra with a
+  bend penalty finds the shortest tidy orthogonal route. */
+function searchRoute(input: OrthogonalRouteInput, clearance: number): SearchResult {
+  const collisionRects: RouteRect[] = input.obstacles.map((rect) =>
+    inflateRect(normalizeRect(rect), clearance),
+  );
+  if (input.source.card !== undefined) {
+    collisionRects.push(normalizeRect(input.source.card));
+  }
+  if (input.target.card !== undefined) {
+    collisionRects.push(normalizeRect(input.target.card));
+  }
+  const stub = clearance;
+  const sourcePort = offsetPoint(input.source.point, input.source.side, stub);
+  const targetPort = offsetPoint(input.target.point, input.target.side, stub);
+
+  const xValues: number[] = [sourcePort.x, targetPort.x];
+  const yValues: number[] = [sourcePort.y, targetPort.y];
+  for (const rect of collisionRects) {
+    xValues.push(rect.x, rect.x + rect.width);
+    yValues.push(rect.y, rect.y + rect.height);
+  }
+  if (input.bounds?.left !== undefined) xValues.push(input.bounds.left);
+  if (input.bounds?.right !== undefined) xValues.push(input.bounds.right);
+  if (input.bounds?.top !== undefined) yValues.push(input.bounds.top);
+  if (input.bounds?.bottom !== undefined) yValues.push(input.bounds.bottom);
+  // Keep a little room outside the raw extents so a route can leave a handle
+  // facing away from its target and come back without reversing into the card.
+  const margin = ROUTE_CLEARANCE * 3;
+  xValues.push(Math.min(...xValues) - margin, Math.max(...xValues) + margin);
+  yValues.push(Math.min(...yValues) - margin, Math.max(...yValues) + margin);
+
+  const rawXs = uniqueSorted(xValues).filter((value) =>
+    pointWithinBounds(value, sourcePort.y, {
+      left: input.bounds?.left,
+      right: input.bounds?.right,
+    }),
+  );
+  const rawYs = uniqueSorted(yValues).filter((value) =>
+    pointWithinBounds(sourcePort.x, value, {
+      top: input.bounds?.top,
+      bottom: input.bounds?.bottom,
+    }),
+  );
+  // Anchors always exist in the grid; the filters above keep them because the
+  // anchors already satisfy the same bounds.
+  const xs = rawXs.length > 0 ? rawXs : [sourcePort.x, targetPort.x];
+  const ys = rawYs.length > 0 ? rawYs : [sourcePort.y, targetPort.y];
+  const sourceXi = xs.findIndex((value) => Math.abs(value - sourcePort.x) <= 1e-6);
+  const sourceYi = ys.findIndex((value) => Math.abs(value - sourcePort.y) <= 1e-6);
+  const targetXi = xs.findIndex((value) => Math.abs(value - targetPort.x) <= 1e-6);
+  const targetYi = ys.findIndex((value) => Math.abs(value - targetPort.y) <= 1e-6);
+  if (sourceXi < 0 || sourceYi < 0 || targetXi < 0 || targetYi < 0) {
+    return null;
+  }
+  const nx = xs.length;
+  const ny = ys.length;
+  const pointFor = (xi: number, yi: number): RoutePoint => ({
+    x: xs[xi] ?? sourcePort.x,
+    y: ys[yi] ?? sourcePort.y,
+  });
+  const pointValid = (xi: number, yi: number): boolean => {
+    const point = pointFor(xi, yi);
+    if (!pointWithinBounds(point.x, point.y, input.bounds)) {
+      return false;
+    }
+    return !collisionRects.some((rect) => pointInsideRect(point, rect));
+  };
+  const segmentClear = (from: RoutePoint, to: RoutePoint): boolean =>
+    !collisionRects.some((rect) => segmentCrossesRect(from, to, rect));
+
+  const stateCount = nx * ny * 4;
+  const distances = new Float64Array(stateCount);
+  distances.fill(Number.POSITIVE_INFINITY);
+  const previous = new Int32Array(stateCount);
+  previous.fill(-1);
+  const settled = new Uint8Array(stateCount);
+  const startDir = directionOfSide(input.source.side);
+  const startState = (sourceYi * nx + sourceXi) * 4 + startDir;
+  distances[startState] = 0;
+  const heap: HeapEntry[] = [];
+  heapPush(heap, { cost: 0, state: startState });
+  const targetXiYi = [targetXi, targetYi] as const;
+  let bestGoalState = -1;
+  let bestGoalCost = Number.POSITIVE_INFINITY;
+
+  while (heap.length > 0) {
+    const entry = heapPop(heap);
+    if (entry === undefined) break;
+    if (settled[entry.state] === 1) continue;
+    settled[entry.state] = 1;
+    if (entry.cost > bestGoalCost) break;
+    const dir = entry.state % 4;
+    const cell = (entry.state - dir) / 4;
+    const xi = cell % nx;
+    const yi = (cell - xi) / nx;
+    if (xi === targetXiYi[0] && yi === targetXiYi[1]) {
+      if (entry.cost < bestGoalCost) {
+        bestGoalCost = entry.cost;
+        bestGoalState = entry.state;
+      }
+      continue;
+    }
+    const from = pointFor(xi, yi);
+    for (let nextDir = 0; nextDir < 4; nextDir += 1) {
+      if (nextDir === OPPOSITE_DIRECTION[dir]) {
+        continue;
+      }
+      const vector = DIRECTION_VECTORS[nextDir];
+      if (vector === undefined) continue;
+      let nextXi = xi;
+      let nextYi = yi;
+      if (vector.x !== 0) {
+        nextXi = xi + vector.x;
+        if (nextXi < 0 || nextXi >= nx) continue;
+      } else {
+        nextYi = yi + vector.y;
+        if (nextYi < 0 || nextYi >= ny) continue;
+      }
+      if (!pointValid(nextXi, nextYi)) continue;
+      const to = pointFor(nextXi, nextYi);
+      if (!segmentClear(from, to)) continue;
+      const length = Math.abs(to.x - from.x) + Math.abs(to.y - from.y);
+      const cost = entry.cost + length + (nextDir === dir ? 0 : BEND_PENALTY);
+      const nextState = (nextYi * nx + nextXi) * 4 + nextDir;
+      if (cost < distances[nextState]!) {
+        distances[nextState] = cost;
+        previous[nextState] = entry.state;
+        heapPush(heap, { cost, state: nextState });
+      }
+    }
+  }
+
+  if (bestGoalState < 0) {
+    return null;
+  }
+  const reversed: RoutePoint[] = [];
+  let current = bestGoalState;
+  while (current >= 0) {
+    const dir = current % 4;
+    const cell = (current - dir) / 4;
+    const xi = cell % nx;
+    const yi = (cell - xi) / nx;
+    reversed.push(pointFor(xi, yi));
+    current = previous[current] ?? -1;
+  }
+  reversed.reverse();
+  const points = mergeRoutePoints([input.source.point, ...reversed, input.target.point]);
+  if (points.length < 2) {
+    return null;
+  }
+  points[0] = input.source.point;
+  points[points.length - 1] = input.target.point;
+  return { points };
+}
+
+function shortestOrthogonalPath(input: OrthogonalRouteInput): RoutePoint[] {
+  const stub = ROUTE_CLEARANCE;
+  const sourcePort = offsetPoint(input.source.point, input.source.side, stub);
+  const targetPort = offsetPoint(input.target.point, input.target.side, stub);
+  const sourceHorizontal = input.source.side === "left" || input.source.side === "right";
+  const targetHorizontal = input.target.side === "left" || input.target.side === "right";
+  let middle: RoutePoint[];
+  if (sourceHorizontal && targetHorizontal) {
+    const midX =
+      Math.abs(sourcePort.x - targetPort.x) <= EPSILON
+        ? sourcePort.x + ROUTE_CLEARANCE * 3
+        : (sourcePort.x + targetPort.x) / 2;
+    middle = [sourcePort, { x: midX, y: sourcePort.y }, { x: midX, y: targetPort.y }, targetPort];
+  } else if (!sourceHorizontal && !targetHorizontal) {
+    const midY =
+      Math.abs(sourcePort.y - targetPort.y) <= EPSILON
+        ? sourcePort.y + ROUTE_CLEARANCE * 3
+        : (sourcePort.y + targetPort.y) / 2;
+    middle = [sourcePort, { x: sourcePort.x, y: midY }, { x: targetPort.x, y: midY }, targetPort];
+  } else if (sourceHorizontal) {
+    middle = [sourcePort, { x: targetPort.x, y: sourcePort.y }, targetPort];
+  } else {
+    middle = [sourcePort, { x: sourcePort.x, y: targetPort.y }, targetPort];
+  }
+  const points = mergeRoutePoints([input.source.point, ...middle, input.target.point]);
+  points[0] = input.source.point;
+  points[points.length - 1] = input.target.point;
+  return points;
+}
+
+function boundsFor(points: RoutePoint[]): ResolvedRouteBounds {
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (const point of points) {
+    left = Math.min(left, point.x);
+    top = Math.min(top, point.y);
+    right = Math.max(right, point.x);
+    bottom = Math.max(bottom, point.y);
+  }
+  return {
+    left: Number.isFinite(left) ? left : 0,
+    top: Number.isFinite(top) ? top : 0,
+    right: Number.isFinite(right) ? right : 0,
+    bottom: Number.isFinite(bottom) ? bottom : 0,
+  };
+}
+
+/** Route one committed connection and apply the required fallback order. */
+export function routeOrthogonalPath(input: OrthogonalRouteInput): OrthogonalRoute {
+  const requested = input.clearance ?? ROUTE_CLEARANCE;
+  const primary = searchRoute(input, requested);
+  if (primary !== null) {
+    return {
+      points: primary.points,
+      bounds: boundsFor(primary.points),
+      clearance: requested,
+      fallback: "none",
+    };
+  }
+  if (requested > 0) {
+    const zero = searchRoute(input, 0);
+    if (zero !== null) {
+      return {
+        points: zero.points,
+        bounds: boundsFor(zero.points),
+        clearance: 0,
+        fallback: "zero-clearance",
+      };
+    }
+  }
+  const points = shortestOrthogonalPath(input);
+  return {
+    points,
+    bounds: boundsFor(points),
+    clearance: 0,
+    fallback: "shortest",
+  };
+}
+
+function formatCoordinate(value: number): string {
+  const rounded = Math.round(value * 1000) / 1000;
+  return Number.isInteger(rounded) ? `${rounded}` : `${rounded}`;
+}
+
+/** Convert ordered orthogonal points to an SVG path with small rounded corners. */
+export function orthogonalPathData(points: RoutePoint[], radius = 12): string {
+  const cleaned = mergeRoutePoints(points);
+  if (cleaned.length === 0) {
+    return "";
+  }
+  const first = cleaned[0]!;
+  let data = `M ${formatCoordinate(first.x)} ${formatCoordinate(first.y)}`;
+  if (cleaned.length === 1) {
+    return data;
+  }
+  for (let index = 1; index < cleaned.length - 1; index += 1) {
+    const previous = cleaned[index - 1]!;
+    const current = cleaned[index]!;
+    const next = cleaned[index + 1]!;
+    const incoming = Math.abs(current.x - previous.x) + Math.abs(current.y - previous.y);
+    const outgoing = Math.abs(next.x - current.x) + Math.abs(next.y - current.y);
+    const corner = Math.min(radius, incoming / 2, outgoing / 2);
+    if (corner <= 0.01) {
+      data += ` L ${formatCoordinate(current.x)} ${formatCoordinate(current.y)}`;
+      continue;
+    }
+    const inUnitX = Math.sign(current.x - previous.x);
+    const inUnitY = Math.sign(current.y - previous.y);
+    const outUnitX = Math.sign(next.x - current.x);
+    const outUnitY = Math.sign(next.y - current.y);
+    const startX = current.x - inUnitX * corner;
+    const startY = current.y - inUnitY * corner;
+    const endX = current.x + outUnitX * corner;
+    const endY = current.y + outUnitY * corner;
+    data += ` L ${formatCoordinate(startX)} ${formatCoordinate(startY)}`;
+    data += ` Q ${formatCoordinate(current.x)} ${formatCoordinate(current.y)} ${formatCoordinate(endX)} ${formatCoordinate(endY)}`;
+  }
+  const last = cleaned[cleaned.length - 1]!;
+  data += ` L ${formatCoordinate(last.x)} ${formatCoordinate(last.y)}`;
+  return data;
+}
+
+/** Point halfway along the route polyline, used for labels and badges. */
+export function routePathMidpoint(points: RoutePoint[]): RoutePoint {
+  if (points.length === 0) {
+    return { x: 0, y: 0 };
+  }
+  if (points.length === 1) {
+    return points[0]!;
+  }
+  let total = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1]!;
+    const current = points[index]!;
+    total += Math.abs(current.x - previous.x) + Math.abs(current.y - previous.y);
+  }
+  let remaining = total / 2;
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1]!;
+    const current = points[index]!;
+    const length = Math.abs(current.x - previous.x) + Math.abs(current.y - previous.y);
+    if (remaining <= length && length > 0) {
+      const ratio = remaining / length;
+      return {
+        x: previous.x + (current.x - previous.x) * ratio,
+        y: previous.y + (current.y - previous.y) * ratio,
+      };
+    }
+    remaining -= length;
+  }
+  return points[points.length - 1]!;
+}

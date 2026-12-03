@@ -1311,15 +1311,34 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
 
   // 情境框內空白表面也算畫布空白：從框內下方拖曳同樣形成框選並選到節點
   // （票 09）。框面 pointer-events 穿透後，elementFromPoint 不再命中節點。
+  // 繞線可能經過框內空白處，該處屬於連線而不是畫布空白，因此改挑一個同時
+  // 避開節點、連線與浮動面板的框內點。
   const frameBlank = await boxOf(frames.nth(0));
   const firstOperationBox = await boxOf(operations.nth(0));
-  const frameBlankStart = { x: frameBlank.x + 4, y: frameBlank.y + frameBlank.height - 8 };
-  expect(
-    await page.evaluate(
-      (point) => document.elementFromPoint(point.x, point.y)?.closest(".react-flow__node") === null,
-      frameBlankStart,
-    ),
-  ).toBe(true);
+  const frameBlankStart = await page.evaluate((box) => {
+    const candidates: Array<{ x: number; y: number }> = [];
+    for (let dy = box.height - 8; dy >= 64; dy -= 8) {
+      for (const dx of [2, 4, 6, 8]) {
+        candidates.push({ x: box.x + dx, y: box.y + dy });
+      }
+    }
+    for (const point of candidates) {
+      const element = document.elementFromPoint(point.x, point.y);
+      if (
+        element !== null &&
+        element.closest(".react-flow__node") === null &&
+        element.closest(".react-flow__edge") === null &&
+        element.closest(".react-flow__panel") === null
+      ) {
+        return point;
+      }
+    }
+    return null;
+  }, frameBlank);
+  expect(frameBlankStart).not.toBeNull();
+  if (frameBlankStart === null) {
+    throw new Error("找不到框內空白點");
+  }
   await page.mouse.move(frameBlankStart.x, frameBlankStart.y);
   await page.mouse.down();
   await page.mouse.move(
@@ -1336,7 +1355,7 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   // 從情境框內空白按住 Ctrl 拖曳仍平移畫布（票 07、票 09）。
   const beforeFramePan = await canvasTransform(page);
   const selectedBeforeFramePan = await page.locator(".react-flow__node.selected").count();
-  const panInsideFrame = { x: frameBlank.x + 4, y: frameBlank.y + frameBlank.height - 8 };
+  const panInsideFrame = frameBlankStart;
   await page.keyboard.down("Control");
   await page.waitForTimeout(150);
   await page.mouse.move(panInsideFrame.x, panInsideFrame.y);
@@ -2908,4 +2927,171 @@ test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換�
 
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
+});
+
+test("已建立的連線避開卡片並留在情境框內容區（票 02）", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-canvas-routing",
+    "E2E 連線繞線規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "連線繞線專案");
+
+  // 入口與結果之間放一張沒有連接的操作卡片：直線會穿過它，繞線必須避開。
+  const saved = await request.put("/api/inspection-work/work", {
+    data: {
+      path: projectPath,
+      test_item_id: "6.1.1",
+      target: "UAV",
+      expected_revision: 0,
+      note: "",
+      common_steps: [],
+      scenarios: [
+        {
+          scenario_id: "scenario-1",
+          name: "繞線情境",
+          nodes: [
+            {
+              node_id: "entry",
+              kind: "operation",
+              text: "入口操作",
+              position: { x: 16, y: 64 },
+            },
+            {
+              node_id: "blocker",
+              kind: "operation",
+              text: "沿途卡片",
+              position: { x: 300, y: 180 },
+            },
+            {
+              node_id: "result",
+              kind: "result",
+              text: "檢查結果符合規範",
+              result_type: "pass",
+              position: { x: 500, y: 300 },
+            },
+          ],
+          connections: [
+            {
+              connection_id: "conn-entry-result",
+              source_node_id: "entry",
+              target_node_id: "result",
+              source_handle: "right",
+              target_handle: "left",
+            },
+          ],
+          answers: {},
+        },
+      ],
+    },
+  });
+  expect(saved.ok(), `save work failed: ${saved.status()} ${await saved.text()}`).toBeTruthy();
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+  await fitCanvas(page);
+  await expect(page.locator(".react-flow__node-operation")).toHaveCount(2);
+  await expect(page.locator(".react-flow__node-result")).toHaveCount(1);
+  await expect(
+    page.locator('.react-flow__edge[data-id="conn-entry-result"] .react-flow__edge-path'),
+  ).toBeVisible();
+
+  const checked = await page.evaluate(() => {
+    const edgePath = document.querySelector<SVGPathElement>(
+      '.react-flow__edge[data-id="conn-entry-result"] .react-flow__edge-path',
+    );
+    const frameNode = document.querySelector<HTMLElement>(
+      '.react-flow__node[data-id="scenario-1"]',
+    );
+    if (edgePath === null || frameNode === null) {
+      throw new Error("missing edge path or scenario frame");
+    }
+    const matrix = edgePath.getScreenCTM();
+    if (matrix === null) {
+      throw new Error("missing screen matrix");
+    }
+    const length = edgePath.getTotalLength();
+    const sampled: Array<{ x: number; y: number }> = [];
+    for (let step = 0; step <= 240; step += 1) {
+      const point = edgePath.getPointAtLength((length * step) / 240);
+      const screen = new DOMPoint(point.x, point.y).matrixTransform(matrix);
+      sampled.push({ x: screen.x, y: screen.y });
+    }
+    const cards = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".react-flow__node-operation, .react-flow__node-decision, .react-flow__node-result, .react-flow__node-step",
+      ),
+    ]
+      .filter((node) => {
+        const id = node.getAttribute("data-id");
+        return id !== "entry" && id !== "result";
+      })
+      .map((node) => {
+        const box = node.getBoundingClientRect();
+        return {
+          id: node.getAttribute("data-id"),
+          x: box.x,
+          y: box.y,
+          width: box.width,
+          height: box.height,
+        };
+      });
+    const frame = frameNode.getBoundingClientRect();
+    return {
+      sampled,
+      cards,
+      frame: { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
+    };
+  });
+
+  // 抽樣 241 個實際 SVG 路徑點：不得進入任何別張卡片的矩形。
+  const hits = checked.sampled.flatMap((point) =>
+    checked.cards
+      .filter(
+        (card) =>
+          point.x > card.x + 1 &&
+          point.x < card.x + card.width - 1 &&
+          point.y > card.y + 1 &&
+          point.y < card.y + card.height - 1,
+      )
+      .map((card) => ({ point, card })),
+  );
+  expect(hits, `路徑穿過卡片：${JSON.stringify(hits.slice(0, 3))}`).toEqual([]);
+
+  // 框內路徑留在情境框內容區，不覆蓋 48px 標題列（畫布單位經縮放換算）。
+  const zoom = await page.evaluate(() => {
+    const viewport = document.querySelector<HTMLElement>(".react-flow__viewport");
+    const transform = viewport === null ? "" : getComputedStyle(viewport).transform;
+    const parts = transform.match(/matrix\(([^)]+)\)/);
+    if (parts === null) return 1;
+    const values = parts[1]!.split(",").map((value) => Number.parseFloat(value));
+    return values[0] ?? 1;
+  });
+  const contentTop = checked.frame.y + 48 * zoom;
+  for (const point of checked.sampled) {
+    expect(point.x, "路徑留在情境框左右緣內").toBeGreaterThanOrEqual(checked.frame.x - 1);
+    expect(point.x, "路徑留在情境框左右緣內").toBeLessThanOrEqual(
+      checked.frame.x + checked.frame.width + 1,
+    );
+    expect(point.y, "路徑不覆蓋情境框標題列").toBeGreaterThanOrEqual(contentTop - 2);
+    expect(point.y, "路徑留在情境框下緣內").toBeLessThanOrEqual(
+      checked.frame.y + checked.frame.height + 1,
+    );
+  }
 });
