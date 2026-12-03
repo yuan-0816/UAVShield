@@ -3095,3 +3095,192 @@ test("已建立的連線避開卡片並留在情境框內容區（票 02）", as
     );
   }
 });
+
+test("自動排列結果欄後變長的結果連線不穿過卡片（票 03）", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-result-column-routing",
+    "E2E 結果欄連線規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "結果欄連線專案");
+
+  // 短分支直接接結果、長分支多一個操作：排列後短分支結果會被拉到最後一欄，
+  // 這條變長的連線必須繞過長分支的操作卡片。
+  const saved = await request.put("/api/inspection-work/work", {
+    data: {
+      path: projectPath,
+      test_item_id: "6.1.1",
+      target: "UAV",
+      expected_revision: 0,
+      note: "",
+      common_steps: [],
+      scenarios: [
+        {
+          scenario_id: "scenario-1",
+          name: "結果欄情境",
+          nodes: [
+            { node_id: "entry", kind: "operation", text: "入口操作", position: { x: 16, y: 64 } },
+            {
+              node_id: "ask",
+              kind: "decision",
+              text: "",
+              question: "是否通過？",
+              position: { x: 300, y: 64 },
+              options: [
+                { option_id: "opt-a", text: "是" },
+                { option_id: "opt-b", text: "否" },
+              ],
+            },
+            {
+              node_id: "early",
+              kind: "result",
+              text: "直接通過",
+              result_type: "pass",
+              position: { x: 500, y: 64 },
+            },
+            {
+              node_id: "branch",
+              kind: "operation",
+              text: "需要再檢查",
+              position: { x: 500, y: 200 },
+            },
+            {
+              node_id: "late",
+              kind: "result",
+              text: "複查未通過",
+              result_type: "fail",
+              position: { x: 800, y: 200 },
+            },
+          ],
+          connections: [
+            {
+              connection_id: "conn-entry-ask",
+              source_node_id: "entry",
+              target_node_id: "ask",
+              source_handle: "right",
+              target_handle: "left",
+            },
+            {
+              connection_id: "conn-ask-early",
+              source_node_id: "ask",
+              target_node_id: "early",
+              source_option_id: "opt-a",
+              source_handle: "right",
+              target_handle: "left",
+            },
+            {
+              connection_id: "conn-ask-branch",
+              source_node_id: "ask",
+              target_node_id: "branch",
+              source_option_id: "opt-b",
+              source_handle: "right",
+              target_handle: "left",
+            },
+            {
+              connection_id: "conn-branch-late",
+              source_node_id: "branch",
+              target_node_id: "late",
+              source_handle: "right",
+              target_handle: "left",
+            },
+          ],
+          answers: { ask: "opt-a" },
+        },
+      ],
+    },
+  });
+  expect(saved.ok(), `save work failed: ${saved.status()} ${await saved.text()}`).toBeTruthy();
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+  await fitCanvas(page);
+  await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();
+
+  const autoLayoutButton = toolbarOf(page).getByRole("button", { name: "自動排列全部" });
+  await expect(autoLayoutButton).toBeEnabled();
+  await saveAfter(page, () => autoLayoutButton.click());
+  await fitCanvas(page);
+  // fitView 有縮放動畫，等它穩定後再量測節點方塊。
+  await page.waitForTimeout(500);
+
+  const earlyBox = await boxOf(resultNode(page, "通過"));
+  const lateBox = await boxOf(resultNode(page, "未通過"));
+  const branchBox = await boxOf(page.locator(".react-flow__node[data-id='branch']"));
+  // 兩個結果集中在同一個最終欄，且在所有非結果節點之後。
+  expect(Math.abs(earlyBox.x - lateBox.x)).toBeLessThanOrEqual(2);
+  expect(earlyBox.x).toBeGreaterThanOrEqual(branchBox.x + branchBox.width - 2);
+  expect(earlyBox.y).toBeLessThan(lateBox.y);
+
+  const edges = [
+    { id: "conn-entry-ask", source: "entry", target: "ask" },
+    { id: "conn-ask-early", source: "ask", target: "early" },
+    { id: "conn-ask-branch", source: "ask", target: "branch" },
+    { id: "conn-branch-late", source: "branch", target: "late" },
+  ];
+  const checked = await page.evaluate((edgeList) => {
+    const cards = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".react-flow__node-operation, .react-flow__node-decision, .react-flow__node-result",
+      ),
+    ].map((node) => {
+      const box = node.getBoundingClientRect();
+      return {
+        id: node.getAttribute("data-id"),
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+      };
+    });
+    const hits: Array<{ edge: string; card: string | null; point: { x: number; y: number } }> = [];
+    for (const edge of edgeList) {
+      const path = document.querySelector<SVGPathElement>(
+        `.react-flow__edge[data-id="${edge.id}"] .react-flow__edge-path`,
+      );
+      if (path === null) {
+        throw new Error(`missing edge path ${edge.id}`);
+      }
+      const matrix = path.getScreenCTM();
+      if (matrix === null) {
+        throw new Error(`missing screen matrix ${edge.id}`);
+      }
+      const length = path.getTotalLength();
+      const obstacles = cards.filter((card) => card.id !== edge.source && card.id !== edge.target);
+      for (let step = 0; step <= 240; step += 1) {
+        const point = path.getPointAtLength((length * step) / 240);
+        const screen = new DOMPoint(point.x, point.y).matrixTransform(matrix);
+        for (const card of obstacles) {
+          if (
+            screen.x > card.x + 1 &&
+            screen.x < card.x + card.width - 1 &&
+            screen.y > card.y + 1 &&
+            screen.y < card.y + card.height - 1
+          ) {
+            hits.push({ edge: edge.id, card: card.id, point: { x: screen.x, y: screen.y } });
+          }
+        }
+      }
+    }
+    return hits;
+  }, edges);
+  expect(checked, `結果欄連線穿過卡片：${JSON.stringify(checked.slice(0, 3))}`).toEqual([]);
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});

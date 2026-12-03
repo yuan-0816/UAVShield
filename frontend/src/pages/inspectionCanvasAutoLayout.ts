@@ -27,7 +27,9 @@ import {
 
   Arrangement uses ELK's layered algorithm for directed graphs: entry to result
   flows left to right, decision option ports keep their top-to-bottom order, and
-  every node keeps its fixed canvas size. Nodes that cannot be reached from the
+  every node keeps its fixed canvas size. Reachable results are then gathered
+  into one final column after every non-result node, keeping their existing
+  top-to-bottom order (ticket 03). Nodes that cannot be reached from the
   scenario entry are laid out in one row below the arranged flow so arrangement
   never hides or repairs data.
 */
@@ -258,6 +260,47 @@ async function layoutScenario(
         y += size.height + CANVAS_LAYOUT.nodeGap;
         contentBottom = Math.max(contentBottom, y - CANVAS_LAYOUT.nodeGap);
       }
+    }
+
+    // Results are terminal, so gather every reachable result into one final
+    // column after the right edge of all non-result nodes (ticket 03). The
+    // existing top-to-bottom order is kept: sorting by the layered y is the
+    // option order ELK already produced, never the result type.
+    const rootedResults = rootedNodes
+      .filter((node) => node.kind === "result")
+      .map((node) => ({ id: node.node_id, y: positions[node.node_id]?.y ?? contentTop }))
+      .sort((a, b) => a.y - b.y);
+    let nonResultRight = Number.NEGATIVE_INFINITY;
+    for (const node of rootedNodes) {
+      if (node.kind === "result") {
+        continue;
+      }
+      const point = positions[node.node_id];
+      if (point === undefined) {
+        continue;
+      }
+      const size = sizes.get(node.node_id) ?? nodeSize(node.kind, 0, 0, nodeWidth(node));
+      nonResultRight = Math.max(nonResultRight, point.x + size.width);
+    }
+    if (rootedResults.length > 0 && Number.isFinite(nonResultRight)) {
+      const resultX = nonResultRight + CANVAS_LAYOUT.columnGap;
+      let resultY = contentTop;
+      for (const result of rootedResults) {
+        positions[result.id] = { x: resultX, y: resultY };
+        const size = sizes.get(result.id) ?? CANVAS_LAYOUT.result;
+        resultY += size.height + CANVAS_LAYOUT.nodeGap;
+      }
+    }
+
+    // Final flow bottom drives the orphan row, after the result column moved.
+    contentBottom = contentTop;
+    for (const node of rootedNodes) {
+      const point = positions[node.node_id];
+      if (point === undefined) {
+        continue;
+      }
+      const size = sizes.get(node.node_id) ?? nodeSize(node.kind, 0, 0, nodeWidth(node));
+      contentBottom = Math.max(contentBottom, point.y + size.height);
     }
   }
 
