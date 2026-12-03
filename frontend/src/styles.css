@@ -3,9 +3,9 @@
   background: #f7f8fa;
 
   /* 畫布節點色調：實際色值集中在變數，元件只套用對應類別（票 04）。
-     淡底色由專案既有的 teal、amber、綠、紅、灰混白而成。 */
-  --inspection-node-tone-operation: #e5f2ef;
-  --inspection-node-tone-decision: #fff4e5;
+     操作節點沿用中性灰，判斷與結果節點的淡底色由 amber、綠、紅、灰混白而成。 */
+  --inspection-node-tone-operation: #f6f8fa;
+  --inspection-node-tone-decision: #f2e4d2;
   --inspection-node-tone-result-pass: #e6f4ea;
   --inspection-node-tone-result-fail: #ffebe9;
   --inspection-node-tone-result-not-applicable: #eef2f3;

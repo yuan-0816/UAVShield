@@ -510,7 +510,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
     await entryText.fill("執行外觀檢查並記錄");
     await entryText.blur();
   });
-  await expectCardBackground(operations.first(), "rgb(229, 242, 239)");
+  await expectCardBackground(operations.first(), "rgb(246, 248, 250)");
 
   // 本機證據：素材區上傳。
   const materials = page.getByRole("region", { name: "素材區" });
@@ -624,7 +624,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await openMenu(page).getByText("新增判斷節點", { exact: true }).click();
   const decision = page.locator(".inspection-canvas-node--decision");
   await expect(decision).toHaveCount(1);
-  await expectCardBackground(decision, "rgb(255, 244, 229)");
+  await expectCardBackground(decision, "rgb(242, 228, 210)");
   await fitCanvas(page);
   const question = decision.getByLabel("判斷問題");
   await saveAfter(page, async () => {
