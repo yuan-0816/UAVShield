@@ -68,7 +68,7 @@ function node(
   };
 }
 
-function structure(operationWidth = 320): WorkStructure {
+function structure(operationWidth: number | null = 320, decisionWidth?: number): WorkStructure {
   return {
     common_steps: [node("step-1", "operation")],
     scenarios: [
@@ -79,8 +79,8 @@ function structure(operationWidth = 320): WorkStructure {
         field_values: {},
         excluded: false,
         nodes: [
-          node("op-1", "operation", operationWidth),
-          node("decision-1", "decision"),
+          node("op-1", "operation", operationWidth ?? undefined),
+          node("decision-1", "decision", decisionWidth),
           node("result-1", "result"),
         ],
         connections: [],
@@ -171,14 +171,27 @@ function renderCanvas(structureValue: WorkStructure = structure()): {
   };
 }
 
-describe("節點寬度拖曳（票 04）", () => {
-  it("操作、結果與共用步驟節點提供右下角拖曳點，判定節點沒有", () => {
+describe("節點寬度拖曳（票 04、圖組顯示票 01）", () => {
+  it("操作、結果、共用步驟與判定節點都提供右下角拖曳點", () => {
     renderCanvas();
 
     expect(screen.getByTestId("resize-step-1")).toBeInTheDocument();
     expect(screen.getByTestId("resize-op-1")).toBeInTheDocument();
     expect(screen.getByTestId("resize-result-1")).toBeInTheDocument();
-    expect(screen.queryByTestId("resize-decision-1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("resize-decision-1")).toBeInTheDocument();
+  });
+
+  it("操作、結果、共用步驟與判定節點未設定寬度時都是 350", () => {
+    const canvas = renderCanvas(structure(null));
+
+    const widthOf = (id: string): unknown => {
+      const entry = canvas.flowNodes().find((node) => node["id"] === id);
+      return (entry?.["style"] as Record<string, unknown> | undefined)?.["width"];
+    };
+    expect(widthOf("step-1")).toBe(350);
+    expect(widthOf("op-1")).toBe(350);
+    expect(widthOf("result-1")).toBe(350);
+    expect(widthOf("decision-1")).toBe(350);
   });
 
   it("拖曳中即時套用寬度，放開才回報一次更新", () => {
@@ -193,6 +206,40 @@ describe("節點寬度拖曳（票 04）", () => {
     fireEvent.click(screen.getByTestId("resize-end-op-1"));
     expect(canvas.onResizeNode).toHaveBeenCalledTimes(1);
     expect(canvas.onResizeNode).toHaveBeenCalledWith("op-1", 360);
+  });
+
+  it("判定節點拖曳後保存寬度，重新載入顯示儲存值", () => {
+    resizeHarness.nextWidth = 420;
+    const canvas = renderCanvas(structure(320, 360));
+
+    const decisionWidth = (): unknown => {
+      const entry = canvas.flowNodes().find((node) => node["id"] === "decision-1");
+      return (entry?.["style"] as Record<string, unknown> | undefined)?.["width"];
+    };
+    expect(decisionWidth()).toBe(360);
+
+    fireEvent.click(screen.getByTestId("resize-live-decision-1"));
+    expect(decisionWidth()).toBe(420);
+    expect(canvas.onResizeNode).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("resize-end-decision-1"));
+    expect(canvas.onResizeNode).toHaveBeenCalledWith("decision-1", 420);
+
+    canvas.rerender(structure(320, 420));
+    expect(decisionWidth()).toBe(420);
+  });
+
+  it("判定節點拖曳超出範圍時停在 200 到 480 之間", () => {
+    resizeHarness.nextWidth = 900;
+    const canvas = renderCanvas(structure());
+
+    fireEvent.click(screen.getByTestId("resize-end-decision-1"));
+    expect(canvas.onResizeNode).toHaveBeenCalledWith("decision-1", 480);
+
+    canvas.onResizeNode.mockClear();
+    resizeHarness.nextWidth = 100;
+    fireEvent.click(screen.getByTestId("resize-end-decision-1"));
+    expect(canvas.onResizeNode).toHaveBeenCalledWith("decision-1", 200);
   });
 
   it("復原後寬度回到儲存結構的值，重做再套用調整後寬度", () => {

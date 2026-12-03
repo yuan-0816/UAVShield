@@ -425,14 +425,15 @@ def validate_canvas(
             element_ids.add(element_id)
 
     def check_width(field_path: str, node: InspectionCanvasNode) -> None:
-        """Optional width: only resizable kinds, always inside 200-480 (ticket 04)."""
+        """Optional width: every node kind may carry one inside 200-480.
+
+        Decision nodes used to be fixed-width and rejected a saved width; they
+        now resize like operation, result and shared-step nodes
+        (figure-group-display ticket 01).
+        """
         if node.width is None:
             return
-        if node.kind == "decision":
-            issues.append(
-                ProjectIssue(f"{field_path}.width", "errors.inspectionWork.nodeWidthNotAllowed")
-            )
-        elif not NODE_WIDTH_MIN <= node.width <= NODE_WIDTH_MAX:
+        if not NODE_WIDTH_MIN <= node.width <= NODE_WIDTH_MAX:
             issues.append(
                 ProjectIssue(f"{field_path}.width", "errors.inspectionWork.nodeWidthOutOfRange")
             )

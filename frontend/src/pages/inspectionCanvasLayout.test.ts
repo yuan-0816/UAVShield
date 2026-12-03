@@ -808,11 +808,12 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", (
   });
 });
 
-describe("節點寬度可調（票 04）", () => {
-  it("操作與結果節點使用儲存的寬度，未設定時沿用預設", () => {
-    expect(nodeWidth({ node_id: "n", kind: "operation", text: "" })).toBe(
-      CANVAS_LAYOUT.operation.width,
-    );
+describe("節點寬度可調（票 04、圖組顯示票 01）", () => {
+  it("操作、結果與共用步驟節點未設定寬度時預設 350", () => {
+    expect(nodeWidth({ node_id: "n", kind: "operation", text: "" })).toBe(350);
+    expect(nodeWidth({ node_id: "n", kind: "result", text: "" })).toBe(350);
+    expect(nodeSize("operation", 0, 0).width).toBe(350);
+    expect(nodeSize("result", 0, 0).width).toBe(350);
     expect(nodeWidth({ node_id: "n", kind: "result", text: "", width: 360 })).toBe(360);
     expect(nodeSize("operation", 0, 0, 360).width).toBe(360);
     expect(nodeSize("result", 0, 0, 360).width).toBe(360);
@@ -828,11 +829,17 @@ describe("節點寬度可調（票 04）", () => {
     expect(nodeSize("operation", 0, 0, 900).width).toBe(NODE_WIDTH_MAX);
   });
 
-  it("判定節點維持固定寬度，忽略儲存的寬度", () => {
-    expect(nodeWidth({ node_id: "d", kind: "decision", text: "", width: 400 })).toBe(
-      CANVAS_LAYOUT.decision.width,
+  it("判定節點和其他節點一樣可調寬，未設定時預設 350", () => {
+    expect(nodeWidth({ node_id: "d", kind: "decision", text: "" })).toBe(350);
+    expect(nodeWidth({ node_id: "d", kind: "decision", text: "", width: 400 })).toBe(400);
+    expect(nodeSize("decision", 1, 0, 400).width).toBe(400);
+    expect(nodeSize("decision", 1, 0).width).toBe(350);
+    expect(nodeWidth({ node_id: "d", kind: "decision", text: "", width: 120 })).toBe(
+      NODE_WIDTH_MIN,
     );
-    expect(nodeSize("decision", 1, 0, 400).width).toBe(CANVAS_LAYOUT.decision.width);
+    expect(nodeWidth({ node_id: "d", kind: "decision", text: "", width: 900 })).toBe(
+      NODE_WIDTH_MAX,
+    );
   });
 
   it("變寬的操作節點把下一個預設位置節點往右推，不重疊", () => {

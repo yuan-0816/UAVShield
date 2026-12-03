@@ -117,9 +117,9 @@ export const CANVAS_LAYOUT = {
   scenarioHeader: 48,
   scenarioPadding: 16,
   columnGap: 96,
-  operation: { width: 200, height: 132 },
-  result: { width: 200, height: 140 },
-  decision: { width: 260, height: 104 },
+  operation: { width: 350, height: 132 },
+  result: { width: 350, height: 140 },
+  decision: { width: 350, height: 104 },
   decisionOptionRow: 44,
   decisionFooter: 64,
   nodeGap: 48,
@@ -155,15 +155,17 @@ export function clampNodeWidth(width: number): number {
 
 /** Width of one node: its saved width when present, else the kind's default.
 
-  Decision nodes always keep their fixed width; only operation, result and
-  shared-step nodes can be resized (ticket 04).
+  Operation, result, shared-step and decision nodes all share the 350px default
+  and the same 200-480 editable range (figure-group-display ticket 01, replacing
+  the fixed decision width from ticket 04).
   */
 export function nodeWidth(node: InspectionCanvasNode): number {
-  if (node.kind === "decision") {
-    return CANVAS_LAYOUT.decision.width;
-  }
   const fallback =
-    node.kind === "result" ? CANVAS_LAYOUT.result.width : CANVAS_LAYOUT.operation.width;
+    node.kind === "decision"
+      ? CANVAS_LAYOUT.decision.width
+      : node.kind === "result"
+        ? CANVAS_LAYOUT.result.width
+        : CANVAS_LAYOUT.operation.width;
   return node.width === null || node.width === undefined ? fallback : clampNodeWidth(node.width);
 }
 
@@ -199,7 +201,8 @@ export function figureBlockHeight(node: InspectionCanvasNode): number {
 /** Fixed size used by layout math for one inner node of the given kind.
 
   `width` is the saved width of a resizable node; omitted falls back to the
-  kind's default. Decision nodes ignore it and stay fixed (ticket 04).
+  kind's default. Operation, result, shared-step and decision nodes all resize
+  within the same range (figure-group-display ticket 01).
   */
 export function nodeSize(
   kind: InspectionCanvasNode["kind"],
@@ -216,7 +219,10 @@ export function nodeSize(
   }
   if (kind === "decision") {
     return {
-      width: CANVAS_LAYOUT.decision.width,
+      width:
+        width === undefined || width === null
+          ? CANVAS_LAYOUT.decision.width
+          : clampNodeWidth(width),
       height:
         CANVAS_LAYOUT.decision.height +
         optionCount * CANVAS_LAYOUT.decisionOptionRow +

@@ -2321,9 +2321,9 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
   expect(closed.ok()).toBeTruthy();
 });
 
-// 票 04：節點右下角拖曳調整寬度，寬度保存後重新開啟與切換測項都保留；
-// 判定節點沒有拖曳點，寬度停在 200 到 480 之間。
-test("節點拖曳右下角調整寬度並保存，判定節點維持固定寬度", async ({ page, request }) => {
+// 票 04、圖組顯示票 01：節點右下角拖曳調整寬度，寬度保存後重新開啟與切換測項都保留；
+// 操作與判定節點都有拖曳點，寬度停在 200 到 480 之間。
+test("節點拖曳右下角調整寬度並保存，判定節點也可調寬並保留", async ({ page, request }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1600, height: 900 });
   await seedCatalog(request);
@@ -2356,8 +2356,8 @@ test("節點拖曳右下角調整寬度並保存，判定節點維持固定寬�
 
   const operationNode = () =>
     page.locator(".react-flow__node:has(.inspection-canvas-node--operation)");
-  const resizeNodeBy = async (deltaX: number): Promise<void> => {
-    const handle = operationNode().locator(".inspection-canvas-node__resizer");
+  const resizeNodeBy = async (node: Locator, deltaX: number): Promise<void> => {
+    const handle = node.locator(".inspection-canvas-node__resizer");
     await expect(handle).toHaveCount(1);
     const box = await boxOf(handle);
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -2394,7 +2394,7 @@ test("節點拖曳右下角調整寬度並保存，判定節點維持固定寬�
   const zoom = (await canvasTransform(page)).zoom;
   const before = await boxOf(operationNode());
   const firstSave = saveRequest();
-  await resizeNodeBy(90);
+  await resizeNodeBy(operationNode(), 90);
   // 拖曳中即時顯示目前寬度。
   await expect(operationNode().locator(".inspection-canvas-node__width")).toContainText("px");
   await page.mouse.up();
@@ -2430,20 +2430,10 @@ test("節點拖曳右下角調整寬度並保存，判定節點維持固定寬�
   const switchedBack = await boxOf(operationNode());
   expect(switchedBack.width / (await canvasTransform(page)).zoom).toBeCloseTo(savedWidth, 0);
 
-  // 上下限：拖到很寬停在 480，拖到很窄停在 200。
-  const wideSave = saveRequest();
-  await resizeNodeBy(1200);
-  await page.mouse.up();
-  await wideSave;
-  await expect
-    .poll(async () => {
-      const box = await boxOf(operationNode());
-      return Math.round(box.width / (await canvasTransform(page)).zoom);
-    })
-    .toBeLessThanOrEqual(481);
-
+  // 上下限：拖到很窄停在 200，拖到很寬停在 480。
+  // 先往窄拖，避免預設 350 加上第一次拖曳後剛好已在 480，讓後續拖曳成為 no-op。
   const narrowSave = saveRequest();
-  await resizeNodeBy(-1200);
+  await resizeNodeBy(operationNode(), -1200);
   await page.mouse.up();
   await narrowSave;
   await expect
@@ -2453,13 +2443,56 @@ test("節點拖曳右下角調整寬度並保存，判定節點維持固定寬�
     })
     .toBeGreaterThanOrEqual(199);
 
-  // 判定節點沒有寬度拖曳點。
+  const wideSave = saveRequest();
+  await resizeNodeBy(operationNode(), 1200);
+  await page.mouse.up();
+  await wideSave;
+  await expect
+    .poll(async () => {
+      const box = await boxOf(operationNode());
+      return Math.round(box.width / (await canvasTransform(page)).zoom);
+    })
+    .toBeLessThanOrEqual(481);
+
+  // 判定節點也有寬度拖曳點，調整後保存並在重載後保留。
   await operationNode().getByRole("button", { name: "新增後續節點" }).click();
   await openMenu(page).getByText("新增判斷節點").click();
   const decision = page.locator(".react-flow__node:has(.inspection-canvas-node--decision)");
   await expect(decision).toHaveCount(1);
-  await expect(decision.locator(".inspection-canvas-node__resizer")).toHaveCount(0);
+  await expect(decision.locator(".inspection-canvas-node__resizer")).toHaveCount(1);
   await expect(operationNode().locator(".inspection-canvas-node__resizer")).toHaveCount(1);
+  await fitCanvas(page);
+  await page.waitForTimeout(300);
+
+  const decisionBefore = await boxOf(decision);
+  const decisionSave = saveRequest();
+  await resizeNodeBy(decision, 80);
+  await expect(decision.locator(".inspection-canvas-node__width")).toContainText("px");
+  await page.mouse.up();
+  const decisionBody = (await (await decisionSave).json()) as {
+    scenarios: Array<{ nodes: Array<{ node_id: string; width?: number | null }> }>;
+  };
+  const decisionId = await decision.getAttribute("data-id");
+  const savedDecision = decisionBody.scenarios
+    .flatMap((scenario) => scenario.nodes)
+    .find((node) => node.node_id === decisionId);
+  const savedDecisionWidth = savedDecision?.width ?? 0;
+  expect(savedDecisionWidth).toBeGreaterThan(350);
+  const decisionAfter = await boxOf(decision);
+  expect(decisionAfter.width).toBeGreaterThan(decisionBefore.width + 30);
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await fitCanvas(page);
+  await page.waitForTimeout(300);
+  const reopenedDecision = await boxOf(
+    page.locator(".react-flow__node:has(.inspection-canvas-node--decision)"),
+  );
+  expect(reopenedDecision.width / (await canvasTransform(page)).zoom).toBeCloseTo(
+    savedDecisionWidth,
+    0,
+  );
 
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
