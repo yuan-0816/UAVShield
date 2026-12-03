@@ -6,7 +6,7 @@
 
 **Touches:** 節點尺寸常數、判定節點外觀、後端寬度驗證、API 型別、畫布與版面測試、瀏覽器流程
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 沒有儲存寬度的操作、結果、共用步驟與判定節點都以 350px 呈現。
 - [ ] 判定節點顯示寬度拖曳，拖曳範圍 200 到 480。
@@ -94,3 +94,5 @@
 ## Comments
 
 2026-12-03：依 `figure-group-display` spec 建立。使用者確認判定節點也要可調寬、預設 350。
+
+2026-12-03：合併並驗證通過（單元測試、tsc、build、lint、E2E 13 passed），標為 resolved。

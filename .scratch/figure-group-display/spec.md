@@ -1,6 +1,6 @@
 # 圖組顯示調整與節點預設寬度
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 

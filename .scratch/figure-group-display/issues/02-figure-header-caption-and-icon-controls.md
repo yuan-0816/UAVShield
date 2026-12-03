@@ -6,7 +6,7 @@
 
 **Touches:** 圖組元件、樣式、i18n、圖組元件測試、瀏覽器流程
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 圖組標題列順序為圖組編號、圖號、圖說輸入框；未編號的圖組只顯示編號與圖說。
 - [ ] 圖說輸入框在空間足夠時與圖號同一行並佔滿剩餘寬度。
@@ -109,3 +109,5 @@ $env:PLAYWRIGHT_PORT="8140"; npx playwright test e2e/formal-inspection-tracer.sp
 - 停用的圖示按鈕收不到 hover／focus 事件，因此不顯示提示；所有可用狀態的圖示按鈕都會顯示。
 - 未進行人工視覺確認，且未勾選票面核取方塊、未將狀態改為 resolved。
 - 合併 `figure-group-display` 後重跑：`npx vitest run src/pages/ProjectInspectionWorkFigures.test.tsx` 14 passed、`npx tsc --noEmit` 結束碼 0、`pnpm build` 成功、`pnpm lint` 通過。正式 tracer spec 的 11 項中 10 項通過；`自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移與群組移動` 失敗（情境框高度未如預期增加），已在 `figure-group-display` 的 detached worktree 單獨重現，屬票 01 合併帶來的既有失敗，與票 02 無關。`已連線的結果節點可直接刪除並以一次復原還原節點與連線` 在該次串接中因前一個失敗而逾時，單獨重跑通過。
+
+2026-12-03：合併並驗證通過（單元測試、tsc、build、lint、E2E 13 passed），標為 resolved。
