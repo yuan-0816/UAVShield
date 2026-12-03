@@ -656,12 +656,12 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   });
   await expect(captionMissing).toHaveCount(0);
   await fitCanvas(page);
-  await saveAfter(page, () => buttonRadioOption(operations, "雙欄").click());
+  await saveAfter(page, () => operations.getByRole("button", { name: "雙欄" }).click());
   await fitCanvas(page);
   await expect(operations.locator(".inspection-figure__number")).toHaveText("圖 6.1.1-1");
   // 按鈕列插入圖號前先手動輸入「如圖」：插入後不得出現「如圖如圖」。
   await entryText.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press("Control+End");
   await page.keyboard.insertText("如圖");
   await saveAfter(page, () => entryText.blur());
   await expect(operations.getByRole("button", { name: "插入圖號" })).toBeVisible();
@@ -674,7 +674,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
 
   // `/` 選單：一般文字不觸發，行首或空白後才開啟；鍵盤可操作。
   await entryText.click();
-  await page.keyboard.press("End");
+  await page.keyboard.press("Control+End");
   await page.keyboard.insertText(" 1/2");
   const slashMenu = page.getByRole("menu", { name: "插入欄位或圖號" });
   await expect(slashMenu).toHaveCount(0);
@@ -688,12 +688,12 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Escape");
   await expect(slashMenu).toHaveCount(0);
+  // 退掉觸發用的斜線與空白：接著以按鈕列插入第二個圖號，讓兩個原子直接
+  // 相鄰，才能驗證合併成「如圖6.1.1-1、6.1.1-1」的顯示。
   await page.keyboard.press("Backspace");
-  await page.keyboard.insertText("/");
-  await expect(slashMenu).toBeVisible();
-  await saveAfter(page, () =>
-    slashMenu.getByRole("menuitem", { name: "圖 6.1.1-1", exact: true }).click(),
-  );
+  await page.keyboard.press("Backspace");
+  await operations.getByRole("button", { name: "插入圖號" }).click();
+  await saveAfter(page, () => openMenu(page).getByText("圖 6.1.1-1", { exact: true }).click());
 
   // 相鄰圖號合併：尾端再插入同一圖組，如圖只出現一次，「、」由系統補上。
   await expect(operations.locator(".inspection-figure-token")).toHaveCount(2);
@@ -2580,4 +2580,220 @@ test("管理欄位面板列出情境專用欄位，可改名、改值與刪除�
   await openWorkItem(page, "機體盤查");
   await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
   await expect(operationNode.getByRole("button", { name: /欄位引用：連接埠名稱/ })).toBeVisible();
+});
+
+// 票 02：圖組標題列的圖說緊接圖號、控制列移到拖入區下方並改成圖示按鈕。
+// 獨立專案避免影響 tracer 後段的文字游標位置。
+test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換行", async ({ page, request }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-figure-header",
+    "E2E 圖組標題規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, "圖組標題專案");
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+
+  const toolbar = toolbarOf(page);
+  await toolbar.getByRole("button", { name: "新增情境" }).click();
+  await expect(page.locator(".inspection-canvas-scenario")).toHaveCount(1);
+  await fitCanvas(page);
+  await page
+    .locator(".inspection-canvas-scenario")
+    .getByRole("button", { name: "新增第一個步驟" })
+    .click();
+  const operations = page.locator(".inspection-canvas-node--operation");
+  await expect(operations).toHaveCount(1);
+  await fitCanvas(page);
+
+  await operations.getByRole("button", { name: "新增圖組" }).click();
+  const figureDrop = operations.locator(".inspection-figure__drop");
+  await expect(figureDrop).toHaveCount(1);
+  await fitCanvas(page);
+  const pasteUploadResponse = page.waitForResponse(
+    (response) => response.url().includes("/api/inspection-work/materials/upload"),
+    { timeout: 20_000 },
+  );
+  await figureDrop.evaluate((element, bytes: number[]) => {
+    const file = new File([new Uint8Array(bytes)], "圖說照片.png", { type: "image/png" });
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: transfer,
+      }),
+    );
+  }, Array.from(PNG_BYTES));
+  expect((await pasteUploadResponse).ok()).toBeTruthy();
+  await expect(operations.locator(".inspection-figure__image")).toHaveCount(1);
+  const captionMissing = operations.locator(".inspection-figure__caption-missing");
+  await expect(captionMissing).toBeVisible();
+  await fitCanvas(page);
+  const caption = operations.getByLabel("圖說");
+  await saveAfter(page, async () => {
+    await caption.fill("外觀檢查示意圖");
+    await caption.blur();
+  });
+  await expect(captionMissing).toHaveCount(0);
+  await fitCanvas(page);
+  await expect(operations.locator(".inspection-figure__number")).toHaveText("圖 6.1.1-1");
+
+  // 標題列順序為圖組編號、圖號、圖說；圖說只有一個且位於標題列。
+  const figureBox = operations.locator(".inspection-figure").first();
+  const figureHeader = figureBox.locator(".inspection-figure__header");
+  await expect(figureHeader.getByText("圖組 1")).toBeVisible();
+  await expect(figureHeader.getByLabel("圖說")).toHaveCount(1);
+  expect(await operations.getByLabel("圖說").count()).toBe(1);
+  const headerOrder = await figureHeader.evaluate((header) => {
+    const label = header.querySelector(".inspection-figure__label");
+    const number = header.querySelector(".inspection-figure__number");
+    const input = header.querySelector(".inspection-figure__caption input");
+    return (
+      label !== null &&
+      number !== null &&
+      input !== null &&
+      (label.compareDocumentPosition(number) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
+      (number.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    );
+  });
+  expect(headerOrder, "標題列順序為編號、圖號、圖說").toBe(true);
+
+  const figureResizer = operations.locator(".inspection-canvas-node__resizer");
+  const nodeCssWidth = (): Promise<string> =>
+    operations.evaluate((element) => getComputedStyle(element).width);
+  const dragFigureWidth = async (deltaX: number): Promise<void> => {
+    await page.waitForTimeout(300);
+    const handle = await boxOf(figureResizer);
+    const center = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+    await page.mouse.move(center.x, center.y);
+    await page.mouse.down();
+    await page.mouse.move(center.x + deltaX, center.y, { steps: 12 });
+    await expect(operations.locator(".inspection-canvas-node__width")).toContainText("px");
+    await page.mouse.up();
+  };
+
+  // 最寬時圖說與圖號同一列，接在圖號後面。
+  await dragFigureWidth(1200);
+  await expect.poll(nodeCssWidth).toBe("480px");
+  const wideNumber = await boxOf(figureHeader.locator(".inspection-figure__number"));
+  const wideCaption = await boxOf(figureHeader.getByLabel("圖說"));
+  expect(
+    Math.abs(wideCaption.y + wideCaption.height / 2 - (wideNumber.y + wideNumber.height / 2)),
+    "圖說與圖號同一列",
+  ).toBeLessThan(8);
+  expect(wideCaption.x, "圖說接在圖號後面").toBeGreaterThan(wideNumber.x);
+
+  // 最窄時圖說整塊換到下一行並佔滿寬度。
+  await dragFigureWidth(-1200);
+  await expect.poll(nodeCssWidth).toBe("200px");
+  const narrowNumber = await boxOf(figureHeader.locator(".inspection-figure__number"));
+  const narrowCaption = await boxOf(figureHeader.getByLabel("圖說"));
+  const narrowHeader = await boxOf(figureHeader);
+  expect(narrowCaption.y, "圖說換到圖號下方").toBeGreaterThan(
+    narrowNumber.y + narrowNumber.height / 2,
+  );
+  expect(narrowCaption.width, "圖說佔滿標題列寬度").toBeGreaterThan(narrowHeader.width * 0.8);
+
+  // 控制列在拖入區下方、新增圖組上方，順序與圖示尺寸不變。
+  const groupToolbar = figureBox.locator(".inspection-figure__toolbar");
+  const groupDrop = figureBox.locator(".inspection-figure__drop");
+  const addGroup = operations.getByRole("button", { name: "新增圖組" });
+  const dropBox = await boxOf(groupDrop);
+  const toolbarBox = await boxOf(groupToolbar);
+  const addGroupBox = await boxOf(addGroup);
+  expect(toolbarBox.y, "控制列在拖入區下方").toBeGreaterThanOrEqual(dropBox.y + dropBox.height - 1);
+  expect(addGroupBox.y, "控制列在新增圖組上方").toBeGreaterThanOrEqual(
+    toolbarBox.y + toolbarBox.height - 1,
+  );
+  const groupLabels = await groupToolbar
+    .getByRole("button")
+    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+  expect(groupLabels).toEqual(["單欄", "雙欄", "上移圖組", "下移圖組", "刪除圖組"]);
+  const groupSizes = await groupToolbar
+    .getByRole("button")
+    .evaluateAll((buttons) => buttons.map((button) => getComputedStyle(button).width));
+  expect(groupSizes).toEqual(["28px", "28px", "28px", "28px", "28px"]);
+  const photoLabels = await figureBox
+    .locator(".inspection-figure__thumb-actions")
+    .first()
+    .getByRole("button")
+    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+  expect(photoLabels).toEqual(["上移圖片", "下移圖片", "移動圖片", "移除圖片"]);
+  const photoSizes = await figureBox
+    .locator(".inspection-figure__thumb-actions")
+    .first()
+    .getByRole("button")
+    .evaluateAll((buttons) => buttons.map((button) => getComputedStyle(button).width));
+  expect(photoSizes).toEqual(["24px", "24px", "24px", "24px"]);
+
+  const deleteGroupButton = groupToolbar.getByRole("button", { name: "刪除圖組" });
+  expect(await deleteGroupButton.evaluate((button) => button.textContent)).toBe("");
+  expect(
+    await deleteGroupButton.evaluate((button) => getComputedStyle(button).color),
+    "刪除圖組維持紅色危險樣式",
+  ).toBe("rgb(180, 35, 24)");
+
+  // 滑鼠懸停與鍵盤聚焦都顯示文字提示。
+  const singleLayout = groupToolbar.getByRole("button", { name: "單欄" });
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.mouse.move(5, 5);
+  await singleLayout.hover();
+  const singleTooltip = page.locator(".ant-tooltip").filter({ hasText: "單欄" });
+  await expect(singleTooltip).toBeVisible();
+  await page.mouse.move(5, 5);
+  await expect(singleTooltip).toBeHidden();
+  const doubleLayout = groupToolbar.getByRole("button", { name: "雙欄" });
+  await doubleLayout.focus();
+  await expect(page.locator(".ant-tooltip").filter({ hasText: "雙欄" })).toBeVisible();
+  await page.mouse.move(5, 5);
+  await doubleLayout.blur();
+
+  // 刪除圖組仍先開確認對話框，取消後圖組保留。
+  await deleteGroupButton.click();
+  const deleteDialog = page
+    .getByRole("dialog")
+    .filter({ hasText: "刪除圖組只會解除圖片使用關聯" })
+    .last();
+  await expect(deleteDialog).toBeVisible();
+  const deleteDialogText = (await deleteDialog.textContent()) ?? "";
+  expect(deleteDialogText).toContain("刪除圖組");
+  expect(deleteDialogText).toContain(
+    "刪除圖組只會解除圖片使用關聯，照片區素材會保留。確定要刪除？",
+  );
+  await deleteDialog.getByRole("button", { name: "取消" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // 新增第二組後，第一組不能上移、最後一組不能下移；照片順序限制不變。
+  await addGroup.click();
+  const figureBoxes = operations.locator(".inspection-figure");
+  await expect(figureBoxes).toHaveCount(2);
+  const firstBox = figureBoxes.nth(0);
+  const lastBox = figureBoxes.nth(1);
+  await expect(firstBox.getByRole("button", { name: "上移圖組" })).toBeDisabled();
+  await expect(firstBox.getByRole("button", { name: "下移圖組" })).toBeEnabled();
+  await expect(lastBox.getByRole("button", { name: "上移圖組" })).toBeEnabled();
+  await expect(lastBox.getByRole("button", { name: "下移圖組" })).toBeDisabled();
+  await expect(firstBox.getByRole("button", { name: "上移圖片" })).toBeDisabled();
+  await expect(firstBox.getByRole("button", { name: "下移圖片" })).toBeDisabled();
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
 });

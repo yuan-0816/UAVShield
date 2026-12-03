@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../i18n";
 import type { InspectionCanvasNode, InspectionScenario } from "../api/inspectionWork";
+import { NodeFigures } from "./InspectionNodeFigures";
 import { FIELD_TOKEN_END, FIELD_TOKEN_START } from "./inspectionFieldTokens";
-import { FIGURE_MATERIAL_MIME } from "./inspectionFigureNumbers";
+import { FIGURE_MATERIAL_MIME, type FigureContext } from "./inspectionFigureNumbers";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 
 // React Flow rendering makes these interaction tests heavier than average, and
@@ -463,9 +464,8 @@ describe("報告圖組", () => {
     expect(within(nodeOf("step-1")).queryByText(/^圖 /)).toBeNull();
     expect(within(nodeOf("step-1")).queryByText("有照片的圖組必須填寫圖說")).toBeNull();
 
-    // antd hides the radio-button input underneath its label, so the click is
-    // dispatched directly instead of through pointer interaction.
-    fireEvent.click(within(nodeOf("step-1")).getByRole("radio", { name: "雙欄" }));
+    // 排列改成圖示切換，accessible name 仍是「雙欄」。
+    fireEvent.click(within(nodeOf("step-1")).getByRole("button", { name: "雙欄" }));
     await waitFor(() =>
       expect(
         api.putBodies.some(
@@ -780,5 +780,284 @@ describe("報告圖組", () => {
       (entry) => entry.method === "DELETE" && entry.path.includes("/figure-group"),
     );
     expect(deleteRequests).toHaveLength(1);
+  });
+
+  it("圖組標題列依序顯示編號、圖號、圖說與缺圖說提示，且只有一個圖說輸入框", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [
+      {
+        node_id: "step-1",
+        kind: "operation",
+        text: "",
+        figure_groups: [
+          {
+            group_id: "group-a",
+            layout: "single",
+            caption: "",
+            usages: [{ usage_id: "usage-1", material_id: "photo-1" }],
+          },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await within(nodeOf("step-1")).findByText("圖組 1");
+
+    const box = groupBoxes("step-1")[0] as HTMLElement;
+    const header = box.querySelector<HTMLElement>(".inspection-figure__header");
+    expect(header).not.toBeNull();
+    const scope = within(header as HTMLElement);
+    const label = scope.getByText("圖組 1");
+    const number = scope.getByText("圖 6.1.1-1");
+    const caption = scope.getByLabelText("圖說");
+    const warning = scope.getByRole("alert");
+
+    const order = [label, number, caption, warning];
+    for (let index = 1; index < order.length; index += 1) {
+      expect(
+        (order[index - 1] as HTMLElement).compareDocumentPosition(order[index] as HTMLElement) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    // 圖說只在標題列出現一次，圖片下方不再有第二個輸入框。
+    expect(within(nodeOf("step-1")).getAllByLabelText("圖說")).toHaveLength(1);
+    expect(box.querySelectorAll("input")).toHaveLength(1);
+    expect(within(header as HTMLElement).getByLabelText("圖說")).toBe(caption);
+  });
+
+  it("圖組控制列在拖入區下方、新增圖組上方，順序為單欄、雙欄、上移、下移、刪除", async () => {
+    const api = mockInspectionApi({ photos: [photo("photo-1", 1), photo("photo-2", 2)] });
+    api.server.common_steps = [
+      {
+        node_id: "step-1",
+        kind: "operation",
+        text: "",
+        figure_groups: [
+          {
+            group_id: "group-a",
+            layout: "single",
+            caption: "外觀",
+            usages: [
+              { usage_id: "usage-1", material_id: "photo-1" },
+              { usage_id: "usage-2", material_id: "photo-2" },
+            ],
+          },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await within(nodeOf("step-1")).findByText("圖組 1");
+
+    const box = groupBoxes("step-1")[0] as HTMLElement;
+    const header = box.querySelector<HTMLElement>(".inspection-figure__header");
+    const toolbar = box.querySelector<HTMLElement>(".inspection-figure__toolbar");
+    const drop = box.querySelector<HTMLElement>(".inspection-figure__drop");
+    const addGroup = within(nodeOf("step-1")).getByRole("button", { name: "新增圖組" });
+    expect(header).not.toBeNull();
+    expect(toolbar).not.toBeNull();
+    expect(drop).not.toBeNull();
+    // 控制列不在標題列，且位於拖入區之後、新增圖組之前。
+    expect((header as HTMLElement).contains(toolbar)).toBe(false);
+    expect(
+      (drop as HTMLElement).compareDocumentPosition(toolbar as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      (toolbar as HTMLElement).compareDocumentPosition(addGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const buttons = within(toolbar as HTMLElement).getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "單欄",
+      "雙欄",
+      "上移圖組",
+      "下移圖組",
+      "刪除圖組",
+    ]);
+    for (const button of buttons) {
+      expect(button.querySelector("svg")).not.toBeNull();
+      expect((button.textContent ?? "").trim()).toBe("");
+    }
+
+    const thumbActions = box.querySelector<HTMLElement>(".inspection-figure__thumb-actions");
+    const photoButtons = within(thumbActions as HTMLElement).getAllByRole("button");
+    expect(photoButtons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "上移圖片",
+      "下移圖片",
+      "移動圖片",
+      "移除圖片",
+    ]);
+    for (const button of photoButtons) {
+      expect(button.querySelector("svg")).not.toBeNull();
+      expect((button.textContent ?? "").trim()).toBe("");
+    }
+  });
+
+  it("圖示按鈕滑鼠懸停與鍵盤聚焦時都顯示文字提示", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [
+      {
+        node_id: "step-1",
+        kind: "operation",
+        text: "",
+        figure_groups: [{ group_id: "group-a", layout: "single", caption: "外觀", usages: [] }],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await within(nodeOf("step-1")).findByText("圖組 1");
+    const toolbar = groupBoxes("step-1")[0]?.querySelector<HTMLElement>(
+      ".inspection-figure__toolbar",
+    ) as HTMLElement;
+    const single = within(toolbar).getByRole("button", { name: "單欄" });
+
+    await user.hover(single);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("單欄");
+    await user.unhover(single);
+
+    const double = within(toolbar).getByRole("button", { name: "雙欄" });
+    act(() => double.focus());
+    await waitFor(() =>
+      expect(screen.getAllByRole("tooltip").some((tip) => tip.textContent === "雙欄")).toBe(true),
+    );
+    act(() => double.blur());
+  });
+
+  it("第一組不能上移、最後一組不能下移，照片順序的停用狀態不變", async () => {
+    const api = mockInspectionApi({ photos: [photo("photo-1", 1), photo("photo-2", 2)] });
+    api.server.common_steps = [
+      {
+        node_id: "step-1",
+        kind: "operation",
+        text: "",
+        figure_groups: [
+          {
+            group_id: "group-a",
+            layout: "single",
+            caption: "圖組一",
+            usages: [
+              { usage_id: "usage-1", material_id: "photo-1" },
+              { usage_id: "usage-2", material_id: "photo-2" },
+            ],
+          },
+          {
+            group_id: "group-b",
+            layout: "single",
+            caption: "圖組二",
+            usages: [{ usage_id: "usage-3", material_id: "photo-1" }],
+          },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await within(nodeOf("step-1")).findByText("圖組 1");
+    const [first, second] = groupBoxes("step-1") as [HTMLElement, HTMLElement];
+
+    expect(within(first).getByRole("button", { name: "上移圖組" })).toBeDisabled();
+    expect(within(first).getByRole("button", { name: "下移圖組" })).toBeEnabled();
+    expect(within(second).getByRole("button", { name: "上移圖組" })).toBeEnabled();
+    expect(within(second).getByRole("button", { name: "下移圖組" })).toBeDisabled();
+
+    const photoUps = within(first).getAllByRole("button", { name: "上移圖片" });
+    const photoDowns = within(first).getAllByRole("button", { name: "下移圖片" });
+    expect(photoUps).toHaveLength(2);
+    expect(photoUps[0]).toBeDisabled();
+    expect(photoUps[1]).toBeEnabled();
+    expect(photoDowns[0]).toBeEnabled();
+    expect(photoDowns[1]).toBeDisabled();
+  });
+
+  it("刪除圖組圖示仍先開啟既有確認對話框，文案不變", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [
+      {
+        node_id: "step-1",
+        kind: "operation",
+        text: "",
+        figure_groups: [{ group_id: "group-a", layout: "single", caption: "外觀", usages: [] }],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await within(nodeOf("step-1")).findByText("圖組 1");
+    const box = groupBoxes("step-1")[0] as HTMLElement;
+
+    await user.click(within(box).getByRole("button", { name: "刪除圖組" }));
+    const dialog = await waitFor(() => {
+      const found = screen
+        .getAllByRole("dialog")
+        .filter((element) => element.textContent?.includes("刪除圖組只會解除圖片使用關聯"));
+      expect(found.length).toBeGreaterThan(0);
+      // 靜態 Modal.confirm 的舊對話框可能留在 body，取最新開啟的那一個。
+      return found[found.length - 1] as HTMLElement;
+    });
+    expect(dialog.textContent).toContain("刪除圖組");
+    expect(dialog.textContent).toContain(
+      "刪除圖組只會解除圖片使用關聯，照片區素材會保留。確定要刪除？",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await settle();
+    expect(groupBoxes("step-1")).toHaveLength(1);
+    expect(
+      api.requests.filter(
+        (entry) => entry.method === "DELETE" && entry.path.includes("/figure-group"),
+      ),
+    ).toHaveLength(0);
+  });
+});
+
+function blockedFigureContext(): FigureContext {
+  return {
+    contentUrl: (materialId) => `/api/inspection-work/materials/${materialId}/content`,
+    materialName: (materialId) => materialId,
+    blocked: true,
+    onAddGroup: vi.fn(),
+    onDeleteGroup: vi.fn(),
+    onCaptionInput: vi.fn(),
+    onCaptionCommit: vi.fn(),
+    onLayoutChange: vi.fn(),
+    onMoveGroup: vi.fn(),
+    onAddUsage: vi.fn(),
+    onRemoveUsage: vi.fn(),
+    onReorderUsage: vi.fn(),
+    onMoveUsage: vi.fn(),
+    onPasteUsage: vi.fn(),
+    onEditUsage: vi.fn(),
+    numbers: { "group-a": "6.1.1-1" },
+    options: [
+      { group_id: "group-a", label: "圖 6.1.1-1", target: { scenarioId: null, nodeId: "step-1" } },
+    ],
+    unresolved: new Set<string>(),
+  };
+}
+
+describe("圖組封鎖狀態", () => {
+  it("作業封鎖時所有圖組、圖片與新增控制都停用", () => {
+    const { container } = render(
+      <NodeFigures
+        target={{ scenarioId: null, nodeId: "step-1" }}
+        groups={[
+          {
+            group_id: "group-a",
+            layout: "single",
+            caption: "外觀",
+            usages: [{ usage_id: "usage-1", material_id: "photo-1" }],
+          },
+        ]}
+        context={blockedFigureContext()}
+      />,
+    );
+    const buttons = Array.from(container.querySelectorAll("button"));
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const button of buttons) {
+      expect(button).toBeDisabled();
+    }
   });
 });

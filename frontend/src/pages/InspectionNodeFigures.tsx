@@ -1,6 +1,12 @@
-import { Button, Dropdown, Input, Modal, Radio } from "antd";
+import { Button, Dropdown, Input, Modal, Tooltip } from "antd";
 import type { MenuProps } from "antd";
-import type { ClipboardEvent, DragEvent } from "react";
+import {
+  forwardRef,
+  type ClipboardEvent,
+  type ComponentPropsWithoutRef,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import type { InspectionFigureGroup, InspectionFigureUsage } from "../api/inspectionWork";
@@ -53,6 +59,7 @@ function FigureCaptionInput({
   return (
     <Input
       size="small"
+      className="inspection-figure__caption-input"
       {...draftInputProps(draft)}
       disabled={blocked}
       status={missing ? "error" : undefined}
@@ -61,6 +68,178 @@ function FigureCaptionInput({
     />
   );
 }
+
+/** Inline icons for the figure controls, drawn in the same 16x16 box so the
+  single/double column glyphs read as one icon family. */
+function SingleColumnIcon() {
+  return (
+    <svg
+      className="inspection-icon-button__icon"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect
+        x="3"
+        y="2.5"
+        width="10"
+        height="11"
+        rx="1.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+    </svg>
+  );
+}
+
+function DoubleColumnIcon() {
+  return (
+    <svg
+      className="inspection-icon-button__icon"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect
+        x="2.75"
+        y="2.5"
+        width="4.5"
+        height="11"
+        rx="1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      <rect
+        x="8.75"
+        y="2.5"
+        width="4.5"
+        height="11"
+        rx="1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+    </svg>
+  );
+}
+
+function ArrowIcon({ direction }: { direction: "up" | "down" }) {
+  const path =
+    direction === "up" ? "M8 13V3M8 3 4.5 6.5M8 3l3.5 3.5" : "M8 3v10M8 13 4.5 9.5M8 13l3.5-3.5";
+  return (
+    <svg
+      className="inspection-icon-button__icon"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d={path}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function MoveIcon() {
+  return (
+    <svg
+      className="inspection-icon-button__icon"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M3 5.5h8M9 3.5l2 2-2 2M13 10.5H5M7 8.5l-2 2 2 2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function RemoveIcon() {
+  return (
+    <svg
+      className="inspection-icon-button__icon"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg
+      className="inspection-icon-button__icon"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.5 7v3.5M9.5 7v3.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+type IconButtonProps = Omit<ComponentPropsWithoutRef<"button">, "type"> & {
+  /** i18n accessible name; the same text is the tooltip. */
+  label: string;
+  tooltip: string;
+  size: "group" | "photo";
+  danger?: boolean;
+  children: ReactNode;
+};
+
+/** Icon-only control with a tooltip on hover and keyboard focus (ticket 02).
+
+  The accessible name stays available to assistive technology while the
+  visible label only appears as the tooltip. `forwardRef` lets the move
+  Dropdown keep addressing the real button. */
+const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
+  { label, tooltip, size, danger = false, className, children, ...rest },
+  ref,
+) {
+  const classes = [
+    "inspection-icon-button",
+    `inspection-icon-button--${size}`,
+    danger ? "inspection-icon-button--danger" : "",
+    className ?? "",
+  ]
+    .filter((entry) => entry !== "")
+    .join(" ");
+  return (
+    <Tooltip title={tooltip} trigger={["hover", "focus"]}>
+      <button ref={ref} type="button" {...rest} className={classes} aria-label={label}>
+        {children}
+      </button>
+    </Tooltip>
+  );
+});
 
 /** Thumbnail of one usage: the stored edit state projected onto the crop.
 
@@ -195,50 +374,20 @@ export function NodeFigures({ target, groups, context }: NodeFiguresProps) {
                   {t("inspectionWork.figures.number", { number })}
                 </span>
               )}
-              {captionMissing && (
-                <span className="inspection-figure__caption-missing" role="alert">
-                  {t("inspectionWork.figures.captionMissing")}
-                </span>
-              )}
-              <Radio.Group
-                size="small"
-                optionType="button"
-                value={group.layout ?? "single"}
-                disabled={blocked}
-                aria-label={t("inspectionWork.figures.layoutLabel")}
-                onChange={(event) =>
-                  context.onLayoutChange(target, group.group_id, event.target.value)
-                }
-                options={[
-                  { value: "single", label: t("inspectionWork.figures.layoutSingle") },
-                  { value: "double", label: t("inspectionWork.figures.layoutDouble") },
-                ]}
-              />
-              <Button
-                size="small"
-                disabled={blocked || groupIndex === 0}
-                aria-label={t("inspectionWork.figures.moveGroupUp")}
-                onClick={() => context.onMoveGroup(target, group.group_id, -1)}
-              >
-                ↑
-              </Button>
-              <Button
-                size="small"
-                disabled={blocked || groupIndex === groups.length - 1}
-                aria-label={t("inspectionWork.figures.moveGroupDown")}
-                onClick={() => context.onMoveGroup(target, group.group_id, 1)}
-              >
-                ↓
-              </Button>
-              <Button
-                size="small"
-                danger
-                disabled={blocked}
-                aria-label={t("inspectionWork.figures.deleteGroup")}
-                onClick={() => confirmDelete(group)}
-              >
-                {t("inspectionWork.figures.deleteGroup")}
-              </Button>
+              <span className="inspection-figure__caption">
+                <FigureCaptionInput
+                  value={group.caption ?? ""}
+                  blocked={blocked}
+                  missing={captionMissing}
+                  onInput={(next) => context.onCaptionInput(target, group.group_id, next)}
+                  onCommit={() => context.onCaptionCommit()}
+                />
+                {captionMissing && (
+                  <span className="inspection-figure__caption-missing" role="alert">
+                    {t("inspectionWork.figures.captionMissing")}
+                  </span>
+                )}
+              </span>
             </div>
             <div
               className="inspection-figure__thumbs"
@@ -266,48 +415,52 @@ export function NodeFigures({ target, groups, context }: NodeFiguresProps) {
                     onEdit={() => context.onEditUsage(target, group.group_id, usage)}
                   />
                   <span className="inspection-figure__thumb-actions">
-                    <Button
-                      size="small"
+                    <IconButton
+                      size="photo"
+                      label={t("inspectionWork.figures.moveImageUp")}
+                      tooltip={t("inspectionWork.figures.moveImageUp")}
                       disabled={blocked || usageIndex === 0}
-                      aria-label={t("inspectionWork.figures.moveImageUp")}
                       onClick={() =>
                         context.onReorderUsage(target, group.group_id, usage.usage_id, -1)
                       }
                     >
-                      ↑
-                    </Button>
-                    <Button
-                      size="small"
+                      <ArrowIcon direction="up" />
+                    </IconButton>
+                    <IconButton
+                      size="photo"
+                      label={t("inspectionWork.figures.moveImageDown")}
+                      tooltip={t("inspectionWork.figures.moveImageDown")}
                       disabled={blocked || usageIndex === (group.usages ?? []).length - 1}
-                      aria-label={t("inspectionWork.figures.moveImageDown")}
                       onClick={() =>
                         context.onReorderUsage(target, group.group_id, usage.usage_id, 1)
                       }
                     >
-                      ↓
-                    </Button>
+                      <ArrowIcon direction="down" />
+                    </IconButton>
                     <Dropdown
                       trigger={["click"]}
                       disabled={blocked || !hasOtherGroups}
                       menu={{ items: moveItems(group.group_id, usage.usage_id) }}
                     >
-                      <Button
-                        size="small"
+                      <IconButton
+                        size="photo"
+                        label={t("inspectionWork.figures.moveImage")}
+                        tooltip={t("inspectionWork.figures.moveImage")}
                         disabled={blocked || !hasOtherGroups}
-                        aria-label={t("inspectionWork.figures.moveImage")}
                       >
-                        ⇄
-                      </Button>
+                        <MoveIcon />
+                      </IconButton>
                     </Dropdown>
-                    <Button
-                      size="small"
+                    <IconButton
+                      size="photo"
                       danger
+                      label={t("inspectionWork.figures.removeImage")}
+                      tooltip={t("inspectionWork.figures.removeImage")}
                       disabled={blocked}
-                      aria-label={t("inspectionWork.figures.removeImage")}
                       onClick={() => context.onRemoveUsage(target, usage.usage_id)}
                     >
-                      ×
-                    </Button>
+                      <RemoveIcon />
+                    </IconButton>
                   </span>
                 </div>
               ))}
@@ -326,13 +479,56 @@ export function NodeFigures({ target, groups, context }: NodeFiguresProps) {
             >
               {t("inspectionWork.figures.dropHint")}
             </div>
-            <FigureCaptionInput
-              value={group.caption ?? ""}
-              blocked={blocked}
-              missing={captionMissing}
-              onInput={(next) => context.onCaptionInput(target, group.group_id, next)}
-              onCommit={() => context.onCaptionCommit()}
-            />
+            <div className="inspection-figure__toolbar">
+              <IconButton
+                size="group"
+                label={t("inspectionWork.figures.layoutSingle")}
+                tooltip={t("inspectionWork.figures.layoutSingle")}
+                aria-pressed={(group.layout ?? "single") === "single"}
+                disabled={blocked}
+                onClick={() => context.onLayoutChange(target, group.group_id, "single")}
+              >
+                <SingleColumnIcon />
+              </IconButton>
+              <IconButton
+                size="group"
+                label={t("inspectionWork.figures.layoutDouble")}
+                tooltip={t("inspectionWork.figures.layoutDouble")}
+                aria-pressed={(group.layout ?? "single") === "double"}
+                disabled={blocked}
+                onClick={() => context.onLayoutChange(target, group.group_id, "double")}
+              >
+                <DoubleColumnIcon />
+              </IconButton>
+              <IconButton
+                size="group"
+                label={t("inspectionWork.figures.moveGroupUp")}
+                tooltip={t("inspectionWork.figures.moveGroupUp")}
+                disabled={blocked || groupIndex === 0}
+                onClick={() => context.onMoveGroup(target, group.group_id, -1)}
+              >
+                <ArrowIcon direction="up" />
+              </IconButton>
+              <IconButton
+                size="group"
+                label={t("inspectionWork.figures.moveGroupDown")}
+                tooltip={t("inspectionWork.figures.moveGroupDown")}
+                disabled={blocked || groupIndex === groups.length - 1}
+                onClick={() => context.onMoveGroup(target, group.group_id, 1)}
+              >
+                <ArrowIcon direction="down" />
+              </IconButton>
+              <IconButton
+                size="group"
+                danger
+                label={t("inspectionWork.figures.deleteGroup")}
+                tooltip={t("inspectionWork.figures.deleteGroup")}
+                disabled={blocked}
+                onClick={() => confirmDelete(group)}
+              >
+                <TrashIcon />
+              </IconButton>
+            </div>
           </div>
         );
       })}

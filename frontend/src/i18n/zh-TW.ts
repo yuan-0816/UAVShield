@@ -1342,7 +1342,6 @@ export const zhTW = {
         captionLabel: "圖說",
         captionPlaceholder: "輸入圖說",
         captionMissing: "有照片的圖組必須填寫圖說",
-        layoutLabel: "排列",
         layoutSingle: "單欄",
         layoutDouble: "雙欄",
         dropHint: "拖入照片或貼上截圖",
