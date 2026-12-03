@@ -1,15 +1,17 @@
-import { Button, Dropdown, Input, Modal, Tooltip } from "antd";
-import type { MenuProps } from "antd";
 import {
-  forwardRef,
-  type ClipboardEvent,
-  type ComponentPropsWithoutRef,
-  type DragEvent,
-  type ReactNode,
-} from "react";
+  ArrowDownOutlined,
+  ArrowUpOutlined,
+  CloseOutlined,
+  DeleteOutlined,
+  SwapOutlined,
+} from "@ant-design/icons";
+import { Button, Dropdown, Input, Modal } from "antd";
+import type { MenuProps } from "antd";
+import { type ClipboardEvent, type DragEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { InspectionFigureGroup, InspectionFigureUsage } from "../api/inspectionWork";
+import { IconButton } from "../components/IconButton";
 import {
   FIGURE_MATERIAL_MIME,
   type FigureContext,
@@ -69,16 +71,23 @@ function FigureCaptionInput({
   );
 }
 
-/** Inline icons for the figure controls, drawn in the same 16x16 box so the
-  single/double column glyphs read as one icon family. */
-function SingleColumnIcon() {
+/** Shared 16x16 frame so the two custom column glyphs read as one icon family. */
+function ColumnGlyph({ children }: { children: ReactNode }) {
   return (
     <svg
-      className="inspection-icon-button__icon"
+      className="compact-icon-button__icon"
       viewBox="0 0 16 16"
       aria-hidden="true"
       focusable="false"
     >
+      {children}
+    </svg>
+  );
+}
+
+function SingleColumnIcon() {
+  return (
+    <ColumnGlyph>
       <rect
         x="3"
         y="2.5"
@@ -89,18 +98,13 @@ function SingleColumnIcon() {
         stroke="currentColor"
         strokeWidth="1.5"
       />
-    </svg>
+    </ColumnGlyph>
   );
 }
 
 function DoubleColumnIcon() {
   return (
-    <svg
-      className="inspection-icon-button__icon"
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      focusable="false"
-    >
+    <ColumnGlyph>
       <rect
         x="2.75"
         y="2.5"
@@ -121,125 +125,9 @@ function DoubleColumnIcon() {
         stroke="currentColor"
         strokeWidth="1.5"
       />
-    </svg>
+    </ColumnGlyph>
   );
 }
-
-function ArrowIcon({ direction }: { direction: "up" | "down" }) {
-  const path =
-    direction === "up" ? "M8 13V3M8 3 4.5 6.5M8 3l3.5 3.5" : "M8 3v10M8 13 4.5 9.5M8 13l3.5-3.5";
-  return (
-    <svg
-      className="inspection-icon-button__icon"
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path
-        d={path}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function MoveIcon() {
-  return (
-    <svg
-      className="inspection-icon-button__icon"
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path
-        d="M3 5.5h8M9 3.5l2 2-2 2M13 10.5H5M7 8.5l-2 2 2 2"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function RemoveIcon() {
-  return (
-    <svg
-      className="inspection-icon-button__icon"
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path
-        d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function TrashIcon() {
-  return (
-    <svg
-      className="inspection-icon-button__icon"
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path
-        d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.5 7v3.5M9.5 7v3.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-type IconButtonProps = Omit<ComponentPropsWithoutRef<"button">, "type"> & {
-  /** i18n accessible name; the same text is the tooltip. */
-  label: string;
-  tooltip: string;
-  size: "group" | "photo";
-  danger?: boolean;
-  children: ReactNode;
-};
-
-/** Icon-only control with a tooltip on hover and keyboard focus (ticket 02).
-
-  The accessible name stays available to assistive technology while the
-  visible label only appears as the tooltip. `forwardRef` lets the move
-  Dropdown keep addressing the real button. */
-const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, tooltip, size, danger = false, className, children, ...rest },
-  ref,
-) {
-  const classes = [
-    "inspection-icon-button",
-    `inspection-icon-button--${size}`,
-    danger ? "inspection-icon-button--danger" : "",
-    className ?? "",
-  ]
-    .filter((entry) => entry !== "")
-    .join(" ");
-  return (
-    <Tooltip title={tooltip} trigger={["hover", "focus"]}>
-      <button ref={ref} type="button" {...rest} className={classes} aria-label={label}>
-        {children}
-      </button>
-    </Tooltip>
-  );
-});
 
 /** Thumbnail of one usage: the stored edit state projected onto the crop.
 
@@ -374,7 +262,11 @@ export function NodeFigures({ target, groups, context }: NodeFiguresProps) {
                   {t("inspectionWork.figures.number", { number })}
                 </span>
               )}
-              <span className="inspection-figure__caption">
+              <span
+                className={`inspection-figure__caption${
+                  captionMissing ? " inspection-figure__caption--missing" : ""
+                }`}
+              >
                 <FigureCaptionInput
                   value={group.caption ?? ""}
                   blocked={blocked}
@@ -416,26 +308,24 @@ export function NodeFigures({ target, groups, context }: NodeFiguresProps) {
                   />
                   <span className="inspection-figure__thumb-actions">
                     <IconButton
-                      size="photo"
+                      compact
                       label={t("inspectionWork.figures.moveImageUp")}
-                      tooltip={t("inspectionWork.figures.moveImageUp")}
                       disabled={blocked || usageIndex === 0}
                       onClick={() =>
                         context.onReorderUsage(target, group.group_id, usage.usage_id, -1)
                       }
                     >
-                      <ArrowIcon direction="up" />
+                      <ArrowUpOutlined />
                     </IconButton>
                     <IconButton
-                      size="photo"
+                      compact
                       label={t("inspectionWork.figures.moveImageDown")}
-                      tooltip={t("inspectionWork.figures.moveImageDown")}
                       disabled={blocked || usageIndex === (group.usages ?? []).length - 1}
                       onClick={() =>
                         context.onReorderUsage(target, group.group_id, usage.usage_id, 1)
                       }
                     >
-                      <ArrowIcon direction="down" />
+                      <ArrowDownOutlined />
                     </IconButton>
                     <Dropdown
                       trigger={["click"]}
@@ -443,23 +333,21 @@ export function NodeFigures({ target, groups, context }: NodeFiguresProps) {
                       menu={{ items: moveItems(group.group_id, usage.usage_id) }}
                     >
                       <IconButton
-                        size="photo"
+                        compact
                         label={t("inspectionWork.figures.moveImage")}
-                        tooltip={t("inspectionWork.figures.moveImage")}
                         disabled={blocked || !hasOtherGroups}
                       >
-                        <MoveIcon />
+                        <SwapOutlined />
                       </IconButton>
                     </Dropdown>
                     <IconButton
-                      size="photo"
+                      compact
                       danger
                       label={t("inspectionWork.figures.removeImage")}
-                      tooltip={t("inspectionWork.figures.removeImage")}
                       disabled={blocked}
                       onClick={() => context.onRemoveUsage(target, usage.usage_id)}
                     >
-                      <RemoveIcon />
+                      <CloseOutlined />
                     </IconButton>
                   </span>
                 </div>
@@ -481,52 +369,42 @@ export function NodeFigures({ target, groups, context }: NodeFiguresProps) {
             </div>
             <div className="inspection-figure__toolbar">
               <IconButton
-                size="group"
                 label={t("inspectionWork.figures.layoutSingle")}
-                tooltip={t("inspectionWork.figures.layoutSingle")}
-                aria-pressed={(group.layout ?? "single") === "single"}
+                active={(group.layout ?? "single") === "single"}
                 disabled={blocked}
                 onClick={() => context.onLayoutChange(target, group.group_id, "single")}
               >
                 <SingleColumnIcon />
               </IconButton>
               <IconButton
-                size="group"
                 label={t("inspectionWork.figures.layoutDouble")}
-                tooltip={t("inspectionWork.figures.layoutDouble")}
-                aria-pressed={(group.layout ?? "single") === "double"}
+                active={(group.layout ?? "single") === "double"}
                 disabled={blocked}
                 onClick={() => context.onLayoutChange(target, group.group_id, "double")}
               >
                 <DoubleColumnIcon />
               </IconButton>
               <IconButton
-                size="group"
                 label={t("inspectionWork.figures.moveGroupUp")}
-                tooltip={t("inspectionWork.figures.moveGroupUp")}
                 disabled={blocked || groupIndex === 0}
                 onClick={() => context.onMoveGroup(target, group.group_id, -1)}
               >
-                <ArrowIcon direction="up" />
+                <ArrowUpOutlined />
               </IconButton>
               <IconButton
-                size="group"
                 label={t("inspectionWork.figures.moveGroupDown")}
-                tooltip={t("inspectionWork.figures.moveGroupDown")}
                 disabled={blocked || groupIndex === groups.length - 1}
                 onClick={() => context.onMoveGroup(target, group.group_id, 1)}
               >
-                <ArrowIcon direction="down" />
+                <ArrowDownOutlined />
               </IconButton>
               <IconButton
-                size="group"
                 danger
                 label={t("inspectionWork.figures.deleteGroup")}
-                tooltip={t("inspectionWork.figures.deleteGroup")}
                 disabled={blocked}
                 onClick={() => confirmDelete(group)}
               >
-                <TrashIcon />
+                <DeleteOutlined />
               </IconButton>
             </div>
           </div>

@@ -927,6 +927,98 @@ describe("報告圖組", () => {
     act(() => double.blur());
   });
 
+  it("單欄與雙欄圖示按鈕以選取樣式標出目前的排列", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [
+      {
+        node_id: "step-1",
+        kind: "operation",
+        text: "",
+        figure_groups: [{ group_id: "group-a", layout: "single", caption: "外觀", usages: [] }],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await within(nodeOf("step-1")).findByText("圖組 1");
+    const toolbar = groupBoxes("step-1")[0]?.querySelector<HTMLElement>(
+      ".inspection-figure__toolbar",
+    ) as HTMLElement;
+    const single = within(toolbar).getByRole("button", { name: "單欄" });
+    const double = within(toolbar).getByRole("button", { name: "雙欄" });
+
+    expect(single).toHaveAttribute("aria-pressed", "true");
+    expect(single).toHaveClass("compact-icon-button--active");
+    expect(double).toHaveAttribute("aria-pressed", "false");
+    expect(double).not.toHaveClass("compact-icon-button--active");
+
+    fireEvent.click(double);
+    await waitFor(() =>
+      expect(
+        api.putBodies.some(
+          (body) =>
+            (body["common_steps"] as InspectionCanvasNode[] | undefined)?.[0]?.figure_groups?.[0]
+              ?.layout === "double",
+        ),
+      ).toBe(true),
+    );
+    // 排列改動會重建節點，重新取得按鈕再檢查選取狀態。
+    await waitFor(() =>
+      expect(within(nodeOf("step-1")).getByRole("button", { name: "雙欄" })).toHaveClass(
+        "compact-icon-button--active",
+      ),
+    );
+    expect(within(nodeOf("step-1")).getByRole("button", { name: "雙欄" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(nodeOf("step-1")).getByRole("button", { name: "單欄" })).not.toHaveClass(
+      "compact-icon-button--active",
+    );
+    expect(within(nodeOf("step-1")).getByRole("button", { name: "單欄" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("停用的圖示按鈕仍以滑鼠懸停與鍵盤聚焦顯示文字提示", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [
+      {
+        node_id: "step-1",
+        kind: "operation",
+        text: "",
+        figure_groups: [{ group_id: "group-a", layout: "single", caption: "外觀", usages: [] }],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await within(nodeOf("step-1")).findByText("圖組 1");
+    const box = groupBoxes("step-1")[0] as HTMLElement;
+    const disabledUp = within(box).getByRole("button", { name: "上移圖組" });
+    expect(disabledUp).toBeDisabled();
+    const upWrapper = disabledUp.closest<HTMLElement>(".compact-icon-button__disabled");
+    expect(upWrapper).not.toBeNull();
+
+    await user.hover(upWrapper as HTMLElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("上移圖組");
+    await user.unhover(upWrapper as HTMLElement);
+
+    // 第一組也是最後一組，下移同樣停用；用另一個控制驗證鍵盤聚焦。
+    const disabledDown = within(box).getByRole("button", { name: "下移圖組" });
+    expect(disabledDown).toBeDisabled();
+    const downWrapper = disabledDown.closest<HTMLElement>(".compact-icon-button__disabled");
+    expect(downWrapper).not.toBeNull();
+    act(() => (downWrapper as HTMLElement).focus());
+    await waitFor(() =>
+      expect(screen.getAllByRole("tooltip").some((tip) => tip.textContent === "下移圖組")).toBe(
+        true,
+      ),
+    );
+    act(() => (downWrapper as HTMLElement).blur());
+  });
+
   it("第一組不能上移、最後一組不能下移，照片順序的停用狀態不變", async () => {
     const api = mockInspectionApi({ photos: [photo("photo-1", 1), photo("photo-2", 2)] });
     api.server.common_steps = [

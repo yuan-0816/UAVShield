@@ -305,12 +305,21 @@ async function expectHeaderMessage(page: Page, text: string): Promise<Locator> {
 /** 節點表面可拖曳的起點：落在 8px 畫布內距的中點，並依目前縮放換算成螢幕像素。
 
   固定像素的偏移在縮小後會越過內距、落進文字編輯器，變成選取文字而不是拖曳節點。 */
+const NODE_SURFACE_INSET_AT_100_PERCENT = 4;
+const NODE_SURFACE_INSET_MIN = 1;
+const NODE_SURFACE_INSET_MAX = 6;
+
 async function nodeSurfacePoint(
   page: Page,
   box: { x: number; y: number },
 ): Promise<{ x: number; y: number }> {
   const zoom = (await canvasTransform(page)).zoom;
-  const inset = Math.max(1, Math.min(6, 4 * zoom));
+  // 4 screen pixels at 100% zoom; clamp so a zoomed-out canvas still lands
+  // inside the node and a zoomed-in one stays clear of the border.
+  const inset = Math.max(
+    NODE_SURFACE_INSET_MIN,
+    Math.min(NODE_SURFACE_INSET_MAX, NODE_SURFACE_INSET_AT_100_PERCENT * zoom),
+  );
   return { x: box.x + inset, y: box.y + inset };
 }
 
@@ -2692,10 +2701,30 @@ test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換�
   }, Array.from(PNG_BYTES));
   expect((await pasteUploadResponse).ok()).toBeTruthy();
   await expect(operations.locator(".inspection-figure__image")).toHaveCount(1);
+  const figureBox = operations.locator(".inspection-figure").first();
+  const figureHeader = figureBox.locator(".inspection-figure__header");
   const captionMissing = operations.locator(".inspection-figure__caption-missing");
   await expect(captionMissing).toBeVisible();
   await fitCanvas(page);
   const caption = operations.getByLabel("圖說");
+  const nodeCssWidth = (): Promise<string> =>
+    operations.evaluate((element) => getComputedStyle(element).width);
+
+  // 350px 預設寬度、缺圖說時：圖說整塊換到下一列，紅色提示不擠壓輸入框。
+  await expect.poll(nodeCssWidth).toBe("350px");
+  const missingHeader = await boxOf(figureHeader);
+  const missingCaption = await boxOf(caption);
+  const missingCaptionWidth = await caption.evaluate((input) =>
+    Number.parseFloat(getComputedStyle(input).width),
+  );
+  const missingWarningHeight = await captionMissing.evaluate((warning) =>
+    Number.parseFloat(getComputedStyle(warning).height),
+  );
+  // 換到下一列的圖說會從標題列左緣開始，而不是接在圖號後面。
+  expect(missingCaption.x, "缺圖說時圖說換到下一列").toBeLessThan(missingHeader.x + 4);
+  expect(missingCaptionWidth, "缺圖說時輸入框仍佔滿列上剩餘寬度").toBeGreaterThan(150);
+  expect(missingWarningHeight, "缺圖說提示維持單列").toBeLessThan(24);
+
   await saveAfter(page, async () => {
     await caption.fill("外觀檢查示意圖");
     await caption.blur();
@@ -2704,9 +2733,21 @@ test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換�
   await fitCanvas(page);
   await expect(operations.locator(".inspection-figure__number")).toHaveText("圖 6.1.1-1");
 
+  // 提示消失後圖說回到圖號同一列並佔滿剩餘寬度。
+  const filledNumber = await boxOf(figureHeader.locator(".inspection-figure__number"));
+  const filledCaption = await boxOf(caption);
+  expect(
+    Math.abs(
+      filledCaption.y + filledCaption.height / 2 - (filledNumber.y + filledNumber.height / 2),
+    ),
+    "圖說與圖號同一列",
+  ).toBeLessThan(8);
+  const filledCaptionWidth = await caption.evaluate((input) =>
+    Number.parseFloat(getComputedStyle(input).width),
+  );
+  expect(filledCaptionWidth, "圖說佔滿剩餘寬度").toBeGreaterThan(150);
+
   // 標題列順序為圖組編號、圖號、圖說；圖說只有一個且位於標題列。
-  const figureBox = operations.locator(".inspection-figure").first();
-  const figureHeader = figureBox.locator(".inspection-figure__header");
   await expect(figureHeader.getByText("圖組 1")).toBeVisible();
   await expect(figureHeader.getByLabel("圖說")).toHaveCount(1);
   expect(await operations.getByLabel("圖說").count()).toBe(1);
@@ -2725,8 +2766,6 @@ test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換�
   expect(headerOrder, "標題列順序為編號、圖號、圖說").toBe(true);
 
   const figureResizer = operations.locator(".inspection-canvas-node__resizer");
-  const nodeCssWidth = (): Promise<string> =>
-    operations.evaluate((element) => getComputedStyle(element).width);
   const dragFigureWidth = async (deltaX: number): Promise<void> => {
     await page.waitForTimeout(300);
     const handle = await boxOf(figureResizer);
@@ -2779,6 +2818,21 @@ test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換�
     .getByRole("button")
     .evaluateAll((buttons) => buttons.map((button) => getComputedStyle(button).width));
   expect(groupSizes).toEqual(["28px", "28px", "28px", "28px", "28px"]);
+
+  // 目前排列以選取樣式標出，而非只有 aria-pressed。
+  const singleLayout = groupToolbar.getByRole("button", { name: "單欄" });
+  const doubleLayout = groupToolbar.getByRole("button", { name: "雙欄" });
+  expect(await singleLayout.getAttribute("aria-pressed")).toBe("true");
+  expect(await doubleLayout.getAttribute("aria-pressed")).toBe("false");
+  expect(
+    await singleLayout.evaluate((button) => getComputedStyle(button).backgroundColor),
+    "目前排列以選取底色標出",
+  ).toBe("rgb(221, 244, 255)");
+  expect(
+    await doubleLayout.evaluate((button) => getComputedStyle(button).backgroundColor),
+    "未選取的排列維持一般底色",
+  ).toBe("rgb(255, 255, 255)");
+
   const photoLabels = await figureBox
     .locator(".inspection-figure__thumb-actions")
     .first()
@@ -2800,7 +2854,6 @@ test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換�
   ).toBe("rgb(180, 35, 24)");
 
   // 滑鼠懸停與鍵盤聚焦都顯示文字提示。
-  const singleLayout = groupToolbar.getByRole("button", { name: "單欄" });
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.mouse.move(5, 5);
   await singleLayout.hover();
@@ -2808,7 +2861,6 @@ test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換�
   await expect(singleTooltip).toBeVisible();
   await page.mouse.move(5, 5);
   await expect(singleTooltip).toBeHidden();
-  const doubleLayout = groupToolbar.getByRole("button", { name: "雙欄" });
   await doubleLayout.focus();
   await expect(page.locator(".ant-tooltip").filter({ hasText: "雙欄" })).toBeVisible();
   await page.mouse.move(5, 5);
@@ -2841,6 +2893,18 @@ test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換�
   await expect(lastBox.getByRole("button", { name: "下移圖組" })).toBeDisabled();
   await expect(firstBox.getByRole("button", { name: "上移圖片" })).toBeDisabled();
   await expect(firstBox.getByRole("button", { name: "下移圖片" })).toBeDisabled();
+
+  // 停用的圖示按鈕仍可由外層接收滑鼠與鍵盤焦點並顯示提示。
+  const disabledUpWrapper = firstBox
+    .locator(".inspection-figure__toolbar .compact-icon-button__disabled")
+    .first();
+  await page.mouse.move(5, 5);
+  await disabledUpWrapper.hover();
+  await expect(page.locator(".ant-tooltip").filter({ hasText: "上移圖組" })).toBeVisible();
+  await page.mouse.move(5, 5);
+  await disabledUpWrapper.focus();
+  await expect(page.locator(".ant-tooltip").filter({ hasText: "上移圖組" })).toBeVisible();
+  await disabledUpWrapper.blur();
 
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();

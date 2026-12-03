@@ -1860,6 +1860,12 @@ body {
   min-width: 160px;
 }
 
+/* 提示與輸入框是同一個換行單位：保留輸入框最小寬度加上一行提示文字的
+   空間，寬度不足時整塊換到下一列，而不是把提示擠成多行、輸入框壓到最小。 */
+.inspection-figure__caption--missing {
+  flex-basis: 280px;
+}
+
 .inspection-figure__caption-input {
   flex: 1 1 120px;
   width: auto;
@@ -1933,10 +1939,15 @@ body {
   align-items: center;
 }
 
-.inspection-icon-button {
+/* Icon-only controls from components/IconButton: 28px by default, 24px in the
+   photo rows. Doubled selectors keep these values ahead of Ant Design's own
+   text-button variant styles. */
+.compact-icon-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid #d0d7de;
   border-radius: 4px;
@@ -1945,48 +1956,67 @@ body {
   cursor: pointer;
 }
 
-.inspection-icon-button--group {
-  width: 28px;
-  height: 28px;
-}
-
-.inspection-icon-button--photo {
+.compact-icon-button.compact-icon-button--compact {
   width: 24px;
   height: 24px;
 }
 
-.inspection-icon-button__icon {
+.compact-icon-button .compact-icon-button__icon,
+.compact-icon-button .anticon {
   width: 14px;
   height: 14px;
+  font-size: 14px;
 }
 
-.inspection-icon-button:hover:not(:disabled) {
+.compact-icon-button.compact-icon-button:hover:not(:disabled) {
+  border-color: #d0d7de;
   background: #f3f4f6;
+  color: #1f2328;
 }
 
-.inspection-icon-button:focus-visible {
+.compact-icon-button.compact-icon-button:focus-visible {
   outline: 2px solid #0969da;
   outline-offset: 1px;
 }
 
-.inspection-icon-button:disabled {
+.compact-icon-button.compact-icon-button:disabled {
+  background: #ffffff;
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.inspection-icon-button--active {
+.compact-icon-button.compact-icon-button--active {
   border-color: #1f6feb;
   background: #ddf4ff;
   color: #0969da;
 }
 
-.inspection-icon-button--danger {
+.compact-icon-button.compact-icon-button--active:hover:not(:disabled) {
+  border-color: #1f6feb;
+  background: #ddf4ff;
+  color: #0969da;
+}
+
+.compact-icon-button.compact-icon-button--danger {
   border-color: #f3b3ae;
   color: #b42318;
 }
 
-.inspection-icon-button--danger:hover:not(:disabled) {
+.compact-icon-button.compact-icon-button--danger:hover:not(:disabled) {
+  border-color: #f3b3ae;
   background: #fff1f0;
+  color: #b42318;
+}
+
+/* The wrapper receives hover and keyboard focus for a disabled button; the
+   button itself lets pointer events pass through so the tooltip still opens. */
+.compact-icon-button__disabled {
+  display: inline-flex;
+  cursor: not-allowed;
+}
+
+.compact-icon-button__disabled .compact-icon-button:disabled {
+  pointer-events: none;
 }
 
 .inspection-figure-token {
