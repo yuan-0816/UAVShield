@@ -624,7 +624,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await openMenu(page).getByText("新增判斷節點", { exact: true }).click();
   const decision = page.locator(".inspection-canvas-node--decision");
   await expect(decision).toHaveCount(1);
-  await expectCardBackground(decision, "rgb(242, 228, 210)");
+  await expectCardBackground(decision, "rgb(232, 241, 253)");
   await fitCanvas(page);
   const question = decision.getByLabel("判斷問題");
   await saveAfter(page, async () => {

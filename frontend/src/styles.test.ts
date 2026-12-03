@@ -113,7 +113,7 @@ describe("檢測作業畫布樣式", () => {
 describe("節點種類與結果狀態色調（票 04）", () => {
   const tones = [
     ["operation", "--inspection-node-tone-operation", "#f6f8fa"],
-    ["decision", "--inspection-node-tone-decision", "#f2e4d2"],
+    ["decision", "--inspection-node-tone-decision", "#e8f1fd"],
     ["result-pass", "--inspection-node-tone-result-pass", "#e6f4ea"],
     ["result-fail", "--inspection-node-tone-result-fail", "#ffebe9"],
     ["result-not-applicable", "--inspection-node-tone-result-not-applicable", "#eef2f3"],
