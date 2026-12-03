@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 可達結果節點的 x 大於同情境所有非結果節點。
 - [x] 同一個結果欄內的多個結果維持原本由上到下的相對順序。
@@ -126,3 +126,6 @@ npx playwright test -c perf/playwright.config.ts
 - benchmark 會隨機器負載變動；本次前兩次執行曾出現拖曳 p95 33.2ms／33.4ms 與平移 max 133.4ms，第三次在負載穩定後通過。程式變更只影響按下「自動排列」時的位置計算，不進入拖曳或平移的每幀路徑。
 - 結果欄使用呼叫端提供的量測高度；尚未量測時以既有估算高度排列，之後量測完成會再依實際高度排列。
 - 依規格不處理連線與連線交叉、連線標籤避讓與自動調整節點間距。
+## Comments
+
+2026-12-03：合併並驗證通過（整合分支 f5e428d；正式 tracer E2E 13 passed、workspace layout 2 passed、benchmark drag/pan p95 16.8ms；後端 pytest 全過；前端 Vitest 676/677，唯一失敗為無關的 ProjectInformationPage 逾時，單檔重跑 40 passed）。標為 resolved。

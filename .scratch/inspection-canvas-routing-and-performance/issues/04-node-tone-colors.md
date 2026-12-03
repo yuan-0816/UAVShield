@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 操作、判斷、三種結果狀態各自套用對應的淡底色。
 - [ ] 不加左側色條，結果標籤文字維持深色，卡片邊框維持中性灰。
@@ -117,3 +117,6 @@ npx playwright test e2e/formal-inspection-tracer.spec.ts
 - jsdom 的 `getComputedStyle` 不解析 CSS `var()`，因此元件測試驗證實際套用的類別，底色由樣式來源測試與瀏覽器測試驗證；瀏覽器測試已取得實際 `rgb(229, 242, 239)` 等背景色。
 - 尚未指定 `result_type` 的結果節點（`null`）不套用狀態色調，維持中性卡片底色；通過、未通過、不適用三種既有結果狀態皆已涵蓋。
 - 瀏覽器斷言涵蓋操作、判斷、通過與未通過；不適用底色由映射、樣式來源與元件類別測試涵蓋。
+## Comments
+
+2026-12-03：合併並驗證通過（整合分支 f5e428d；正式 tracer E2E 13 passed、workspace layout 2 passed、benchmark drag/pan p95 16.8ms；後端 pytest 全過；前端 Vitest 676/677，唯一失敗為無關的 ProjectInformationPage 逾時，單檔重跑 40 passed）。標為 resolved。

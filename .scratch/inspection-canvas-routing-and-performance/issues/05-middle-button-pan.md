@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 中鍵拖曳會改變畫布視角，且在任何畫布位置上都能使用。
 - [ ] 中鍵拖曳期間節點位置不變、沒有文字被選取，也不會觸發自動捲動或中鍵貼上。
@@ -106,3 +106,6 @@ pan:  p50 16.7ms, p95 16.8ms, max 33.4ms, over33 9, over50 0
 - 中鍵平移與 Ctrl 平移一樣，要移動超過 4px 才進入平移狀態；只按下中鍵不會顯示抓手，也不會改變任何狀態。
 - benchmark 的 `dropCommit` 取樣仍有 566.6ms 的放開提交長幀；本票只要求拖曳與平移，該數字與本次中鍵手勢無關，未列入驗收門檻。
 - 中鍵貼上以 `auxclick` 攔截涵蓋 Chromium；其他瀏覽器的原生中鍵行為未另外實測。
+## Comments
+
+2026-12-03：合併並驗證通過（整合分支 f5e428d；正式 tracer E2E 13 passed、workspace layout 2 passed、benchmark drag/pan p95 16.8ms；後端 pytest 全過；前端 Vitest 676/677，唯一失敗為無關的 ProjectInformationPage 逾時，單檔重跑 40 passed）。標為 resolved。

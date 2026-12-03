@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 操作、判斷、結果與共用步驟卡片都不被線段穿過；來源與目標接在正確的連接點與方向，並保留約 8px 淨空。
 - [ ] 框內路徑留在情境框內容區，不覆蓋標題列與控制列；情境框依節點內容與路徑邊界長大，路徑變短時也能縮回。
@@ -144,3 +144,6 @@ npx playwright test -c perf/playwright.config.ts
 - 版面階段與畫布邊線共用同一個連接點計算：決策選項連線以該選項列的垂直位置作為來源，框邊界直接採用實際繞線路徑邊界，不再以卡片右緣中心估算。
 - 依規格不處理連線與連線交叉、連線標籤避讓與自動調整節點間距。
 - 效能數字為本機 Playwright Chromium 量測，會隨機器負載變動。
+## Comments
+
+2026-12-03：合併並驗證通過（整合分支 f5e428d；正式 tracer E2E 13 passed、workspace layout 2 passed、benchmark drag/pan p95 16.8ms；後端 pytest 全過；前端 Vitest 676/677，唯一失敗為無關的 ProjectInformationPage 逾時，單檔重跑 40 passed）。標為 resolved。

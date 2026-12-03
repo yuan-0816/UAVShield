@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 節點元件記憶化，節點資料、回呼、圖組情境、欄位情境與選單項目保持穩定 identity；連線陣列與由流程推導的清單只有相關輸入改變才重建。
 - [ ] 拖曳位置仍保存在畫布層級，情境框即時跟隨與左緣位移的行為不變。
@@ -119,3 +119,6 @@ npx playwright test -c perf/playwright.config.ts
 - 放開滑鼠的 commit 另外量測（`dropCommit`）：一次約 350–400ms 的長影格；本次 code review 修正後 benchmark 仍觀察到 316.6–500ms。原因是父層在同一次事件中以新結構更新整份 work，圖組動作與回呼 props 也是新的，`nodeData` 因此重建一次，65 個節點內容重繪一輪。依 review 指示本次不修正，記錄為已知限制；可能後續票：讓父層 position-only 更新保持內容 props 穩定，或把節點資料改以內容 signature 快取。這是存檔路徑而非拖曳中的每個 pointermove；本票的每移動預算已達成。若要再降，需要讓父層 position-only 更新保持內容 props 穩定（或把節點資料改以內容 signature 快取），屬後續工作。
 - benchmark 是本機 Playwright Chromium 量測，機器負載會影響百分位；請在相對閒置的環境重跑。紅燈與綠燈都使用同一個 65 節點樣本與 fit view。
 - 未處理只渲染可見節點、陰影或半透明框；依規格不動。
+## Comments
+
+2026-12-03：合併並驗證通過（整合分支 f5e428d；正式 tracer E2E 13 passed、workspace layout 2 passed、benchmark drag/pan p95 16.8ms；後端 pytest 全過；前端 Vitest 676/677，唯一失敗為無關的 ProjectInformationPage 逾時，單檔重跑 40 passed）。標為 resolved。
