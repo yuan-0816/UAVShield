@@ -23,6 +23,12 @@ import path from "node:path";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
+import {
+  createProject,
+  gotoWorkspace,
+  seedActiveStandard,
+  seedCatalog,
+} from "../../e2e/seed-helpers";
 import { canvasViewportTransform } from "../../e2e/workspace-helpers";
 
 const WORKSPACE = path.resolve(import.meta.dirname, "../..");
@@ -51,129 +57,8 @@ const EXPECTED_SAMPLE = {
   figureGroups: 4,
   images: 6,
   scenarioFrames: 6,
+  operationNodes: 45,
 };
-
-type CatalogField = {
-  id: string;
-  display_name: string;
-  field_type: string;
-  photo_slots?: Array<{ id: string; display_name: string; requirement: string }>;
-};
-type CatalogGroup = {
-  id: string;
-  display_name: string;
-  fields?: CatalogField[];
-};
-
-async function seedCatalog(request: APIRequestContext): Promise<void> {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const current = await request.get("/api/project-information/catalog");
-    expect(current.ok()).toBeTruthy();
-    const existing = (await current.json()) as { groups: CatalogGroup[] };
-    if (existing.groups.some((group) => group.id === "e2e.perf.general")) {
-      return;
-    }
-    const groups = [...existing.groups];
-    const photoFieldIds = new Set<string>();
-    for (const group of groups) {
-      for (const field of group.fields ?? []) {
-        if (["uav.photos", "gcs.photos", "environment.photos"].includes(field.id)) {
-          photoFieldIds.add(field.id);
-        }
-      }
-    }
-    groups.push({
-      id: "e2e.perf.general",
-      display_name: "效能樣本一般",
-      fields: [{ id: "e2e.perf.client", display_name: "委託單位", field_type: "single_line_text" }],
-    });
-    if (photoFieldIds.size < 3) {
-      groups.push({
-        id: "e2e.perf.photos",
-        display_name: "照片",
-        fields: [
-          {
-            id: "uav.photos",
-            display_name: "UAV 照片",
-            field_type: "photo_group",
-            photo_slots: [{ id: "uav.front", display_name: "UAV 正面", requirement: "optional" }],
-          },
-          {
-            id: "gcs.photos",
-            display_name: "GCS 照片",
-            field_type: "photo_group",
-            photo_slots: [{ id: "gcs.front", display_name: "GCS 正面", requirement: "optional" }],
-          },
-          {
-            id: "environment.photos",
-            display_name: "環境照片",
-            field_type: "photo_group",
-            photo_slots: [
-              {
-                id: "environment.overview",
-                display_name: "檢測環境總覽",
-                requirement: "optional",
-              },
-            ],
-          },
-        ],
-      });
-    }
-    const response = await request.put("/api/project-information/catalog", { data: { groups } });
-    if (response.ok()) {
-      return;
-    }
-    if (attempt === 4) {
-      throw new Error(`seedCatalog failed ${response.status()}: ${await response.text()}`);
-    }
-  }
-}
-
-async function seedActiveStandard(request: APIRequestContext): Promise<string> {
-  const created = await request.post("/api/standards");
-  expect(created.ok()).toBeTruthy();
-  const draft = (await created.json()) as { standard_version_id: string };
-  const updated = await request.put(`/api/standards/${draft.standard_version_id}`, {
-    data: {
-      name: "效能樣本規範",
-      standard_id: "e2e-perf-canvas",
-      version: "1.0",
-      release_date: "2026-01-15",
-      doc_moda_no: "數位韌性字第1155000517號",
-      doc_motc_no: "交航字第11500099111號",
-      chapters: [{ chapter_id: "6", name: "無人機系統", test_items: [TEST_ITEM] }],
-    },
-  });
-  expect(updated.ok()).toBeTruthy();
-  const activated = await request.post(`/api/standards/${draft.standard_version_id}/activate`);
-  expect(activated.ok()).toBeTruthy();
-  return draft.standard_version_id;
-}
-
-async function createProject(
-  request: APIRequestContext,
-  standardVersionId: string,
-): Promise<string> {
-  await fs.mkdir(PROJECTS_DIR, { recursive: true });
-  const created = await request.post("/api/projects", {
-    data: {
-      name: `效能樣本-${Date.now()}`,
-      parent_path: PROJECTS_DIR,
-      standard_version_id: standardVersionId,
-      chapter_ids: ["6"],
-      values: {},
-    },
-  });
-  if (!created.ok()) {
-    throw new Error(`create project failed ${created.status()}: ${await created.text()}`);
-  }
-  const body = (await created.json()) as { path: string };
-  const opened = await request.post("/api/projects/open", { data: { path: body.path } });
-  if (!opened.ok()) {
-    throw new Error(`open project failed ${opened.status()}: ${await opened.text()}`);
-  }
-  return body.path;
-}
 
 async function uploadPhoto(request: APIRequestContext, projectPath: string): Promise<string> {
   const response = await request.post("/api/inspection-work/materials/upload", {
@@ -343,11 +228,6 @@ async function saveWork(request: APIRequestContext, projectPath: string): Promis
     response.ok(),
     `save work failed: ${response.status()} ${await response.text()}`,
   ).toBeTruthy();
-}
-
-async function gotoWorkspace(page: Page, projectPath: string): Promise<void> {
-  await page.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
-  await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
 }
 
 async function openHeavyWork(page: Page): Promise<void> {
@@ -592,7 +472,7 @@ type FrameSummary = {
 };
 
 function summarize(frames: number[]): FrameSummary {
-  const usable = frames.filter((value) => value > 0 && value < 5000);
+  const usable = frames.filter((value) => value > 0);
   return {
     count: usable.length,
     p50: Number(percentile(usable, 50).toFixed(2)),
@@ -614,18 +494,35 @@ test("heavy canvas drag and pan stay within the frame budget", async ({ page, re
   test.setTimeout(900_000);
   await page.setViewportSize({ width: 1600, height: 1000 });
 
-  await seedCatalog(request);
-  const standardVersionId = await seedActiveStandard(request);
-  const projectPath = await createProject(request, standardVersionId);
+  const { operationNodes, ...expectedDom } = EXPECTED_SAMPLE;
+  await seedCatalog(request, {
+    groupId: "e2e.perf.general",
+    groupName: "效能樣本一般",
+    fieldId: "e2e.perf.client",
+    fieldName: "委託單位",
+    photoGroupId: "e2e.perf.photos",
+    requiredPhotoGroups: 3,
+  });
+  const standardVersionId = await seedActiveStandard(request, "e2e-perf-canvas", "效能樣本規範", [
+    TEST_ITEM,
+  ]);
+  const projectPath = await createProject(
+    request,
+    standardVersionId,
+    PROJECTS_DIR,
+    `效能樣本-${Date.now()}`,
+  );
   await saveWork(request, projectPath);
 
   await gotoWorkspace(page, projectPath);
   await openHeavyWork(page);
-  await expect(page.locator(".react-flow__node-operation")).toHaveCount(45, { timeout: 30_000 });
+  await expect(page.locator(".react-flow__node-operation")).toHaveCount(operationNodes, {
+    timeout: 30_000,
+  });
   await fitCanvas(page);
 
   const dom = await sampleDom(page);
-  expect(dom).toEqual(EXPECTED_SAMPLE);
+  expect(dom).toEqual(expectedDom);
 
   await warmUpCanvas(page);
 
@@ -650,5 +547,6 @@ test("heavy canvas drag and pan stay within the frame budget", async ({ page, re
 
   expect(drag.p95, "drag p95 (ms)").toBeLessThanOrEqual(33);
   expect(drag.max, "drag max frame (ms)").toBeLessThanOrEqual(100);
+  expect(pan.p95, "pan p95 (ms)").toBeLessThanOrEqual(33);
   expect(pan.max, "pan max frame (ms)").toBeLessThanOrEqual(100);
 });

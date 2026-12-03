@@ -11,6 +11,7 @@ import {
 } from "@playwright/test";
 
 import { canvasViewportTransform as canvasTransform, toolbarRowCount } from "./workspace-helpers";
+import { createProject, gotoWorkspace, seedActiveStandard, seedCatalog } from "./seed-helpers";
 
 /**
  * 正式檢測作業整合驗收（票證 26）：
@@ -37,144 +38,7 @@ test.afterAll(async () => {
   await fs.rm(parentRoot, { recursive: true, force: true });
 });
 
-type TestItemSeed = {
-  test_item_id: string;
-  name: string;
-  targets: string[];
-  purpose: string;
-  method: string;
-  criteria: string[];
-  criteria_logic: string;
-};
-
-async function seedCatalog(request: APIRequestContext): Promise<void> {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const current = await request.get("/api/project-information/catalog");
-    expect(current.ok()).toBeTruthy();
-    const existing = (await current.json()) as {
-      groups: Array<{
-        id: string;
-        display_name: string;
-        fields: Array<{ id: string; [key: string]: unknown }>;
-      }>;
-    };
-    if (existing.groups.some((group) => group.id === "e2e.formal.general")) {
-      return;
-    }
-    const groups = [...existing.groups];
-    const photoGroupIds = new Set<string>();
-    for (const group of groups) {
-      for (const field of group.fields ?? []) {
-        if (["uav.photos", "gcs.photos", "environment.photos"].includes(field.id)) {
-          photoGroupIds.add(field.id);
-        }
-      }
-    }
-    groups.push({
-      id: "e2e.formal.general",
-      display_name: "正式驗收一般",
-      fields: [
-        {
-          id: "e2e.formal.client",
-          display_name: "正式驗收委託單位",
-          field_type: "single_line_text",
-        },
-      ] as Array<{ id: string; [key: string]: unknown }>,
-    });
-    if (photoGroupIds.size === 0) {
-      groups.push({
-        id: "e2e.formal.photos",
-        display_name: "照片",
-        fields: [
-          {
-            id: "uav.photos",
-            display_name: "UAV 照片",
-            field_type: "photo_group",
-            photo_slots: [{ id: "uav.front", display_name: "UAV 正面", requirement: "optional" }],
-          },
-          {
-            id: "gcs.photos",
-            display_name: "GCS 照片",
-            field_type: "photo_group",
-            photo_slots: [{ id: "gcs.front", display_name: "GCS 正面", requirement: "optional" }],
-          },
-          {
-            id: "environment.photos",
-            display_name: "環境照片",
-            field_type: "photo_group",
-            photo_slots: [
-              {
-                id: "environment.overview",
-                display_name: "檢測環境總覽",
-                requirement: "optional",
-              },
-            ],
-          },
-        ] as Array<{ id: string; [key: string]: unknown }>,
-      });
-    }
-    const response = await request.put("/api/project-information/catalog", { data: { groups } });
-    if (response.ok()) {
-      return;
-    }
-  }
-  throw new Error("seedCatalog failed after retries due to concurrent catalog updates");
-}
-
-async function seedActiveStandard(
-  request: APIRequestContext,
-  standardId: string,
-  name: string,
-  testItems: TestItemSeed[],
-): Promise<string> {
-  const created = await request.post("/api/standards");
-  expect(created.ok()).toBeTruthy();
-  const draft = (await created.json()) as { standard_version_id: string };
-  const updated = await request.put(`/api/standards/${draft.standard_version_id}`, {
-    data: {
-      name,
-      standard_id: standardId,
-      version: "1.0",
-      release_date: "2026-01-15",
-      doc_moda_no: "數位韌性字第1155000517號",
-      doc_motc_no: "交航字第11500099111號",
-      chapters: [
-        {
-          chapter_id: "6",
-          name: "無人機系統",
-          test_items: testItems,
-        },
-      ],
-    },
-  });
-  expect(updated.ok()).toBeTruthy();
-  const activated = await request.post(`/api/standards/${draft.standard_version_id}/activate`);
-  expect(activated.ok()).toBeTruthy();
-  return draft.standard_version_id;
-}
-
-async function createProject(
-  request: APIRequestContext,
-  standardVersionId: string,
-  name: string,
-): Promise<string> {
-  const parent = path.join(parentRoot, "projects");
-  await fs.mkdir(parent, { recursive: true });
-  const created = await request.post("/api/projects", {
-    data: {
-      name,
-      parent_path: parent,
-      standard_version_id: standardVersionId,
-      chapter_ids: ["6"],
-      values: {},
-    },
-  });
-  expect(created.ok()).toBeTruthy();
-  const body = (await created.json()) as { path: string };
-  const opened = await request.post("/api/projects/open", { data: { path: body.path } });
-  expect(opened.ok()).toBeTruthy();
-  return body.path;
-}
+const projectsRoot = path.join(parentRoot, "projects");
 
 async function addProjectTool(
   request: APIRequestContext,
@@ -185,11 +49,6 @@ async function addProjectTool(
     data: { path: projectPath, test_item_id: testItemId, name: "Wireshark", version: "4.4.5" },
   });
   expect(response.ok()).toBeTruthy();
-}
-
-async function gotoWorkspace(page: Page, projectPath: string): Promise<void> {
-  await page.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
-  await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
 }
 
 function mainNav(page: Page): Locator {
@@ -491,7 +350,14 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   //（各 viewport 的覆蓋行為由 project-workspace-layout.spec.ts 驗證）。
   await page.setViewportSize({ width: 1920, height: 1080 });
 
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-formal-tracer",
@@ -508,7 +374,12 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "正式檢測垂直專案");
+  const projectPath = await createProject(
+    request,
+    standardVersionId,
+    projectsRoot,
+    "正式檢測垂直專案",
+  );
   await addProjectTool(request, projectPath, "6.1.1");
 
   await gotoWorkspace(page, projectPath);
@@ -784,7 +655,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await openMenu(page).getByText("新增通過結果", { exact: true }).click();
   const passResult = resultNode(page, "通過");
   await expect(passResult).toHaveCount(1);
-  await expectCardBackground(passResult, "rgb(237, 249, 246)");
+  await expectCardBackground(passResult, "rgb(230, 244, 234)");
   await fitCanvas(page);
   const passText = passResult.getByLabel("結果敘述");
   await saveAfter(page, async () => {
@@ -995,7 +866,14 @@ test("正式流程涵蓋 UAV／GCS 分開測項與共同作業案例並更新進
   // 與上一個測試相同：以寬版視窗讓素材面板常駐，畫布內容完整可見。
   await page.setViewportSize({ width: 1920, height: 1080 });
 
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-formal-joint",
@@ -1012,7 +890,12 @@ test("正式流程涵蓋 UAV／GCS 分開測項與共同作業案例並更新進
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "正式共同作業專案");
+  const projectPath = await createProject(
+    request,
+    standardVersionId,
+    projectsRoot,
+    "正式共同作業專案",
+  );
   await addProjectTool(request, projectPath, "6.1.2");
 
   await gotoWorkspace(page, projectPath);
@@ -1130,7 +1013,14 @@ test("正式流程涵蓋 UAV／GCS 分開測項與共同作業案例並更新進
 test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移與群組移動", async ({ page, request }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 1600, height: 900 });
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-canvas-adaptive",
@@ -1147,7 +1037,12 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "自適應畫布專案");
+  const projectPath = await createProject(
+    request,
+    standardVersionId,
+    projectsRoot,
+    "自適應畫布專案",
+  );
   await addProjectTool(request, projectPath, "6.1.1");
 
   await gotoWorkspace(page, projectPath);
@@ -1630,7 +1525,14 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
 test("自動排列後同層頂端對齊、判斷選項順序不變且節點不重疊（票 23）", async ({ page, request }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 1600, height: 900 });
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-auto-layout",
@@ -1647,7 +1549,7 @@ test("自動排列後同層頂端對齊、判斷選項順序不變且節點不�
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "自動排列專案");
+  const projectPath = await createProject(request, standardVersionId, projectsRoot, "自動排列專案");
 
   await gotoWorkspace(page, projectPath);
   await gotoSection(page, "檢測作業");
@@ -1768,7 +1670,14 @@ test("自動排列後同層頂端對齊、判斷選項順序不變且節點不�
 test("節點動作列間隙可開始拖曳，按鈕本身仍執行操作", async ({ page, request }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1600, height: 900 });
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-canvas-drag-gap",
@@ -1785,7 +1694,12 @@ test("節點動作列間隙可開始拖曳，按鈕本身仍執行操作", async
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "動作列拖曳間隙專案");
+  const projectPath = await createProject(
+    request,
+    standardVersionId,
+    projectsRoot,
+    "動作列拖曳間隙專案",
+  );
 
   await gotoWorkspace(page, projectPath);
   await gotoSection(page, "檢測作業");
@@ -1861,7 +1775,14 @@ test("節點動作列間隙可開始拖曳，按鈕本身仍執行操作", async
 test("節點只保留左進右出連接點，舊上下連線仍顯示並在保存後正規化", async ({ page, request }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1600, height: 900 });
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(request, "e2e-handles", "E2E 連接點規範", [
     {
       test_item_id: "6.1.1",
@@ -1873,7 +1794,7 @@ test("節點只保留左進右出連接點，舊上下連線仍顯示並在保�
       criteria_logic: "AND",
     },
   ]);
-  const projectPath = await createProject(request, standardVersionId, "連接點專案");
+  const projectPath = await createProject(request, standardVersionId, projectsRoot, "連接點專案");
 
   // 以正式命令建立兩個節點與一條連線，再把連線改成舊版上／下連接點，
   // 模擬升級前已保存的資料。
@@ -2054,7 +1975,14 @@ test("節點只保留左進右出連接點，舊上下連線仍顯示並在保�
 test("已連線的結果節點可直接刪除並以一次復原還原節點與連線", async ({ page, request }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1600, height: 900 });
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-result-delete",
@@ -2071,7 +1999,12 @@ test("已連線的結果節點可直接刪除並以一次復原還原節點與�
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "結果節點刪除專案");
+  const projectPath = await createProject(
+    request,
+    standardVersionId,
+    projectsRoot,
+    "結果節點刪除專案",
+  );
 
   // 以正式命令預先建立已連線的結果節點，讓瀏覽器流程從已保存結構開始，
   // 不依賴下拉選單時序；刪除與復原仍全部走畫布 UI。
@@ -2179,7 +2112,14 @@ test("已連線的結果節點可直接刪除並以一次復原還原節點與�
 test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文字", async ({ page, request }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 1600, height: 900 });
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-delete-key",
@@ -2196,7 +2136,12 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "Delete 鍵專案");
+  const projectPath = await createProject(
+    request,
+    standardVersionId,
+    projectsRoot,
+    "Delete 鍵專案",
+  );
 
   // 以正式命令建立已儲存的結構，讓瀏覽器流程從穩定狀態開始。
   const workCommand = { path: projectPath, test_item_id: "6.1.1", target: "UAV" };
@@ -2461,7 +2406,14 @@ test("選取節點與連線後按 Delete 刪除，文字焦點期間只編輯文
 test("節點拖曳右下角調整寬度並保存，判定節點也可調寬並保留", async ({ page, request }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1600, height: 900 });
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-canvas-node-width",
@@ -2487,7 +2439,7 @@ test("節點拖曳右下角調整寬度並保存，判定節點也可調寬並�
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "節點寬度專案");
+  const projectPath = await createProject(request, standardVersionId, projectsRoot, "節點寬度專案");
 
   const operationNode = () =>
     page.locator(".react-flow__node:has(.inspection-canvas-node--operation)");
@@ -2640,7 +2592,14 @@ test("管理欄位面板列出情境專用欄位，可改名、改值與刪除�
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1920, height: 1080 });
 
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-scenario-fields-panel",
@@ -2657,7 +2616,12 @@ test("管理欄位面板列出情境專用欄位，可改名、改值與刪除�
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "情境欄位面板專案");
+  const projectPath = await createProject(
+    request,
+    standardVersionId,
+    projectsRoot,
+    "情境欄位面板專案",
+  );
 
   await gotoWorkspace(page, projectPath);
   await gotoSection(page, "檢測作業");
@@ -2755,7 +2719,14 @@ test("管理欄位面板列出情境專用欄位，可改名、改值與刪除�
 test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換行", async ({ page, request }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1600, height: 900 });
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-figure-header",
@@ -2772,7 +2743,7 @@ test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換�
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "圖組標題專案");
+  const projectPath = await createProject(request, standardVersionId, projectsRoot, "圖組標題專案");
   await gotoWorkspace(page, projectPath);
   await gotoSection(page, "檢測作業");
   await openWorkItem(page, "機體盤查");
@@ -3024,7 +2995,14 @@ test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換�
 test("已建立的連線避開卡片並留在情境框內容區（票 02）", async ({ page, request }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-canvas-routing",
@@ -3041,7 +3019,7 @@ test("已建立的連線避開卡片並留在情境框內容區（票 02）", as
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "連線繞線專案");
+  const projectPath = await createProject(request, standardVersionId, projectsRoot, "連線繞線專案");
 
   // 入口與結果之間放一張沒有連接的操作卡片：直線會穿過它，繞線必須避開。
   const saved = await request.put("/api/inspection-work/work", {
@@ -3191,7 +3169,14 @@ test("已建立的連線避開卡片並留在情境框內容區（票 02）", as
 test("自動排列結果欄後變長的結果連線不穿過卡片（票 03）", async ({ page, request }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await seedCatalog(request);
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
   const standardVersionId = await seedActiveStandard(
     request,
     "e2e-result-column-routing",
@@ -3208,7 +3193,12 @@ test("自動排列結果欄後變長的結果連線不穿過卡片（票 03）",
       },
     ],
   );
-  const projectPath = await createProject(request, standardVersionId, "結果欄連線專案");
+  const projectPath = await createProject(
+    request,
+    standardVersionId,
+    projectsRoot,
+    "結果欄連線專案",
+  );
 
   // 短分支直接接結果、長分支多一個操作：排列後短分支結果會被拉到最後一欄，
   // 這條變長的連線必須繞過長分支的操作卡片。
