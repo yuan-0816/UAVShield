@@ -60,8 +60,8 @@ import {
   NODE_WIDTH_MIN,
   nodeSize,
   nodeWidth,
-  outerEdgeGeometryKey,
   participatingScenarios,
+  rectGeometryKey,
   scenarioColumnShift,
   scenarioNodeRect,
   SCENARIO_CONTENT_TOP,
@@ -76,8 +76,11 @@ import {
 import {
   orthogonalPathData,
   routeOrthogonalPath,
+  routeOrthogonalPaths,
   routePathMidpoint,
+  type OrthogonalRouteRequest,
   type RouteBounds,
+  type RoutePoint,
   type RouteRect,
   type RouteSide,
 } from "./inspectionCanvasRouting";
@@ -251,7 +254,7 @@ type CanvasFlowNode =
   | FinalFlowNode
   | AddEntryFlowNode;
 
-/** One obstacle a committed route must keep 8px away from. */
+/** One obstacle a committed route must keep 16px away from. */
 type RouteObstacle = { id: string; rect: RouteRect };
 
 type ScenarioEdgeData = {
@@ -266,7 +269,15 @@ type ScenarioEdgeData = {
   targetPoint?: CanvasPoint;
   sourceSide?: RouteSide;
   targetSide?: RouteSide;
+  /** Precomputed multi-edge route, so every edge agrees on its lane. */
+  routePoints?: RoutePoint[];
 };
+
+/** Content key of a route, used to keep unchanged edges on their old data object. */
+function routePointsKey(points: readonly RoutePoint[] | undefined): string {
+  if (points === undefined) return "";
+  return points.map((point) => `${point.x},${point.y}`).join(";");
+}
 type ScenarioFlowEdge = Edge<ScenarioEdgeData, "scenarioFlow">;
 
 const ARROW_MARKER = { type: MarkerType.ArrowClosed } as const;
@@ -1220,7 +1231,10 @@ function ScenarioEdge({
   data,
 }: EdgeProps<ScenarioFlowEdge>) {
   const { t } = useTranslation();
-  const route = useMemo(() => {
+  const routePoints = useMemo<RoutePoint[]>(() => {
+    if (data?.routePoints !== undefined) {
+      return data.routePoints;
+    }
     const candidates = data?.obstacleRects ?? [];
     const sourceCard = candidates.find((entry) => entry.id === source)?.rect;
     const targetCard = candidates.find((entry) => entry.id === target)?.rect;
@@ -1240,10 +1254,10 @@ function ScenarioEdge({
       },
       obstacles,
       bounds: data?.bounds,
-    });
+    }).points;
   }, [data, source, sourcePosition, sourceX, sourceY, target, targetPosition, targetX, targetY]);
-  const path = orthogonalPathData(route.points);
-  const midpoint = routePathMidpoint(route.points);
+  const path = orthogonalPathData(routePoints);
+  const midpoint = routePathMidpoint(routePoints);
   const labelX = midpoint.x;
   const labelY = midpoint.y;
   return (
@@ -1505,7 +1519,11 @@ function CanvasFlow({
     setShiftState({ signature: structureSignature, left: next.left });
   };
   const [routeBoundsCache] = useState(
-    () => new Map<string, { signature: string; right: number; bottom: number }>(),
+    () =>
+      new Map<
+        string,
+        { signature: string; right: number; bottom: number; routes: Map<string, RoutePoint[]> }
+      >(),
   );
   const layout = useMemo(
     () =>
@@ -1526,11 +1544,20 @@ function CanvasFlow({
           obstacleRects: RouteObstacle[];
           bounds: RouteBounds;
           entries: Map<string, CanvasHandleNode>;
+          routes: Map<string, RoutePoint[]>;
         }
       >(),
   );
   const [outerRoutingCache] = useState(
-    () => new Map<string, { signature: string; obstacleRects: RouteObstacle[] }>(),
+    () =>
+      new Map<
+        string,
+        {
+          signature: string;
+          obstacleRects: RouteObstacle[];
+          routes: Map<string, RoutePoint[]>;
+        }
+      >(),
   );
   const [edgeDataCache] = useState(
     () => new Map<string, { key: string; data: ScenarioEdgeData }>(),
@@ -2582,6 +2609,7 @@ function CanvasFlow({
       obstacleRects: RouteObstacle[];
       bounds: RouteBounds;
       entries: Map<string, CanvasHandleNode>;
+      routes: Map<string, RoutePoint[]>;
     } | null => {
       const scenarioId = scenario.scenario_id;
       const origin = layout.scenarios[scenarioId];
@@ -2623,11 +2651,25 @@ function CanvasFlow({
         right: origin.x + size.width - CANVAS_LAYOUT.routeContentLeft,
         bottom: origin.y + size.height - CANVAS_LAYOUT.routeContentLeft,
       };
+      const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
+      // Layout already routed this frame to size it; translate those frame-relative
+      // points instead of running the same multi-edge pass a second time.
+      const routes = new Map<string, RoutePoint[]>();
+      const relativeRoutes = layout.scenarioRoutes[scenarioId];
+      if (relativeRoutes !== undefined) {
+        for (const [connectionId, points] of relativeRoutes) {
+          routes.set(
+            connectionId,
+            points.map((point) => ({ x: origin.x + point.x, y: origin.y + point.y })),
+          );
+        }
+      }
       const value = {
         signature,
         obstacleRects,
         bounds,
-        entries: new Map(entries.map((entry) => [entry.id, entry])),
+        entries: entriesById,
+        routes,
       };
       scenarioRoutingCache.set(scenarioId, value);
       return value;
@@ -2691,20 +2733,51 @@ function CanvasFlow({
       id: entry.id,
       rect: scenarioNodeRect(entry),
     }));
-    const outerRoutingFor = (edge: {
-      id: string;
-      source: string;
-      target: string;
-    }): { signature: string; obstacleRects: RouteObstacle[] } => {
-      const signature = outerEdgeGeometryKey(edge, frameRects, stepRects, systemRects);
-      const cached = outerRoutingCache.get(edge.id);
-      if (cached !== undefined && cached.signature === signature) {
-        return cached;
+    const outerEdges = buildCanvasEdges(structure);
+    const outerSignature = [
+      ...Object.keys(stepRects)
+        .sort()
+        .map((id) => rectGeometryKey(id, stepRects[id]!)),
+      ...Object.keys(frameRects)
+        .sort()
+        .map((id) => rectGeometryKey(id, frameRects[id]!)),
+      ...Object.keys(systemRects)
+        .sort()
+        .map((id) => rectGeometryKey(id, systemRects[id]!)),
+      ...outerEdges.map((edge) => `${edge.id}:${edge.source}>${edge.target}`),
+    ].join("|");
+    const cachedOuter = outerRoutingCache.get("outer");
+    let outerRoutes: Map<string, RoutePoint[]>;
+    let outerObstacleRects = outerObstacles;
+    if (cachedOuter !== undefined && cachedOuter.signature === outerSignature) {
+      outerRoutes = cachedOuter.routes;
+      outerObstacleRects = cachedOuter.obstacleRects;
+    } else {
+      const requests: OrthogonalRouteRequest[] = [];
+      for (const edge of outerEdges) {
+        const sourceNode = nodeById.get(edge.source);
+        const targetNode = nodeById.get(edge.target);
+        if (sourceNode === undefined || targetNode === undefined) {
+          continue;
+        }
+        requests.push({
+          id: edge.id,
+          source: { point: canvasHandlePoint(sourceNode, "right"), side: "right" },
+          target: { point: canvasHandlePoint(targetNode, "left"), side: "left" },
+          obstacles: outerObstacles
+            .filter((entry) => entry.id !== edge.source && entry.id !== edge.target)
+            .map((entry) => entry.rect),
+        });
       }
-      const value = { signature, obstacleRects: outerObstacles };
-      outerRoutingCache.set(edge.id, value);
-      return value;
-    };
+      outerRoutes = new Map(
+        routeOrthogonalPaths(requests).map((route) => [route.id, route.points] as const),
+      );
+      outerRoutingCache.set("outer", {
+        signature: outerSignature,
+        obstacleRects: outerObstacleRects,
+        routes: outerRoutes,
+      });
+    }
 
     const edgeDataFor = (
       edgeId: string,
@@ -2731,17 +2804,28 @@ function CanvasFlow({
       nextEdges.push(candidate);
     };
 
-    for (const edge of buildCanvasEdges(structure)) {
-      const routing = outerRoutingFor(edge);
+    for (const edge of outerEdges) {
       const sourceNode = nodeById.get(edge.source);
       const targetNode = nodeById.get(edge.target);
-      const data = edgeDataFor(`outer:${edge.id}`, routing.signature, () => ({
-        obstacleRects: routing.obstacleRects,
-        sourcePoint: sourceNode === undefined ? undefined : canvasHandlePoint(sourceNode, "right"),
-        targetPoint: targetNode === undefined ? undefined : canvasHandlePoint(targetNode, "left"),
-        sourceSide: "right",
-        targetSide: "left",
-      }));
+      const sourcePoint =
+        sourceNode === undefined ? undefined : canvasHandlePoint(sourceNode, "right");
+      const targetPoint =
+        targetNode === undefined ? undefined : canvasHandlePoint(targetNode, "left");
+      const routePoints = outerRoutes.get(edge.id);
+      const data = edgeDataFor(
+        `outer:${edge.id}`,
+        routePoints === undefined
+          ? `fallback:${sourcePoint?.x},${sourcePoint?.y},${targetPoint?.x},${targetPoint?.y}`
+          : routePointsKey(routePoints),
+        () => ({
+          obstacleRects: outerObstacleRects,
+          sourcePoint,
+          targetPoint,
+          sourceSide: "right",
+          targetSide: "left",
+          routePoints,
+        }),
+      );
       pushEdge({
         id: edge.id,
         source: edge.source,
@@ -2770,9 +2854,10 @@ function CanvasFlow({
           : null;
         const sourceEntry = routing.entries.get(edge.source);
         const targetEntry = routing.entries.get(edge.target);
+        const routePoints = routing.routes.get(id);
         const data = edgeDataFor(
           id,
-          `${routing.signature}|${hasProblem ? "problem" : "ok"}`,
+          `${routePoints === undefined ? routing.signature : routePointsKey(routePoints)}|${hasProblem ? "problem" : "ok"}`,
           () => ({
             onDelete: () => deleteConnectionRef.current(scenarioId, id),
             hasProblem,
@@ -2786,6 +2871,7 @@ function CanvasFlow({
               targetEntry === undefined ? undefined : canvasHandlePoint(targetEntry, "left"),
             sourceSide: "right",
             targetSide: "left",
+            routePoints,
           }),
         );
         pushEdge({

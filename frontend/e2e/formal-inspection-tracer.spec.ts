@@ -3366,3 +3366,269 @@ test("自動排列結果欄後變長的結果連線不穿過卡片（票 03）",
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
 });
+
+test("多條已建立連線保持 16px 淨空、不共線且平行至少 8px（票 08）", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-canvas-lanes",
+    "E2E 連線分道規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, projectsRoot, "連線分道專案");
+
+  // 兩條分支共用同一個結果連線，途中再放一張沒有連接的卡片。
+  // 舊的獨立繞線會讓兩條線在相同高度重疊，而且只和卡片保持 8px。
+  const saved = await request.put("/api/inspection-work/work", {
+    data: {
+      path: projectPath,
+      test_item_id: "6.1.1",
+      target: "UAV",
+      expected_revision: 0,
+      note: "",
+      common_steps: [],
+      scenarios: [
+        {
+          scenario_id: "scenario-1",
+          name: "分道情境",
+          nodes: [
+            {
+              node_id: "entry",
+              kind: "operation",
+              text: "入口操作",
+              position: { x: 16, y: 64 },
+            },
+            {
+              node_id: "decision",
+              kind: "decision",
+              question: "要走哪一條分支？",
+              position: { x: 400, y: 64 },
+              options: [
+                { option_id: "opt-a", text: "分支 A" },
+                { option_id: "opt-b", text: "分支 B" },
+              ],
+            },
+            {
+              node_id: "op-a",
+              kind: "operation",
+              text: "分支 A 操作",
+              position: { x: 900, y: 64 },
+            },
+            {
+              node_id: "op-b",
+              kind: "operation",
+              text: "分支 B 操作",
+              position: { x: 900, y: 320 },
+            },
+            {
+              node_id: "blocker",
+              kind: "operation",
+              text: "沿途卡片",
+              position: { x: 1300, y: 180 },
+            },
+            {
+              node_id: "result",
+              kind: "result",
+              text: "檢查結果符合規範",
+              result_type: "pass",
+              position: { x: 1750, y: 190 },
+            },
+          ],
+          connections: [
+            {
+              connection_id: "conn-entry-decision",
+              source_node_id: "entry",
+              target_node_id: "decision",
+            },
+            {
+              connection_id: "conn-decision-a",
+              source_node_id: "decision",
+              source_option_id: "opt-a",
+              target_node_id: "op-a",
+            },
+            {
+              connection_id: "conn-decision-b",
+              source_node_id: "decision",
+              source_option_id: "opt-b",
+              target_node_id: "op-b",
+            },
+            {
+              connection_id: "conn-a-result",
+              source_node_id: "op-a",
+              target_node_id: "result",
+            },
+            {
+              connection_id: "conn-b-result",
+              source_node_id: "op-b",
+              target_node_id: "result",
+            },
+          ],
+          answers: { decision: "opt-a" },
+        },
+      ],
+    },
+  });
+  expect(saved.ok(), `save work failed: ${saved.status()} ${await saved.text()}`).toBeTruthy();
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+  await fitCanvas(page);
+  await expect(page.locator(".react-flow__node-operation")).toHaveCount(4);
+  await expect(page.locator(".react-flow__node-result")).toHaveCount(1);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(7);
+
+  const checked = await page.evaluate(() => {
+    const cards = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".react-flow__node-operation, .react-flow__node-decision, .react-flow__node-result, .react-flow__node-step",
+      ),
+    ].map((node) => {
+      const box = node.getBoundingClientRect();
+      return {
+        id: node.getAttribute("data-id"),
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+      };
+    });
+
+    type Segment = {
+      orientation: "horizontal" | "vertical";
+      coordinate: number;
+      start: number;
+      end: number;
+    };
+    const firstPath = document.querySelector<SVGPathElement>(".react-flow__edge-path");
+    const firstMatrix = firstPath === null ? null : firstPath.getScreenCTM();
+    const zoom = firstMatrix?.a ?? 1;
+    const edges = [...document.querySelectorAll<SVGPathElement>(".react-flow__edge-path")].map(
+      (path) => {
+        const id = path.closest(".react-flow__edge")?.getAttribute("data-id") ?? "";
+        const matrix = path.getScreenCTM();
+        if (matrix === null) {
+          throw new Error(`missing screen matrix ${id}`);
+        }
+        const length = path.getTotalLength();
+        const step = Math.max(0.5, length / 900);
+        const points: Array<{ x: number; y: number; along: number }> = [];
+        for (let along = 0; along <= length; along += step) {
+          const point = path.getPointAtLength(along);
+          const screen = new DOMPoint(point.x, point.y).matrixTransform(matrix);
+          points.push({ x: screen.x, y: screen.y, along });
+        }
+        const last = path.getPointAtLength(length);
+        const lastScreen = new DOMPoint(last.x, last.y).matrixTransform(matrix);
+        points.push({ x: lastScreen.x, y: lastScreen.y, along: length });
+        const segments: Segment[] = [];
+        for (let index = 1; index < points.length; index += 1) {
+          const from = points[index - 1]!;
+          const to = points[index]!;
+          if (Math.abs(from.y - to.y) <= 0.5) {
+            segments.push({
+              orientation: "horizontal",
+              coordinate: (from.y + to.y) / 2,
+              start: Math.min(from.x, to.x),
+              end: Math.max(from.x, to.x),
+            });
+          } else if (Math.abs(from.x - to.x) <= 0.5) {
+            segments.push({
+              orientation: "vertical",
+              coordinate: (from.x + to.x) / 2,
+              start: Math.min(from.y, to.y),
+              end: Math.max(from.y, to.y),
+            });
+          }
+        }
+        const first = points[0]!;
+        const ownCards = new Set(
+          cards
+            .filter(
+              (card) =>
+                (first.x >= card.x - 2 * zoom &&
+                  first.x <= card.x + card.width + 2 * zoom &&
+                  first.y >= card.y - 2 * zoom &&
+                  first.y <= card.y + card.height + 2 * zoom) ||
+                (lastScreen.x >= card.x - 2 * zoom &&
+                  lastScreen.x <= card.x + card.width + 2 * zoom &&
+                  lastScreen.y >= card.y - 2 * zoom &&
+                  lastScreen.y <= card.y + card.height + 2 * zoom),
+            )
+            .map((card) => card.id),
+        );
+        return { id, length, points, segments, ownCards };
+      },
+    );
+
+    const clearance = 15.5 * zoom;
+    const clearanceHits: Array<{ edge: string; card: string | null }> = [];
+    for (const edge of edges) {
+      for (const point of edge.points) {
+        if (point.along < 20 || point.along > edge.length - 20) continue;
+        for (const card of cards) {
+          if (edge.ownCards.has(card.id)) continue;
+          if (
+            point.x > card.x - clearance &&
+            point.x < card.x + card.width + clearance &&
+            point.y > card.y - clearance &&
+            point.y < card.y + card.height + clearance
+          ) {
+            clearanceHits.push({ edge: edge.id, card: card.id });
+          }
+        }
+      }
+    }
+
+    const minimumLane = 7.5 * zoom;
+    const minimumOverlap = 20 * zoom;
+    const laneHits: Array<{ first: string; second: string; distance: number; overlap: number }> =
+      [];
+    for (let firstIndex = 0; firstIndex < edges.length; firstIndex += 1) {
+      for (let secondIndex = firstIndex + 1; secondIndex < edges.length; secondIndex += 1) {
+        const first = edges[firstIndex]!;
+        const second = edges[secondIndex]!;
+        for (const a of first.segments) {
+          for (const b of second.segments) {
+            if (a.orientation !== b.orientation) continue;
+            const overlap = Math.min(a.end, b.end) - Math.max(a.start, b.start);
+            if (overlap <= minimumOverlap) continue;
+            const distance = Math.abs(a.coordinate - b.coordinate);
+            if (distance < minimumLane) {
+              laneHits.push({ first: first.id, second: second.id, distance, overlap });
+            }
+          }
+        }
+      }
+    }
+    return { clearanceHits, laneHits };
+  });
+
+  expect(
+    checked.clearanceHits,
+    `連線沒有保持 16px 淨空：${JSON.stringify(checked.clearanceHits.slice(0, 5))}`,
+  ).toEqual([]);
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});
