@@ -922,6 +922,63 @@ describe("檢測作業畫布操作與結果節點", () => {
     });
   });
 
+  it("操作、判斷與三種結果節點套用色調類別，其他節點維持原樣", async () => {
+    const api = mockInspectionApi();
+    api.server.common_steps = [{ node_id: "step-1", kind: "operation", text: "" }];
+    api.server.scenarios = [
+      {
+        scenario_id: "scenario-1",
+        name: "情境",
+        nodes: [
+          { node_id: "entry-1", kind: "operation", text: "" },
+          {
+            node_id: "decision-1",
+            kind: "decision",
+            text: "",
+            question: "是否通過？",
+            options: [
+              { option_id: "opt-1", text: "是" },
+              { option_id: "opt-2", text: "否" },
+            ],
+          },
+          { node_id: "result-pass", kind: "result", text: "", result_type: "pass" },
+          { node_id: "result-fail", kind: "result", text: "", result_type: "fail" },
+          { node_id: "result-na", kind: "result", text: "", result_type: "not_applicable" },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await waitFor(() => expect(nodeOf("result-na")).toBeInTheDocument());
+
+    const cardOf = (nodeId: string): HTMLElement => {
+      const card = nodeOf(nodeId).querySelector(".inspection-canvas-node");
+      if (!(card instanceof HTMLElement)) {
+        throw new Error(`card ${nodeId} not found`);
+      }
+      return card;
+    };
+
+    expect(cardOf("entry-1")).toHaveClass("inspection-canvas-node--tone-operation");
+    expect(cardOf("decision-1")).toHaveClass("inspection-canvas-node--tone-decision");
+    expect(cardOf("result-pass")).toHaveClass("inspection-canvas-node--tone-result-pass");
+    expect(cardOf("result-fail")).toHaveClass("inspection-canvas-node--tone-result-fail");
+    expect(cardOf("result-na")).toHaveClass("inspection-canvas-node--tone-result-not-applicable");
+
+    // 共用步驟、系統開始／完成與情境框不套用種類色調。
+    for (const selector of [
+      ".inspection-canvas-node--step",
+      ".inspection-canvas-node--start",
+      ".inspection-canvas-node--final",
+      ".inspection-canvas-scenario",
+    ]) {
+      const element = document.querySelector(selector);
+      expect(element).not.toBeNull();
+      expect(element?.className).not.toMatch(/inspection-canvas-node--tone-/);
+    }
+  });
+
   it("刪除有文字的節點先確認影響，空白節點直接刪除並接回前後流程", async () => {
     const api = mockInspectionApi();
     api.server.scenarios = [
