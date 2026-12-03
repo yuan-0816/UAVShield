@@ -302,15 +302,28 @@ async function expectHeaderMessage(page: Page, text: string): Promise<Locator> {
   return alert;
 }
 
+/** 節點表面可拖曳的起點：落在 8px 畫布內距的中點，並依目前縮放換算成螢幕像素。
+
+  固定像素的偏移在縮小後會越過內距、落進文字編輯器，變成選取文字而不是拖曳節點。 */
+async function nodeSurfacePoint(
+  page: Page,
+  box: { x: number; y: number },
+): Promise<{ x: number; y: number }> {
+  const zoom = (await canvasTransform(page)).zoom;
+  const inset = Math.max(1, Math.min(6, 4 * zoom));
+  return { x: box.x + inset, y: box.y + inset };
+}
+
 /** 從元素左上角的非互動內距拖曳，模擬檢測人員直接抓住節點表面。 */
 async function dragSurfaceBy(
   page: Page,
   box: { x: number; y: number },
   delta: { x: number; y: number },
 ): Promise<void> {
-  await page.mouse.move(box.x + 6, box.y + 6);
+  const point = await nodeSurfacePoint(page, box);
+  await page.mouse.move(point.x, point.y);
   await page.mouse.down();
-  await page.mouse.move(box.x + 6 + delta.x, box.y + 6 + delta.y, { steps: 12 });
+  await page.mouse.move(point.x + delta.x, point.y + delta.y, { steps: 12 });
   await page.mouse.up();
 }
 
@@ -1188,9 +1201,10 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   const startNode = page.locator(".react-flow__node:has(.inspection-canvas-node--start)");
   const startNodeBefore = await boxOf(startNode);
   const downSaved = saveRequest();
-  await page.mouse.move(upStart.x + 6, upStart.y + 6);
+  const downFrom = await nodeSurfacePoint(page, upStart);
+  await page.mouse.move(downFrom.x, downFrom.y);
   await page.mouse.down();
-  await page.mouse.move(upStart.x + 6, upStart.y + 6 + 120, { steps: 8 });
+  await page.mouse.move(downFrom.x, downFrom.y + 120, { steps: 8 });
   await page.waitForTimeout(200);
   const downDuring = await boxOf(operations.nth(0));
   expect(downDuring.y).toBeGreaterThan(upStart.y + 60);
@@ -1200,9 +1214,10 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
 
   const savedUp = saveRequest();
   const upFrom = await boxOf(operations.nth(0));
-  await page.mouse.move(upFrom.x + 6, upFrom.y + 6);
+  const upPoint = await nodeSurfacePoint(page, upFrom);
+  await page.mouse.move(upPoint.x, upPoint.y);
   await page.mouse.down();
-  await page.mouse.move(upFrom.x + 6, upFrom.y + 6 - 300, { steps: 16 });
+  await page.mouse.move(upPoint.x, upPoint.y - 300, { steps: 16 });
   const upDuring = await canvasTransform(page);
   expect(upDuring).toEqual(viewportBefore);
   await page.mouse.up();
@@ -1218,7 +1233,7 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   expect(Math.abs(startNodeAfter.y - startNodeBefore.y)).toBeLessThanOrEqual(2);
   expect(upNodeAfter.y - upFrameAfter.y).toBeGreaterThanOrEqual(64 * upZoom - 1);
   expect(upNodeAfter.y - upFrameAfter.y).toBeLessThanOrEqual(64 * upZoom + 1);
-  expect(upNodeAfter.y).toBeGreaterThan(upFrom.y + 6 - 300 + 20);
+  expect(upNodeAfter.y).toBeGreaterThan(upPoint.y - 300 + 20);
   expect(await canvasTransform(page)).toEqual(viewportBefore);
 
   // 票 19：拖曳靠近畫布上緣不得觸發自動平移。情境框空白屬於畫布空白，
