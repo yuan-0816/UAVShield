@@ -3632,3 +3632,213 @@ test("多條已建立連線保持 16px 淨空、不共線且平行至少 8px（�
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
 });
+
+test("連線交叉處保留可見斷口並在拖曳時即時更新（票 09）", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await seedCatalog(request, {
+    groupId: "e2e.formal.general",
+    groupName: "正式驗收一般",
+    fieldId: "e2e.formal.client",
+    fieldName: "正式驗收委託單位",
+    photoGroupId: "e2e.formal.photos",
+    requiredPhotoGroups: 1,
+  });
+  const standardVersionId = await seedActiveStandard(
+    request,
+    "e2e-canvas-crossing-gaps",
+    "E2E 連線交叉斷口規範",
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
+  const projectPath = await createProject(request, standardVersionId, projectsRoot, "交叉斷口專案");
+
+  // 選項 1 在上、選項 2 在下，但通過結果在下、未通過結果在上：
+  // 兩條分支的垂直順序交換，繞線後必定交叉。
+  const saved = await request.put("/api/inspection-work/work", {
+    data: {
+      path: projectPath,
+      test_item_id: "6.1.1",
+      target: "UAV",
+      expected_revision: 0,
+      note: "",
+      common_steps: [],
+      scenarios: [
+        {
+          scenario_id: "scenario-1",
+          name: "交叉情境",
+          nodes: [
+            {
+              node_id: "entry",
+              kind: "operation",
+              text: "入口操作",
+              position: { x: 16, y: 64 },
+            },
+            {
+              node_id: "decision",
+              kind: "decision",
+              question: "是否通過？",
+              position: { x: 400, y: 64 },
+              options: [
+                { option_id: "opt-a", text: "是" },
+                { option_id: "opt-b", text: "否" },
+              ],
+            },
+            {
+              node_id: "pass-result",
+              kind: "result",
+              text: "檢查結果符合規範",
+              result_type: "pass",
+              position: { x: 800, y: 420 },
+            },
+            {
+              node_id: "fail-result",
+              kind: "result",
+              text: "檢查結果不符合規範",
+              result_type: "fail",
+              position: { x: 800, y: 64 },
+            },
+          ],
+          connections: [
+            {
+              connection_id: "conn-entry-decision",
+              source_node_id: "entry",
+              target_node_id: "decision",
+            },
+            {
+              connection_id: "conn-option-a-pass",
+              source_node_id: "decision",
+              source_option_id: "opt-a",
+              target_node_id: "pass-result",
+            },
+            {
+              connection_id: "conn-option-b-fail",
+              source_node_id: "decision",
+              source_option_id: "opt-b",
+              target_node_id: "fail-result",
+            },
+          ],
+          answers: { decision: "opt-a" },
+        },
+      ],
+    },
+  });
+  expect(saved.ok(), `save work failed: ${saved.status()} ${await saved.text()}`).toBeTruthy();
+
+  await gotoWorkspace(page, projectPath);
+  await gotoSection(page, "檢測作業");
+  await openWorkItem(page, "機體盤查");
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+  await fitCanvas(page);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(5);
+  await page.waitForTimeout(300);
+
+  const sampleCrossings = () =>
+    page.evaluate(() => {
+      type Point = { x: number; y: number };
+      const distance = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.y - b.y);
+      const paths = [...document.querySelectorAll<SVGPathElement>(".react-flow__edge-path")].map(
+        (path) => {
+          const id = path.closest(".react-flow__edge")?.getAttribute("data-id") ?? "";
+          const d = path.getAttribute("d") ?? "";
+          const length = path.getTotalLength();
+          const points: Point[] = [];
+          const steps = 1400;
+          for (let step = 0; step <= steps; step += 1) {
+            const point = path.getPointAtLength((length * step) / steps);
+            points.push({ x: point.x, y: point.y });
+          }
+          // Each `M` starts a drawn subpath. A crossing gap is the jump between
+          // one subpath's endpoint and the next subpath's start.
+          const subpaths = d
+            .split("M")
+            .slice(1)
+            .map((chunk) => {
+              const numbers = (chunk.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+              return {
+                start: { x: numbers[0]!, y: numbers[1]! },
+                end: {
+                  x: numbers[numbers.length - 2]!,
+                  y: numbers[numbers.length - 1]!,
+                },
+              };
+            });
+          return { id, points, subpaths };
+        },
+      );
+      const gaps: Array<{
+        edgeId: string;
+        otherId: string;
+        midpoint: Point;
+        length: number;
+        nearestOther: number;
+        otherSubpaths: number;
+      }> = [];
+      for (const edge of paths) {
+        for (let index = 1; index < edge.subpaths.length; index += 1) {
+          const start = edge.subpaths[index - 1]!.end;
+          const end = edge.subpaths[index]!.start;
+          const length = distance(start, end);
+          // The 6px gap may be clipped at a bend, but a normal crossing keeps it.
+          if (length < 4 || length > 8) continue;
+          const midpoint = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+          for (const other of paths) {
+            if (other.id === edge.id) continue;
+            let nearestOther = Number.POSITIVE_INFINITY;
+            for (const point of other.points) {
+              nearestOther = Math.min(nearestOther, distance(point, midpoint));
+            }
+            // The unbroken line passes through the middle of the gap.
+            if (nearestOther <= 1.5) {
+              gaps.push({
+                edgeId: edge.id,
+                otherId: other.id,
+                midpoint,
+                length,
+                nearestOther,
+                otherSubpaths: other.subpaths.length,
+              });
+            }
+          }
+        }
+      }
+      return { gaps };
+    });
+
+  const initial = await sampleCrossings();
+  expect(initial.gaps.length, "交叉處沒有可見斷口").toBeGreaterThan(0);
+  // 斷口兩端相距約 6px（畫布單位），而且只有一條線斷開。
+  for (const gap of initial.gaps) {
+    expect(gap.length, "斷口長度約 6px").toBeGreaterThanOrEqual(5.5);
+    expect(gap.length, "斷口長度約 6px").toBeLessThanOrEqual(6.5);
+    expect(gap.otherSubpaths, "被穿過的線必須保持連續").toBe(1);
+  }
+
+  // 拖曳下方結果節點：交叉位置移動後，斷口仍必須即時存在。
+  const passResult = resultNode(page, "通過");
+  const beforeDrag = await boxOf(passResult);
+  const savedDrag = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 20_000 },
+  );
+  await dragSurfaceBy(page, beforeDrag, { x: 0, y: 80 });
+  await savedDrag;
+  await fitCanvas(page);
+  await page.waitForTimeout(300);
+
+  const afterDrag = await sampleCrossings();
+  expect(afterDrag.gaps.length, "拖曳後交叉處沒有即時斷口").toBeGreaterThan(0);
+
+  const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
+  expect(closed.ok()).toBeTruthy();
+});

@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  computeRouteCrossingGaps,
   orthogonalPathData,
+  orthogonalPathDataWithGaps,
   ROUTE_CONVERGENCE_RADIUS,
+  ROUTE_CROSSING_GAP,
   ROUTE_LANE_SEPARATION,
   routeOrthogonalPath,
   routeOrthogonalPaths,
+  routePathFragments,
   routePathMidpoint,
   type RouteBounds,
   type RoutePoint,
@@ -330,6 +334,194 @@ describe("連線直角繞線（票 02）", () => {
     const midpoint = routePathMidpoint(points);
     expect(midpoint.x).toBe(100);
     expect(midpoint.y).toBeCloseTo(50, 5);
+  });
+});
+
+function pointDistance(first: RoutePoint, second: RoutePoint): number {
+  return Math.hypot(first.x - second.x, first.y - second.y);
+}
+
+function polylineLength(points: RoutePoint[]): number {
+  let total = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    total += pointDistance(points[index - 1]!, points[index]!);
+  }
+  return total;
+}
+
+describe("連線交叉斷口（票 09）", () => {
+  const horizontal = {
+    id: "edge-a",
+    points: [
+      { x: 0, y: 100 },
+      { x: 200, y: 100 },
+    ],
+  };
+  const vertical = {
+    id: "edge-b",
+    points: [
+      { x: 100, y: 0 },
+      { x: 100, y: 200 },
+    ],
+  };
+
+  it("偵測垂直交叉並只在固定擁有者留下 6px 斷口", () => {
+    const gaps = computeRouteCrossingGaps([horizontal, vertical]);
+
+    expect(gaps).toHaveLength(1);
+    const gap = gaps[0]!;
+    expect(gap.edgeId).toBe("edge-b");
+    expect(gap.otherId).toBe("edge-a");
+    expect(gap.point).toEqual({ x: 100, y: 100 });
+    expect(pointDistance(gap.start, gap.end)).toBeCloseTo(ROUTE_CROSSING_GAP, 5);
+    // 斷口以交叉點為中心。
+    expect(pointDistance(gap.start, gap.point)).toBeCloseTo(ROUTE_CROSSING_GAP / 2, 5);
+    expect(pointDistance(gap.point, gap.end)).toBeCloseTo(ROUTE_CROSSING_GAP / 2, 5);
+  });
+
+  it("同一組輸入換順序仍得到相同擁有者與相同斷口", () => {
+    const first = computeRouteCrossingGaps([horizontal, vertical]);
+    const second = computeRouteCrossingGaps([vertical, horizontal]);
+
+    expect(second).toEqual(first);
+    expect(first.map((gap) => gap.edgeId)).toEqual(["edge-b"]);
+    const brokenEdges = new Set(first.map((gap) => gap.edgeId));
+    expect(brokenEdges.has("edge-a"), "另一條線必須保持連續").toBe(false);
+  });
+
+  it("同一組交叉不會重複產生相同斷口，且被穿過的線永不切開", () => {
+    const duplicate = {
+      id: "edge-c",
+      points: [
+        { x: 100, y: 0 },
+        { x: 100, y: 200 },
+      ],
+    };
+    const gaps = computeRouteCrossingGaps([horizontal, vertical, duplicate]);
+    const keys = gaps.map((gap) => `${gap.edgeId}|${gap.point.x}|${gap.point.y}`);
+
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(gaps.filter((gap) => gap.edgeId === "edge-b")).toHaveLength(1);
+    expect(gaps.filter((gap) => gap.edgeId === "edge-c")).toHaveLength(1);
+    expect(gaps.some((gap) => gap.edgeId === "edge-a")).toBe(false);
+    for (const gap of gaps) {
+      expect(pointDistance(gap.start, gap.end)).toBeCloseTo(ROUTE_CROSSING_GAP, 5);
+    }
+  });
+
+  it("共用起點或終點附近的匯集不畫斷口", () => {
+    // 兩條線都從 (0, 0) 出發，在 16px 匯集半徑內垂直交叉。
+    const sharedSource = [
+      {
+        id: "edge-a",
+        points: [
+          { x: 0, y: 0 },
+          { x: 0, y: 8 },
+          { x: 200, y: 8 },
+        ],
+      },
+      {
+        id: "edge-b",
+        points: [
+          { x: 0, y: 0 },
+          { x: 8, y: 0 },
+          { x: 8, y: 80 },
+        ],
+      },
+    ];
+
+    expect(computeRouteCrossingGaps(sharedSource)).toEqual([]);
+  });
+
+  it("共用端點但交叉點在匯集半徑外時仍留斷口", () => {
+    const routes = [
+      {
+        id: "edge-a",
+        points: [
+          { x: 0, y: 0 },
+          { x: 0, y: 8 },
+          { x: 200, y: 8 },
+        ],
+      },
+      {
+        id: "edge-b",
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 80 },
+        ],
+      },
+    ];
+    const gaps = computeRouteCrossingGaps(routes);
+
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]!.edgeId).toBe("edge-b");
+    expect(gaps[0]!.point).toEqual({ x: 100, y: 8 });
+  });
+
+  it("交叉點太靠近端點時不會切掉連接點或箭頭端", () => {
+    const nearStart = computeRouteCrossingGaps([
+      {
+        id: "edge-a",
+        points: [
+          { x: 0, y: 1 },
+          { x: 200, y: 1 },
+        ],
+      },
+      {
+        id: "edge-b",
+        points: [
+          { x: 100, y: 0 },
+          { x: 100, y: 2 },
+          { x: 200, y: 2 },
+        ],
+      },
+    ]);
+    const nearEnd = computeRouteCrossingGaps([
+      {
+        id: "edge-a",
+        points: [
+          { x: 0, y: 98 },
+          { x: 200, y: 98 },
+        ],
+      },
+      {
+        id: "edge-b",
+        points: [
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+        ],
+      },
+    ]);
+
+    expect(nearStart).toEqual([]);
+    expect(nearEnd).toEqual([]);
+  });
+
+  it("把擁有者切成兩段並保留原本線段長度，斷口長度為 6px", () => {
+    const gaps = computeRouteCrossingGaps([horizontal, vertical]);
+    const fragments = routePathFragments(vertical.points, gaps);
+
+    expect(fragments).toHaveLength(2);
+    expect(fragments[0]![0]).toEqual({ x: 100, y: 0 });
+    expect(fragments[0]![fragments[0]!.length - 1]).toEqual({ x: 100, y: 97 });
+    expect(fragments[1]![0]).toEqual({ x: 100, y: 103 });
+    expect(fragments[1]![fragments[1]!.length - 1]).toEqual({ x: 100, y: 200 });
+    const keptLength = fragments.reduce((total, fragment) => total + polylineLength(fragment), 0);
+    expect(keptLength).toBeCloseTo(200 - ROUTE_CROSSING_GAP, 5);
+    const firstEnd = fragments[0]![fragments[0]!.length - 1]!;
+    const secondStart = fragments[1]![0]!;
+    expect(pointDistance(firstEnd, secondStart)).toBeCloseTo(ROUTE_CROSSING_GAP, 5);
+  });
+
+  it("被穿過的線保持單一路徑，斷口擁有者輸出兩個子路徑", () => {
+    const gaps = computeRouteCrossingGaps([horizontal, vertical]);
+    const continuous = orthogonalPathDataWithGaps(horizontal.points, []);
+    const broken = orthogonalPathDataWithGaps(vertical.points, gaps);
+
+    expect(continuous.match(/M/g)).toHaveLength(1);
+    expect(broken.match(/M/g)).toHaveLength(2);
+    expect(continuous).toBe(orthogonalPathData(horizontal.points));
   });
 });
 

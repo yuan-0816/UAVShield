@@ -80,6 +80,9 @@ export const ROUTE_LANE_SEPARATION = 8;
 /** Overlap directly beside a shared source/target handle is allowed within this. */
 export const ROUTE_CONVERGENCE_RADIUS = 16;
 
+/** Visible break one committed line leaves at a crossing (ticket 09). */
+export const ROUTE_CROSSING_GAP = 6;
+
 const EPSILON = 0.01;
 const BEND_PENALTY = 24;
 const LANE_EPSILON = 0.001;
@@ -765,6 +768,285 @@ export function orthogonalPathData(points: RoutePoint[], radius = 12): string {
   const last = cleaned[cleaned.length - 1]!;
   data += ` L ${formatCoordinate(last.x)} ${formatCoordinate(last.y)}`;
   return data;
+}
+
+/** One committed route handed to the crossing pass. */
+export type CrossingRoute = { id: string; points: readonly RoutePoint[] };
+
+/** One visible break on the route that loses a crossing. */
+export type RouteCrossingGap = {
+  /** Route that is broken at this crossing. */
+  edgeId: string;
+  /** Route that stays continuous through the crossing. */
+  otherId: string;
+  /** Crossing point shared by both routes. */
+  point: RoutePoint;
+  /** Start of the removed span, earlier along the broken route. */
+  start: RoutePoint;
+  /** End of the removed span, later along the broken route. */
+  end: RoutePoint;
+};
+
+type RouteSegment = { from: RoutePoint; to: RoutePoint };
+
+function segmentsOfRoute(points: readonly RoutePoint[]): RouteSegment[] {
+  const segments: RouteSegment[] = [];
+  for (let index = 1; index < points.length; index += 1) {
+    const from = points[index - 1]!;
+    const to = points[index]!;
+    if (segmentProfile(from, to) !== null) {
+      segments.push({ from, to });
+    }
+  }
+  return segments;
+}
+
+function pointDistance(first: RoutePoint, second: RoutePoint): number {
+  return Math.hypot(first.x - second.x, first.y - second.y);
+}
+
+/** Proper perpendicular crossing of two orthogonal segments, else null.
+  Endpoint touches are not crossings: a bend merely meeting another line does not
+  read as the two passing over each other. */
+function properCrossing(first: RouteSegment, second: RouteSegment): RoutePoint | null {
+  const firstProfile = segmentProfile(first.from, first.to);
+  const secondProfile = segmentProfile(second.from, second.to);
+  if (firstProfile === null || secondProfile === null) {
+    return null;
+  }
+  if (firstProfile.orientation === secondProfile.orientation) {
+    return null;
+  }
+  const horizontal = firstProfile.orientation === "horizontal" ? firstProfile : secondProfile;
+  const vertical = firstProfile.orientation === "vertical" ? firstProfile : secondProfile;
+  const x = vertical.coordinate;
+  const y = horizontal.coordinate;
+  if (x <= horizontal.start + EPSILON || x >= horizontal.end - EPSILON) {
+    return null;
+  }
+  if (y <= vertical.start + EPSILON || y >= vertical.end - EPSILON) {
+    return null;
+  }
+  return { x, y };
+}
+
+function sharedAnchors(first: CrossingRoute, second: CrossingRoute): RoutePoint[] {
+  const anchors: RoutePoint[] = [];
+  const firstSource = first.points[0];
+  const secondSource = second.points[0];
+  if (
+    firstSource !== undefined &&
+    secondSource !== undefined &&
+    samePoint(firstSource, secondSource)
+  ) {
+    anchors.push(firstSource);
+  }
+  const firstTarget = first.points[first.points.length - 1];
+  const secondTarget = second.points[second.points.length - 1];
+  if (
+    firstTarget !== undefined &&
+    secondTarget !== undefined &&
+    samePoint(firstTarget, secondTarget)
+  ) {
+    anchors.push(firstTarget);
+  }
+  return anchors;
+}
+
+function pointAlongSegment(
+  from: RoutePoint,
+  to: RoutePoint,
+  distanceFromStart: number,
+): RoutePoint {
+  const length = pointDistance(from, to);
+  if (length <= EPSILON) {
+    return { x: from.x, y: from.y };
+  }
+  const ratio = Math.min(1, Math.max(0, distanceFromStart / length));
+  return {
+    x: from.x + (to.x - from.x) * ratio,
+    y: from.y + (to.y - from.y) * ratio,
+  };
+}
+
+/** Removed span centred on a crossing, clamped to the owned segment. */
+function gapSpan(
+  segment: RouteSegment,
+  crossing: RoutePoint,
+): { start: RoutePoint; end: RoutePoint } {
+  const offset = pointDistance(segment.from, crossing);
+  const half = ROUTE_CROSSING_GAP / 2;
+  return {
+    start: pointAlongSegment(segment.from, segment.to, offset - half),
+    end: pointAlongSegment(segment.from, segment.to, offset + half),
+  };
+}
+
+/** Find every proper crossing and assign its gap to one route deterministically.
+
+  Routes are ordered by id, so swapping input order never changes which line
+  breaks. The larger id loses the crossing and the other line stays continuous.
+  Crossings within {@link ROUTE_CONVERGENCE_RADIUS} of a shared source or target
+  anchor are left whole so converging branches still meet at their handle.
+  */
+export function computeRouteCrossingGaps(routes: readonly CrossingRoute[]): RouteCrossingGap[] {
+  const ordered = routes
+    .filter((route) => route.points.length >= 2)
+    .sort((first, second) => (first.id < second.id ? -1 : first.id > second.id ? 1 : 0));
+  const gaps: RouteCrossingGap[] = [];
+  const seen = new Set<string>();
+  for (let firstIndex = 0; firstIndex < ordered.length; firstIndex += 1) {
+    const first = ordered[firstIndex]!;
+    for (let secondIndex = firstIndex + 1; secondIndex < ordered.length; secondIndex += 1) {
+      const second = ordered[secondIndex]!;
+      if (first.id === second.id) {
+        continue;
+      }
+      const anchors = sharedAnchors(first, second);
+      const firstSegments = segmentsOfRoute(first.points);
+      const secondSegments = segmentsOfRoute(second.points);
+      for (const firstSegment of firstSegments) {
+        for (const secondSegment of secondSegments) {
+          const crossing = properCrossing(firstSegment, secondSegment);
+          if (crossing === null) {
+            continue;
+          }
+          if (
+            anchors.some(
+              (anchor) => pointDistance(anchor, crossing) <= ROUTE_CONVERGENCE_RADIUS + EPSILON,
+            )
+          ) {
+            continue;
+          }
+          // Never cut the source or target stub itself: the arrow and the
+          // handle attachment must survive even for a very short first/last
+          // segment.
+          const ownerStart = second.points[0]!;
+          const ownerEnd = second.points[second.points.length - 1]!;
+          const halfGap = ROUTE_CROSSING_GAP / 2;
+          if (
+            pointDistance(ownerStart, crossing) < halfGap - EPSILON ||
+            pointDistance(ownerEnd, crossing) < halfGap - EPSILON
+          ) {
+            continue;
+          }
+          const key = `${second.id}|${crossing.x}|${crossing.y}`;
+          if (seen.has(key)) {
+            continue;
+          }
+          const span = gapSpan(secondSegment, crossing);
+          if (pointDistance(span.start, span.end) <= EPSILON) {
+            continue;
+          }
+          seen.add(key);
+          gaps.push({
+            edgeId: second.id,
+            otherId: first.id,
+            point: crossing,
+            start: span.start,
+            end: span.end,
+          });
+        }
+      }
+    }
+  }
+  return gaps;
+}
+
+/** Whether a gap span lies on one route segment, matched by geometry. */
+function gapOnSegment(
+  segment: RouteSegment,
+  gap: Pick<RouteCrossingGap, "start" | "end">,
+): { start: number; end: number } | null {
+  const profile = segmentProfile(segment.from, segment.to);
+  if (profile === null) {
+    return null;
+  }
+  const contains = (point: RoutePoint): boolean => {
+    if (profile.orientation === "horizontal") {
+      return (
+        Math.abs(point.y - profile.coordinate) <= EPSILON &&
+        point.x >= profile.start - EPSILON &&
+        point.x <= profile.end + EPSILON
+      );
+    }
+    return (
+      Math.abs(point.x - profile.coordinate) <= EPSILON &&
+      point.y >= profile.start - EPSILON &&
+      point.y <= profile.end + EPSILON
+    );
+  };
+  if (!contains(gap.start) || !contains(gap.end)) {
+    return null;
+  }
+  const first = pointDistance(segment.from, gap.start);
+  const second = pointDistance(segment.from, gap.end);
+  return { start: Math.min(first, second), end: Math.max(first, second) };
+}
+
+/** Split a route polyline into the fragments left after its gaps.
+
+  Consecutive kept segments stay in one fragment, so rounded corners survive
+  everywhere except the two ends of a gap. Gaps for other routes are ignored.
+  */
+export function routePathFragments(
+  points: readonly RoutePoint[],
+  gaps: readonly Pick<RouteCrossingGap, "start" | "end">[],
+): RoutePoint[][] {
+  if (points.length < 2) {
+    return points.length === 1 ? [[points[0]!]] : [];
+  }
+  const fragments: RoutePoint[][] = [];
+  let active: RoutePoint[] = [points[0]!];
+  for (let index = 1; index < points.length; index += 1) {
+    const segment = { from: points[index - 1]!, to: points[index]! };
+    const length = pointDistance(segment.from, segment.to);
+    if (length <= EPSILON) {
+      continue;
+    }
+    const intervals = gaps
+      .map((gap) => gapOnSegment(segment, gap))
+      .filter((interval): interval is { start: number; end: number } => interval !== null)
+      .sort((first, second) => first.start - second.start);
+    let cursor = 0;
+    for (const interval of intervals) {
+      if (interval.end <= cursor + EPSILON) {
+        continue;
+      }
+      const start = Math.max(0, interval.start);
+      const end = Math.min(length, interval.end);
+      if (start > cursor + EPSILON) {
+        active.push(pointAlongSegment(segment.from, segment.to, start));
+      }
+      if (active.length >= 2) {
+        fragments.push(active);
+      }
+      active = [];
+      cursor = Math.max(cursor, end);
+    }
+    if (cursor < length - EPSILON) {
+      if (active.length === 0) {
+        active = [pointAlongSegment(segment.from, segment.to, cursor)];
+      }
+      active.push(segment.to);
+    }
+  }
+  if (active.length >= 2) {
+    fragments.push(active);
+  }
+  return fragments;
+}
+
+/** Render a route as several subpaths by cutting its crossing gaps. */
+export function orthogonalPathDataWithGaps(
+  points: readonly RoutePoint[],
+  gaps: readonly Pick<RouteCrossingGap, "start" | "end">[],
+  radius = 12,
+): string {
+  return routePathFragments(points, gaps)
+    .map((fragment) => orthogonalPathData(fragment, radius))
+    .filter((data) => data !== "")
+    .join(" ");
 }
 
 /** Point halfway along the route polyline, used for labels and badges. */
