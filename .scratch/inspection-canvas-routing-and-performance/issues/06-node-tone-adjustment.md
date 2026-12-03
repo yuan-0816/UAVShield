@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 操作節點底色回到原本的中性灰 `#f6f8fa`（`rgb(246, 248, 250)`）。
 - [ ] 判斷節點底色改為較柔和的淡 amber `#f2e4d2`（`rgb(242, 228, 210)`），比原本的 `#fff4e5` 不刺眼，且與操作節點及結果色調有明顯區分。
@@ -89,3 +89,6 @@ npx playwright test e2e/formal-inspection-tracer.spec.ts
 
 - 紅燈階段只直接觀察到操作節點斷言失敗；判斷節點斷言在同一條測試較後段，舊實作下未執行到。判斷節點新色值由完整綠燈 E2E 的 computed background 斷言確認。
 - jsdom 的 `getComputedStyle` 不解析 CSS `var()`，因此色調實際套用仍以瀏覽器 E2E 的 computed background 為準。
+## Comments
+
+2026-12-03：合併並驗證通過（整合分支 423155c；styles 19 passed、node tone 3 passed、canvas 53 passed、tracer E2E 13 passed；操作 rgb(246,248,250)、判斷 rgb(242,228,210)）。標為 resolved。
