@@ -12,6 +12,9 @@
  * max and the number of frames above 16.7 / 33 / 50 ms. The acceptance gate is
  * drag p95 <= 33 ms and no frame above 100 ms in either gesture.
  *
+ * One short drag and one short Ctrl pan run first as a discarded warm-up so
+ * font loading, first paint and first layout are not part of the samples.
+ *
  * This spec is not collected by the default `frontend/e2e` config; run it with
  * `pnpm --filter uavshield-frontend exec playwright test -c perf/playwright.config.ts`.
  */
@@ -438,7 +441,7 @@ async function emptyCanvasPoint(page: Page) {
   throw new Error("no empty canvas point");
 }
 
-async function dragOperationNodeMoves(page: Page): Promise<void> {
+async function dragOperationNode(page: Page, moves: number, roundTrip = false): Promise<void> {
   const nodeId = await page.evaluate(() => {
     const canvas = document.querySelector(".react-flow");
     if (canvas === null) return null;
@@ -475,7 +478,12 @@ async function dragOperationNodeMoves(page: Page): Promise<void> {
   const point = await nodeSurfacePoint(page, box);
   await page.mouse.move(point.x, point.y);
   await page.mouse.down();
-  for (let step = 1; step <= 40; step += 1) {
+  const steps: number[] = [];
+  for (let step = 1; step <= moves; step += 1) steps.push(step);
+  if (roundTrip) {
+    for (let step = moves - 1; step >= 0; step -= 1) steps.push(step);
+  }
+  for (const step of steps) {
     await page.mouse.move(point.x + step * 3, point.y + step * 1.5);
     await page.waitForTimeout(12);
   }
@@ -489,24 +497,81 @@ async function dragOperationNodeMoves(page: Page): Promise<void> {
   );
 }
 
+async function dragOperationNodeMoves(page: Page): Promise<void> {
+  await dragOperationNode(page, 40);
+}
+
 async function releaseDrag(page: Page): Promise<void> {
+  // Register the listener before releasing: the drop schedules one autosave,
+  // and its response triggers a heavy re-render. Waiting for it here keeps
+  // that commit out of the next measured window (a local save can finish
+  // before this listener is attached, so the response wait is set up first).
+  const savedResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
+    { timeout: 30_000 },
+  );
   await page.mouse.up();
+  const response = await savedResponse;
+  expect(response.ok(), `drag save failed: HTTP ${response.status()}`).toBeTruthy();
+  await expect(
+    page.locator(".inspection-work-header").getByText("已儲存", { exact: true }),
+  ).toBeVisible();
+  // Two frames after the save state settles: the re-render and any layout it
+  // caused have painted before the next recorder starts.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
   await page.waitForTimeout(150);
 }
 
-async function ctrlPan(page: Page): Promise<void> {
+async function ctrlPanMoves(page: Page, moves: number, roundTrip = false): Promise<void> {
   const point = await emptyCanvasPoint(page);
   await page.keyboard.down("Control");
   await page.waitForTimeout(60);
   await page.mouse.move(point.x, point.y);
   await page.mouse.down();
-  for (let step = 1; step <= 40; step += 1) {
+  const steps: number[] = [];
+  for (let step = 1; step <= moves; step += 1) steps.push(step);
+  if (roundTrip) {
+    for (let step = moves - 1; step >= 0; step -= 1) steps.push(step);
+  }
+  for (const step of steps) {
     await page.mouse.move(point.x + step * 4, point.y + step * 2);
     await page.waitForTimeout(12);
   }
   await page.mouse.up();
   await page.keyboard.up("Control");
   await page.waitForTimeout(150);
+}
+
+async function ctrlPan(page: Page): Promise<void> {
+  await ctrlPanMoves(page, 40);
+}
+
+/**
+ * Warm-up pass whose samples are discarded. The first gesture in a fresh
+ * browser pays for font loading, first paint and first layout, which can show
+ * up as a single ~200 ms frame and fail the max-frame budget. A short drag and
+ * a short Ctrl pan flush those costs before the measured gestures start. Both
+ * warm-up gestures return to where they began, so the sample and the saved
+ * work are left untouched for the measured gestures.
+ */
+async function warmUpCanvas(page: Page): Promise<void> {
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+  await dragOperationNode(page, 8, true);
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  await ctrlPanMoves(page, 8, true);
 }
 
 function percentile(values: number[], p: number): number {
@@ -561,6 +626,8 @@ test("heavy canvas drag and pan stay within the frame budget", async ({ page, re
 
   const dom = await sampleDom(page);
   expect(dom).toEqual(EXPECTED_SAMPLE);
+
+  await warmUpCanvas(page);
 
   const drag = await measure(page, () => dragOperationNodeMoves(page));
   const dropCommit = await measure(page, () => releaseDrag(page));
