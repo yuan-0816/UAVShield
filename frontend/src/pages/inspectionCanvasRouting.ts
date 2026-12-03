@@ -65,10 +65,24 @@ export type OrthogonalRoute = {
   fallback: RouteFallback;
 };
 
-export const ROUTE_CLEARANCE = 8;
+/** One request in a multi-edge routing pass; `id` gives a stable route order. */
+export type OrthogonalRouteRequest = OrthogonalRouteInput & { id: string };
+
+/** A routed edge returned by {@link routeOrthogonalPaths}. */
+export type RoutedOrthogonalPath = OrthogonalRoute & { id: string };
+
+/** Card clearance. Ticket 08 raised this from 8px so lines never brush a card. */
+export const ROUTE_CLEARANCE = 16;
+
+/** Parallel segments keep at least this distance outside a shared handle. */
+export const ROUTE_LANE_SEPARATION = 8;
+
+/** Overlap directly beside a shared source/target handle is allowed within this. */
+export const ROUTE_CONVERGENCE_RADIUS = 16;
 
 const EPSILON = 0.01;
 const BEND_PENALTY = 24;
+const LANE_EPSILON = 0.001;
 
 const SIDE_VECTOR: Record<RouteSide, RoutePoint> = {
   top: { x: 0, y: -1 },
@@ -147,6 +161,21 @@ function pointWithinBounds(x: number, y: number, bounds: RouteBounds | undefined
 function offsetPoint(point: RoutePoint, side: RouteSide, distance: number): RoutePoint {
   const vector = SIDE_VECTOR[side];
   return { x: point.x + vector.x * distance, y: point.y + vector.y * distance };
+}
+
+/** Keep a handle stub inside the routing rectangle; the stub shrinks at an edge. */
+function portPoint(
+  point: RoutePoint,
+  side: RouteSide,
+  distance: number,
+  bounds: RouteBounds | undefined,
+): RoutePoint {
+  const port = offsetPoint(point, side, distance);
+  if (bounds?.left !== undefined && port.x < bounds.left) port.x = bounds.left;
+  if (bounds?.right !== undefined && port.x > bounds.right) port.x = bounds.right;
+  if (bounds?.top !== undefined && port.y < bounds.top) port.y = bounds.top;
+  if (bounds?.bottom !== undefined && port.y > bounds.bottom) port.y = bounds.bottom;
+  return port;
 }
 
 function uniqueSorted(values: number[]): number[] {
@@ -276,11 +305,137 @@ function directionOfSide(side: RouteSide): number {
   return 3;
 }
 
+type SegmentProfile = {
+  orientation: "horizontal" | "vertical";
+  coordinate: number;
+  start: number;
+  end: number;
+};
+
+/** One already-routed edge segment, reserved for later edges in the same pass. */
+type ReservedSegment = SegmentProfile & {
+  source: RoutePoint;
+  target: RoutePoint;
+};
+
+function segmentProfile(from: RoutePoint, to: RoutePoint): SegmentProfile | null {
+  if (Math.abs(from.y - to.y) <= EPSILON) {
+    return {
+      orientation: "horizontal",
+      coordinate: from.y,
+      start: Math.min(from.x, to.x),
+      end: Math.max(from.x, to.x),
+    };
+  }
+  if (Math.abs(from.x - to.x) <= EPSILON) {
+    return {
+      orientation: "vertical",
+      coordinate: from.x,
+      start: Math.min(from.y, to.y),
+      end: Math.max(from.y, to.y),
+    };
+  }
+  return null;
+}
+
+function samePoint(first: RoutePoint, second: RoutePoint): boolean {
+  return Math.abs(first.x - second.x) <= EPSILON && Math.abs(first.y - second.y) <= EPSILON;
+}
+
+/** An overlapping parallel pair closer than the lane separation, or null. */
+function parallelConflict(
+  candidate: SegmentProfile,
+  reserved: SegmentProfile,
+): { start: number; end: number } | null {
+  if (candidate.orientation !== reserved.orientation) {
+    return null;
+  }
+  if (
+    Math.abs(candidate.coordinate - reserved.coordinate) >=
+    ROUTE_LANE_SEPARATION - LANE_EPSILON
+  ) {
+    return null;
+  }
+  const start = Math.max(candidate.start, reserved.start);
+  const end = Math.min(candidate.end, reserved.end);
+  return end - start > EPSILON ? { start, end } : null;
+}
+
+/** Shared-handle convergence is allowed only inside the fixed radius. */
+function overlapNearSharedAnchor(
+  candidate: SegmentProfile,
+  reserved: ReservedSegment,
+  anchor: RoutePoint,
+): boolean {
+  if (!samePoint(reserved.source, anchor) && !samePoint(reserved.target, anchor)) {
+    return false;
+  }
+  const overlap = parallelConflict(candidate, reserved);
+  if (overlap === null) {
+    return false;
+  }
+  const anchorCoordinate = candidate.orientation === "horizontal" ? anchor.x : anchor.y;
+  return (
+    overlap.start >= anchorCoordinate - ROUTE_CONVERGENCE_RADIUS - EPSILON &&
+    overlap.end <= anchorCoordinate + ROUTE_CONVERGENCE_RADIUS + EPSILON
+  );
+}
+
+/** Whether a search segment would overlap an earlier route in the same lane. */
+function conflictsReservedSegment(
+  from: RoutePoint,
+  to: RoutePoint,
+  reserved: readonly ReservedSegment[],
+): boolean {
+  const candidate = segmentProfile(from, to);
+  if (candidate === null) {
+    return true;
+  }
+  return reserved.some((segment) => parallelConflict(candidate, segment) !== null);
+}
+
+/** Source/target stubs may meet only at a shared handle, never further out. */
+function conflictsReservedStub(
+  from: RoutePoint,
+  to: RoutePoint,
+  anchor: RoutePoint,
+  reserved: readonly ReservedSegment[],
+): boolean {
+  const candidate = segmentProfile(from, to);
+  if (candidate === null) {
+    return true;
+  }
+  return reserved.some(
+    (segment) =>
+      parallelConflict(candidate, segment) !== null &&
+      !overlapNearSharedAnchor(candidate, segment, anchor),
+  );
+}
+
+function reservedSegmentsOf(
+  points: RoutePoint[],
+  source: RoutePoint,
+  target: RoutePoint,
+): ReservedSegment[] {
+  const segments: ReservedSegment[] = [];
+  for (let index = 1; index < points.length; index += 1) {
+    const profile = segmentProfile(points[index - 1]!, points[index]!);
+    if (profile !== null) {
+      segments.push({ ...profile, source, target });
+    }
+  }
+  return segments;
+}
+
 type SearchResult = { points: RoutePoint[] } | null;
 
 /** A* is unnecessary: the grid is small, so deterministic Dijkstra with a
   bend penalty finds the shortest tidy orthogonal route. */
-function searchRoute(input: OrthogonalRouteInput, clearance: number): SearchResult {
+function searchRoute(
+  input: OrthogonalRouteInput,
+  clearance: number,
+  reserved: readonly ReservedSegment[],
+): SearchResult {
   const collisionRects: RouteRect[] = input.obstacles.map((rect) =>
     inflateRect(normalizeRect(rect), clearance),
   );
@@ -291,14 +446,25 @@ function searchRoute(input: OrthogonalRouteInput, clearance: number): SearchResu
     collisionRects.push(normalizeRect(input.target.card));
   }
   const stub = clearance;
-  const sourcePort = offsetPoint(input.source.point, input.source.side, stub);
-  const targetPort = offsetPoint(input.target.point, input.target.side, stub);
+  const sourcePort = portPoint(input.source.point, input.source.side, stub, input.bounds);
+  const targetPort = portPoint(input.target.point, input.target.side, stub, input.bounds);
 
   const xValues: number[] = [sourcePort.x, targetPort.x];
   const yValues: number[] = [sourcePort.y, targetPort.y];
   for (const rect of collisionRects) {
     xValues.push(rect.x, rect.x + rect.width);
     yValues.push(rect.y, rect.y + rect.height);
+  }
+  // Lane lines let a later edge run parallel to an earlier one at the required
+  // separation instead of reusing its segment.
+  for (const segment of reserved) {
+    if (segment.orientation === "horizontal") {
+      yValues.push(segment.coordinate - ROUTE_LANE_SEPARATION);
+      yValues.push(segment.coordinate + ROUTE_LANE_SEPARATION);
+    } else {
+      xValues.push(segment.coordinate - ROUTE_LANE_SEPARATION);
+      xValues.push(segment.coordinate + ROUTE_LANE_SEPARATION);
+    }
   }
   if (input.bounds?.left !== undefined) xValues.push(input.bounds.left);
   if (input.bounds?.right !== undefined) xValues.push(input.bounds.right);
@@ -347,7 +513,8 @@ function searchRoute(input: OrthogonalRouteInput, clearance: number): SearchResu
     return !collisionRects.some((rect) => pointInsideRect(point, rect));
   };
   const segmentClear = (from: RoutePoint, to: RoutePoint): boolean =>
-    !collisionRects.some((rect) => segmentCrossesRect(from, to, rect));
+    !collisionRects.some((rect) => segmentCrossesRect(from, to, rect)) &&
+    !conflictsReservedSegment(from, to, reserved);
 
   const stateCount = nx * ny * 4;
   const distances = new Float64Array(stateCount);
@@ -431,6 +598,17 @@ function searchRoute(input: OrthogonalRouteInput, clearance: number): SearchResu
   }
   points[0] = input.source.point;
   points[points.length - 1] = input.target.point;
+  if (
+    conflictsReservedStub(points[0]!, points[1]!, input.source.point, reserved) ||
+    conflictsReservedStub(
+      points[points.length - 2]!,
+      points[points.length - 1]!,
+      input.target.point,
+      reserved,
+    )
+  ) {
+    return null;
+  }
   return { points };
 }
 
@@ -483,10 +661,12 @@ function boundsFor(points: RoutePoint[]): ResolvedRouteBounds {
   };
 }
 
-/** Route one committed connection and apply the required fallback order. */
-export function routeOrthogonalPath(input: OrthogonalRouteInput): OrthogonalRoute {
+function routeOne(
+  input: OrthogonalRouteInput,
+  reserved: readonly ReservedSegment[],
+): OrthogonalRoute {
   const requested = input.clearance ?? ROUTE_CLEARANCE;
-  const primary = searchRoute(input, requested);
+  const primary = searchRoute(input, requested, reserved);
   if (primary !== null) {
     return {
       points: primary.points,
@@ -496,7 +676,7 @@ export function routeOrthogonalPath(input: OrthogonalRouteInput): OrthogonalRout
     };
   }
   if (requested > 0) {
-    const zero = searchRoute(input, 0);
+    const zero = searchRoute(input, 0, reserved);
     if (zero !== null) {
       return {
         points: zero.points,
@@ -513,6 +693,36 @@ export function routeOrthogonalPath(input: OrthogonalRouteInput): OrthogonalRout
     clearance: 0,
     fallback: "shortest",
   };
+}
+
+/** Route one committed connection and apply the required fallback order. */
+export function routeOrthogonalPath(input: OrthogonalRouteInput): OrthogonalRoute {
+  return routeOne(input, []);
+}
+
+/** Route a group of committed connections without collinear overlaps.
+
+  Edges are planned in a stable id order. Each finished route reserves its
+  segments, so later edges either take a parallel lane at least
+  `ROUTE_LANE_SEPARATION` away or cross them perpendicularly. The source and
+  target stubs are exempt only when both routes share that exact handle, which
+  keeps multiple branches meeting a result readable. Every edge keeps the
+  single-edge fallback order: clearance, then zero clearance, then shortest.
+  */
+export function routeOrthogonalPaths(
+  inputs: readonly OrthogonalRouteRequest[],
+): RoutedOrthogonalPath[] {
+  const ordered = [...inputs].sort((first, second) =>
+    first.id < second.id ? -1 : first.id > second.id ? 1 : 0,
+  );
+  const reserved: ReservedSegment[] = [];
+  const routed: RoutedOrthogonalPath[] = [];
+  for (const input of ordered) {
+    const route = routeOne(input, reserved);
+    reserved.push(...reservedSegmentsOf(route.points, input.source.point, input.target.point));
+    routed.push({ id: input.id, ...route });
+  }
+  return routed;
 }
 
 function formatCoordinate(value: number): string {

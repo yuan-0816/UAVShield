@@ -19,7 +19,7 @@ import {
   scenarioConnectionBounds,
   type CanvasScenario,
 } from "./inspectionCanvasLayout";
-import { ROUTE_CLEARANCE, routeOrthogonalPath } from "./inspectionCanvasRouting";
+import { ROUTE_CLEARANCE, routeOrthogonalPath, type RoutePoint } from "./inspectionCanvasRouting";
 
 function step(nodeId: string): InspectionCanvasNode {
   return { node_id: nodeId, kind: "operation", text: "" };
@@ -565,6 +565,7 @@ describe("檢測作業畫布情境框依目前內容雙向縮放（票 02）", (
       "addCommonStep",
       "final",
       "operations",
+      "scenarioRoutes",
       "scenarioSizes",
       "scenarios",
       "start",
@@ -917,7 +918,10 @@ describe("檢測作業畫布連線參與情境框尺寸（票 03、票 21）", (
       options: optionIds.map((optionId) => ({ option_id: optionId, text: "" })),
       position: { x: 500, y: 64 },
     };
-    const cache = new Map<string, { signature: string; right: number; bottom: number }>();
+    const cache = new Map<
+      string,
+      { signature: string; right: number; bottom: number; routes: Map<string, RoutePoint[]> }
+    >();
     const boundsFor = (optionId: string) =>
       scenarioConnectionBounds(
         scenario(

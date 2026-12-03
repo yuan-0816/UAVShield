@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   orthogonalPathData,
+  ROUTE_CONVERGENCE_RADIUS,
+  ROUTE_LANE_SEPARATION,
   routeOrthogonalPath,
+  routeOrthogonalPaths,
   routePathMidpoint,
   type RouteBounds,
   type RoutePoint,
@@ -92,6 +95,82 @@ function sourceAt(point: RoutePoint, side: RouteSide) {
   return { point, side };
 }
 
+type RouteSegment = {
+  orientation: "horizontal" | "vertical";
+  coordinate: number;
+  start: number;
+  end: number;
+};
+
+/** Axis-aligned segments in path order; rounded SVG corners are not relevant here. */
+function segmentsOf(points: RoutePoint[]): RouteSegment[] {
+  const segments: RouteSegment[] = [];
+  for (let index = 1; index < points.length; index += 1) {
+    const from = points[index - 1]!;
+    const to = points[index]!;
+    if (Math.abs(from.y - to.y) < 0.001) {
+      segments.push({
+        orientation: "horizontal",
+        coordinate: from.y,
+        start: Math.min(from.x, to.x),
+        end: Math.max(from.x, to.x),
+      });
+    } else if (Math.abs(from.x - to.x) < 0.001) {
+      segments.push({
+        orientation: "vertical",
+        coordinate: from.x,
+        start: Math.min(from.y, to.y),
+        end: Math.max(from.y, to.y),
+      });
+    }
+  }
+  return segments;
+}
+
+function overlapLength(first: RouteSegment, second: RouteSegment): number {
+  if (first.orientation !== second.orientation) {
+    return 0;
+  }
+  return Math.max(0, Math.min(first.end, second.end) - Math.max(first.start, second.start));
+}
+
+/** Every overlapping parallel pair must keep the lane separation. */
+function assertLaneSeparation(routes: Array<{ points: RoutePoint[] }>): void {
+  for (let firstIndex = 0; firstIndex < routes.length; firstIndex += 1) {
+    for (let secondIndex = firstIndex + 1; secondIndex < routes.length; secondIndex += 1) {
+      const firstSegments = segmentsOf(routes[firstIndex]!.points);
+      const secondSegments = segmentsOf(routes[secondIndex]!.points);
+      for (const first of firstSegments) {
+        for (const second of secondSegments) {
+          if (first.orientation !== second.orientation) continue;
+          if (overlapLength(first, second) <= 0.001) continue;
+          expect(
+            Math.abs(first.coordinate - second.coordinate),
+            `並行線段 ${JSON.stringify(first)} 與 ${JSON.stringify(second)} 至少相隔 ${ROUTE_LANE_SEPARATION}px`,
+          ).toBeGreaterThanOrEqual(ROUTE_LANE_SEPARATION - 0.001);
+        }
+      }
+    }
+  }
+}
+
+/** Longest collinear overlap between any two routes. */
+function longestCollinearOverlap(routes: Array<{ points: RoutePoint[] }>): number {
+  let longest = 0;
+  for (let firstIndex = 0; firstIndex < routes.length; firstIndex += 1) {
+    for (let secondIndex = firstIndex + 1; secondIndex < routes.length; secondIndex += 1) {
+      for (const first of segmentsOf(routes[firstIndex]!.points)) {
+        for (const second of segmentsOf(routes[secondIndex]!.points)) {
+          if (first.orientation !== second.orientation) continue;
+          if (Math.abs(first.coordinate - second.coordinate) > 0.001) continue;
+          longest = Math.max(longest, overlapLength(first, second));
+        }
+      }
+    }
+  }
+  return longest;
+}
+
 describe("連線直角繞線（票 02）", () => {
   it("沒有障礙時走直線，起點與終點接在指定方向的連接點", () => {
     const route = routeOrthogonalPath({
@@ -106,7 +185,7 @@ describe("連線直角繞線（票 02）", () => {
     expect(route.fallback).toBe("none");
   });
 
-  it("避開擴張 8px 的卡片，從右側離開並由左側進入", () => {
+  it("避開擴張 16px 的卡片，從右側離開並由左側進入", () => {
     const obstacle: RouteRect = { x: 80, y: 20, width: 40, height: 60 };
     const route = routeOrthogonalPath({
       source: sourceAt({ x: 0, y: 50 }, "right"),
@@ -114,11 +193,11 @@ describe("連線直角繞線（票 02）", () => {
       obstacles: [obstacle],
     });
 
-    expect(route.clearance).toBe(8);
+    expect(route.clearance).toBe(16);
     expect(route.points[0]).toEqual({ x: 0, y: 50 });
     expect(route.points[route.points.length - 1]).toEqual({ x: 200, y: 50 });
     assertOrthogonal(route.points);
-    assertAvoids(route.points, [obstacle], 8);
+    assertAvoids(route.points, [obstacle], 16);
     // 第一段離開來源連接點往右，最後一段由左側進入目標。
     expect(route.points[1]!.x).toBeGreaterThan(0);
     expect(route.points[1]!.y).toBe(50);
@@ -152,7 +231,7 @@ describe("連線直角繞線（票 02）", () => {
     });
 
     assertWithin(route.points, bounds);
-    assertAvoids(route.points, [obstacle], 8);
+    assertAvoids(route.points, [obstacle], 16);
   });
 
   it("同一組輸入產生完全相同的路徑與邊界", () => {
@@ -188,8 +267,8 @@ describe("連線直角繞線（票 02）", () => {
     });
   });
 
-  it("8px 淨空無路時退回 0px 淨空，仍避開原始卡片", () => {
-    // 兩張卡片的中間只留 10px 縫隙：8px 淨空會封死，0px 淨空可以直線通過。
+  it("16px 淨空無路時退回 0px 淨空，仍避開原始卡片", () => {
+    // 兩張卡片的中間只留 10px 縫隙：16px 淨空會封死，0px 淨空可以直線通過。
     const upper: RouteRect = { x: 50, y: 0, width: 100, height: 45 };
     const lower: RouteRect = { x: 50, y: 55, width: 100, height: 45 };
     const bounds: RouteBounds = { left: 0, top: 0, right: 200, bottom: 100 };
@@ -251,5 +330,117 @@ describe("連線直角繞線（票 02）", () => {
     const midpoint = routePathMidpoint(points);
     expect(midpoint.x).toBe(100);
     expect(midpoint.y).toBeCloseTo(50, 5);
+  });
+});
+
+describe("多條連線分道（票 08）", () => {
+  it("同一組障礙下兩條線不共線，平行路段至少相隔 8px", () => {
+    const obstacle: RouteRect = { x: 100, y: 60, width: 100, height: 40 };
+    const routes = routeOrthogonalPaths([
+      {
+        id: "upper",
+        source: sourceAt({ x: 0, y: 50 }, "right"),
+        target: sourceAt({ x: 300, y: 50 }, "left"),
+        obstacles: [obstacle],
+      },
+      {
+        id: "lower",
+        source: sourceAt({ x: 0, y: 90 }, "right"),
+        target: sourceAt({ x: 300, y: 90 }, "left"),
+        obstacles: [obstacle],
+      },
+    ]);
+
+    expect(routes.map((route) => route.id)).toEqual(["lower", "upper"]);
+    for (const route of routes) {
+      assertOrthogonal(route.points);
+      assertAvoids(route.points, [obstacle], 16);
+    }
+    assertLaneSeparation(routes);
+    expect(longestCollinearOverlap(routes)).toBeLessThan(0.001);
+  });
+
+  it("不同端點但同一條線時仍會分道，不會整段重疊", () => {
+    const routes = routeOrthogonalPaths([
+      {
+        id: "wide",
+        source: sourceAt({ x: 0, y: 50 }, "right"),
+        target: sourceAt({ x: 300, y: 50 }, "left"),
+        obstacles: [],
+      },
+      {
+        id: "narrow",
+        source: sourceAt({ x: 40, y: 50 }, "right"),
+        target: sourceAt({ x: 260, y: 50 }, "left"),
+        obstacles: [],
+      },
+    ]);
+
+    assertLaneSeparation(routes);
+    expect(longestCollinearOverlap(routes)).toBeLessThan(0.001);
+  });
+
+  it("共用來源時只在端點匯集範圍內重疊，離開後立即分開", () => {
+    const routes = routeOrthogonalPaths([
+      {
+        id: "straight",
+        source: sourceAt({ x: 0, y: 50 }, "right"),
+        target: sourceAt({ x: 300, y: 50 }, "left"),
+        obstacles: [],
+      },
+      {
+        id: "branch",
+        source: sourceAt({ x: 0, y: 50 }, "right"),
+        target: sourceAt({ x: 300, y: 150 }, "left"),
+        obstacles: [],
+      },
+    ]);
+
+    expect(longestCollinearOverlap(routes)).toBeLessThanOrEqual(ROUTE_CONVERGENCE_RADIUS + 0.001);
+    // 至少有一條線在共用起點附近就轉向，另一條才不會被整段占用。
+    const departureLengths = routes.map((route) => {
+      const first = route.points[0]!;
+      const second = route.points[1]!;
+      return Math.abs(second.x - first.x) + Math.abs(second.y - first.y);
+    });
+    expect(Math.min(...departureLengths)).toBeLessThanOrEqual(ROUTE_CONVERGENCE_RADIUS + 0.001);
+  });
+
+  it("共用目標時只在端點匯集範圍內重疊，離開後立即分開", () => {
+    const routes = routeOrthogonalPaths([
+      {
+        id: "upper",
+        source: sourceAt({ x: 0, y: 50 }, "right"),
+        target: sourceAt({ x: 300, y: 50 }, "left"),
+        obstacles: [],
+      },
+      {
+        id: "lower",
+        source: sourceAt({ x: 0, y: 150 }, "right"),
+        target: sourceAt({ x: 300, y: 50 }, "left"),
+        obstacles: [],
+      },
+    ]);
+
+    expect(longestCollinearOverlap(routes)).toBeLessThanOrEqual(ROUTE_CONVERGENCE_RADIUS + 0.001);
+  });
+
+  it("同一組輸入產生相同的分道結果", () => {
+    const inputs = [
+      {
+        id: "a",
+        source: sourceAt({ x: 0, y: 50 }, "right" as const),
+        target: sourceAt({ x: 300, y: 50 }, "left" as const),
+        obstacles: [{ x: 100, y: 60, width: 100, height: 40 }],
+      },
+      {
+        id: "b",
+        source: sourceAt({ x: 0, y: 90 }, "right" as const),
+        target: sourceAt({ x: 300, y: 90 }, "left" as const),
+        obstacles: [{ x: 100, y: 60, width: 100, height: 40 }],
+      },
+    ];
+
+    expect(routeOrthogonalPaths(inputs)).toEqual(routeOrthogonalPaths(inputs));
   });
 });

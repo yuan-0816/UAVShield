@@ -5,7 +5,13 @@ import type {
   InspectionHandleSide,
   InspectionScenario,
 } from "../api/inspectionWork";
-import { routeOrthogonalPath, type RouteBounds, type RouteRect } from "./inspectionCanvasRouting";
+import {
+  routeOrthogonalPaths,
+  type OrthogonalRouteRequest,
+  type RouteBounds,
+  type RoutePoint,
+  type RouteRect,
+} from "./inspectionCanvasRouting";
 
 /** Pure layout for the formal inspection work canvas (tickets 05, 06 and 07).
 
@@ -106,8 +112,11 @@ export type CanvasLayoutOptions = {
     column (ticket 20), so there is no vertical component to keep.
   */
   columnShift?: { left: number };
-  /** Per-scenario routed-bounds cache; unchanged scenarios skip routing. */
-  routeBoundsCache?: Map<string, { signature: string; right: number; bottom: number }>;
+  /** Per-scenario routed-bounds and route cache; unchanged scenarios skip routing. */
+  routeBoundsCache?: Map<
+    string,
+    { signature: string; right: number; bottom: number; routes: Map<string, RoutePoint[]> }
+  >;
 };
 
 export const CANVAS_LAYOUT = {
@@ -284,6 +293,8 @@ export type CanvasLayout = {
   steps: Record<string, CanvasPoint>;
   scenarios: Record<string, CanvasPoint>;
   scenarioSizes: Record<string, CanvasSize>;
+  /** Frame-relative routed points per connection, shared with edge rendering. */
+  scenarioRoutes: Record<string, Map<string, RoutePoint[]>>;
   operations: Record<string, CanvasPoint>;
   final: CanvasPoint;
 };
@@ -444,15 +455,20 @@ export function outerEdgeGeometryKey(
 
 /** Routed extent of every committed inner connection, relative to its frame.
 
-  The router keeps 8px clear of sibling cards, never covers the frame header /
-  control bar, and gives each edge the same deterministic geometry the canvas
-  renders. Frame width and height union these bounds with the node content.
+  The router keeps 16px clear of sibling cards, separates parallel lanes by 8px,
+  never covers the frame header / control bar, and gives each edge the same
+  deterministic geometry the canvas renders. Frame width and height union these
+  bounds with the node content. The routed points are returned so edge rendering
+  can reuse this pass instead of routing a second time.
   */
 export function scenarioConnectionBounds(
   scenario: CanvasScenario,
   nodeLayout: ScenarioNodeLayout,
-  cache?: Map<string, { signature: string; right: number; bottom: number }>,
-): { right: number; bottom: number } {
+  cache?: Map<
+    string,
+    { signature: string; right: number; bottom: number; routes: Map<string, RoutePoint[]> }
+  >,
+): { right: number; bottom: number; routes: Map<string, RoutePoint[]> } {
   const optionsById = new Map(
     scenario.nodes.map((node) => [node.node_id, node.options?.map((option) => option.option_id)]),
   );
@@ -464,11 +480,14 @@ export function scenarioConnectionBounds(
   const signature = geometrySignature(entries, scenario.connections);
   const cached = cache?.get(scenario.scenario_id);
   if (cached !== undefined && cached.signature === signature) {
-    return { right: cached.right, bottom: cached.bottom };
+    return { right: cached.right, bottom: cached.bottom, routes: cached.routes };
   }
   const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
-  let right = 0;
-  let bottom = 0;
+  const bounds: RouteBounds = {
+    left: CANVAS_LAYOUT.routeContentLeft,
+    top: SCENARIO_CONTENT_TOP,
+  };
+  const requests: OrthogonalRouteRequest[] = [];
   for (const connection of scenario.connections) {
     const normalized = normalizeConnectionHandles(connection);
     const source = entriesById.get(normalized.source_node_id);
@@ -476,37 +495,38 @@ export function scenarioConnectionBounds(
     if (source === undefined || target === undefined) {
       continue;
     }
-    const sourceCard = scenarioNodeRect(source);
-    const targetCard = scenarioNodeRect(target);
-    const obstacles: RouteRect[] = [];
+    const obstacleRects: RouteRect[] = [];
     for (const entry of entries) {
       if (entry.id === normalized.source_node_id || entry.id === normalized.target_node_id) {
         continue;
       }
-      obstacles.push(scenarioNodeRect(entry));
+      obstacleRects.push(scenarioNodeRect(entry));
     }
-    const bounds: RouteBounds = {
-      left: CANVAS_LAYOUT.routeContentLeft,
-      top: SCENARIO_CONTENT_TOP,
-    };
-    const route = routeOrthogonalPath({
+    requests.push({
+      id: normalized.connection_id,
       source: {
         point: canvasHandlePoint(source, normalized.source_handle, normalized.source_option_id),
         side: normalized.source_handle,
-        card: sourceCard,
+        card: scenarioNodeRect(source),
       },
       target: {
         point: canvasHandlePoint(target, normalized.target_handle),
         side: normalized.target_handle,
-        card: targetCard,
+        card: scenarioNodeRect(target),
       },
-      obstacles,
+      obstacles: obstacleRects,
       bounds,
     });
+  }
+  let right = 0;
+  let bottom = 0;
+  const routes = new Map<string, RoutePoint[]>();
+  for (const route of routeOrthogonalPaths(requests)) {
     right = Math.max(right, route.bounds.right);
     bottom = Math.max(bottom, route.bounds.bottom);
+    routes.set(route.id, route.points);
   }
-  const result = { right, bottom };
+  const result = { right, bottom, routes };
   cache?.set(scenario.scenario_id, { signature, ...result });
   return result;
 }
@@ -515,6 +535,7 @@ type ScenarioPlacement = {
   origin: CanvasPoint;
   size: CanvasSize;
   nodes: Record<string, CanvasPoint>;
+  routes: Map<string, RoutePoint[]>;
 };
 
 /** Size one frame needs to contain its nodes, never smaller than the minimum.
@@ -564,7 +585,12 @@ function placeScenario(
   const routeBounds = scenarioConnectionBounds(scenario, rects, options.routeBoundsCache);
   contentRight = Math.max(contentRight, routeBounds.right);
   contentBottom = Math.max(contentBottom, routeBounds.bottom);
-  return { origin, size: frameSizeFor(contentRight, contentBottom), nodes };
+  return {
+    origin,
+    size: frameSizeFor(contentRight, contentBottom),
+    nodes,
+    routes: routeBounds.routes,
+  };
 }
 
 /** Right edge of the shared-step row. Each step reserves its real width so a
@@ -733,6 +759,7 @@ export function buildCanvasLayout(
 
   const scenarioPositions: Record<string, CanvasPoint> = {};
   const scenarioSizes: Record<string, CanvasSize> = {};
+  const scenarioRoutes: Record<string, Map<string, RoutePoint[]>> = {};
   const operationPositions: Record<string, CanvasPoint> = {};
   placements.forEach(({ origin, placement }, index) => {
     const scenario = scenarios[index];
@@ -741,6 +768,7 @@ export function buildCanvasLayout(
     }
     scenarioPositions[scenario.scenario_id] = origin;
     scenarioSizes[scenario.scenario_id] = { width: uniformWidth, height: placement.size.height };
+    scenarioRoutes[scenario.scenario_id] = placement.routes;
     for (const node of scenario.nodes) {
       const relative = placement.nodes[node.node_id] ?? { x: 0, y: 0 };
       operationPositions[node.node_id] = {
@@ -779,6 +807,7 @@ export function buildCanvasLayout(
     steps: stepPositions,
     scenarios: scenarioPositions,
     scenarioSizes,
+    scenarioRoutes,
     operations: operationPositions,
     final: { x: finalX, y: centerY - CANVAS_LAYOUT.final.height / 2 },
   };
