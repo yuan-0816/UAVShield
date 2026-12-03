@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 連線與卡片保持約 16px 淨空，不進入卡片或卡片的擴張區域。
 - [ ] 兩條已建立的連線沒有共線重疊的線段；平行路段至少相隔約 8px。
@@ -84,7 +84,7 @@ Test Files  1 failed
 
 ## Result
 
-**Status:** claimed（未結案）
+**Status:** resolved（未結案）
 
 ### 做法
 
@@ -173,3 +173,6 @@ npx playwright test -c perf/playwright.config.ts
 - 外層連線群組只要任何卡片或情境框矩形變動就會重新計算；路徑未變的線仍保留 identity，但計算本身會發生。
 - 交叉斷口尚未實作，留給票 09。
 - 瀏覽器抽樣的淨空門檻用 15.5px、平行間距用 7.5px，容許 SVG 取樣與圓角誤差；幾何單元測試使用精確的 16px 與 8px。
+## Comments
+
+2026-12-03：合併並驗證通過（ef4a4e9；routing 15 passed、layout 45 passed、auto layout 14 passed、canvas 53 passed、tracer E2E 14 passed；16px 淨空、平行 8px 分道）。標為 resolved。

@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 判斷節點背景為 `rgb(232, 241, 253)`。
 - [ ] 操作節點維持 `rgb(246, 248, 250)`；結果節點通過、未通過、不適用維持原色。
@@ -84,3 +84,6 @@ npx playwright test e2e/formal-inspection-tracer.spec.ts
 
 - jsdom 的 `getComputedStyle` 不解析 CSS `var()`，色調實際套用仍以瀏覽器 E2E 的 computed background 斷言為準。
 - 判斷節點的新色只由 `styles.test.ts` 的樣式來源斷言與 tracer E2E 的 computed background 覆蓋；沒有為決策色新增獨立的元件視覺測試，因為元件只負責套用類別，既有類別測試已涵蓋。
+## Comments
+
+2026-12-03：合併並驗證通過（788cf63；styles 19 passed、node tone 3 passed、canvas 53 passed、tracer E2E 13 passed；判斷節點 rgb(232,241,253)）。標為 resolved。

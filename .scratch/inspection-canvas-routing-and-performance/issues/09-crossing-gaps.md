@@ -4,7 +4,7 @@
 
 **Blocked by:** 08
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 任兩條已建立的連線交叉時，其中一條在交叉點留下約 6px 的視覺斷口。
 - [ ] 斷口歸屬固定且可重現；同一組輸入每次得到相同結果，不會兩條線都斷開或重複斷口。
@@ -179,4 +179,6 @@ signature 一起快取後，通過場次的拖曳 max 從 33–133ms 降到 16.8
 - `dropCommit` 仍有 333–533ms 長影格，與票 01／02／03 記錄的放開提交成本相同，
   不在本票 drag/pan 門檻內。
 - 8191 的拖曳 p95 33.3ms 失敗已如實記錄；重跑前需先確認機器負載。
+## Comments
 
+2026-12-03：合併並驗證通過（1c6013c；routing 23 passed、layout 45 passed、auto layout 14 passed、canvas 53 passed、tracer E2E 15 passed；交叉 6px 斷口）。標為 resolved。
