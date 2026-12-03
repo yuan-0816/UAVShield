@@ -130,9 +130,11 @@ export const CANVAS_LAYOUT = {
   edgeRouteOffset: 20,
   edgeArrowAllowance: 12,
   // Report figure blocks inside an operation node or shared step (ticket 17).
+  // The caption row moved into the header, and the layout/order controls now
+  // sit in their own 28px row below the drop zone (figure-group-display 02).
   figureGroupHeader: 26,
   figureThumbnailRow: 60,
-  figureGroupCaption: 30,
+  figureGroupControls: 28,
   figureGroupHint: 20,
   figureGroupGap: 6,
 } as const;
@@ -160,13 +162,9 @@ export function clampNodeWidth(width: number): number {
   the fixed decision width from ticket 04).
   */
 export function nodeWidth(node: InspectionCanvasNode): number {
-  const fallback =
-    node.kind === "decision"
-      ? CANVAS_LAYOUT.decision.width
-      : node.kind === "result"
-        ? CANVAS_LAYOUT.result.width
-        : CANVAS_LAYOUT.operation.width;
-  return node.width === null || node.width === undefined ? fallback : clampNodeWidth(node.width);
+  return node.width === null || node.width === undefined
+    ? CANVAS_LAYOUT.operation.width
+    : clampNodeWidth(node.width);
 }
 
 /** First content row starts below the scenario title bar plus the fixed padding. */
@@ -175,7 +173,7 @@ export const SCENARIO_CONTENT_TOP = CANVAS_LAYOUT.scenarioHeader + CANVAS_LAYOUT
 /** Extra height one node gains from its report figure groups.
 
   Every group contributes a header row, one thumbnail row per layout line
-  (an empty group still reserves its drop row), a caption row and the drop
+  (an empty group still reserves its drop row), the control row and the drop
   hint, so the node box grows exactly with the blocks it must contain.
 */
 export function figureBlockHeight(node: InspectionCanvasNode): number {
@@ -191,7 +189,7 @@ export function figureBlockHeight(node: InspectionCanvasNode): number {
     height +=
       CANVAS_LAYOUT.figureGroupHeader +
       rows * CANVAS_LAYOUT.figureThumbnailRow +
-      CANVAS_LAYOUT.figureGroupCaption +
+      CANVAS_LAYOUT.figureGroupControls +
       CANVAS_LAYOUT.figureGroupHint +
       CANVAS_LAYOUT.figureGroupGap;
   }

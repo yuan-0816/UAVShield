@@ -6,6 +6,7 @@ import {
   buildCanvasLayout,
   buildInnerEdges,
   CANVAS_LAYOUT,
+  figureBlockHeight,
   innerEdgeBounds,
   nodeSize,
   nodeWidth,
@@ -904,5 +905,43 @@ describe("節點寬度可調（票 04、圖組顯示票 01）", () => {
     if (first === undefined || second === undefined || frame === undefined) return;
     expect(second.x).toBe(first.x + 440 + CANVAS_LAYOUT.stepGap);
     expect(frame.x).toBeGreaterThan(second.x + CANVAS_LAYOUT.operation.width);
+  });
+});
+
+describe("圖組區塊高度估算", () => {
+  function figureNode(groups: NonNullable<InspectionCanvasNode["figure_groups"]>) {
+    return {
+      node_id: "step-1",
+      kind: "operation",
+      text: "",
+      figure_groups: groups,
+    } satisfies InspectionCanvasNode;
+  }
+
+  it("單欄空圖組含標題、縮圖列、控制列與拖入提示，不含已移除的圖說列", () => {
+    const node = figureNode([{ group_id: "group-a", layout: "single", caption: "" }]);
+
+    // 標題 26 + 縮圖列 60 + 控制列 28 + 拖入提示 20 + 群組間距 6 + 圖組間距 6
+    expect(figureBlockHeight(node)).toBe(146);
+    expect(CANVAS_LAYOUT).not.toHaveProperty("figureGroupCaption");
+    expect(CANVAS_LAYOUT.figureGroupControls).toBe(28);
+  });
+
+  it("雙欄圖組依實際列數累加縮圖高度", () => {
+    const node = figureNode([
+      {
+        group_id: "group-a",
+        layout: "double",
+        caption: "",
+        usages: [
+          { usage_id: "usage-1", material_id: "photo-1" },
+          { usage_id: "usage-2", material_id: "photo-2" },
+          { usage_id: "usage-3", material_id: "photo-3" },
+        ],
+      },
+    ]);
+
+    // 標題 26 + 兩列縮圖 120 + 控制列 28 + 拖入提示 20 + 群組間距 6 + 圖組間距 6
+    expect(figureBlockHeight(node)).toBe(206);
   });
 });
