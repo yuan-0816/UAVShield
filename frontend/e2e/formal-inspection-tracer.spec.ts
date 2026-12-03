@@ -881,6 +881,34 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await expect(
     page.getByText("已完成作業的期間已鎖定，須先重新開啟作業後才能修改期間。", { exact: true }),
   ).toBeVisible();
+
+  // 票 05：鎖定後仍可用中鍵從節點文字拖曳平移；節點與文字不被移動或選取。
+  const lockedFlow = page.locator(".inspection-work-canvas__flow");
+  const lockedTextbox = await boxOf(stepText);
+  const beforeLockedPan = await canvasTransform(page);
+  const lockedNodeTransform = await stepNode.evaluate(
+    (element) => (element as HTMLElement).style.transform,
+  );
+  await page.mouse.move(
+    lockedTextbox.x + lockedTextbox.width / 2,
+    lockedTextbox.y + lockedTextbox.height / 2,
+  );
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(
+    lockedTextbox.x + lockedTextbox.width / 2 - 90,
+    lockedTextbox.y + lockedTextbox.height / 2 + 55,
+    { steps: 10 },
+  );
+  await expect
+    .poll(() => lockedFlow.evaluate((element) => getComputedStyle(element).cursor))
+    .toBe("grabbing");
+  await page.mouse.up({ button: "middle" });
+  expect(await canvasTransform(page)).not.toEqual(beforeLockedPan);
+  expect(await stepNode.evaluate((element) => (element as HTMLElement).style.transform)).toBe(
+    lockedNodeTransform,
+  );
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+
   const inspectionNav = page.getByRole("navigation", { name: "章節與測項導覽" });
   await expect(inspectionNav.getByRole("button", { name: /機體盤查/ })).toContainText("UAV 已完成");
 
@@ -1460,6 +1488,58 @@ test("自適應畫布互動：雙向縮框、直接拖曳、框選、Ctrl 平移
   const afterPan = await canvasTransform(page);
   expect(afterPan).not.toEqual(beforePan);
   expect(await page.locator(".react-flow__node.selected").count()).toBe(2);
+
+  // 票 05：中鍵從節點文字編輯器拖曳也能平移；節點、選取與文字都不變。
+  const middleFlow = page.locator(".inspection-work-canvas__flow");
+  const beforeMiddleEditorPan = await canvasTransform(page);
+  const middleNodeTransformBefore = await operations
+    .nth(0)
+    .evaluate((element) => (element as HTMLElement).style.transform);
+  await page.mouse.move(
+    textareaBox.x + textareaBox.width / 2,
+    textareaBox.y + textareaBox.height / 2,
+  );
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(
+    textareaBox.x + textareaBox.width / 2 + 110,
+    textareaBox.y + textareaBox.height / 2 + 70,
+    { steps: 10 },
+  );
+  await expect
+    .poll(() => middleFlow.evaluate((element) => getComputedStyle(element).cursor))
+    .toBe("grabbing");
+  await page.mouse.up({ button: "middle" });
+  expect(await canvasTransform(page)).not.toEqual(beforeMiddleEditorPan);
+  expect(
+    await operations.nth(0).evaluate((element) => (element as HTMLElement).style.transform),
+  ).toBe(middleNodeTransformBefore);
+  expect(await page.locator(".react-flow__node.selected").count()).toBe(2);
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+
+  // 票 05：中鍵從畫布空白處拖曳同樣平移。
+  const beforeMiddleBlankPan = await canvasTransform(page);
+  const middleBlankStart = await emptyCanvasPoint(page, pane);
+  await page.mouse.move(middleBlankStart.x, middleBlankStart.y);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(middleBlankStart.x - 80, middleBlankStart.y + 45, { steps: 8 });
+  await page.mouse.up({ button: "middle" });
+  expect(await canvasTransform(page)).not.toEqual(beforeMiddleBlankPan);
+
+  // 票 05：只按中鍵、沒有拖曳時，視角、選取與節點位置都不變。
+  const beforeMiddleClick = await canvasTransform(page);
+  const middleClickNodeBefore = await operations
+    .nth(0)
+    .evaluate((element) => (element as HTMLElement).style.transform);
+  await page.mouse.click(
+    textareaBox.x + textareaBox.width / 2,
+    textareaBox.y + textareaBox.height / 2,
+    { button: "middle" },
+  );
+  expect(await canvasTransform(page)).toEqual(beforeMiddleClick);
+  expect(await page.locator(".react-flow__node.selected").count()).toBe(2);
+  expect(
+    await operations.nth(0).evaluate((element) => (element as HTMLElement).style.transform),
+  ).toBe(middleClickNodeBefore);
 
   // 放開 Ctrl 後一般空白拖曳恢復框選，viewport 不再被系統改變。
   const beforeMarquee = await canvasTransform(page);
