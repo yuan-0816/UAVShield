@@ -6578,6 +6578,7 @@ export interface operations {
             query: {
                 path: string;
                 slot_id: string;
+                variant?: "original" | "thumb";
             };
             header?: never;
             path?: never;

@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
+from uavshield import image_pipeline
 from uavshield.inspection_tools.models import ProjectTool
 from uavshield.inspection_tools.repository import ToolCorruptError
 from uavshield.inspection_tools.service import InspectionToolsService
@@ -937,7 +938,9 @@ class ProjectService:
                 break
         return PhotoDiscardResponse(deleted=deleted)
 
-    def photo_content_path(self, raw_path: str, slot_id: str) -> tuple[Path, str]:
+    def photo_content_path(
+        self, raw_path: str, slot_id: str, variant: str = "original"
+    ) -> tuple[Path, str]:
         resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
@@ -956,6 +959,10 @@ class ProjectService:
                 raise PhotoNotFoundError from None
             if not safe.is_relative_to(resolved) or not safe.is_file():
                 raise PhotoNotFoundError
+            if variant == "thumb":
+                thumbnail = image_pipeline.ensure_thumbnail(safe)
+                if thumbnail is not None:
+                    return thumbnail, "image/webp"
             suffix = safe.suffix.lower()
             media = "image/png" if suffix == ".png" else "image/jpeg"
             return safe, media
@@ -1016,6 +1023,7 @@ class ProjectService:
                         )
                         moved = move_to_trash(current_path, trash_dir, slot_id)
                         trash_moves.append((moved, current_path))
+                    image_pipeline.remove_thumbnail(current_path)
                 if change.action == "remove" or change.staged_id is None:
                     continue
                 staged_file = next(
@@ -1025,6 +1033,9 @@ class ProjectService:
                     raise PhotoStagedMissingError
                 final = group_dir / unique_final_name(slot_id, staged_file.suffix.lower())
                 existed = final.is_file()
+                # A leftover thumb from an earlier file with this slot name can
+                # never be served for the new pixels; it is rebuilt on demand.
+                image_pipeline.remove_thumbnail(final)
                 try:
                     shutil.copy2(staged_file, final)
                 except OSError:

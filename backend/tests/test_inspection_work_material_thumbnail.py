@@ -140,7 +140,9 @@ def test_upload_succeeds_and_thumb_falls_back_when_processing_fails(
     assert thumbnail.headers["content-type"].startswith("image/jpeg")
 
 
-def test_missing_or_corrupt_thumbnail_falls_back_to_the_original(tmp_path: Path) -> None:
+def test_missing_thumbnail_is_regenerated_and_corrupt_original_falls_back(
+    tmp_path: Path,
+) -> None:
     client, project = prepare_project(tmp_path)
     original = encoded_image((1200, 800))
     created = upload(client, project, "照片.jpg", original, "image/jpeg")
@@ -148,10 +150,11 @@ def test_missing_or_corrupt_thumbnail_falls_back_to_the_original(tmp_path: Path)
 
     shutil.rmtree(project / PHOTOS_RELATIVE / ".derived")
 
-    thumbnail = content(client, project, material_id, "thumb")
-    assert thumbnail.status_code == 200, thumbnail.text
-    assert thumbnail.content == original
-    assert thumbnail.headers["content-type"].startswith("image/jpeg")
+    regenerated = content(client, project, material_id, "thumb")
+    assert regenerated.status_code == 200, regenerated.text
+    assert regenerated.headers["content-type"].startswith("image/webp")
+    with Image.open(io.BytesIO(regenerated.content)) as image:
+        assert image.size == (480, 320)
 
     unreadable = upload(client, project, "壞檔.jpg", JPEG_BYTES, "image/jpeg")
     assert unreadable.status_code == 201, unreadable.text
