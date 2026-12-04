@@ -14,7 +14,7 @@ Status: ready-for-agent
 
 ## Solution
 
-先建立可重現的量測，不做修正。用接近實務的樣本量出基準線，再依成本拆分決定要後端縮圖、瀏覽器快取、穩定 props、延遲載入或其他做法。
+先用真實照片量出基準線，再只修載入路徑，不動畫布的渲染架構。
 
 量測樣本：
 
@@ -26,10 +26,19 @@ Status: ready-for-agent
 量測項目：
 
 - 冷啟動與暖啟動：內容請求數、傳輸位元組、首次可互動時間、畫布 idle 時間。
-- 單一節點拖曳與 Ctrl 平移：p50、p95、最大值、超過 16.7／33／50ms 的影格數、長工作。
+- 單一節點拖曳與 Ctrl 平移：p50、p95、最大值、超過 16.7／33／50 毫秒的影格數、長工作。
 - 放手存檔重繪（dropCommit）：p50、p95、最大值。
 - 編輯圖說或其他 autosave 觸發的整批重繪：最長影格。
 - JS 堆積與圖片解碼成本（可取得多少算多少）。
+
+依量測結果，本輪修正載入路徑：
+
+- 上傳時產生長邊 480px 的 WebP 縮圖；HEIC／HEIF 另存可顯示的 JPEG 副本。原始檔不變。
+- 內容端點區分 original、display、thumb，支援條件請求與帶版本的穩定網址。
+- 畫布縮圖與專案照片預覽改用縮圖；編輯器與下載改用原圖或顯示副本。
+- 上傳限制單檔 40MB、長邊 12000px。
+
+存檔重繪（節點 identity 穩定化）不在本輪，另開一輪處理。
 
 ## User Stories
 
@@ -37,15 +46,31 @@ Status: ready-for-agent
 2. As a 檢測人員, I want 開啟作業時不要等所有原圖下載完才能操作, so that 我可以先開始工作。
 3. As a 檢測人員, I want 放手存檔不要出現半秒以上的凍結, so that 拖曳後不會覺得卡。
 4. As a 維護者, I want 有涵蓋真實照片的效能基準, so that 之後的修正不會只看 1x1 PNG 的假數字。
+5. As a 檢測人員, I want 畫布縮圖只下載小圖, so that 開作業不必等近百 MB 的原圖。
+6. As a 檢測人員, I want 重新開啟同一個作業時圖片不用重新下載, so that 第二次開啟幾乎立刻可用。
+7. As a 檢測人員, I want 手機拍的 HEIC 照片也能顯示, so that 我不必先自己轉檔。
+8. As a 檢測人員, I want 上傳過大的檔案時看到明確原因, so that 我知道要縮圖或改用手機較小的檔案。
+9. As a 檢測人員, I want 既有的照片在改版後仍然正常顯示, so that 舊專案不會因為沒有縮圖而空白。
+10. As a 檢測人員, I want 編輯器仍然拿到原始畫質, so that 裁切與標註不會建立在壓縮過的縮圖上。
+11. As a 維護者, I want 衍生檔可以安全刪除與重建, so that 備份與磁碟清理不會破壞原始資料。
 
 ## Implementation Decisions
+
+### 量測（已完成）
 
 - 量測使用既有的 `frontend/perf` harness 與 production build，與現有 65 節點 benchmark 相同的 seeding 方式。
 - 樣本圖片在量測前即時產生，不進版本控制；測試資料與輸出放在 `frontend/test-results/`。
 - 同一份樣本跑「真實照片」與「1x1 PNG」兩組，分離圖片本身的成本與畫布本身的成本。
 - 冷啟動以停用瀏覽器快取的方式量測；暖啟動用同一個瀏覽器 context 重新載入。
-- 效能門檻暫不變更；這一輪只記錄數字，不放寬也不新增驗收門檻。
-- 量測程式留在分支，不併入 `main`，等修正方案確定後再決定是否保留成正式 benchmark。
+- 效能門檻不變更；量測結果如實記錄，不放寬也不新增驗收門檻。
+- 量測 harness 目前留在分支 `ticket/02-measure-image-canvas`；票 04 重跑後再決定是否併入 `main` 成為正式 benchmark。
+
+### 載入路徑修正（本輪）
+
+- 影像處理集中在一個共用模組，檢測素材與專案基本照片都使用同一套縮圖與顯示副本規則。
+- 衍生檔是快取，不是資料來源；任何衍生檔遺失都可以重建，正式資料只認原始檔與編輯狀態。
+- 內容端點以變體參數區分用途，不新增第二組下載端點。
+- 版本由檔案內容或儲存時間推導，前端只負責把版本放進網址，不自行判斷檔案是否更新。
 
 ## Measurement Results
 
@@ -105,21 +130,29 @@ Status: ready-for-agent
 
 ## Testing Decisions
 
-- 量測 harness 只需要可重現與可比較，不寫單元測試。
-- 每次執行輸出 JSON，並在票面貼上表格；同一台機器至少跑兩次，兩次都列出，不挑選結果。
-- 報告需區分實測數字與推論，並標明機器的背景負載狀況。
+好的測試只驗使用者或呼叫端看得到的行為：HTTP 回應、快取標頭、內容變體、檔案是否仍可讀、畫面顯示的網址與圖片，不直接斷言內部函式或衍生檔的實際檔名。測試盡量走既有最高切點，不為這個功能另開新的測試層。
+
+測試切點，由高到低：
+
+- 後端 HTTP API（最高切點）：上傳 40MB 與長邊限制、HEIC 上傳後以 display 變體取得可顯示內容、縮圖尺寸與格式、lazy 產生、失敗回退、304 與快取標頭、版本改變後重新下載、刪除／還原／複製後仍能取得正確內容。
+- 影像處理模組（純函式）：EXIF 方向、縮圖尺寸、HEIC 顯示副本、尺寸探測；只測輸入輸出，不測檔案佈局。
+- 前端元件：畫布縮圖網址帶 thumb 與版本、專案照片網址在未變更時保持不變、編輯器仍使用原圖。
+- 效能 harness：同一份真實照片樣本量測冷啟動、暖啟動、拖曳、平移、存檔重繪與傳輸量，結果寫進票面。
+
+既有前例：`backend/tests/test_inspection_work_materials.py`、`test_inspection_work_material_trash.py`、`test_projects_photos.py` 的 API 測試；`frontend/src/pages/ProjectInspectionWorkFigures.test.tsx` 與 `ProjectWorkspacePhotos.test.tsx` 的元件測試；`frontend/perf/specs/canvas-drag-pan.perf.spec.ts` 的量測 harness。
 
 ## Out of Scope
 
-- 這一輪不修正效能問題；修正方案等量測結果再開票。
-- 不改變圖片上傳格式、大小限制或後端縮圖策略。
-- 不改素材區介面。
+- 節點 identity 穩定化與存檔重繪縮短；另開一輪。
+- 前端圖片延遲載入、虛擬化與新的渲染架構。
+- 素材區介面改版。
 - 報告產生器的圖片輸出。
+- 圖片編輯器本身的介面與幾何改版；見 `image-editor-redesign` 規格。
 
 ## Further Notes
 
 - 先前調查的程式碼事實：`InspectionNodeFigures.tsx` 的縮圖、`inspectionWork.ts` 的內容 URL、`service.py` 的素材上傳與內容端點、`ProjectInspectionWorkTab.tsx` 的 figureActions 與 autosave。
 - 既有實測：drag p95 16.8ms、pan p95 16.8ms、dropCommit p95 383ms（樣本為 6 個 1x1 PNG 引用）。
 - 2026-12-04：使用者要求先量測，再決定修正範圍。量測已完成，結果見上。
-- 量測 harness 保留在分支 `ticket/02-measure-image-canvas`（commit `5bdb45f`），尚未併入 `main`；等修正方案確定後再決定是否保留成正式 benchmark。
-- 依量測結果，建議的修正順序（尚未定案）：伺服器縮圖與編輯器載入原圖、內容端點快取與穩定網址、節點 identity 穩定化以縮短存檔重繪、上傳大小與 HEIC 處理。
+- 量測 harness 保留在分支 `ticket/02-measure-image-canvas`（commit `5bdb45f`），尚未併入 `main`；票 04 重跑後再決定是否保留成正式 benchmark。
+- 依量測結果，本輪只修載入路徑：伺服器縮圖與顯示副本、內容端點快取與穩定網址、上傳限制。存檔重繪另開一輪。
