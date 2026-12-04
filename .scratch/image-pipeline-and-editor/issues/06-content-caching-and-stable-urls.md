@@ -4,7 +4,7 @@
 
 **Blocked by:** 03, 05
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 圖片內容端點支援條件請求，檔案未變更時回 304 且沒有內容主體。
 - [ ] 縮圖與顯示副本使用帶版本的網址，可長期快取；版本只在該檔案內容變更時改變。
@@ -118,3 +118,7 @@ variant with the per-photo content version.
   makes conditional requests and long-lived cacheable URLs available.
 - Ticket 09's project photo edit state was not touched; `photo_versions` is
   additive to the existing photo payload.
+
+## Comments
+
+2026-12-04：合併並驗證（整合分支 370da06；後端全套 635 passed；304、快取標頭、版本化網址與專案照片穩定網址）。標為 resolved。

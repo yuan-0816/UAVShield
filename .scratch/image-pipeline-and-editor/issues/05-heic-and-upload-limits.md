@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] HEIC／HEIF 上傳後自動產生一份可顯示的 JPEG 副本，長邊上限 6000px；原始檔保留。
 - [x] 圖片內容端點預設回傳可顯示副本，明確要求 original 時才回傳 HEIC 原檔。
@@ -105,3 +105,6 @@ vite build ✓ built in 15.48s
 - `pillow-heif` 型別資訊不完整，`register_heif_opener` 與測試的 HEIC 編碼各有一次針對 `reportUnknownMemberType` 的 pyright ignore。
 - 顯示副本是 JPEG（無 alpha）；帶透明度的 HEIC 會轉成不透明 RGB。
 
+## Comments
+
+2026-12-04：合併並驗證（整合分支 1f8eccd；後端全套 617 passed；HEIC 預設回 JPEG、40MB 與 12000px 限制、專案照片 20MB 保留）。標為 resolved。

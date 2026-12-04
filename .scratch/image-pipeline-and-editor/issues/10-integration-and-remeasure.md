@@ -4,7 +4,7 @@
 
 **Blocked by:** 06, 08, 09
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 檢測作業：從圖組縮圖開啟編輯器、裁切、標註、關閉後縮圖更新，重新開啟狀態保留。
 - [ ] 專案資訊：點照片開啟、裁切與標註、自動儲存、重新載入後保留、重設回原圖。
@@ -79,3 +79,6 @@ JSON：
 - 本機 Vitest 整包平行執行仍有已知的 worker 啟動與 5 秒逾時浮動；驗收以序列模式為準。
 - 後端完整測試在同時執行其他重型工作時，`test_threaded_listener_serves_real_http_and_stops_after_close` 可能因埠與執行緒排程失敗；單獨重跑通過。
 
+## Comments
+
+2026-12-04：合併並驗證（整合分支 37a8691；正式 tracer 15 passed、專案 E2E 5 passed、新 viewport E2E 3 passed；真實照片傳輸量 0.29 MiB、暖啟動 0 B、拖曳與平移 p95 16.8 ms；存檔重繪仍為已知限制）。標為 resolved。

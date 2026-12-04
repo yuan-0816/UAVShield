@@ -4,7 +4,7 @@
 
 **Blocked by:** 07
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 在空白處拖曳即繪製矩形，繪製完成後自動選取。
 - [ ] 選取後可拖曳移動、用八個把手縮放、用上方把手旋轉。
@@ -90,3 +90,5 @@ E  AssertionError: assert 422 == 200
 ## Comments
 
 2026-12-04：標註互動必須與原型一致。參考分支 `ticket/01-editor-prototype`（commit `1f77f1d`）的 `ImageEditorPrototype`；繪製、八個把手、旋轉把手、45 度磁吸、Alt 關閉磁吸與屬性列行為都要相同。程式碼重寫成正式元件並補 i18n 與測試。
+
+2026-12-04：合併並驗證（整合分支 619cc99；幾何 31 passed、編輯器 15 passed、後端 40 passed；拖曳繪製、八向把手、45 度磁吸、像素線寬）。標為 resolved。

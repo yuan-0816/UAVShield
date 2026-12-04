@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 沒有縮圖的既有照片第一次被顯示時自動產生；同一個檔案不會重複併發產生。
 - [ ] 產生失敗時回退原圖並可重試，不讓圖片變成空白或壞掉。
@@ -147,3 +147,7 @@ $ pnpm api:types:check
 - 報告產生器在本分支不存在；衍生目錄只透過 content variant 提供，不會被任何列舉或圖片來源收集。素材掃描、回收區與專案照片對應也都只讀原圖或 metadata。
 - 前端專案照片預覽仍請求 original；後端已支援 `variant=thumb`，切換預覽來源留給票 09。
 - 專案資料夾沒有獨立的檔案列舉端點；`.derived` 只存在於 `project-information/<group>/` 下，不會出現在 `photos` 對應或專案開啟結果。
+
+## Comments
+
+2026-12-04：合併並驗證（整合分支 5909f3b；後端全套 607 passed，含 lazy 補圖、刪除還原複製與專案照片生命週期）。標為 resolved。

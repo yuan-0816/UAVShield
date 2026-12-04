@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 上傳成功後自動產生長邊 480px、WebP 品質 80、已套用 EXIF 方向的縮圖；原始檔不改名、不改內容。
 - [x] 圖片內容端點可以用縮圖變體取得該檔案；縮圖不存在時回退原圖，不顯示空白。
@@ -136,3 +136,7 @@ $ pnpm --filter uavshield-frontend exec vitest run src/pages/ProjectInspectionWo
 - 尚未處理快取、ETag/304 與版本化網址（票 06）。
 - 刪除、還原、複製素材時不會同步移除或重建衍生檔（票 04）。目前複製後的新素材沒有縮圖，會回退原圖。
 - 畫布縮圖現在固定請求 `variant=thumb`；縮圖不存在時由後端回退，因此前端不需要偵測格式。
+
+## Comments
+
+2026-12-04：合併並驗證（整合分支 dac97e7；後端 thumbnail 測試 38 passed、figures 17 passed、image editor 9 passed）。標為 resolved。

@@ -1,6 +1,6 @@
 # 圖片管線與圖片編輯器
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 
@@ -258,3 +258,6 @@ Status: ready-for-agent
 - 圖片管線的決策另見 `docs/adr/0037-generate-display-copies-and-thumbnails-at-upload.md`。
 - 量測 harness 已併入 `image-pipeline-and-editor`（commit `fecbfc3`），票 10 重跑後確認為正式 benchmark；結果見下方「修正後重跑」。
 - 依量測結果，本輪只修載入路徑：伺服器縮圖與顯示副本、內容端點快取與穩定網址、上傳限制。存檔重繪另開一輪。
+- 2026-12-04 完成：票 03 到 10 已全部合併到整合分支。Code review 的 10 項標準問題與 6 項規格問題已於 `434de48` 修正並合併（`9e6970b`）。
+- 修正後量測：20 張真實照片的冷啟動傳輸量由 96.74 MiB 降到 0.29 MiB，暖啟動為 0 B；冷啟動 idle 約 3.9 秒、暖啟動約 3.0 到 3.4 秒；拖曳與平移 p95 維持 16.8 ms。存檔重繪未改善，本次 dropCommit 為 666 到 750 ms，仍屬下一輪的節點 identity 工作。
+- 量測 harness 留在 `main` 成為正式 benchmark，不納入 CI，需明確執行。
