@@ -1,21 +1,18 @@
 import type { ImageEditAnnotation, ImageEditState } from "../api/inspectionWork";
 
-/** Pure geometry of the non-destructive image edit state (ticket 18).
+/** Pure geometry of the non-destructive image edit state (ticket 18/07).
 
   Everything lives in the original image pixel coordinate system. The image
   content transform is
 
-      T(p) = c + t + s * R(theta) * (p - c)
+      T(p) = c + t + s * R(theta) * F * (p - c)
 
-  where c is the image center, s the scale, theta the rotation in degrees and
-  t the translation. The crop window is an axis-aligned rectangle of the same
-  plane; the rendered result is that window showing the transformed content.
-  To never show blank edges, T(image) must cover the crop window, which gives
-  a closed-form minimum scale:
-
-      v = R(-theta) * (q - c - t)          for every crop corner q
-      coverage  <=>  |v.x| / s <= W/2 and |v.y| / s <= H/2
-      minScale  =  max over corners of max(2|v.x|/W, 2|v.y|/H)
+  where c is the image center, s the scale, theta the rotation in degrees, t
+  the translation and F = diag(flipX, flipY). The crop window is an
+  axis-aligned rectangle of the same plane; the rendered result is that window
+  showing the transformed content. The crop must stay inside the axis-aligned
+  bounds of the transformed image, but the image no longer has to cover the
+  crop: rotated corners may stay transparent (ticket 07).
 
   The backend keeps the same rules in `uavshield.inspection_work.image_edit`,
   so a state normalized here round-trips unchanged through the API.
@@ -25,7 +22,14 @@ import type { ImageEditAnnotation, ImageEditState } from "../api/inspectionWork"
 export const PRECISION = 4;
 
 /** Smallest allowed size after rounding, so stored states stay valid. */
-const MIN_SIZE = 0.0001;
+export const MIN_SIZE = 0.0001;
+
+/** Smallest crop the mouse gestures may produce, in plane pixels. */
+export const MIN_CROP = 1;
+
+/** Zoom limits of the crop mode wheel. */
+export const MIN_SCALE = 0.01;
+export const MAX_SCALE = 12;
 
 /** Semantic line width as a fraction of the shorter crop edge. */
 const LINE_WIDTH_RATIO = {
@@ -34,8 +38,25 @@ const LINE_WIDTH_RATIO = {
   thick: 0.02,
 } as const;
 
+/** The crop window catches the image if they overlap even slightly. */
+const MIN_VISIBLE = 0.01;
+
 export type EditPoint = { x: number; y: number };
 export type EditRect = { x: number; y: number; width: number; height: number };
+
+export type CropHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+
+/** Corner and edge handles of the crop frame, with their unit offsets. */
+export const CROP_HANDLES: Array<[CropHandle, number, number]> = [
+  ["nw", 0, 0],
+  ["n", 0.5, 0],
+  ["ne", 1, 0],
+  ["e", 1, 0.5],
+  ["se", 1, 1],
+  ["s", 0.5, 1],
+  ["sw", 0, 1],
+  ["w", 0, 0.5],
+];
 
 /** Fully-required working copy of the API edit state. */
 export type EditState = {
@@ -45,6 +66,8 @@ export type EditState = {
   rotation: number;
   scale: number;
   translate: EditPoint;
+  flip_x: boolean;
+  flip_y: boolean;
   annotations: ImageEditAnnotation[];
 };
 
@@ -56,6 +79,15 @@ function roundSize(value: number): number {
   return Math.max(round(value), MIN_SIZE);
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+/** One axis-flipped transform reverses the visible rotation direction. */
+function flipSign(state: EditState): number {
+  return state.flip_x === state.flip_y ? 1 : -1;
+}
+
 export function wrapRotation(degrees: number): number {
   let wrapped = (degrees + 180) % 360;
   if (wrapped <= 0) {
@@ -64,114 +96,142 @@ export function wrapRotation(degrees: number): number {
   return round(wrapped - 180);
 }
 
-function cropCorners(state: EditState): EditPoint[] {
-  const { x, y, width, height } = state.crop;
-  return [
-    { x, y },
-    { x: x + width, y },
-    { x, y: height + y },
-    { x: x + width, y: y + height },
-  ];
-}
-
-/** Smallest content scale whose transformed image covers the crop window. */
-export function minScale(state: EditState): number {
-  const { source_width: width, source_height: height, rotation, translate } = state;
-  const centerX = width / 2;
-  const centerY = height / 2;
-  const theta = (rotation * Math.PI) / 180;
-  const cos = Math.cos(theta);
-  const sin = Math.sin(theta);
-  let needed = 0;
-  for (const corner of cropCorners(state)) {
-    const dx = corner.x - centerX - translate.x;
-    const dy = corner.y - centerY - translate.y;
-    // R(-theta) * delta
-    const vx = dx * cos + dy * sin;
-    const vy = -dx * sin + dy * cos;
-    needed = Math.max(needed, (2 * Math.abs(vx)) / width, (2 * Math.abs(vy)) / height);
-  }
-  return needed;
-}
-
-/** Keep the translation inside the feasible box of the current scale.
-
-  In the b = R(-theta)*t frame each crop corner bounds one axis, so clamping
-  per axis is exact.
-*/
-export function clampTranslation(state: EditState): EditPoint {
+/** Source point -> plane point under the unified content transform. */
+export function transformedPoint(state: EditState, point: EditPoint): EditPoint {
   const { source_width: width, source_height: height, rotation, scale, translate } = state;
   const centerX = width / 2;
   const centerY = height / 2;
   const theta = (rotation * Math.PI) / 180;
   const cos = Math.cos(theta);
   const sin = Math.sin(theta);
-
-  let minAx = Infinity;
-  let maxAx = -Infinity;
-  let minAy = Infinity;
-  let maxAy = -Infinity;
-  for (const corner of cropCorners(state)) {
-    const dx = corner.x - centerX;
-    const dy = corner.y - centerY;
-    const ax = dx * cos + dy * sin;
-    const ay = -dx * sin + dy * cos;
-    minAx = Math.min(minAx, ax);
-    maxAx = Math.max(maxAx, ax);
-    minAy = Math.min(minAy, ay);
-    maxAy = Math.max(maxAy, ay);
-  }
-
-  let bx = translate.x * cos + translate.y * sin;
-  let by = -translate.x * sin + translate.y * cos;
-  const halfW = (scale * width) / 2;
-  const halfH = (scale * height) / 2;
-  const lowX = maxAx - halfW;
-  const highX = minAx + halfW;
-  const lowY = maxAy - halfH;
-  const highY = minAy + halfH;
-  // An empty box means the scale itself is too small; min_scale fixes that
-  // first, so this only runs for already covered states.
-  if (lowX <= highX) {
-    bx = Math.min(Math.max(bx, lowX), highX);
-  }
-  if (lowY <= highY) {
-    by = Math.min(Math.max(by, lowY), highY);
-  }
-  // Inverse of b = R(-theta) * t is t = R(theta) * b.
+  const dx = (point.x - centerX) * (state.flip_x ? -1 : 1);
+  const dy = (point.y - centerY) * (state.flip_y ? -1 : 1);
   return {
-    x: round(bx * cos - by * sin),
-    y: round(bx * sin + by * cos),
+    x: centerX + translate.x + scale * (dx * cos - dy * sin),
+    y: centerY + translate.y + scale * (dx * sin + dy * cos),
+  };
+}
+
+/** Inverse of the content transform: plane point -> original image point. */
+export function planeToContent(state: EditState, point: EditPoint): EditPoint {
+  const { source_width: width, source_height: height, rotation, scale, translate } = state;
+  const centerX = width / 2;
+  const centerY = height / 2;
+  const theta = (rotation * Math.PI) / 180;
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  const dx = (point.x - centerX - translate.x) / scale;
+  const dy = (point.y - centerY - translate.y) / scale;
+  const contentX = dx * cos + dy * sin;
+  const contentY = -dx * sin + dy * cos;
+  return {
+    x: centerX + contentX * (state.flip_x ? -1 : 1),
+    y: centerY + contentY * (state.flip_y ? -1 : 1),
+  };
+}
+
+/** Axis-aligned bounds of the transformed image on the plane. */
+export function transformedBounds(state: EditState): EditRect {
+  const corners: EditPoint[] = [
+    { x: 0, y: 0 },
+    { x: state.source_width, y: 0 },
+    { x: state.source_width, y: state.source_height },
+    { x: 0, y: state.source_height },
+  ].map((corner) => transformedPoint(state, corner));
+  const xs = corners.map((corner) => corner.x);
+  const ys = corners.map((corner) => corner.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/** Visible window of the applied edit: exactly the crop rectangle. */
+export function appliedView(state: EditState): EditRect {
+  return { ...state.crop };
+}
+
+/** Crop mode shows the whole transformed image, framed with a little air. */
+export function cropModeView(state: EditState): EditRect {
+  const bounds = transformedBounds(state);
+  const padX = Math.max(bounds.width * 0.08, 12);
+  const padY = Math.max(bounds.height * 0.08, 12);
+  return {
+    x: bounds.x - padX,
+    y: bounds.y - padY,
+    width: bounds.width + padX * 2,
+    height: bounds.height + padY * 2,
+  };
+}
+
+/** Axis-aligned bounds of the transformed image on the plane, before pan.
+
+  Rotation and scale move the footprint; translation only shifts it. Crop
+  constraints use the un-panned footprint so dragging the image never drags
+  the crop window along with it.
+*/
+export function imageBounds(state: EditState): EditRect {
+  return transformedBounds({ ...state, translate: { x: 0, y: 0 } });
+}
+
+/** Round and floor the crop, then pull it into the transformed image bounds. */
+export function clampCropToBounds(state: EditState): EditState {
+  const bounds = imageBounds(state);
+  const boundsWidth = Math.max(bounds.width, MIN_SIZE);
+  const boundsHeight = Math.max(bounds.height, MIN_SIZE);
+  const width = roundSize(clamp(state.crop.width, Math.min(MIN_CROP, boundsWidth), boundsWidth));
+  const height = roundSize(
+    clamp(state.crop.height, Math.min(MIN_CROP, boundsHeight), boundsHeight),
+  );
+  const x = round(clamp(state.crop.x, bounds.x, bounds.x + boundsWidth - width));
+  const y = round(clamp(state.crop.y, bounds.y, bounds.y + boundsHeight - height));
+  return { ...state, crop: { x, y, width, height } };
+}
+
+/** Keep the image from leaving the crop window entirely.
+
+  The image may partly (or mostly) leave the window so transparent corners
+  show, but a little overlap always remains. Moving the image is additive on
+  the plane bounds, so a per-axis box is exact.
+*/
+export function clampTranslation(state: EditState): EditPoint {
+  const origin = transformedBounds({ ...state, translate: { x: 0, y: 0 } });
+  const visible = Math.min(
+    MIN_VISIBLE,
+    state.crop.width / 2,
+    state.crop.height / 2,
+    origin.width / 2,
+    origin.height / 2,
+  );
+  const minX = state.crop.x - (origin.x + origin.width) + visible;
+  const maxX = state.crop.x + state.crop.width - origin.x - visible;
+  const minY = state.crop.y - (origin.y + origin.height) + visible;
+  const maxY = state.crop.y + state.crop.height - origin.y - visible;
+  return {
+    x: round(minX <= maxX ? clamp(state.translate.x, minX, maxX) : (minX + maxX) / 2),
+    y: round(minY <= maxY ? clamp(state.translate.y, minY, maxY) : (minY + maxY) / 2),
   };
 }
 
 /** Bring one edit state into its canonical stored form.
 
-  Mirrors `normalize_image_edit` on the backend: clamp the crop into the
-  source bounds, wrap the rotation into (-180, 180], raise the scale to the
-  minimum that still covers the crop, clamp the translation and round.
+  Mirrors `normalize_image_edit` on the backend: wrap the rotation, clamp the
+  crop into the transformed bounds, keep the image overlapping the crop and
+  round the geometry. The scale is never raised to cover the crop anymore.
 */
 export function normalizeEditState(state: EditState): EditState {
-  const width = state.source_width;
-  const height = state.source_height;
-  // Floor the size first (as the backend does), so clamping the origin can
-  // never push a collapsed crop outside the image.
-  const cropWidth = Math.max(Math.min(state.crop.width, width), MIN_SIZE);
-  const cropHeight = Math.max(Math.min(state.crop.height, height), MIN_SIZE);
-  const cropX = Math.min(Math.max(state.crop.x, 0), width - cropWidth);
-  const cropY = Math.min(Math.max(state.crop.y, 0), height - cropHeight);
-
   const normalized: EditState = {
     ...state,
     crop: {
-      x: round(cropX),
-      y: round(cropY),
-      width: roundSize(cropWidth),
-      height: roundSize(cropHeight),
+      x: round(state.crop.x),
+      y: round(state.crop.y),
+      width: roundSize(state.crop.width),
+      height: roundSize(state.crop.height),
     },
     rotation: wrapRotation(state.rotation),
-    scale: state.scale,
-    translate: { ...state.translate },
+    scale: round(clamp(state.scale, MIN_SCALE, MAX_SCALE)),
+    translate: { x: round(state.translate.x), y: round(state.translate.y) },
     annotations: state.annotations.map((annotation) => ({
       ...annotation,
       cx: round(annotation.cx),
@@ -182,10 +242,9 @@ export function normalizeEditState(state: EditState): EditState {
       color: annotation.color.toLowerCase(),
     })),
   };
-  normalized.scale = state.scale;
-  normalized.translate = clampTranslation(normalized);
-  normalized.scale = round(Math.max(normalized.scale, minScale(normalized)));
-  return normalized;
+  const withCrop = clampCropToBounds(normalized);
+  const translated = { ...withCrop, translate: clampTranslation(withCrop) };
+  return clampCropToBounds(translated);
 }
 
 /** Identity state over the whole source image. */
@@ -197,6 +256,8 @@ export function defaultEditState(width: number, height: number): EditState {
     rotation: 0,
     scale: 1,
     translate: { x: 0, y: 0 },
+    flip_x: false,
+    flip_y: false,
     annotations: [],
   };
 }
@@ -213,6 +274,8 @@ export function toEditState(raw: ImageEditState | null | undefined): EditState |
     rotation: raw.rotation ?? 0,
     scale: raw.scale ?? 1,
     translate: { x: raw.translate?.x ?? 0, y: raw.translate?.y ?? 0 },
+    flip_x: raw.flip_x ?? false,
+    flip_y: raw.flip_y ?? false,
     annotations: (raw.annotations ?? []).map((annotation) => ({ ...annotation })),
   };
 }
@@ -228,6 +291,8 @@ export function resetTransform(state: EditState): EditState {
     rotation: 0,
     scale: 1,
     translate: { x: 0, y: 0 },
+    flip_x: false,
+    flip_y: false,
   };
 }
 
@@ -241,34 +306,13 @@ export function annotationPlaneRect(
   state: EditState,
   annotation: ImageEditAnnotation,
 ): { cx: number; cy: number; width: number; height: number; rotation: number } {
-  const centerX = state.source_width / 2;
-  const centerY = state.source_height / 2;
-  const theta = (state.rotation * Math.PI) / 180;
-  const dx = annotation.cx - centerX;
-  const dy = annotation.cy - centerY;
-  const cx =
-    centerX + state.translate.x + state.scale * (dx * Math.cos(theta) - dy * Math.sin(theta));
-  const cy =
-    centerY + state.translate.y + state.scale * (dx * Math.sin(theta) + dy * Math.cos(theta));
+  const center = transformedPoint(state, { x: annotation.cx, y: annotation.cy });
   return {
-    cx,
-    cy,
+    cx: center.x,
+    cy: center.y,
     width: state.scale * annotation.width,
     height: state.scale * annotation.height,
-    rotation: state.rotation + annotation.rotation,
-  };
-}
-
-/** Inverse of the content transform: plane point -> original image point. */
-export function planeToContent(state: EditState, point: EditPoint): EditPoint {
-  const centerX = state.source_width / 2;
-  const centerY = state.source_height / 2;
-  const theta = (state.rotation * Math.PI) / 180;
-  const dx = (point.x - centerX - state.translate.x) / state.scale;
-  const dy = (point.y - centerY - state.translate.y) / state.scale;
-  return {
-    x: centerX + dx * Math.cos(theta) + dy * Math.sin(theta),
-    y: centerY - dx * Math.sin(theta) + dy * Math.cos(theta),
+    rotation: state.rotation + flipSign(state) * annotation.rotation,
   };
 }
 
@@ -354,9 +398,11 @@ export function annotationSvgRect(
 export function contentSvgTransform(state: EditState): string {
   const cx = state.source_width / 2;
   const cy = state.source_height / 2;
+  const sx = state.scale * (state.flip_x ? -1 : 1);
+  const sy = state.scale * (state.flip_y ? -1 : 1);
   return `translate(${round(state.translate.x)},${round(state.translate.y)}) rotate(${round(
     state.rotation,
-  )},${cx},${cy}) scale(${round(state.scale)},${cx},${cy})`;
+  )},${cx},${cy}) scale(${round(sx)},${round(sy)},${cx},${cy})`;
 }
 
 /** Stroke width in source pixels for one semantic line width.
@@ -374,59 +420,6 @@ export function annotationStrokeWidth(
   return ratio * cropMin;
 }
 
-/** View box of the editor stage: transformed image plus crop, padded and
-  expanded to the stage aspect ratio so plane-to-pixel stays uniform. */
-export function stageView(
-  state: EditState,
-  stageWidth: number,
-  stageHeight: number,
-): { x: number; y: number; width: number; height: number } {
-  const cx = state.source_width / 2;
-  const cy = state.source_height / 2;
-  const theta = (state.rotation * Math.PI) / 180;
-  const cos = Math.cos(theta);
-  const sin = Math.sin(theta);
-  const points: EditPoint[] = [];
-  const sourceCorners: EditPoint[] = [
-    { x: 0, y: 0 },
-    { x: state.source_width, y: 0 },
-    { x: 0, y: state.source_height },
-    { x: state.source_width, y: state.source_height },
-  ];
-  for (const corner of sourceCorners) {
-    const dx = corner.x - cx;
-    const dy = corner.y - cy;
-    points.push({
-      x: cx + state.translate.x + state.scale * (dx * cos - dy * sin),
-      y: cy + state.translate.y + state.scale * (dx * sin + dy * cos),
-    });
-  }
-  points.push(...cropCorners(state));
-  let minX = Math.min(...points.map((p) => p.x));
-  let maxX = Math.max(...points.map((p) => p.x));
-  let minY = Math.min(...points.map((p) => p.y));
-  let maxY = Math.max(...points.map((p) => p.y));
-  const padX = (maxX - minX) * 0.08 || 1;
-  const padY = (maxY - minY) * 0.08 || 1;
-  minX -= padX;
-  maxX += padX;
-  minY -= padY;
-  maxY += padY;
-  let width = maxX - minX;
-  let height = maxY - minY;
-  const aspect = stageWidth / stageHeight;
-  if (width / height > aspect) {
-    const expanded = width / aspect;
-    minY -= (expanded - height) / 2;
-    height = expanded;
-  } else {
-    const expanded = height * aspect;
-    minX -= (expanded - width) / 2;
-    width = expanded;
-  }
-  return { x: minX, y: minY, width, height };
-}
-
 function findAnnotation(state: EditState, annotationId: string): ImageEditAnnotation {
   const annotation = state.annotations.find((entry) => entry.annotation_id === annotationId);
   if (annotation === undefined) {
@@ -441,12 +434,12 @@ function planeToContentDelta(state: EditState, dx: number, dy: number): EditPoin
   const cos = Math.cos(theta);
   const sin = Math.sin(theta);
   return {
-    x: (dx * cos + dy * sin) / state.scale,
-    y: (-dx * sin + dy * cos) / state.scale,
+    x: ((dx * cos + dy * sin) / state.scale) * (state.flip_x ? -1 : 1),
+    y: ((-dx * sin + dy * cos) / state.scale) * (state.flip_y ? -1 : 1),
   };
 }
 
-/** Drag the image content; normalization clamps it back to coverage. */
+/** Drag the image content; normalization clamps it back to the crop window. */
 export function dragPan(state: EditState, dx: number, dy: number): EditState {
   return {
     ...state,
@@ -454,35 +447,226 @@ export function dragPan(state: EditState, dx: number, dy: number): EditState {
   };
 }
 
-/** Drag the crop window; normalization clamps it into the source image. */
+/** Drag the crop window; it stays inside the transformed image bounds. */
 export function dragCropMove(state: EditState, dx: number, dy: number): EditState {
-  return { ...state, crop: { ...state.crop, x: state.crop.x + dx, y: state.crop.y + dy } };
+  return clampCropToBounds({
+    ...state,
+    crop: { ...state.crop, x: state.crop.x + dx, y: state.crop.y + dy },
+  });
 }
 
-export type Corner = "nw" | "ne" | "sw" | "se";
+/** Rotate the content by a whole number of degrees. */
+export function rotateBy(state: EditState, degrees: number): EditState {
+  return { ...state, rotation: wrapRotation(state.rotation + degrees) };
+}
 
-/** Resize the crop from one corner; normalization keeps it in bounds. */
-export function dragCropResize(
-  state: EditState,
-  corner: Corner,
+/** Mirror the content on one axis; the other flip flag stays untouched. */
+export function flipAxis(state: EditState, axis: "x" | "y"): EditState {
+  return {
+    ...state,
+    flip_x: axis === "x" ? !state.flip_x : state.flip_x,
+    flip_y: axis === "y" ? !state.flip_y : state.flip_y,
+  };
+}
+
+/** Wheel zoom around one plane point, so the pixel under the cursor stays. */
+export function zoomAround(state: EditState, factor: number, anchor: EditPoint): EditState {
+  const scale = clamp(state.scale * factor, MIN_SCALE, MAX_SCALE);
+  const ratio = scale / state.scale;
+  const centerX = state.source_width / 2;
+  const centerY = state.source_height / 2;
+  return {
+    ...state,
+    scale,
+    translate: {
+      x: state.translate.x + (1 - ratio) * (anchor.x - centerX - state.translate.x),
+      y: state.translate.y + (1 - ratio) * (anchor.y - centerY - state.translate.y),
+    },
+  };
+}
+
+function ratioFor(key: number | null): number | null {
+  return key === null || !Number.isFinite(key) || key <= 0 ? null : key;
+}
+
+/** A ratio-locked rect centred on `center`, shrunk until it fits the bounds. */
+function fitRatioRect(
+  center: EditPoint,
+  desiredWidth: number,
+  bounds: EditRect,
+  ratio: number,
+): EditRect {
+  let width = Math.max(MIN_CROP, desiredWidth);
+  let height = width / ratio;
+  if (height > bounds.height) {
+    height = bounds.height;
+    width = height * ratio;
+  }
+  if (width > bounds.width) {
+    width = bounds.width;
+    height = width / ratio;
+  }
+  if (height > bounds.height) {
+    height = bounds.height;
+    width = height * ratio;
+  }
+  width = Math.max(width, Math.min(MIN_CROP, bounds.width));
+  height = Math.max(height, Math.min(MIN_CROP, bounds.height));
+  return {
+    x: clamp(center.x - width / 2, bounds.x, bounds.x + bounds.width - width),
+    y: clamp(center.y - height / 2, bounds.y, bounds.y + bounds.height - height),
+    width,
+    height,
+  };
+}
+
+/** Ratio-locked crop resize that anchors the opposite edge/corner. */
+function resizeRatioCrop(
+  crop: EditRect,
+  handle: CropHandle,
   dx: number,
   dy: number,
+  bounds: EditRect,
+  ratio: number,
+): EditRect {
+  const west = handle.includes("w");
+  const east = handle.includes("e");
+  const north = handle.includes("n");
+  const south = handle.includes("s");
+  const horizontal = west || east;
+  const vertical = north || south;
+  const anchorLeft = crop.x;
+  const anchorRight = crop.x + crop.width;
+  const anchorTop = crop.y;
+  const anchorBottom = crop.y + crop.height;
+  const centerX = crop.x + crop.width / 2;
+  const centerY = crop.y + crop.height / 2;
+  const targetWidth = horizontal ? (east ? crop.width + dx : crop.width - dx) : 0;
+  const targetHeight = vertical ? (south ? crop.height + dy : crop.height - dy) : 0;
+  const maxWidthByBounds = east
+    ? bounds.x + bounds.width - anchorLeft
+    : west
+      ? anchorRight - bounds.x
+      : bounds.width;
+  const maxHeightByBounds = south
+    ? bounds.y + bounds.height - anchorTop
+    : north
+      ? anchorBottom - bounds.y
+      : bounds.height;
+  const maxWidth = Math.max(MIN_CROP, Math.min(maxWidthByBounds, maxHeightByBounds * ratio));
+
+  let width: number;
+  if (horizontal && vertical) {
+    width = Math.max(targetWidth, targetHeight * ratio);
+  } else if (horizontal) {
+    width = targetWidth;
+  } else {
+    width = targetHeight * ratio;
+  }
+  width = clamp(width, Math.min(MIN_CROP, maxWidth), maxWidth);
+  let height = width / ratio;
+  if (height > maxHeightByBounds) {
+    height = maxHeightByBounds;
+    width = height * ratio;
+  }
+  if (width > bounds.width) {
+    width = bounds.width;
+    height = width / ratio;
+  }
+  if (height > bounds.height) {
+    height = bounds.height;
+    width = height * ratio;
+  }
+
+  const rawLeft = east ? anchorLeft : west ? anchorRight - width : centerX - width / 2;
+  const rawTop = south ? anchorTop : north ? anchorBottom - height : centerY - height / 2;
+  return {
+    x: clamp(rawLeft, bounds.x, bounds.x + bounds.width - width),
+    y: clamp(rawTop, bounds.y, bounds.y + bounds.height - height),
+    width,
+    height,
+  };
+}
+
+/** Resize the crop from one of the eight handles.
+
+  A non-null ratio keeps the preset aspect ratio and anchors the opposite
+  edge or corner; a null ratio resizes freely. Normalization then keeps the
+  result inside the transformed image bounds.
+*/
+export function dragCropResize(
+  state: EditState,
+  handle: CropHandle,
+  dx: number,
+  dy: number,
+  ratioInput: number | null,
 ): EditState {
+  const bounds = imageBounds(state);
+  const ratio = ratioFor(ratioInput);
+  if (ratio !== null) {
+    return clampCropToBounds({
+      ...state,
+      crop: resizeRatioCrop(state.crop, handle, dx, dy, bounds, ratio),
+    });
+  }
   const crop = state.crop;
-  let { x, y, width, height } = crop;
-  if (corner === "nw" || corner === "sw") {
-    x += dx;
-    width -= dx;
-  } else {
-    width += dx;
+  const west = handle.includes("w");
+  const east = handle.includes("e");
+  const north = handle.includes("n");
+  const south = handle.includes("s");
+  let left = crop.x + (west ? dx : 0);
+  let right = crop.x + crop.width + (east ? dx : 0);
+  let top = crop.y + (north ? dy : 0);
+  let bottom = crop.y + crop.height + (south ? dy : 0);
+
+  left = clamp(left, bounds.x, bounds.x + bounds.width);
+  right = clamp(right, bounds.x, bounds.x + bounds.width);
+  top = clamp(top, bounds.y, bounds.y + bounds.height);
+  bottom = clamp(bottom, bounds.y, bounds.y + bounds.height);
+
+  const minWidth = Math.min(MIN_CROP, bounds.width);
+  const minHeight = Math.min(MIN_CROP, bounds.height);
+  if (right - left < minWidth) {
+    if (east) {
+      right = Math.min(bounds.x + bounds.width, left + minWidth);
+      left = right - minWidth;
+    } else {
+      left = Math.max(bounds.x, right - minWidth);
+      right = left + minWidth;
+    }
   }
-  if (corner === "nw" || corner === "ne") {
-    y += dy;
-    height -= dy;
-  } else {
-    height += dy;
+  if (bottom - top < minHeight) {
+    if (south) {
+      bottom = Math.min(bounds.y + bounds.height, top + minHeight);
+      top = bottom - minHeight;
+    } else {
+      top = Math.max(bounds.y, bottom - minHeight);
+      bottom = top + minHeight;
+    }
   }
-  return { ...state, crop: { x, y, width, height } };
+
+  return clampCropToBounds({
+    ...state,
+    crop: { x: left, y: top, width: right - left, height: bottom - top },
+  });
+}
+
+/** Grow or shrink the crop to one aspect ratio, keeping its center. */
+export function fitCropToAspect(state: EditState, ratioInput: number | null): EditState {
+  const ratio = ratioFor(ratioInput);
+  if (ratio === null) {
+    return state;
+  }
+  const bounds = imageBounds(state);
+  const center = {
+    x: state.crop.x + state.crop.width / 2,
+    y: state.crop.y + state.crop.height / 2,
+  };
+  const desired = Math.min(bounds.width, Math.max(state.crop.width, state.crop.height * ratio));
+  return clampCropToBounds({
+    ...state,
+    crop: fitRatioRect(center, desired, bounds, ratio),
+  });
 }
 
 /** Move one annotation; the delta is converted into content coordinates. */
@@ -508,40 +692,45 @@ export function dragAnnotationMove(
 /** Resize one annotation from a corner, anchored at the opposite corner.
 
   The plane delta is converted into content coordinates and then into the
-  annotation's own rotated frame, so handles track the visible geometry.
+  annotation's own rotated frame, so handles track the visible geometry even
+  when the image (or an annotation) is flipped.
 */
 export function dragAnnotationResize(
   state: EditState,
   annotationId: string,
-  corner: Corner,
+  corner: "nw" | "ne" | "sw" | "se",
   dx: number,
   dy: number,
 ): EditState {
   const annotation = findAnnotation(state, annotationId);
-  const delta = planeToContentDelta(state, dx, dy);
-  const phi = (annotation.rotation * Math.PI) / 180;
-  const cos = Math.cos(phi);
-  const sin = Math.sin(phi);
-  // Content delta into the annotation-local frame.
-  const localX = delta.x * cos + delta.y * sin;
-  const localY = -delta.x * sin + delta.y * cos;
+  const plane = annotationPlaneRect(state, annotation);
+  const radians = (plane.rotation * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  const localX = dx * cos + dy * sin;
+  const localY = -dx * sin + dy * cos;
   const signX = corner === "nw" || corner === "sw" ? -1 : 1;
   const signY = corner === "nw" || corner === "ne" ? -1 : 1;
-  const newWidth = Math.max(MIN_SIZE, annotation.width + signX * localX);
-  const newHeight = Math.max(MIN_SIZE, annotation.height + signY * localY);
+  const newWidth = Math.max(MIN_SIZE, plane.width + signX * localX);
+  const newHeight = Math.max(MIN_SIZE, plane.height + signY * localY);
   // Shift the center so the opposite corner stays anchored.
-  const shiftX = (signX * (newWidth - annotation.width)) / 2;
-  const shiftY = (signY * (newHeight - annotation.height)) / 2;
+  const shiftX = (signX * (newWidth - plane.width)) / 2;
+  const shiftY = (signY * (newHeight - plane.height)) / 2;
+  const planeCenter = {
+    x: plane.cx + shiftX * cos - shiftY * sin,
+    y: plane.cy + shiftX * sin + shiftY * cos,
+  };
+  const center = planeToContent(state, planeCenter);
   return {
     ...state,
     annotations: state.annotations.map((entry) =>
       entry.annotation_id === annotationId
         ? {
             ...entry,
-            width: newWidth,
-            height: newHeight,
-            cx: entry.cx + shiftX * cos - shiftY * sin,
-            cy: entry.cy + shiftX * sin + shiftY * cos,
+            width: newWidth / state.scale,
+            height: newHeight / state.scale,
+            cx: center.x,
+            cy: center.y,
           }
         : entry,
     ),

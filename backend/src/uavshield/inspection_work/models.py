@@ -97,8 +97,12 @@ class ImageEditState(BaseModel):
     crop: ImageEditRect
     # Arbitrary image rotation in degrees, wrapped into (-180, 180].
     rotation: float = 0.0
-    # Content scale; normalized up so the rotated image still covers the crop.
+    # Content scale. It is kept as the user set it, so rotating can leave
+    # transparent corners instead of forcing the image to cover the crop.
     scale: float = Field(gt=0, default=1.0)
+    # Content mirroring on each axis, applied before the rotation.
+    flip_x: bool = False
+    flip_y: bool = False
     # Content translation in original image pixels.
     translate: ImageEditPoint = Field(default_factory=ImageEditPoint)
     annotations: list[ImageEditAnnotation] = Field(default_factory=list[ImageEditAnnotation])

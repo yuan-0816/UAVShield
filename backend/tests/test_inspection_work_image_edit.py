@@ -21,9 +21,9 @@ def full_edit_state() -> dict[str, Any]:
         "source_height": 4,
         "crop": {"x": 1, "y": 0.5, "width": 6, "height": 3},
         "rotation": 30,
-        # Above the minimum scale this crop/rotation/translation needs, so the
-        # round trip must preserve it verbatim.
         "scale": 2,
+        "flip_x": False,
+        "flip_y": False,
         "translate": {"x": 0.25, "y": -0.5},
         "annotations": [
             {
@@ -161,7 +161,7 @@ def test_edit_state_is_normalized_on_save(tmp_path: Path) -> None:
             crop={"x": 100, "y": -5, "width": 6, "height": 3},
             # Angles wrap into (-180, 180].
             rotation=450,
-            scale=0.1,
+            scale=1,
             translate={"x": 0, "y": 0},
             annotations=[
                 {
@@ -179,17 +179,94 @@ def test_edit_state_is_normalized_on_save(tmp_path: Path) -> None:
     )
     assert saved.status_code == 200, saved.text
     edit = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"]
-    assert edit["crop"] == {"x": 2, "y": 0, "width": 6, "height": 3}
+    # The crop is clamped into the rotated image's axis-aligned footprint.
+    assert edit["crop"] == {"x": 2, "y": -2, "width": 4, "height": 3}
     assert edit["rotation"] == 90
     assert edit["annotations"][0]["rotation"] == 90
     assert edit["annotations"][0]["color"] == "#aabbcc"
-    # Scale 0.1 cannot cover the crop after a 90 degree rotation: the
-    # backend raises it to the computed minimum instead of storing blanks.
-    assert edit["scale"] > 0.1
-    assert edit["scale"] >= 1
+    # Transparent corners are allowed now, so the scale is no longer raised.
+    assert edit["scale"] == 1
 
     reopened = read_work(client, target)
     assert reopened.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"] == edit
+
+
+def test_rotation_keeps_scale_and_allows_transparent_corners(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    upload(client, target, "證據.png", PNG_BYTES, "image/png")
+
+    saved = save_single_edit(
+        client,
+        target,
+        normalized_state(
+            crop={"x": 0, "y": 0, "width": 8, "height": 4},
+            rotation=45,
+            scale=1,
+            translate={"x": 0, "y": 0},
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+    edit = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"]
+    assert edit["scale"] == 1
+    # The 8x4 crop fits the rotated footprint, and the corners outside the
+    # rotated image stay transparent instead of forcing a larger scale.
+    assert edit["crop"] == {"x": 0, "y": 0, "width": 8, "height": 4}
+
+
+def test_flip_flags_round_trip_and_reset_clears_them(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    upload(client, target, "證據.png", PNG_BYTES, "image/png")
+
+    flipped = normalized_state(
+        crop={"x": 0, "y": 0, "width": 8, "height": 4},
+        rotation=0,
+        scale=1,
+        translate={"x": 0, "y": 0},
+        flip_x=True,
+        flip_y=True,
+    )
+    saved = save_single_edit(client, target, flipped)
+    assert saved.status_code == 200, saved.text
+    edit = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"]
+    assert edit["flip_x"] is True
+    assert edit["flip_y"] is True
+
+    reset = normalized_state(
+        crop={"x": 0, "y": 0, "width": 8, "height": 4},
+        rotation=0,
+        scale=1,
+        translate={"x": 0, "y": 0},
+        flip_x=False,
+        flip_y=False,
+    )
+    saved = save_single_edit(client, target, reset, saved.json()["revision"])
+    assert saved.status_code == 200, saved.text
+    edit = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"]
+    assert edit["flip_x"] is False
+    assert edit["flip_y"] is False
+
+
+def test_translation_cannot_leave_the_crop_entirely(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    upload(client, target, "證據.png", PNG_BYTES, "image/png")
+
+    saved = save_single_edit(
+        client,
+        target,
+        normalized_state(
+            crop={"x": 2, "y": 1, "width": 2, "height": 2},
+            rotation=0,
+            scale=1,
+            translate={"x": 10_000, "y": 10_000},
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+    edit = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"]
+    # The 8x4 image is shifted but must still overlap the 2x2 crop window.
+    assert edit["translate"]["x"] < 2 + 2
+    assert edit["translate"]["x"] + 8 > 2
+    assert edit["translate"]["y"] < 1 + 2
+    assert edit["translate"]["y"] + 4 > 1
 
 
 def test_edit_state_rejects_duplicate_annotation_ids(tmp_path: Path) -> None:

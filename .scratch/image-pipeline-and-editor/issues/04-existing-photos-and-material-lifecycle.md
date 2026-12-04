@@ -114,7 +114,7 @@ FAILED ...::test_missing_or_corrupt_thumbnail_falls_back_to_the_original
 
 ```text
 $ uv run --project backend pytest
-604 passed in 461.72s (0:07:41)
+（合併 image-pipeline-and-editor 後）607 passed in 410.93s (0:06:50)
 
 $ uv run --project backend ruff check backend
 All checks passed!

@@ -243,6 +243,8 @@ function editFixture(overrides: Partial<ImageEditState> = {}): ImageEditState {
     rotation: 0,
     scale: 1,
     translate: { x: 0, y: 0 },
+    flip_x: false,
+    flip_y: false,
     annotations: [],
     ...overrides,
   };
@@ -308,14 +310,48 @@ function loadSourceImage(width = 800, height = 600): void {
   fireEvent.load(image);
 }
 
-function numberField(dialog: HTMLElement, label: string): HTMLInputElement {
-  return within(dialog).getByLabelText(label) as HTMLInputElement;
+async function enterCrop(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement,
+): Promise<void> {
+  await user.click(within(dialog).getByRole("button", { name: "裁切" }));
+  await within(dialog).findByRole("button", { name: "右轉 90 度" });
 }
 
-function commitNumber(dialog: HTMLElement, label: string, value: string): void {
-  const field = numberField(dialog, label);
-  fireEvent.change(field, { target: { value } });
-  fireEvent.blur(field);
+function transformGroup(dialog: HTMLElement): Element {
+  const group = dialog.querySelector("svg.image-editor-stage g[transform]");
+  if (!(group instanceof Element)) {
+    throw new Error("content transform group not found");
+  }
+  return group;
+}
+
+function cropFrame(dialog: HTMLElement): { x: number; y: number; width: number; height: number } {
+  const frame = dialog.querySelector('[data-drag="crop-pan"]');
+  if (!(frame instanceof Element)) {
+    throw new Error("crop frame not found");
+  }
+  return {
+    x: Number(frame.getAttribute("x")),
+    y: Number(frame.getAttribute("y")),
+    width: Number(frame.getAttribute("width")),
+    height: Number(frame.getAttribute("height")),
+  };
+}
+
+function dragHandle(
+  dialog: HTMLElement,
+  handle: "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w",
+  dx: number,
+  dy: number,
+): void {
+  const element = dialog.querySelector(`[data-drag="crop-resize"][data-handle="${handle}"]`);
+  if (element === null) {
+    throw new Error(`handle ${handle} not found`);
+  }
+  fireEvent.mouseDown(element, { clientX: 400, clientY: 300 });
+  fireEvent.mouseMove(window, { clientX: 400 + dx, clientY: 300 + dy });
+  fireEvent.mouseUp(window);
 }
 
 /** The persisted edit state of one usage inside the latest saved payload. */
@@ -369,7 +405,7 @@ describe("非破壞式圖片編輯器", () => {
     expect(source?.getAttribute("src")).not.toContain("variant=thumb");
   });
 
-  it("載入原始素材與預設狀態，旋轉後以覆蓋裁切的最低縮放保存，重載後延續編輯", async () => {
+  it("載入原始素材與預設狀態；裁切模式旋轉 90 度不放大圖片，重載後延續編輯", async () => {
     const api = mockInspectionApi({
       groups: [
         {
@@ -387,21 +423,24 @@ describe("非破壞式圖片編輯器", () => {
     const dialog = await openEditorAt(user, 0);
     // Without a stored state the editor measures the original file first.
     expect(within(dialog).getByText("載入原始圖片中")).toBeInTheDocument();
-    expect(within(dialog).queryByLabelText("旋轉角度")).toBeNull();
+    // No numeric fields exist anymore: the crop is mouse-only.
+    expect(within(dialog).queryAllByRole("textbox")).toHaveLength(0);
     loadSourceImage();
-    expect((numberField(dialog, "裁切寬") as HTMLInputElement).value).toBe("800");
 
-    commitNumber(dialog, "旋轉角度", "90");
+    await enterCrop(user, dialog);
+    await user.click(within(dialog).getByRole("button", { name: "右轉 90 度" }));
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
     const edit = savedEdit(api.putBodies[0]!);
     expect(edit).not.toBeNull();
     expect(edit!.rotation).toBe(90);
     expect(edit!.source_width).toBe(800);
-    // A 90 degree turn of the full window must zoom in enough to cover it.
-    expect(edit!.scale).toBeGreaterThanOrEqual(1.33);
+    // Transparent corners are allowed: the scale stays 1 and the crop window
+    // shrinks into the rotated image's footprint instead.
+    expect(edit!.scale).toBe(1);
+    expect(edit!.crop).toEqual({ x: 100, y: 0, width: 600, height: 600 });
     await waitFor(() => expect(within(dialog).getByText("已儲存")).toBeInTheDocument());
 
-    await user.click(within(dialog).getByRole("button", { name: /關閉/ }));
+    await user.click(within(dialog).getByRole("button", { name: "關閉" }));
     await waitFor(() => expect(editorOpen()).toBe(false));
 
     // A reload re-reads the persisted state instead of any editor internals.
@@ -409,12 +448,12 @@ describe("非破壞式圖片編輯器", () => {
     renderTab();
     await openWork(user);
     const reopened = await openEditorAt(user, 0);
-    expect(numberField(reopened, "旋轉角度").value).toBe("90");
-    expect(numberField(reopened, "裁切寬").value).toBe("800");
+    await enterCrop(user, reopened);
+    expect(cropFrame(reopened)).toMatchObject({ x: 100, y: 0, width: 600, height: 600 });
     expect(api.putBodies).toHaveLength(1);
   });
 
-  it("拖曳期間不保存，手勢結束時保存一次；裁切模式的角落拖曳也是單次保存", async () => {
+  it("拖曳期間不保存，手勢結束時保存一次；框內平移與把手縮放各自一次保存", async () => {
     const api = mockInspectionApi({
       groups: [
         {
@@ -436,12 +475,10 @@ describe("非破壞式圖片編輯器", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(workPutCount(api)).toBe(0);
 
-    const stage = dialog.querySelector("svg.image-editor__stage");
-    expect(stage).not.toBeNull();
-    const panTarget = stage!.querySelector('[data-drag="pan"]');
-    expect(panTarget).not.toBeNull();
-
-    fireEvent.mouseDown(panTarget!, { clientX: 200, clientY: 200 });
+    await enterCrop(user, dialog);
+    const pan = dialog.querySelector('[data-drag="crop-pan"]');
+    expect(pan).not.toBeNull();
+    fireEvent.mouseDown(pan!, { clientX: 200, clientY: 200 });
     fireEvent.mouseMove(window, { clientX: 260, clientY: 220 });
     fireEvent.mouseMove(window, { clientX: 300, clientY: 240 });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -454,14 +491,7 @@ describe("非破壞式圖片編輯器", () => {
     expect(panned!.crop).toEqual({ x: 0, y: 0, width: 800, height: 600 });
     await waitFor(() => expect(within(dialog).getByText("已儲存")).toBeInTheDocument());
 
-    fireEvent.click(within(dialog).getByRole("radio", { name: "裁切" }));
-    const handle = dialog.querySelector('[data-corner="se"]');
-    expect(handle).not.toBeNull();
-    fireEvent.mouseDown(handle!, { clientX: 500, clientY: 300 });
-    fireEvent.mouseMove(window, { clientX: 460, clientY: 270 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(workPutCount(api)).toBe(1);
-    fireEvent.mouseUp(window);
+    dragHandle(dialog, "se", -200, -150);
     await waitFor(() => expect(api.putBodies).toHaveLength(2));
     const cropped = savedEdit(api.putBodies[1]!);
     expect(cropped!.crop.width).toBeLessThan(800);
@@ -515,13 +545,17 @@ describe("非破壞式圖片編輯器", () => {
     const dialog = await openEditorAt(user, 0);
     expect(within(dialog).getByText("有 1 個標註位於裁切範圍外")).toBeInTheDocument();
 
-    commitNumber(dialog, "裁切寬", "800");
+    // Widen the crop to the whole image with the east and south handles.
+    await enterCrop(user, dialog);
+    dragHandle(dialog, "e", 2000, 0);
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
-    commitNumber(dialog, "裁切高", "600");
+    dragHandle(dialog, "s", 0, 2000);
     await waitFor(() => expect(api.putBodies).toHaveLength(2));
+
+    await user.click(within(dialog).getByRole("button", { name: "選取" }));
     expect(within(dialog).queryByText("有 1 個標註位於裁切範圍外")).toBeNull();
 
-    await user.click(within(dialog).getByRole("button", { name: /關閉/ }));
+    await user.click(within(dialog).getByRole("button", { name: "關閉" }));
     await waitFor(() => expect(editorOpen()).toBe(false));
 
     // The annotation was kept the whole time, not dropped when it was hidden.
@@ -533,7 +567,7 @@ describe("非破壞式圖片編輯器", () => {
     expect(shown.querySelectorAll("rect")).toHaveLength(1);
   });
 
-  it("新增標註落在裁切中心，重設圖片變換與移除所有標註互相獨立", async () => {
+  it("新增標註落在裁切中心，重設圖片變換與刪除單一標註互相獨立", async () => {
     const annotation = {
       annotation_id: "seeded",
       cx: 400,
@@ -565,13 +599,13 @@ describe("非破壞式圖片編輯器", () => {
     await openWork(user);
 
     const dialog = await openEditorAt(user, 0);
-    expect(numberField(dialog, "旋轉角度").value).toBe("30");
+    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(30,400,300)");
 
     await user.click(within(dialog).getByRole("button", { name: "新增標註" }));
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
     const added = savedEdit(api.putBodies[0]!);
     expect(added!.annotations).toHaveLength(2);
-    // Half of the crop window: centered on the crop in content coordinates.
+    // A quarter of the crop window, centered on the crop.
     expect(added!.annotations![1]!.cx).toBeCloseTo(400, 4);
     expect(added!.annotations![1]!.cy).toBeCloseTo(300, 4);
     expect(added!.annotations![1]!.width).toBeCloseTo(100, 4);
@@ -581,22 +615,20 @@ describe("非破壞式圖片編輯器", () => {
     const reset = savedEdit(api.putBodies[1]!);
     expect(reset!.rotation).toBe(0);
     expect(reset!.scale).toBe(1);
+    expect(reset!.flip_x).toBe(false);
     expect(reset!.crop).toEqual({ x: 0, y: 0, width: 800, height: 600 });
     // Resetting the transform must not touch the annotations.
     expect(reset!.annotations).toHaveLength(2);
 
-    commitNumber(dialog, "旋轉角度", "45");
+    // Select one annotation on the stage and delete only that one.
+    await user.click(dialog.querySelector('[data-annotation-id="seeded"]')!);
+    fireEvent.keyDown(document.body, { key: "Delete" });
     await waitFor(() => expect(api.putBodies).toHaveLength(3));
-    expect(savedEdit(api.putBodies[2]!)!.rotation).toBe(45);
-
-    await user.click(within(dialog).getByRole("button", { name: "移除所有標註" }));
-    await user.click(await screen.findByRole("button", { name: "刪除" }));
-    await waitFor(() => expect(api.putBodies).toHaveLength(4));
-    const cleared = savedEdit(api.putBodies[3]!);
-    expect(cleared!.annotations).toEqual([]);
-    // Clearing the annotations must not touch the transform.
-    expect(cleared!.rotation).toBe(45);
-    expect(cleared!.crop).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+    const deleted = savedEdit(api.putBodies[2]!);
+    expect(deleted!.annotations).toHaveLength(1);
+    expect(deleted!.annotations![0]!.annotation_id).not.toBe("seeded");
+    // Deleting an annotation must not touch the transform.
+    expect(deleted!.crop).toEqual({ x: 0, y: 0, width: 800, height: 600 });
   });
 
   it("同一素材的不同使用位置保存彼此獨立，重載後依然各自保存", async () => {
@@ -627,11 +659,12 @@ describe("非破壞式圖片編輯器", () => {
     await openWork(user);
 
     const first = await openEditorAt(user, 0);
-    expect(numberField(first, "旋轉角度").value).toBe("30");
-    commitNumber(first, "旋轉角度", "45");
+    await enterCrop(user, first);
+    await user.click(within(first).getByRole("button", { name: "右轉 90 度" }));
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    expect(savedEdit(api.putBodies[0]!)!.rotation).toBe(120);
     await waitFor(() => expect(within(first).getByText("已儲存")).toBeInTheDocument());
-    await user.click(within(first).getByRole("button", { name: /關閉/ }));
+    await user.click(within(first).getByRole("button", { name: "關閉" }));
     await waitFor(() => expect(editorOpen()).toBe(false));
 
     // Reload: both usages point at the same original file but keep their own
@@ -648,15 +681,15 @@ describe("非破壞式圖片編輯器", () => {
 
     const second = await openEditorAt(user, 1);
     loadSourceImage();
-    expect(numberField(second, "旋轉角度").value).toBe("0");
-    await user.click(within(second).getByRole("button", { name: /關閉/ }));
+    expect(transformGroup(second).getAttribute("transform")).toContain("rotate(0,400,300)");
+    await user.click(within(second).getByRole("button", { name: "關閉" }));
     await waitFor(() => expect(editorOpen()).toBe(false));
     // Opening and closing the untouched usage saved nothing.
     expect(api.putBodies).toHaveLength(1);
 
     const reopened = await openEditorAt(user, 0);
-    expect(numberField(reopened, "旋轉角度").value).toBe("45");
-    expect(numberField(reopened, "縮放").value).toBe("2");
+    expect(transformGroup(reopened).getAttribute("transform")).toContain("rotate(120,400,300)");
+    expect(transformGroup(reopened).getAttribute("transform")).toContain("scale(2,2,400,300)");
   });
 
   it("保存失敗時保留本機狀態並顯示重新儲存，關閉被擋下直到保存成功", async () => {
@@ -676,15 +709,16 @@ describe("非破壞式圖片編輯器", () => {
     await openWork(user);
 
     const dialog = await openEditorAt(user, 0);
-    commitNumber(dialog, "旋轉角度", "90");
+    await enterCrop(user, dialog);
+    await user.click(within(dialog).getByRole("button", { name: "右轉 90 度" }));
     const failure = await within(dialog).findByText("儲存失敗，圖片編輯狀態仍保留在本機");
     expect(failure).toBeInTheDocument();
     expect(within(dialog).getByText("儲存失敗")).toBeInTheDocument();
     // The local state survives the failure instead of reverting.
-    expect(numberField(dialog, "旋轉角度").value).toBe("90");
+    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(90,400,300)");
 
     // Closing while the save is failed keeps the editor open.
-    await user.click(within(dialog).getByRole("button", { name: /關閉/ }));
+    await user.click(within(dialog).getByRole("button", { name: "關閉" }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(editorOpen()).toBe(true);
 
@@ -694,7 +728,7 @@ describe("非破壞式圖片編輯器", () => {
     expect(api.putBodies).toHaveLength(1);
     expect(savedEdit(api.putBodies[0]!)!.rotation).toBe(90);
 
-    await user.click(within(dialog).getByRole("button", { name: /關閉/ }));
+    await user.click(within(dialog).getByRole("button", { name: "關閉" }));
     await waitFor(() => expect(editorOpen()).toBe(false));
   });
 
@@ -715,11 +749,12 @@ describe("非破壞式圖片編輯器", () => {
     await openWork(user);
 
     const dialog = await openEditorAt(user, 0);
-    commitNumber(dialog, "旋轉角度", "90");
+    await enterCrop(user, dialog);
+    await user.click(within(dialog).getByRole("button", { name: "右轉 90 度" }));
     await waitFor(() => expect(api.heldSaves()).toBe(1));
     expect(within(dialog).getByText("儲存中")).toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole("button", { name: /關閉/ }));
+    await user.click(within(dialog).getByRole("button", { name: "關閉" }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     // The editor stays until the in-flight save it started has finished.
     expect(editorOpen()).toBe(true);
@@ -730,7 +765,7 @@ describe("非破壞式圖片編輯器", () => {
     expect(savedEdit(api.putBodies[0]!)!.rotation).toBe(90);
   });
 
-  it("復原與重做在工作階段內行作，離開後只保留最後保存的狀態", async () => {
+  it("復原與重做在工作階段內有效，離開後只保留最後保存的狀態", async () => {
     const api = mockInspectionApi({
       groups: [
         {
@@ -746,28 +781,29 @@ describe("非破壞式圖片編輯器", () => {
     await openWork(user);
 
     const dialog = await openEditorAt(user, 0);
-    commitNumber(dialog, "旋轉角度", "90");
+    await enterCrop(user, dialog);
+    await user.click(within(dialog).getByRole("button", { name: "右轉 90 度" }));
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
-    commitNumber(dialog, "旋轉角度", "45");
+    await user.click(within(dialog).getByRole("button", { name: "右轉 90 度" }));
     await waitFor(() => expect(api.putBodies).toHaveLength(2));
+    expect(savedEdit(api.putBodies[1]!)!.rotation).toBe(180);
 
     fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
     await waitFor(() => expect(api.putBodies).toHaveLength(3));
     expect(savedEdit(api.putBodies[2]!)!.rotation).toBe(90);
-    expect(numberField(dialog, "旋轉角度").value).toBe("90");
+    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(90,400,300)");
 
     await user.click(within(dialog).getByRole("button", { name: "重做" }));
     await waitFor(() => expect(api.putBodies).toHaveLength(4));
-    expect(savedEdit(api.putBodies[3]!)!.rotation).toBe(45);
-    expect(numberField(dialog, "旋轉角度").value).toBe("45");
+    expect(savedEdit(api.putBodies[3]!)!.rotation).toBe(180);
+    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(180,400,300)");
 
     await waitFor(() => expect(within(dialog).getByText("已儲存")).toBeInTheDocument());
-    await user.click(within(dialog).getByRole("button", { name: /關閉/ }));
+    await user.click(within(dialog).getByRole("button", { name: "關閉" }));
     await waitFor(() => expect(editorOpen()).toBe(false));
 
     // Reopening starts a fresh session: the last saved state but no history.
     const reopened = await openEditorAt(user, 0);
-    expect(numberField(reopened, "旋轉角度").value).toBe("45");
     expect(within(reopened).getByRole("button", { name: "復原" })).toBeDisabled();
     expect(within(reopened).getByRole("button", { name: "重做" })).toBeDisabled();
     expect(api.putBodies).toHaveLength(4);
