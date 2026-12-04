@@ -213,7 +213,7 @@ function PhotoSlotRow({
       </span>
       {slot.edit != null && canEdit && (
         <button type="button" onClick={() => onResetEdit(slot.slotId, slot.groupId)}>
-          {t("projectWorkspace.photos.resetEdit")}：{slot.displayName}
+          {t("projectWorkspace.photos.resetEditLabel", { name: slot.displayName })}
         </button>
       )}
       {slot.editIssue !== undefined && <p role="alert">{slot.editIssue}</p>}

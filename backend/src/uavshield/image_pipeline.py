@@ -34,7 +34,7 @@ _DERIVED_GUARDS: dict[tuple[str, str], threading.Lock] = {}
 _DERIVED_GUARDS_LOCK = threading.Lock()
 
 
-def content_version(path: Path) -> str:
+def content_version(path: Path) -> str | None:
     """A token that changes only when the stored file changes.
 
     Modification time plus size is enough to detect a replaced or regenerated
@@ -44,7 +44,7 @@ def content_version(path: Path) -> str:
     try:
         stat_result = path.stat()
     except OSError:
-        return ""
+        return None
     return f"{stat_result.st_mtime_ns:x}-{stat_result.st_size:x}"
 
 
@@ -88,13 +88,40 @@ def exceeds_long_edge(source: Path | bytes, limit: int = MAX_IMAGE_LONG_EDGE) ->
     return long_edge is not None and long_edge > limit
 
 
+def _save_derived(
+    image: Image.Image,
+    destination: Path,
+    *,
+    format: str,
+    quality: int,
+    prefix: str,
+) -> Path:
+    """Write one derived image to a temporary sibling and replace it into place.
+
+    A failed encode or replace never leaves a half file for the content
+    endpoint to serve. Expected processing errors are cleaned up here;
+    KeyboardInterrupt still propagates untouched.
+    """
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        dir=destination.parent, prefix=prefix, suffix=".tmp"
+    )
+    os.close(descriptor)
+    temporary = Path(temporary_name)
+    try:
+        image.save(temporary, format=format, quality=quality)
+        os.replace(temporary, destination)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    return destination
+
+
 def generate_thumbnail(original: Path) -> Path:
     """Write the 480px WebP thumbnail of one original and return its path.
 
     The pixels are transposed by their EXIF orientation before scaling, so a
-    portrait phone photo stays portrait. The file is written to a temporary
-    sibling and replaced into place, so a failed run never leaves a half file
-    that the content endpoint could serve.
+    portrait phone photo stays portrait.
     """
     destination = thumbnail_path(original)
     with Image.open(original) as source:
@@ -102,19 +129,13 @@ def generate_thumbnail(original: Path) -> Path:
         image.thumbnail((THUMBNAIL_LONG_EDGE, THUMBNAIL_LONG_EDGE), Image.Resampling.LANCZOS)
         if image.mode not in ("RGB", "RGBA"):
             image = image.convert("RGBA")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            dir=destination.parent, prefix=".thumb-", suffix=".tmp"
+        return _save_derived(
+            image,
+            destination,
+            format="WEBP",
+            quality=THUMBNAIL_QUALITY,
+            prefix=".thumb-",
         )
-        os.close(descriptor)
-        temporary = Path(temporary_name)
-        try:
-            image.save(temporary, format="WEBP", quality=THUMBNAIL_QUALITY)
-            os.replace(temporary, destination)
-        except BaseException:
-            temporary.unlink(missing_ok=True)
-            raise
-    return destination
 
 
 def generate_display_copy(original: Path) -> Path:
@@ -122,8 +143,7 @@ def generate_display_copy(original: Path) -> Path:
 
     The long edge is capped so a 48 megapixel phone photo becomes a copy the
     editor can still use at full screen without carrying a 12000px image. The
-    original pixels are never touched. Like the thumbnail, the copy is written
-    to a temporary sibling and replaced into place.
+    original pixels are never touched.
     """
     destination = display_path(original)
     with Image.open(original) as source:
@@ -132,19 +152,13 @@ def generate_display_copy(original: Path) -> Path:
             image.thumbnail((DISPLAY_LONG_EDGE, DISPLAY_LONG_EDGE), Image.Resampling.LANCZOS)
         if image.mode != "RGB":
             image = image.convert("RGB")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            dir=destination.parent, prefix=".display-", suffix=".tmp"
+        return _save_derived(
+            image,
+            destination,
+            format="JPEG",
+            quality=DISPLAY_QUALITY,
+            prefix=".display-",
         )
-        os.close(descriptor)
-        temporary = Path(temporary_name)
-        try:
-            image.save(temporary, format="JPEG", quality=DISPLAY_QUALITY)
-            os.replace(temporary, destination)
-        except BaseException:
-            temporary.unlink(missing_ok=True)
-            raise
-    return destination
 
 
 def try_generate_thumbnail(original: Path) -> Path | None:

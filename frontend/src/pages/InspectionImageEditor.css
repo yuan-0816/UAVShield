@@ -239,11 +239,6 @@
   cursor: default;
 }
 
-/* Off-screen source probe used only to measure the original dimensions. */
-.image-editor__source {
-  display: none;
-}
-
 .image-editor-stage [data-drag="crop-resize"],
 .image-editor-stage [data-drag="annotation-resize"] {
   cursor: nwse-resize;

@@ -16,6 +16,7 @@ import {
   dragAnnotationResize,
   dragCropMove,
   dragCropResize,
+  editStatesEqual,
   flipAxis,
   maxAnnotationLineWidth,
   normalizeAnnotationLineWidth,
@@ -112,6 +113,77 @@ describe("圖片編輯狀態幾何", () => {
     expect(bounds.x + bounds.width).toBeGreaterThan(normalized.crop.x);
     expect(bounds.y).toBeLessThan(normalized.crop.y + normalized.crop.height);
     expect(bounds.y + bounds.height).toBeGreaterThan(normalized.crop.y);
+  });
+
+  it("平移與旋轉後裁切框仍完整落在圖片的軸對齊範圍內", () => {
+    const normalized = normalizeEditState(
+      state({
+        crop: { x: 2, y: 1, width: 3, height: 2 },
+        rotation: 30,
+        scale: 1.2,
+        translate: { x: 5000, y: -4000 },
+      }),
+    );
+    expect(contains(transformedBounds(normalized), normalized.crop)).toBe(true);
+    expect(Math.abs(normalized.translate.x)).toBeLessThanOrEqual(8);
+    expect(Math.abs(normalized.translate.y)).toBeLessThanOrEqual(4);
+  });
+
+  it("平移後拖曳裁切框仍以目前圖片範圍為界", () => {
+    const panned = normalizeEditState(
+      state({
+        crop: { x: 2, y: 1, width: 3, height: 2 },
+        rotation: 20,
+        translate: { x: 1.5, y: -0.8 },
+      }),
+    );
+    const moved = normalizeEditState(dragCropMove(panned, 100, 100));
+    expect(contains(transformedBounds(moved), moved.crop)).toBe(true);
+  });
+
+  it("相同狀態不因物件鍵順序不同而被視為變更", () => {
+    const first = state({
+      annotations: [
+        {
+          annotation_id: "ann",
+          cx: 2,
+          cy: 1,
+          width: 2,
+          height: 1,
+          rotation: 0,
+          color: "#ff0000",
+          line_width: 1,
+        },
+      ],
+    });
+    const second = state({
+      annotations: [
+        {
+          line_width: 1,
+          color: "#ff0000",
+          rotation: 0,
+          height: 1,
+          width: 2,
+          cy: 1,
+          cx: 2,
+          annotation_id: "ann",
+        },
+      ],
+    });
+    expect(JSON.stringify(first) === JSON.stringify(second)).toBe(false);
+    expect(editStatesEqual(first, second)).toBe(true);
+    expect(editStatesEqual(first, { ...second, rotation: 1 })).toBe(false);
+  });
+
+  it("平移與旋轉後的正規化狀態來回比較仍相等", () => {
+    const once = normalizeEditState(
+      state({
+        crop: { x: 2, y: 1, width: 3, height: 2 },
+        rotation: 30,
+        translate: { x: 400, y: 400 },
+      }),
+    );
+    expect(editStatesEqual(once, normalizeEditState(once))).toBe(true);
   });
 
   it("水平翻轉鏡射內容，翻轉兩次回到原狀", () => {

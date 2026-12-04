@@ -261,6 +261,50 @@ describe("專案照片編輯與自動儲存", () => {
     expect(image?.getAttribute("transform")).toContain("rotate(90");
   });
 
+  it("較舊的自動儲存失敗不會蓋掉或重送較新的編輯", async () => {
+    const editCalls: Array<Record<string, unknown>> = [];
+    let releaseFirst: (() => void) | null = null;
+    mockWorkspace(baseProject, async (url, init) => {
+      if (url === "/api/projects/photos/edit" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        editCalls.push(body);
+        if (editCalls.length === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+          return errorResponse(500, {
+            code: "photo_edit_write_failed",
+            message_key: "errors.photos.editWriteFailed",
+            field_path: null,
+            params: {},
+            issues: [],
+          });
+        }
+        return jsonResponse({ slot_id: body.slot_id, edit: body.edit });
+      }
+      return null;
+    });
+    const user = userEvent.setup();
+    renderWorkspace();
+    await openInfo();
+    const dialog = await openEditor(user);
+    loadSourceImage();
+    await rotateRight(user, dialog);
+    await waitFor(() => expect(editCalls).toHaveLength(1), { timeout: 3000 });
+
+    // A newer gesture arrives while the older request is still in flight.
+    await user.click(within(dialog).getByRole("button", { name: "右轉 90 度" }));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    releaseFirst!();
+
+    await waitFor(() => expect(editCalls).toHaveLength(2), { timeout: 3000 });
+    expect((editCalls[1]!.edit as { rotation: number }).rotation).toBe(180);
+    await waitFor(() =>
+      expect(screen.queryByText("儲存失敗，圖片編輯狀態仍保留在本機")).toBeNull(),
+    );
+    expect(within(dialog).getByText("已儲存")).toBeInTheDocument();
+  });
+
   it("重新載入專案後以儲存的狀態顯示預覽與編輯器", async () => {
     const project = projectWithEdits({
       "uav.photos": {

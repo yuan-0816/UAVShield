@@ -1,6 +1,10 @@
 """Per-slot project photo edit state (ticket 09)."""
 
+import contextlib
+import importlib
 import json
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +18,7 @@ from test_projects_photos import (
     seed_catalog,
     stage,
 )
+from uavshield.main import create_app
 
 
 def edit_state(**overrides: Any) -> dict[str, Any]:
@@ -245,3 +250,82 @@ def test_full_save_clears_edit_only_for_replaced_or_removed_slot(tmp_path: Path)
     stored = stored_document(target)
     assert "gcs.front" not in stored.get("photo_edits", {}).get("gcs.photos", {})
     assert stored["photos"]["gcs.photos"] == {}
+
+
+def test_photo_edit_and_full_save_serialize_instead_of_losing_each_other(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """A single-slot autosave and a full save must not overwrite each other.
+
+    Both handlers read and rewrite project.json. Without the shared project
+    lock they can both read the old document, then each write its own change,
+    and the later write silently drops the other one.
+    """
+
+    client, target = prepared_project(tmp_path)
+    upload_photo(client, target, "uav.front")
+    second_client = TestClient(create_app(data_dir=tmp_path / "shared-data"))
+
+    service_module = importlib.import_module("uavshield.projects.service")
+    real_load = service_module.load_project_document
+    real_write = service_module.write_json
+    barrier = threading.Barrier(2, timeout=1.0)
+
+    def synchronized_load(resolved: Path) -> Any:
+        document = real_load(resolved)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            barrier.wait()
+        return document
+
+    def delayed_write(path: Path, payload: Any) -> None:
+        # The photo edit lands second, so on unlocked code it overwrites the
+        # full save's name and values with its stale copy.
+        if threading.current_thread().name == "photo-edit" and path.name == "project.json":
+            time.sleep(0.2)
+        real_write(path, payload)
+
+    monkeypatch.setattr(service_module, "load_project_document", synchronized_load)
+    monkeypatch.setattr(service_module, "write_json", delayed_write)
+
+    failures: list[str] = []
+
+    def full_save() -> None:
+        response = second_client.put(
+            "/api/projects/save",
+            json={
+                "path": str(target),
+                "name": "改名專案",
+                "chapter_ids": ["6"],
+                "values": {"client.name": "新委託單位"},
+                "photo_changes": {},
+            },
+        )
+        if response.status_code != 200:
+            failures.append(response.text)
+
+    def photo_edit() -> None:
+        response = client.put(
+            "/api/projects/photos/edit",
+            json={
+                "path": str(target),
+                "slot_id": "uav.front",
+                "edit": edit_state(rotation=90),
+            },
+        )
+        if response.status_code != 200:
+            failures.append(response.text)
+
+    threads = [
+        threading.Thread(target=full_save, name="full-save"),
+        threading.Thread(target=photo_edit, name="photo-edit"),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+
+    assert failures == []
+    stored = stored_document(target)
+    assert stored["name"] == "改名專案"
+    assert stored["values"]["client.name"] == "新委託單位"
+    assert stored["photo_edits"]["uav.photos"]["uav.front"]["rotation"] == 90

@@ -2595,8 +2595,8 @@ function WorkEditor({
     return true;
   }
 
-  const materialVersions = new Map(
-    (materialsQuery.data?.photos ?? []).map((entry) => [entry.material_id, entry.content_version]),
+  const materialById = new Map(
+    (materialsQuery.data?.photos ?? []).map((entry) => [entry.material_id, entry]),
   );
   const figureActions: FigureActions = {
     contentUrl: (materialId) =>
@@ -2605,8 +2605,7 @@ function WorkEditor({
         work.test_item_id,
         work.target,
         materialId,
-        "display",
-        materialVersions.get(materialId) ?? null,
+        materialById.get(materialId)?.content_version ?? null,
       ),
     thumbnailUrl: (materialId) =>
       inspectionMaterialContentUrl(
@@ -2614,15 +2613,10 @@ function WorkEditor({
         work.test_item_id,
         work.target,
         materialId,
+        materialById.get(materialId)?.content_version ?? null,
         "thumb",
-        materialVersions.get(materialId) ?? null,
       ),
-    materialName: (materialId) => {
-      const record = (materialsQuery.data?.photos ?? []).find(
-        (entry) => entry.material_id === materialId,
-      );
-      return record?.display_name ?? materialId;
-    },
+    materialName: (materialId) => materialById.get(materialId)?.display_name ?? materialId,
     blocked: commandsBlocked,
     onAddGroup: addFigureGroup,
     onDeleteGroup: deleteFigureGroup,

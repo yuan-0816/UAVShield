@@ -70,7 +70,7 @@ def conditional_file_response(
     browser reuses its cached bytes instead of transferring the file again.
     """
     stat_result = path.stat()
-    etag = f'"{content_version(path)}"'
+    etag = f'"{content_version(path) or ""}"'
     last_modified = formatdate(stat_result.st_mtime, usegmt=True)
     headers = {
         "etag": etag,

@@ -400,10 +400,16 @@ function ProjectForm({
   } | null>(null);
   const [photoSaveState, setPhotoSaveState] = useState<ImageEditorSaveState>("saved");
   const photoSaveTimer = useRef<number | null>(null);
+  // One monotonic token per scheduled edit. A response may only land when its
+  // token is still the newest for that slot, so an older failed save can never
+  // overwrite or retry over a newer state.
+  const photoSaveRevision = useRef(0);
+  const latestPhotoRevision = useRef<Record<string, number>>({});
   const pendingPhotoSave = useRef<{
     slotId: string;
     groupId: string;
     edit: EditState;
+    revision: number;
   } | null>(null);
   const photoSaveInFlight = useRef<Promise<boolean> | null>(null);
   const [savedDeclaration, setSavedDeclaration] = useState<CurrentDeclaration>(() => ({
@@ -738,6 +744,7 @@ function ProjectForm({
     const pending = pendingPhotoSave.current;
     if (pending === null) return true;
     pendingPhotoSave.current = null;
+    const isStale = (): boolean => latestPhotoRevision.current[pending.slotId] !== pending.revision;
     setPhotoSaveState("saving");
     const run = (async () => {
       try {
@@ -746,6 +753,11 @@ function ProjectForm({
           slot_id: pending.slotId,
           edit: pending.edit,
         });
+        if (isStale()) {
+          // A newer gesture owns this slot now. Keep its preview and let the
+          // pending save (if any) decide the final state.
+          return true;
+        }
         const normalized = response.edit ?? null;
         setSavedPhotoEdits((previous) =>
           withPhotoEdit(previous, pending.groupId, pending.slotId, normalized),
@@ -761,6 +773,11 @@ function ProjectForm({
         setPhotoSaveState(pendingPhotoSave.current === null ? "saved" : "unsaved");
         return true;
       } catch (error) {
+        if (isStale()) {
+          // Do not requeue or report an old failure over a newer edit; the
+          // flush loop will send the newest state next.
+          return true;
+        }
         if (pendingPhotoSave.current === null) {
           // Keep the unsaved state so the editor's retry button resends it.
           pendingPhotoSave.current = pending;
@@ -782,7 +799,10 @@ function ProjectForm({
 
   /** One finished gesture updates the preview and debounces its own save. */
   function schedulePhotoEdit(slotId: string, groupId: string, edit: EditState): void {
-    pendingPhotoSave.current = { slotId, groupId, edit };
+    photoSaveRevision.current += 1;
+    const revision = photoSaveRevision.current;
+    latestPhotoRevision.current[slotId] = revision;
+    pendingPhotoSave.current = { slotId, groupId, edit, revision };
     setPhotoEdits((previous) => withPhotoEdit(previous, groupId, slotId, edit));
     setPhotoSaveState("unsaved");
     if (photoSaveTimer.current !== null) {
@@ -795,6 +815,10 @@ function ProjectForm({
   }
 
   function openPhotoEditor(slotId: string, groupId: string, displayName: string): void {
+    // Any in-flight save for this slot is older than the state the editor is
+    // about to show, so its late response must not touch the preview.
+    photoSaveRevision.current += 1;
+    latestPhotoRevision.current[slotId] = photoSaveRevision.current;
     pendingPhotoSave.current = null;
     setPhotoSaveState("saved");
     setPhotoEditor({
@@ -819,6 +843,12 @@ function ProjectForm({
 
   /** Reset clears only this slot's edit state; other slots and the file stay. */
   async function resetPhotoEdit(slotId: string, groupId: string): Promise<void> {
+    // A queued autosave for this slot would restore the state being cleared.
+    photoSaveRevision.current += 1;
+    latestPhotoRevision.current[slotId] = photoSaveRevision.current;
+    if (pendingPhotoSave.current?.slotId === slotId) {
+      pendingPhotoSave.current = null;
+    }
     try {
       const response = await savePhotoEdit({ path: project.path, slot_id: slotId, edit: null });
       const cleared = response.edit ?? null;

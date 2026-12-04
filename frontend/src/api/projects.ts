@@ -68,7 +68,7 @@ export function photoContentUrl(
   path: string,
   slotId: string,
   contentVersion: string | null,
-  variant: "original" | "thumb" = "original",
+  variant: "original" | "display" | "thumb" = "original",
 ): string {
   const params = new URLSearchParams({ path, slot_id: slotId, variant });
   if (contentVersion !== null && contentVersion !== "") {

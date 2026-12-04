@@ -13,12 +13,13 @@ import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
 from uavshield import image_pipeline
+from uavshield.image_content import ServedImage, resolve_image_variant
 from uavshield.inspection_tools.models import ProjectTool
 from uavshield.inspection_tools.repository import ToolCorruptError
 from uavshield.inspection_tools.service import InspectionToolsService
@@ -34,6 +35,7 @@ from uavshield.project_information.repository import (
     ProjectInfoCorruptError,
     ProjectInfoRepository,
 )
+from uavshield.project_locks import project_lock
 from uavshield.projects.declarations import (
     DECLARATION_ARCHIVE_DIR_NAME,
     DECLARATION_DIR_NAME,
@@ -644,6 +646,12 @@ class ProjectService:
         resolved, path_issues = resolve_project_path(request.path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
+        # The same lock serializes every project.json read-modify-write, so a
+        # full save cannot overwrite a concurrent single-slot photo edit.
+        with project_lock(resolved):
+            return self._save_project(request, resolved)
+
+    def _save_project(self, request: ProjectSaveRequest, resolved: Path) -> ProjectOpenResponse:
         document = load_project_document(resolved)
         standard = self._require_bound_standard(document)
 
@@ -1008,14 +1016,21 @@ class ProjectService:
     def save_photo_edit(self, request: PhotoEditRequest) -> PhotoEditResponse:
         """Replace or clear one slot's edit state without a full project save.
 
-        The document is written with the same atomic temp-and-replace helper as
-        every other project file, so a failure leaves the previous state and the
-        original photo untouched. Only the addressed slot is rewritten; name,
-        values, declaration and the other slots stay exactly as stored.
+        The same project lock and atomic temp-and-replace helper serialize this
+        write with a full project save, so neither can overwrite the other's
+        change. A failure leaves the previous state and the original photo
+        untouched. Only the addressed slot is rewritten; name, values,
+        declaration and the other slots stay exactly as stored.
         """
         resolved, path_issues = resolve_project_path(request.path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
+        with project_lock(resolved):
+            return self._save_photo_edit_locked(request, resolved)
+
+    def _save_photo_edit_locked(
+        self, request: PhotoEditRequest, resolved: Path
+    ) -> PhotoEditResponse:
         document = load_project_document(resolved)
         self._require_bound_standard(document)
         try:
@@ -1060,8 +1075,11 @@ class ProjectService:
         return PhotoEditResponse(slot_id=request.slot_id, edit=edit)
 
     def photo_content_path(
-        self, raw_path: str, slot_id: str, variant: str = "display"
-    ) -> tuple[Path, str]:
+        self,
+        raw_path: str,
+        slot_id: str,
+        variant: Literal["original", "display", "thumb"] = "display",
+    ) -> ServedImage:
         resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
             raise ProjectPathInvalidError(path_issues)
@@ -1080,17 +1098,14 @@ class ProjectService:
                 raise PhotoNotFoundError from None
             if not safe.is_relative_to(resolved) or not safe.is_file():
                 raise PhotoNotFoundError
-            if variant == "thumb":
-                thumbnail = image_pipeline.ensure_thumbnail(safe)
-                if thumbnail is not None:
-                    return thumbnail, "image/webp"
-            if variant == "display":
-                display = image_pipeline.ensure_display_copy(safe)
-                if display is not None:
-                    return display, "image/jpeg"
             suffix = safe.suffix.lower()
             media = "image/png" if suffix == ".png" else "image/jpeg"
-            return safe, media
+            return resolve_image_variant(
+                safe,
+                variant,
+                derived=True,
+                fallback_media_type=media,
+            )
         raise PhotoNotFoundError
 
     def _stage_photo_files(

@@ -395,9 +395,21 @@ test("畫布圖組縮圖開啟編輯器、標註、關閉後縮圖更新且重�
     page.locator('svg.image-editor-stage rect[data-drag="annotation-move"]'),
   ).toHaveCount(1);
 
+  // Crop on the canvas path too: shrink the frame and apply it before closing.
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "裁切" }).click();
+  await expect(page.locator(".image-editor-cropbar")).toBeVisible();
+  await dragBy(page, page.locator('[data-drag="crop-resize"][data-handle="se"]'), -60, -45);
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "選取" }).click();
+
   await page.locator(".image-editor-toolbar").getByRole("button", { name: "關閉" }).click();
   await expect(page.locator(".image-editor-modal")).toHaveCount(0);
   await expect(operation.locator(".inspection-figure svg rect[data-annotation-id]")).toHaveCount(1);
+  // The 52px thumbnail now projects the crop instead of the full source.
+  const thumbnail = operation.locator(".inspection-figure svg.inspection-figure__image");
+  await expect(thumbnail).toHaveCount(1);
+  const croppedView = ((await thumbnail.getAttribute("viewBox")) ?? "").split(/\s+/).map(Number);
+  expect(croppedView[2], "關閉後縮圖應反映裁切後的寬度").toBeLessThan(640);
+  expect(croppedView[3], "關閉後縮圖應反映裁切後的高度").toBeLessThan(480);
 
   await page.reload();
   await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();

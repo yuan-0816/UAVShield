@@ -747,7 +747,7 @@ export const zhTW = {
         staging: "暫存中",
         previewAlt: "照片預覽：{{name}}",
         editPhoto: "編輯照片：{{name}}",
-        resetEdit: "重設照片編輯",
+        resetEditLabel: "重設照片編輯：{{name}}",
         editSaveFailed: "照片編輯儲存失敗，請確認磁碟狀態後重試",
         invalidType: "只接受 JPEG 或 PNG 檔案",
         stageFailed: "照片暫存失敗，請重試",

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Literal, Protocol, cast
 
 from uavshield import image_pipeline
+from uavshield.image_content import ServedImage, resolve_image_variant
 from uavshield.inspection_work.completion import collect_completion_problems
 from uavshield.inspection_work.field_tokens import (
     field_ids_in,
@@ -307,17 +308,17 @@ def stored_suffix(kind: MaterialKind, media: str, original_filename: str) -> str
     return safe_suffix(original_filename)
 
 
-def stored_content_version(storage: MaterialStorage, record: MaterialRecordData) -> str:
-    """The content version of one stored material, empty when the file is gone."""
+def stored_content_version(storage: MaterialStorage, record: MaterialRecordData) -> str | None:
+    """The content version of one stored material, None when the file is gone."""
     try:
         path = storage.resolve(record.relative_path)
     except MaterialPathInvalidError:
-        return ""
-    return image_pipeline.content_version(path)
+        return None
+    return image_pipeline.content_version(path) or None
 
 
 def record_response(
-    record: MaterialRecordData, kind: MaterialKind, content_version: str = ""
+    record: MaterialRecordData, kind: MaterialKind, content_version: str | None
 ) -> InspectionMaterialRecord:
     return InspectionMaterialRecord(
         material_id=record.material_id,
@@ -337,16 +338,11 @@ def record_response(
 def sorted_records(
     bucket: dict[str, MaterialRecordData],
     kind: MaterialKind,
-    storage: MaterialStorage | None = None,
+    storage: MaterialStorage,
 ) -> list[InspectionMaterialRecord]:
     ordered = sorted(bucket.values(), key=lambda record: record.serial)
     return [
-        record_response(
-            record,
-            kind,
-            stored_content_version(storage, record) if storage is not None else "",
-        )
-        for record in ordered
+        record_response(record, kind, stored_content_version(storage, record)) for record in ordered
     ]
 
 
@@ -3593,7 +3589,7 @@ class InspectionWorkService:
         target: WorkTarget,
         material_id: str,
         variant: Literal["original", "display", "thumb"] = "display",
-    ) -> tuple[Path, str, MaterialKind, str]:
+    ) -> tuple[ServedImage, MaterialKind, str]:
         resolved = self._resolve(raw_path)
         with project_lock(resolved):
             document, standard = self._load(resolved)
@@ -3617,15 +3613,13 @@ class InspectionWorkService:
                 raise MaterialNotFoundError from error
             if not path.is_file():
                 raise MaterialNotFoundError
-            if variant == "thumb" and kind == "photo":
-                thumbnail = image_pipeline.ensure_thumbnail(path)
-                if thumbnail is not None:
-                    return thumbnail, "image/webp", kind, ""
-            if variant == "display" and kind == "photo":
-                display = image_pipeline.ensure_display_copy(path)
-                if display is not None:
-                    return display, "image/jpeg", kind, ""
-            return path, record.content_type, kind, record.original_filename
+            served = resolve_image_variant(
+                path,
+                variant,
+                derived=kind == "photo",
+                fallback_media_type=record.content_type,
+            )
+            return served, kind, record.original_filename
 
     def _resolve(self, raw_path: str) -> Path:
         resolved, path_issues = resolve_project_path(raw_path)
