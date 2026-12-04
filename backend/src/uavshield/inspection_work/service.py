@@ -3102,7 +3102,7 @@ class InspectionWorkService:
                     storage.remove(relative_path)
                     raise MaterialWriteError from error
                 if kind == "photo":
-                    image_pipeline.try_generate_thumbnail(promoted)
+                    image_pipeline.ensure_thumbnail(promoted)
                 return record_response(record, kind)
             finally:
                 storage.discard(staged)
@@ -3233,6 +3233,7 @@ class InspectionWorkService:
             source = self._existing_material_path(storage, record.relative_path)
             if source is not None:
                 storage.move_file(source, trash_folder / trash_name)
+            self._remove_material_thumbnail(storage, record.relative_path)
 
             trash_record = MaterialTrashRecord(
                 material_id=record.material_id,
@@ -3345,6 +3346,8 @@ class InspectionWorkService:
                     with contextlib.suppress(OSError):
                         os.replace(destination_dir / restored_name, source)
                 raise MaterialWriteError from error
+            if source is not None and entry.kind == "photo":
+                image_pipeline.ensure_thumbnail(destination_dir / restored_name)
             return record_response(record, entry.kind)
 
     def copy_material(self, request: InspectionMaterialCopyRequest) -> InspectionMaterialRecord:
@@ -3425,6 +3428,8 @@ class InspectionWorkService:
             except InspectionWorkWriteError as error:
                 storage.remove(relative_path)
                 raise MaterialWriteError from error
+            if kind == "photo":
+                image_pipeline.ensure_thumbnail(storage.resolve(relative_path))
             return record_response(record, kind)
 
     def purge_material(self, request: InspectionMaterialPurgeRequest) -> MaterialTrashRecord:
@@ -3484,6 +3489,10 @@ class InspectionWorkService:
                     with contextlib.suppress(OSError):
                         os.replace(tombstone, source)
                     raise MaterialWriteError from error
+            # Older projects may still carry a thumb from before the lifecycle
+            # cleanup; purging the original must not leave it addressable.
+            self._remove_material_thumbnail(storage, entry.original_relative_path)
+            self._remove_material_thumbnail(storage, entry.relative_path)
             return entry
 
     def list_material_trash(
@@ -3515,6 +3524,15 @@ class InspectionWorkService:
         except MaterialPathInvalidError:
             return None
         return candidate if candidate.is_file() else None
+
+    @staticmethod
+    def _remove_material_thumbnail(storage: MaterialStorage, relative_path: str) -> None:
+        """Drop the derived file of a stored path, even when the original is gone."""
+        try:
+            original = storage.resolve(relative_path)
+        except MaterialPathInvalidError:
+            return
+        image_pipeline.remove_thumbnail(original)
 
     def material_content(
         self,
@@ -3548,8 +3566,8 @@ class InspectionWorkService:
             if not path.is_file():
                 raise MaterialNotFoundError
             if variant == "thumb" and kind == "photo":
-                thumbnail = image_pipeline.thumbnail_path(path)
-                if thumbnail.is_file():
+                thumbnail = image_pipeline.ensure_thumbnail(path)
+                if thumbnail is not None:
                     return thumbnail, "image/webp", kind, ""
             return path, record.content_type, kind, record.original_filename
 

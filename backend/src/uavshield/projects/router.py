@@ -1,7 +1,7 @@
 """Project lifecycle endpoints."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, JSONResponse
@@ -525,9 +525,13 @@ def build_projects_router(
             return error_response(422, "project_corrupt", "errors.projects.corrupt")
 
     @router.get("/projects/photos/content", response_model=None)
-    def photo_content(path: str, slot_id: str) -> FileResponse | JSONResponse:
+    def photo_content(
+        path: str,
+        slot_id: str,
+        variant: Literal["original", "thumb"] = "original",
+    ) -> FileResponse | JSONResponse:
         try:
-            resolved, media = service.photo_content_path(path, slot_id)
+            resolved, media = service.photo_content_path(path, slot_id, variant)
         except ProjectPathInvalidError as error:
             issues = _issues(error.issues)
             return error_response(
