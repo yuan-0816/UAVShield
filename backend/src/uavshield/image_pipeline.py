@@ -34,6 +34,20 @@ _DERIVED_GUARDS: dict[tuple[str, str], threading.Lock] = {}
 _DERIVED_GUARDS_LOCK = threading.Lock()
 
 
+def content_version(path: Path) -> str:
+    """A token that changes only when the stored file changes.
+
+    Modification time plus size is enough to detect a replaced or regenerated
+    file without hashing a multi-megabyte original on every list request. An
+    absent file has no version, so callers can leave the URL unversioned.
+    """
+    try:
+        stat_result = path.stat()
+    except OSError:
+        return ""
+    return f"{stat_result.st_mtime_ns:x}-{stat_result.st_size:x}"
+
+
 def thumbnail_path(original: Path) -> Path:
     """The derived thumbnail that belongs to one original file."""
     return original.parent / DERIVED_DIR_NAME / f"{original.stem}{THUMBNAIL_SUFFIX}"

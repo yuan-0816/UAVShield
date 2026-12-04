@@ -22,6 +22,7 @@ export interface PhotoSlotView {
   requirement: "required_on_create" | "required_before_report" | "optional";
   isActive: boolean;
   savedFile: string | null;
+  contentVersion: string | null;
   // Per-slot non-destructive edit state beside the filename. Absent or null
   // means the original photo is shown unchanged.
   edit?: ImageEditState | null;
@@ -39,7 +40,6 @@ export interface PhotoGroupView {
 interface PhotoSectionProps {
   groups: PhotoGroupView[];
   projectPath: string;
-  photoNonce: number;
   issueByPath: Map<string, string>;
   onSelectFile: (slotId: string, file: File) => void;
   onRemove: (slotId: string) => void;
@@ -99,7 +99,6 @@ function PhotoPreview({ edit, src, alt }: { edit: ImageEditState; src: string; a
 export function ProjectWorkspacePhotos({
   groups,
   projectPath,
-  photoNonce,
   issueByPath,
   onSelectFile,
   onRemove,
@@ -117,7 +116,6 @@ export function ProjectWorkspacePhotos({
               key={slot.slotId}
               slot={slot}
               projectPath={projectPath}
-              photoNonce={photoNonce}
               issue={issueByPath.get(`photos.${slot.slotId}`)}
               onSelectFile={onSelectFile}
               onRemove={onRemove}
@@ -135,7 +133,6 @@ export function ProjectWorkspacePhotos({
 function PhotoSlotRow({
   slot,
   projectPath,
-  photoNonce,
   issue,
   onSelectFile,
   onRemove,
@@ -145,7 +142,6 @@ function PhotoSlotRow({
 }: {
   slot: PhotoSlotView;
   projectPath: string;
-  photoNonce: number;
   issue?: string;
   onSelectFile: (slotId: string, file: File) => void;
   onRemove: (slotId: string) => void;
@@ -160,7 +156,7 @@ function PhotoSlotRow({
     pending?.kind === "replace"
       ? pending.previewUrl
       : slot.savedFile !== null
-        ? photoContentUrl(projectPath, slot.slotId, photoNonce, "thumb")
+        ? photoContentUrl(projectPath, slot.slotId, slot.contentVersion, "thumb")
         : null;
   const canEdit = slot.savedFile !== null && pending === undefined;
   const status =

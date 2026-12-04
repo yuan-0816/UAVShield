@@ -2595,9 +2595,19 @@ function WorkEditor({
     return true;
   }
 
+  const materialVersions = new Map(
+    (materialsQuery.data?.photos ?? []).map((entry) => [entry.material_id, entry.content_version]),
+  );
   const figureActions: FigureActions = {
     contentUrl: (materialId) =>
-      inspectionMaterialContentUrl(projectPath, work.test_item_id, work.target, materialId),
+      inspectionMaterialContentUrl(
+        projectPath,
+        work.test_item_id,
+        work.target,
+        materialId,
+        "display",
+        materialVersions.get(materialId) ?? null,
+      ),
     thumbnailUrl: (materialId) =>
       inspectionMaterialContentUrl(
         projectPath,
@@ -2605,6 +2615,7 @@ function WorkEditor({
         work.target,
         materialId,
         "thumb",
+        materialVersions.get(materialId) ?? null,
       ),
     materialName: (materialId) => {
       const record = (materialsQuery.data?.photos ?? []).find(

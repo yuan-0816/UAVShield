@@ -666,6 +666,9 @@ class InspectionMaterialRecord(BaseModel):
     content_type: str
     presence: MaterialPresence
     used: bool
+    # Changes only when the stored file changes, so versioned content URLs stay
+    # stable across reloads and unrelated edits.
+    content_version: str = ""
 
 
 class InspectionMaterialListResponse(BaseModel):

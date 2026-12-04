@@ -217,6 +217,7 @@ function WorkspaceLoader({
           chapter_ids: fallback.chapter_ids,
           values: (fallback.values ?? {}) as Record<string, unknown>,
           photos: {},
+          photo_versions: {},
           photo_edits: {},
           declaration: { current_path: null, confirmed_at: null },
           tools: [],
@@ -377,6 +378,11 @@ function ProjectForm({
   const [savedPhotos, setSavedPhotos] = useState<Record<string, Record<string, string>>>(() => ({
     ...((project.photos ?? {}) as Record<string, Record<string, string>>),
   }));
+  const [savedPhotoVersions, setSavedPhotoVersions] = useState<
+    Record<string, Record<string, string>>
+  >(() => ({
+    ...((project.photo_versions ?? {}) as Record<string, Record<string, string>>),
+  }));
   // Photo edit state is saved one slot at a time by its own endpoint, so it is
   // kept beside the saved values instead of inside the project save payload.
   const [savedPhotoEdits, setSavedPhotoEdits] = useState<PhotoEditMap>(() =>
@@ -408,7 +414,6 @@ function ProjectForm({
   const [removalPending, setRemovalPending] = useState(false);
   const [pendingPhotos, setPendingPhotos] = useState<Record<string, PhotoPending>>({});
   const [stagingSlot, setStagingSlot] = useState<string | null>(null);
-  const [photoNonce, setPhotoNonce] = useState(0);
   const [savedPeriod, setSavedPeriod] = useState<InspectionPeriod | null>(
     project.inspection_period ?? null,
   );
@@ -465,6 +470,7 @@ function ProjectForm({
               requirement: slot.requirement ?? "optional",
               isActive: slot.is_active,
               savedFile,
+              contentVersion: savedPhotoVersions[field.id]?.[slot.id] ?? null,
               edit: photoEdits[field.id]?.[slot.id] ?? null,
               editIssue: photoEditErrors[slot.id],
               pending: pendingPhotos[slot.id],
@@ -512,7 +518,16 @@ function ProjectForm({
       }
     }
     return groups;
-  }, [catalog, savedRaw, savedPhotos, pendingPhotos, stagingSlot, photoEdits, photoEditErrors]);
+  }, [
+    catalog,
+    savedRaw,
+    savedPhotos,
+    savedPhotoVersions,
+    pendingPhotos,
+    stagingSlot,
+    photoEdits,
+    photoEditErrors,
+  ]);
 
   const savedChapterSet = useMemo(() => new Set(savedChapters), [savedChapters]);
   const currentChapterSet = useMemo(() => new Set(chapterIds), [chapterIds]);
@@ -899,6 +914,9 @@ function ProjectForm({
       setSavedRaw({ ...(stored as Record<string, unknown>) });
       setSavedChapters([...saved.chapter_ids]);
       setSavedPhotos({ ...((saved.photos ?? {}) as Record<string, Record<string, string>>) });
+      setSavedPhotoVersions({
+        ...((saved.photo_versions ?? {}) as Record<string, Record<string, string>>),
+      });
       const nextEdits = copyPhotoEdits(saved.photo_edits);
       setSavedPhotoEdits(nextEdits);
       setPhotoEdits(nextEdits);
@@ -911,7 +929,6 @@ function ProjectForm({
       setPeriodStart(saved.inspection_period?.start ?? null);
       setPeriodEnd(saved.inspection_period?.end ?? null);
       setPendingPhotos({});
-      setPhotoNonce((nonce) => nonce + 1);
       setName(saved.name);
       setValues(nextValues);
       setChapterIds([...saved.chapter_ids]);
@@ -1166,7 +1183,6 @@ function ProjectForm({
                                 <ProjectWorkspacePhotos
                                   groups={group.photoGroups}
                                   projectPath={project.path}
-                                  photoNonce={photoNonce}
                                   issueByPath={issueByPath}
                                   onSelectFile={(slotId, file) => void handleSlotFile(slotId, file)}
                                   onRemove={(slotId) => void handleRemoveSlot(slotId)}
@@ -1232,7 +1248,11 @@ function ProjectForm({
           <InspectionImageEditor
             key={photoEditor.slotId}
             name={photoEditor.displayName}
-            contentUrl={photoContentUrl(project.path, photoEditor.slotId, photoNonce)}
+            contentUrl={photoContentUrl(
+              project.path,
+              photoEditor.slotId,
+              savedPhotoVersions[photoEditor.groupId]?.[photoEditor.slotId] ?? null,
+            )}
             initialEdit={photoEditor.initialEdit}
             saveState={photoSaveState}
             onCommit={(edit) => schedulePhotoEdit(photoEditor.slotId, photoEditor.groupId, edit)}

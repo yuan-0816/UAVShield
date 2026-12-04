@@ -307,7 +307,18 @@ def stored_suffix(kind: MaterialKind, media: str, original_filename: str) -> str
     return safe_suffix(original_filename)
 
 
-def record_response(record: MaterialRecordData, kind: MaterialKind) -> InspectionMaterialRecord:
+def stored_content_version(storage: MaterialStorage, record: MaterialRecordData) -> str:
+    """The content version of one stored material, empty when the file is gone."""
+    try:
+        path = storage.resolve(record.relative_path)
+    except MaterialPathInvalidError:
+        return ""
+    return image_pipeline.content_version(path)
+
+
+def record_response(
+    record: MaterialRecordData, kind: MaterialKind, content_version: str = ""
+) -> InspectionMaterialRecord:
     return InspectionMaterialRecord(
         material_id=record.material_id,
         kind=kind,
@@ -319,14 +330,24 @@ def record_response(record: MaterialRecordData, kind: MaterialKind) -> Inspectio
         content_type=record.content_type,
         presence=record.presence,
         used=bool(record.usage_ids),
+        content_version=content_version,
     )
 
 
 def sorted_records(
-    bucket: dict[str, MaterialRecordData], kind: MaterialKind
+    bucket: dict[str, MaterialRecordData],
+    kind: MaterialKind,
+    storage: MaterialStorage | None = None,
 ) -> list[InspectionMaterialRecord]:
     ordered = sorted(bucket.values(), key=lambda record: record.serial)
-    return [record_response(record, kind) for record in ordered]
+    return [
+        record_response(
+            record,
+            kind,
+            stored_content_version(storage, record) if storage is not None else "",
+        )
+        for record in ordered
+    ]
 
 
 def default_mode(item: TestItem) -> InspectionMode | None:
@@ -2946,12 +2967,13 @@ class InspectionWorkService:
                 self._persist(resolved, document)
             self._locate(document, standard, test_item_id, target)
             materials = self._target_materials(document, test_item_id, target)
+            storage = MaterialStorage(resolved)
             return InspectionMaterialListResponse(
                 project_id=document.project_id,
                 test_item_id=test_item_id,
                 target=target,
-                photos=sorted_records(materials.photos, "photo"),
-                files=sorted_records(materials.files, "file"),
+                photos=sorted_records(materials.photos, "photo", storage),
+                files=sorted_records(materials.files, "file", storage),
             )
 
     def scan_materials(
@@ -3027,8 +3049,8 @@ class InspectionWorkService:
                 project_id=document.project_id,
                 test_item_id=test_item_id,
                 target=target,
-                photos=sorted_records(photos, "photo"),
-                files=sorted_records(files, "file"),
+                photos=sorted_records(photos, "photo", storage),
+                files=sorted_records(files, "file", storage),
             )
 
     @staticmethod
@@ -3117,7 +3139,7 @@ class InspectionWorkService:
                 if kind == "photo":
                     image_pipeline.ensure_thumbnail(promoted)
                     image_pipeline.ensure_display_copy(promoted)
-                return record_response(record, kind)
+                return record_response(record, kind, image_pipeline.content_version(promoted))
             finally:
                 storage.discard(staged)
 
@@ -3162,7 +3184,11 @@ class InspectionWorkService:
                 materials.model_copy(update={"photos": photos, "files": files}),
             )
             self._persist(resolved, updated_document)
-            return record_response(updated_record, kind)
+            return record_response(
+                updated_record,
+                kind,
+                stored_content_version(MaterialStorage(resolved), updated_record),
+            )
 
     def confirm_material_missing(
         self, request: InspectionMaterialConfirmMissingRequest
@@ -3199,7 +3225,11 @@ class InspectionWorkService:
                     materials.model_copy(update={"photos": photos, "files": files}),
                 )
                 self._persist(resolved, updated_document)
-            return record_response(record, kind)
+            return record_response(
+                record,
+                kind,
+                stored_content_version(MaterialStorage(resolved), record),
+            )
 
     def delete_material(self, request: InspectionMaterialDeleteRequest) -> MaterialTrashRecord:
         """Move one unreferenced material into this target's own trash folder.
@@ -3364,7 +3394,11 @@ class InspectionWorkService:
                 restored = destination_dir / restored_name
                 image_pipeline.ensure_thumbnail(restored)
                 image_pipeline.ensure_display_copy(restored)
-            return record_response(record, entry.kind)
+            return record_response(
+                record,
+                entry.kind,
+                image_pipeline.content_version(destination_dir / restored_name),
+            )
 
     def copy_material(self, request: InspectionMaterialCopyRequest) -> InspectionMaterialRecord:
         """Create an independent material copy in another inspection target.
@@ -3448,7 +3482,7 @@ class InspectionWorkService:
                 copied = storage.resolve(relative_path)
                 image_pipeline.ensure_thumbnail(copied)
                 image_pipeline.ensure_display_copy(copied)
-            return record_response(record, kind)
+            return record_response(record, kind, stored_content_version(storage, record))
 
     def purge_material(self, request: InspectionMaterialPurgeRequest) -> MaterialTrashRecord:
         """Permanently delete one trashed material as a single operation.

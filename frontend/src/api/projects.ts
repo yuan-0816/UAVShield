@@ -67,15 +67,13 @@ export function savePhotoEdit(request: PhotoEditRequest): Promise<PhotoEditRespo
 export function photoContentUrl(
   path: string,
   slotId: string,
-  nonce: number,
+  contentVersion: string | null,
   variant: "original" | "thumb" = "original",
 ): string {
-  const params = new URLSearchParams({
-    path,
-    slot_id: slotId,
-    variant,
-    t: String(nonce),
-  });
+  const params = new URLSearchParams({ path, slot_id: slotId, variant });
+  if (contentVersion !== null && contentVersion !== "") {
+    params.set("v", contentVersion);
+  }
   return `/api/projects/photos/content?${params.toString()}`;
 }
 
