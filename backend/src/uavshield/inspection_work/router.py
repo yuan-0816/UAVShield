@@ -1,7 +1,7 @@
 """Inspection work endpoints: HTTP input/output and error translation only."""
 
 from collections.abc import Callable
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 
 from fastapi import APIRouter, File, Form, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
@@ -658,9 +658,15 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
 
     @router.get("/inspection-work/materials/content", response_model=None)
     def material_content(
-        path: str, test_item_id: str, target: WorkTarget, material_id: str
+        path: str,
+        test_item_id: str,
+        target: WorkTarget,
+        material_id: str,
+        variant: Literal["original", "thumb"] = "original",
     ) -> FileResponse | JSONResponse:
-        outcome = _run(lambda: service.material_content(path, test_item_id, target, material_id))
+        outcome = _run(
+            lambda: service.material_content(path, test_item_id, target, material_id, variant)
+        )
         if isinstance(outcome, JSONResponse):
             return outcome
         resolved, media, kind, original_filename = outcome

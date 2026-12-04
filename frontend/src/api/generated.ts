@@ -9339,6 +9339,7 @@ export interface operations {
                 test_item_id: string;
                 target: "UAV" | "GCS" | "UAV_GCS";
                 material_id: string;
+                variant?: "original" | "thumb";
             };
             header?: never;
             path?: never;

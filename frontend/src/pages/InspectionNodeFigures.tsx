@@ -131,21 +131,20 @@ function DoubleColumnIcon() {
 
 /** Thumbnail of one usage: the stored edit state projected onto the crop.
 
-  A usage without edit state keeps the plain img (the original file is
-  untouched by design), while an edited usage shows the crop window with the
-  transformed content and only the annotations that reach into the crop, the
-  same projection the report output uses.
+  The canvas only ever shows the derived thumbnail here, for the plain image
+  and for the edited SVG projection alike, so opening a work does not download
+  full originals for 52px previews. The editor keeps using the original.
 */
 function UsageThumbnail({
   usage,
-  contentUrl,
+  thumbnailUrl,
   alt,
   title,
   onEdit,
   blocked,
 }: {
   usage: InspectionFigureUsage;
-  contentUrl: string;
+  thumbnailUrl: string;
   alt: string;
   title: string;
   onEdit: () => void;
@@ -164,7 +163,7 @@ function UsageThumbnail({
       onClick={onEdit}
     >
       {edit === null ? (
-        <img className="inspection-figure__image" src={contentUrl} alt={alt} />
+        <img className="inspection-figure__image" src={thumbnailUrl} alt={alt} />
       ) : (
         <svg
           className="inspection-figure__image"
@@ -174,7 +173,7 @@ function UsageThumbnail({
           preserveAspectRatio="xMidYMid slice"
         >
           <image
-            href={contentUrl}
+            href={thumbnailUrl}
             width={edit.source_width}
             height={edit.source_height}
             transform={contentSvgTransform(edit)}
@@ -300,7 +299,7 @@ export function NodeFigures({ target, groups, context }: NodeFiguresProps) {
                   </span>
                   <UsageThumbnail
                     usage={usage}
-                    contentUrl={context.contentUrl(usage.material_id)}
+                    thumbnailUrl={context.thumbnailUrl(usage.material_id)}
                     alt={t("inspectionWork.figures.thumbnailAlt", { index: usageIndex + 1 })}
                     title={context.materialName(usage.material_id)}
                     blocked={blocked}

@@ -565,11 +565,14 @@ export function updateInspectionMaterialDescription(
   });
 }
 
+export type InspectionMaterialContentVariant = "original" | "thumb";
+
 export function inspectionMaterialContentUrl(
   path: string,
   testItemId: string,
   target: InspectionWorkTarget,
   materialId: string,
+  variant: InspectionMaterialContentVariant = "original",
 ): string {
   const params = new URLSearchParams({
     path,
@@ -577,6 +580,9 @@ export function inspectionMaterialContentUrl(
     target,
     material_id: materialId,
   });
+  if (variant !== "original") {
+    params.set("variant", variant);
+  }
   return `/api/inspection-work/materials/content?${params.toString()}`;
 }
 
