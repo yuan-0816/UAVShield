@@ -29,12 +29,12 @@
 - `frontend/src/pages/InspectionImageEditor.css`：屬性列、色票、線寬滑桿與旋轉游標樣式。
 - `frontend/src/i18n/zh-TW.ts`：新增矩形、繪製提示、色票與自訂顏色文案；移除不再使用的數值欄位文案。
 - 後端 `models.py`／`image_edit.py`：`line_width` 接受數值與舊語意值，正規化時換算、夾取並四捨五入，與前端使用相同比例；驗證補上非有限值檢查。
-- 測試：`imageEditState.test.ts`、`InspectionImageEditor.test.tsx`、`ProjectInspectionWorkImageEditor.test.tsx`、`test_inspection_work_image_edit.py` 涵蓋拖曳繪製、八把手與旋轉、磁吸與 Alt、屬性列時機、線寬往返與舊值換算、裁切外提示、刪除與上限相鄰行為。
+- 測試：`imageEditState.test.ts`、`InspectionImageEditor.test.tsx`、`ProjectInspectionWorkImageEditor.test.tsx`、`ProjectInspectionWorkFigures.test.tsx`、`test_inspection_work_image_edit.py` 涵蓋拖曳繪製與移動、八把手與旋轉、磁吸與 Alt、屬性列時機、線寬往返與舊值換算、圖片裁切、裁切外提示、200 上限、刪除與復原／重做路徑。
 
 ### 指令與結果
 
-- `cd frontend; npx vitest run src/pages/imageEditState.test.ts`：30 passed。
-- `cd frontend; npx vitest run src/pages/InspectionImageEditor.test.tsx`：14 passed。
+- `cd frontend; npx vitest run src/pages/imageEditState.test.ts`：31 passed。
+- `cd frontend; npx vitest run src/pages/InspectionImageEditor.test.tsx`：15 passed。
 - `cd frontend; npx vitest run src/pages/ProjectInspectionWorkImageEditor.test.tsx`：9 passed。
 - `cd frontend; npx vitest run src/pages/ProjectInspectionWorkFigures.test.tsx`：17 passed。
 - `cd frontend; npx vitest run src/pages/InspectionImageEditor.styles.test.ts`：3 passed。

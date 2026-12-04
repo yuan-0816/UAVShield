@@ -12,6 +12,7 @@ import {
   cropModeView,
   defaultAnnotationLineWidth,
   defaultEditState,
+  dragAnnotationMove,
   dragAnnotationResize,
   dragCropMove,
   dragCropResize,
@@ -493,6 +494,13 @@ describe("標註繪製、八個把手與旋轉", () => {
     expect(plane.cx).toBeCloseTo(200, 6);
     expect(plane.cy).toBeCloseTo(150, 6);
     expect(plane.rotation).toBeCloseTo(0, 6);
+  });
+
+  it("拖曳移動把畫面位移換回原圖座標", () => {
+    const base = wideState({ annotations: [annotation()] });
+    const moved = dragAnnotationMove(base, "ann", 10, -20).annotations[0]!;
+    expect(moved.cx).toBeCloseTo(410, 6);
+    expect(moved.cy).toBeCloseTo(280, 6);
   });
 
   it("八個把手都能縮放，且只改動對應的方向", () => {

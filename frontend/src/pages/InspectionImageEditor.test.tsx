@@ -346,6 +346,10 @@ describe("標註工具的滑鼠操作", () => {
     // Default width is 1% of the source short edge (600px -> 6px).
     expect(added.annotations[0]!.line_width).toBe(6);
 
+    // Annotations are drawn inside the image clip, so their excess never
+    // paints outside the source bounds.
+    expect(stage(dialog).querySelector("g[clip-path] [data-annotation-id]")).not.toBeNull();
+
     // The selection-only property bar offers swatches, a numeric width and delete.
     expect(within(dialog).getByLabelText("自訂顏色")).toBeInTheDocument();
     expect(within(dialog).getByRole("slider")).toBeInTheDocument();
@@ -404,6 +408,26 @@ describe("標註工具的滑鼠操作", () => {
     dragOnStage(freeHandle, { x: 400, y: 300 - startRadius }, target, true);
     await waitFor(() => expect(free.onCommit).toHaveBeenCalledTimes(1));
     expect(lastCommit(free.onCommit).annotations[0]!.rotation).toBeCloseTo(133, 3);
+  });
+
+  it("標註達到 200 個上限後矩形工具停用，拖曳不再新增", () => {
+    const annotations = Array.from({ length: 200 }, (_, index) => ({
+      annotation_id: `ann-${index}`,
+      cx: 100 + (index % 10) * 20,
+      cy: 100 + Math.floor(index / 10) * 10,
+      width: 10,
+      height: 8,
+      rotation: 0,
+      color: "#ff0000",
+      line_width: 6,
+    }));
+    const { dialog, onCommit } = renderEditor({ initialEdit: fixture({ annotations }) });
+
+    expect(within(dialog).getByRole("button", { name: "矩形" })).toBeDisabled();
+    fireEvent.mouseDown(stage(dialog), clientPoint(300, 300));
+    fireEvent.mouseMove(window, clientPoint(400, 400));
+    fireEvent.mouseUp(window);
+    expect(onCommit).not.toHaveBeenCalled();
   });
 
   it("Delete 只刪除選取的標註", async () => {
