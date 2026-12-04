@@ -1,6 +1,6 @@
 # 檢測作業畫布的圖片效能
 
-Status: investigating
+Status: measured
 
 ## Problem Statement
 
@@ -47,6 +47,29 @@ Status: investigating
 - 效能門檻暫不變更；這一輪只記錄數字，不放寬也不新增驗收門檻。
 - 量測程式留在分支，不併入 `main`，等修正方案確定後再決定是否保留成正式 benchmark。
 
+## Measurement Results
+
+2026-12-04 在 production build、同機 loopback 環境量測。真實組為 20 張 4000x3000 JPEG，合計 96.74 MiB，40 個圖組引用、其中 20 個帶編輯狀態；對照組為 1x1 PNG。各跑兩次。
+
+| 指標 | 真實組 | 1x1 對照 |
+| --- | --- | --- |
+| 冷啟動首次節點 | 1.52 到 1.54 秒 | 1.36 到 1.46 秒 |
+| 冷啟動畫布 idle | 5.18 到 5.27 秒 | 2.74 到 2.86 秒 |
+| 暖啟動畫布 idle | 4.68 到 5.15 秒 | 2.12 到 2.18 秒 |
+| 暖啟動傳輸量 | 96.74 MiB（無快取命中） | 368 B |
+| 拖曳 p95 | 16.7 ms | 16.7 到 16.8 ms |
+| 平移 p95 | 16.8 ms | 16.7 到 16.8 ms |
+| dropCommit p95 | 383 到 433 ms | 283 到 300 ms |
+| 圖說 autosave 最長影格 | 333 到 433 ms | 250 到 317 ms |
+| 解碼 probe 序列合計 | 約 1.9 秒 | 無法量測 |
+
+成本拆分：
+
+- 下載與解碼是首次載入的主要成本。96.74 MiB 的下載視窗約 2.2 秒，解碼序列約 1.9 秒；暖啟動仍下載完整 96.74 MiB，證實內容端點沒有有效快取。
+- 持續拖曳與平移沒有退化，p95 與 1x1 對照相同，問題不在每帧重繪。
+- 存檔重繪是第二個成本。圖片讓 dropCommit 的 p95 比對照多約 100 到 133 ms，圖說 autosave 的最長影格多約 84 到 117 ms；這是既有節點 identity 不穩定造成的整批重繪，圖片只是放大它。
+- JS 堆積在真實組冷 idle 多約 23 到 25 MiB，但 `performance.memory` 不含解碼點陣圖，不能當作圖片記憶體成本。
+
 ## Testing Decisions
 
 - 量測 harness 只需要可重現與可比較，不寫單元測試。
@@ -64,4 +87,6 @@ Status: investigating
 
 - 先前調查的程式碼事實：`InspectionNodeFigures.tsx` 的縮圖、`inspectionWork.ts` 的內容 URL、`service.py` 的素材上傳與內容端點、`ProjectInspectionWorkTab.tsx` 的 figureActions 與 autosave。
 - 既有實測：drag p95 16.8ms、pan p95 16.8ms、dropCommit p95 383ms（樣本為 6 個 1x1 PNG 引用）。
-- 2026-12-04：使用者要求先量測，再決定修正範圍。
+- 2026-12-04：使用者要求先量測，再決定修正範圍。量測已完成，結果見上。
+- 量測 harness 保留在分支 `ticket/02-measure-image-canvas`（commit `5bdb45f`），尚未併入 `main`；等修正方案確定後再決定是否保留成正式 benchmark。
+- 依量測結果，建議的修正順序（尚未定案）：伺服器縮圖與編輯器載入原圖、內容端點快取與穩定網址、節點 identity 穩定化以縮短存檔重繪、上傳大小與 HEIC 處理。
