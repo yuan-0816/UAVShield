@@ -74,6 +74,9 @@ class ProjectOpenResponse(BaseModel):
     chapter_ids: list[str]
     values: dict[str, Any] = {}
     photos: dict[str, dict[str, str]] = {}
+    # Per-slot content versions, updated only for the photo that changed, so a
+    # save of unrelated fields keeps every preview URL stable and cached.
+    photo_versions: dict[str, dict[str, str]] = {}
     declaration: ProjectDeclaration = ProjectDeclaration()
     tools: list[ProjectTool] = []
     inspection_period: InspectionPeriod | None = None

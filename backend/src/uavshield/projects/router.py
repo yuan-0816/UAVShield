@@ -3,10 +3,15 @@
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
 
 from uavshield.errors import ApiError, ApiIssue, error_response
+from uavshield.http_cache import (
+    LONG_LIVED_CACHE_CONTROL,
+    REVALIDATE_CACHE_CONTROL,
+    conditional_file_response,
+)
 from uavshield.projects.models import (
     DeclarationDiscardRequest,
     DeclarationDiscardResponse,
@@ -534,10 +539,11 @@ def build_projects_router(
 
     @router.get("/projects/photos/content", response_model=None)
     def photo_content(
+        request: Request,
         path: str,
         slot_id: str,
         variant: Literal["original", "display", "thumb"] = "display",
-    ) -> FileResponse | JSONResponse:
+    ) -> Response | JSONResponse:
         try:
             resolved, media = service.photo_content_path(path, slot_id, variant)
         except ProjectPathInvalidError as error:
@@ -555,6 +561,16 @@ def build_projects_router(
             return error_response(422, "project_corrupt", "errors.projects.corrupt")
         except PhotoNotFoundError:
             return error_response(404, "photo_not_found", "errors.photos.notFound")
-        return FileResponse(str(resolved), media_type=media)
+        cache_control = (
+            LONG_LIVED_CACHE_CONTROL
+            if variant in ("thumb", "display")
+            else REVALIDATE_CACHE_CONTROL
+        )
+        return conditional_file_response(
+            request,
+            resolved,
+            media_type=media,
+            cache_control=cache_control,
+        )
 
     return router

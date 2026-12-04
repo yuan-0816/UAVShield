@@ -2338,6 +2338,11 @@ export interface components {
             presence: "normal" | "missing" | "missing_confirmed";
             /** Used */
             used: boolean;
+            /**
+             * Content Version
+             * @default
+             */
+            content_version: string;
         };
         /**
          * InspectionMaterialRestoreRequest
@@ -3439,6 +3444,15 @@ export interface components {
              * @default {}
              */
             photos: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            /**
+             * Photo Versions
+             * @default {}
+             */
+            photo_versions: {
                 [key: string]: {
                     [key: string]: string;
                 };

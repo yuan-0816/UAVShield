@@ -189,6 +189,7 @@ function WorkspaceLoader({
           chapter_ids: fallback.chapter_ids,
           values: (fallback.values ?? {}) as Record<string, unknown>,
           photos: {},
+          photo_versions: {},
           declaration: { current_path: null, confirmed_at: null },
           tools: [],
         }
@@ -348,6 +349,11 @@ function ProjectForm({
   const [savedPhotos, setSavedPhotos] = useState<Record<string, Record<string, string>>>(() => ({
     ...((project.photos ?? {}) as Record<string, Record<string, string>>),
   }));
+  const [savedPhotoVersions, setSavedPhotoVersions] = useState<
+    Record<string, Record<string, string>>
+  >(() => ({
+    ...((project.photo_versions ?? {}) as Record<string, Record<string, string>>),
+  }));
   const [savedDeclaration, setSavedDeclaration] = useState<CurrentDeclaration>(() => ({
     current_path: (project.declaration?.current_path ?? null) as string | null,
     confirmed_at: (project.declaration?.confirmed_at ?? null) as string | null,
@@ -356,7 +362,6 @@ function ProjectForm({
   const [removalPending, setRemovalPending] = useState(false);
   const [pendingPhotos, setPendingPhotos] = useState<Record<string, PhotoPending>>({});
   const [stagingSlot, setStagingSlot] = useState<string | null>(null);
-  const [photoNonce, setPhotoNonce] = useState(0);
   const [savedPeriod, setSavedPeriod] = useState<InspectionPeriod | null>(
     project.inspection_period ?? null,
   );
@@ -412,6 +417,7 @@ function ProjectForm({
               requirement: slot.requirement ?? "optional",
               isActive: slot.is_active,
               savedFile,
+              contentVersion: savedPhotoVersions[field.id]?.[slot.id] ?? null,
               pending: pendingPhotos[slot.id],
               staging: stagingSlot === slot.id,
             });
@@ -457,7 +463,7 @@ function ProjectForm({
       }
     }
     return groups;
-  }, [catalog, savedRaw, savedPhotos, pendingPhotos, stagingSlot]);
+  }, [catalog, savedRaw, savedPhotos, savedPhotoVersions, pendingPhotos, stagingSlot]);
 
   const savedChapterSet = useMemo(() => new Set(savedChapters), [savedChapters]);
   const currentChapterSet = useMemo(() => new Set(chapterIds), [chapterIds]);
@@ -731,6 +737,9 @@ function ProjectForm({
       setSavedRaw({ ...(stored as Record<string, unknown>) });
       setSavedChapters([...saved.chapter_ids]);
       setSavedPhotos({ ...((saved.photos ?? {}) as Record<string, Record<string, string>>) });
+      setSavedPhotoVersions({
+        ...((saved.photo_versions ?? {}) as Record<string, Record<string, string>>),
+      });
       setSavedDeclaration({
         current_path: (saved.declaration?.current_path ?? null) as string | null,
         confirmed_at: (saved.declaration?.confirmed_at ?? null) as string | null,
@@ -739,7 +748,6 @@ function ProjectForm({
       setPeriodStart(saved.inspection_period?.start ?? null);
       setPeriodEnd(saved.inspection_period?.end ?? null);
       setPendingPhotos({});
-      setPhotoNonce((nonce) => nonce + 1);
       setName(saved.name);
       setValues(nextValues);
       setChapterIds([...saved.chapter_ids]);
@@ -994,7 +1002,6 @@ function ProjectForm({
                                 <ProjectWorkspacePhotos
                                   groups={group.photoGroups}
                                   projectPath={project.path}
-                                  photoNonce={photoNonce}
                                   issueByPath={issueByPath}
                                   onSelectFile={(slotId, file) => void handleSlotFile(slotId, file)}
                                   onRemove={(slotId) => void handleRemoveSlot(slotId)}

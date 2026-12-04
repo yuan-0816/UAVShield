@@ -573,6 +573,7 @@ export function inspectionMaterialContentUrl(
   target: InspectionWorkTarget,
   materialId: string,
   variant: InspectionMaterialContentVariant = "display",
+  contentVersion: string | null = null,
 ): string {
   const params = new URLSearchParams({
     path,
@@ -582,6 +583,9 @@ export function inspectionMaterialContentUrl(
   });
   if (variant !== "display") {
     params.set("variant", variant);
+  }
+  if (contentVersion !== null && contentVersion !== "") {
+    params.set("v", contentVersion);
   }
   return `/api/inspection-work/materials/content?${params.toString()}`;
 }

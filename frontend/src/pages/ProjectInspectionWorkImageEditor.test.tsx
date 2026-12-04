@@ -63,6 +63,7 @@ type ServerMaterial = {
   size_bytes: number;
   content_type: string;
   presence: "normal";
+  content_version: string;
 };
 
 type ServerWork = {
@@ -89,6 +90,7 @@ function photo(id: string, serial: number): ServerMaterial {
     size_bytes: 128,
     content_type: "image/png",
     presence: "normal",
+    content_version: "version-1",
   };
 }
 
@@ -424,6 +426,7 @@ describe("非破壞式圖片編輯器", () => {
       name: "第 1 張圖片",
     });
     expect(canvasImage.getAttribute("src")).toContain("variant=thumb");
+    expect(canvasImage.getAttribute("src")).toContain("v=version-1");
 
     const dialog = await openEditorAt(user, 0);
     const source = dialog.querySelector<HTMLImageElement>("img.image-editor__source");

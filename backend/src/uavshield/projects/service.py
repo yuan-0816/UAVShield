@@ -257,6 +257,29 @@ def _photos_or_empty(document: ProjectDocument) -> dict[str, dict[str, str]]:
     return photos
 
 
+def _photo_versions(resolved: Path, photos: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+    """The version of each stored photo file, so only a changed photo moves.
+
+    Saving unrelated fields rewrites project.json but never touches a photo
+    file, so every preview URL keeps its version and stays cached.
+    """
+    versions: dict[str, dict[str, str]] = {}
+    for group_id, slots in photos.items():
+        group_dir = PHOTO_GROUP_DIRS.get(group_id)
+        if group_dir is None:
+            continue
+        group_versions: dict[str, str] = {}
+        for slot_id, file_name in slots.items():
+            version = image_pipeline.content_version(
+                resolved / "project-information" / group_dir / file_name
+            )
+            if version:
+                group_versions[slot_id] = version
+        if group_versions:
+            versions[group_id] = group_versions
+    return versions
+
+
 def _normalize_value(field_type: str, raw: Any) -> Any | None:
     if raw is None:
         return None
@@ -575,6 +598,7 @@ class ProjectService:
             raise ProjectPathInvalidError(path_issues)
         document = load_project_document(resolved)
         self._require_bound_standard(document)
+        photos = _photos_or_empty(document)
         return ProjectOpenResponse(
             project_id=document.project_id,
             name=document.name,
@@ -584,7 +608,8 @@ class ProjectService:
             standard_version_id=document.standard_version_id,
             chapter_ids=list(document.chapter_ids),
             values=dict(document.values),
-            photos=_photos_or_empty(document),
+            photos=photos,
+            photo_versions=_photo_versions(resolved, photos),
             declaration=ProjectDeclaration(
                 current_path=document.declaration.current_path,
                 confirmed_at=document.declaration.confirmed_at,
@@ -765,6 +790,7 @@ class ProjectService:
             chapter_ids=list(updated.chapter_ids),
             values=dict(updated.values),
             photos=photos,
+            photo_versions=_photo_versions(resolved, photos),
             declaration=ProjectDeclaration(
                 current_path=updated.declaration.current_path,
                 confirmed_at=updated.declaration.confirmed_at,

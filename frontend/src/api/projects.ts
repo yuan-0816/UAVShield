@@ -52,8 +52,15 @@ export function discardStagedPhotos(request: PhotoDiscardRequest): Promise<Photo
   });
 }
 
-export function photoContentUrl(path: string, slotId: string, nonce: number): string {
-  const params = new URLSearchParams({ path, slot_id: slotId, t: String(nonce) });
+export function photoContentUrl(
+  path: string,
+  slotId: string,
+  contentVersion: string | null,
+): string {
+  const params = new URLSearchParams({ path, slot_id: slotId });
+  if (contentVersion !== null && contentVersion !== "") {
+    params.set("v", contentVersion);
+  }
   return `/api/projects/photos/content?${params.toString()}`;
 }
 

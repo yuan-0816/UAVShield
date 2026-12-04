@@ -27,6 +27,7 @@ const project = {
   chapter_ids: ["6"],
   values: { "client.name": "委託單位" },
   photos: { "uav.photos": { "uav.front": "uav.front.png" } },
+  photo_versions: { "uav.photos": { "uav.front": "version-1" } },
 };
 
 const catalog = {
@@ -147,7 +148,50 @@ describe("專案基本照片管理", () => {
     const thumbnail = screen.getByAltText("照片預覽：UAV 正面");
     expect(thumbnail.getAttribute("src")).toContain("/api/projects/photos/content");
     expect(thumbnail.getAttribute("src")).toContain("slot_id=uav.front");
+    expect(thumbnail.getAttribute("src")).toContain("v=version-1");
     expect(screen.getByText("UAV 側面")).toBeInTheDocument();
+  });
+
+  it("儲存無關欄位後，照片預覽網址與版本維持不變", async () => {
+    mockWorkspace(async (url, init) => {
+      if (url === "/api/projects/save" && init?.method === "PUT") {
+        return jsonResponse(project);
+      }
+      return null;
+    });
+    renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
+    const thumbnail = await screen.findByAltText("照片預覽：UAV 正面");
+    const before = thumbnail.getAttribute("src");
+
+    await userEvent.click(screen.getByRole("button", { name: "儲存專案" }));
+    expect(await screen.findByText("專案已儲存")).toBeInTheDocument();
+
+    expect(screen.getByAltText("照片預覽：UAV 正面").getAttribute("src")).toBe(before);
+    expect(before).toContain("v=version-1");
+  });
+
+  it("儲存回傳新版本後，照片預覽改用新版本網址", async () => {
+    mockWorkspace(async (url, init) => {
+      if (url === "/api/projects/save" && init?.method === "PUT") {
+        return jsonResponse({
+          ...project,
+          photos: { "uav.photos": { "uav.front": "uav.front-v2.png" } },
+          photo_versions: { "uav.photos": { "uav.front": "version-2" } },
+        });
+      }
+      return null;
+    });
+    renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: "專案資訊" }));
+    await screen.findByAltText("照片預覽：UAV 正面");
+
+    await userEvent.click(screen.getByRole("button", { name: "儲存專案" }));
+    expect(await screen.findByText("專案已儲存")).toBeInTheDocument();
+
+    const thumbnail = screen.getByAltText("照片預覽：UAV 正面");
+    expect(thumbnail.getAttribute("src")).toContain("v=version-2");
+    expect(thumbnail.getAttribute("src")).not.toContain("version-1");
   });
 
   it("選擇新照片後暫存並以未儲存預覽呈現", async () => {
