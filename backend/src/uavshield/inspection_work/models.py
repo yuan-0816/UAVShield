@@ -79,7 +79,9 @@ class ImageEditAnnotation(BaseModel):
     rotation: float = 0.0
     # Hex color such as #ff0000; the picker offers presets plus a custom hue.
     color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
-    line_width: ImageLineWidth = "medium"
+    # Stroke width in original image pixels (ticket 08). Legacy semantic
+    # values are still accepted on read and normalized to pixels on save.
+    line_width: float | ImageLineWidth = "medium"
 
 
 class ImageEditState(BaseModel):

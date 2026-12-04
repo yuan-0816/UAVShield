@@ -1660,9 +1660,8 @@ export interface components {
             /**
              * Line Width
              * @default medium
-             * @enum {string}
              */
-            line_width: "thin" | "medium" | "thick";
+            line_width: number | ("thin" | "medium" | "thick");
         };
         /**
          * ImageEditPoint

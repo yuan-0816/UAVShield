@@ -43,9 +43,38 @@ MAX_SCALE = 12.0
 # The crop window catches the image if they overlap even slightly.
 MIN_VISIBLE = 0.01
 
+# Annotation strokes are stored in original image pixels (ticket 08): one
+# pixel up to 3% of the source image's short edge, defaulting to 1%. Legacy
+# thin/medium/thick values read as 0.5% / 1% / 2% of that edge.
+MIN_STROKE_WIDTH = 1.0
+MAX_STROKE_RATIO = 0.03
+DEFAULT_STROKE_RATIO = 0.01
+LEGACY_STROKE_RATIOS = {"thin": 0.005, "medium": 0.01, "thick": 0.02}
+
 
 def _round(value: float) -> float:
     return round(value, PRECISION)
+
+
+def _source_short_edge(edit: ImageEditState) -> float:
+    return float(min(edit.source_width, edit.source_height))
+
+
+def normalize_stroke_width(annotation_line_width: float | str, edit: ImageEditState) -> float:
+    """Convert one annotation stroke to a clamped source-pixel value.
+
+    Numeric values are kept in [1px, 3% of the short edge]; the legacy
+    semantic values are read as 0.5% / 1% / 2% of that edge. The frontend
+    uses the same constants and rounding so both sides store equal states.
+    """
+
+    short_edge = _source_short_edge(edit)
+    if isinstance(annotation_line_width, str):
+        value = LEGACY_STROKE_RATIOS[annotation_line_width] * short_edge
+    else:
+        value = float(annotation_line_width)
+    max_width = max(MIN_STROKE_WIDTH, short_edge * MAX_STROKE_RATIO)
+    return round(min(max(value, MIN_STROKE_WIDTH), max_width), PRECISION)
 
 
 def wrap_rotation(degrees: float) -> float:
@@ -181,6 +210,7 @@ def normalize_image_edit(edit: ImageEditState) -> ImageEditState:
                         "height": max(round(annotation.height, PRECISION), MIN_SIZE),
                         "rotation": wrap_rotation(annotation.rotation),
                         "color": annotation.color.lower(),
+                        "line_width": normalize_stroke_width(annotation.line_width, edit),
                     }
                 )
                 for annotation in edit.annotations
@@ -269,6 +299,8 @@ def validate_image_edit(edit: ImageEditState, field_base: str) -> list[ProjectIs
             claim(f"{annotation_path}.width", "errors.inspectionWork.imageEditNonFinite")
         if not math.isfinite(annotation.rotation):
             claim(f"{annotation_path}.rotation", "errors.inspectionWork.imageEditNonFinite")
+        if not isinstance(annotation.line_width, str) and not math.isfinite(annotation.line_width):
+            claim(f"{annotation_path}.line_width", "errors.inspectionWork.imageEditNonFinite")
         if annotation.annotation_id in seen:
             claim(
                 f"{annotation_path}.annotation_id",

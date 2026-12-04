@@ -153,6 +153,75 @@
   font-size: 12px;
 }
 
+/* Selection-only annotation bar: colour, pixel stroke width and delete. It
+   lives in the same fixed 52px row as the crop controls, so selecting an
+   annotation never changes the stage size. */
+.image-editor-propertybar {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 12px;
+}
+
+.image-editor-property-label {
+  color: #5c6b7f;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.image-editor-property-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: #e5e9ef;
+}
+
+.image-editor-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.image-editor-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.image-editor-swatch--active {
+  border-color: #0969da;
+  box-shadow: 0 0 0 2px #ffffff inset;
+}
+
+.image-editor-color-input {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #ccd6e2;
+  border-radius: 4px;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.image-editor-stroke-slider {
+  flex: 0 1 180px;
+  min-width: 120px;
+  margin: 0 4px;
+}
+
+.image-editor-stroke-value {
+  min-width: 44px;
+  color: #172033;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .image-editor-stage-wrap {
   position: relative;
   flex: 1 1 auto;
@@ -184,6 +253,10 @@
 .image-editor-stage [data-drag="crop-move"],
 .image-editor-stage [data-drag="annotation-move"] {
   cursor: move;
+}
+
+.image-editor-stage [data-drag="annotation-rotate"] {
+  cursor: grab;
 }
 
 .image-editor-error {
