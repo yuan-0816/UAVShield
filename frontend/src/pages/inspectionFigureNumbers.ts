@@ -15,7 +15,10 @@ export type FigureGroupOption = {
 
 /** Figure edits owned by the work editor; the canvas adds live projections. */
 export type FigureActions = {
+  /** The original file: editor, download and inspection views. */
   contentUrl: (materialId: string) => string;
+  /** The 480px canvas preview; the content endpoint falls back to the original. */
+  thumbnailUrl: (materialId: string) => string;
   materialName: (materialId: string) => string;
   blocked: boolean;
   onAddGroup: (target: FigureTarget) => void;
