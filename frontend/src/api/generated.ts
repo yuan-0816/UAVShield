@@ -1716,6 +1716,16 @@ export interface components {
              * @default 1
              */
             scale: number;
+            /**
+             * Flip X
+             * @default false
+             */
+            flip_x: boolean;
+            /**
+             * Flip Y
+             * @default false
+             */
+            flip_y: boolean;
             translate?: components["schemas"]["ImageEditPoint"];
             /** Annotations */
             annotations?: components["schemas"]["ImageEditAnnotation"][];

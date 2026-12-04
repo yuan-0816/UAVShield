@@ -1154,6 +1154,8 @@ describe("圖組縮圖", () => {
                   rotation: 0,
                   scale: 1,
                   translate: { x: 0, y: 0 },
+                  flip_x: false,
+                  flip_y: false,
                   annotations: [],
                 },
               },

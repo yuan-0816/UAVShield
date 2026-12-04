@@ -1,55 +1,99 @@
-import { Button, Input, Modal, Radio, Tag } from "antd";
-import { useEffect, useRef, useState } from "react";
+/* eslint-disable react-hooks/refs -- the editor keeps the in-flight gesture,
+   wheel debounce and keyboard shortcuts in refs so a mouse move never has to
+   wait for a render; the visible state is mirrored in React state. */
+
+import {
+  BorderOutlined,
+  CloseOutlined,
+  RedoOutlined,
+  ReloadOutlined,
+  RotateLeftOutlined,
+  RotateRightOutlined,
+  SelectOutlined,
+  SwapOutlined,
+  UndoOutlined,
+} from "@ant-design/icons";
+import { Button, Modal, Select, Slider, Tag, Tooltip } from "antd";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ImageEditAnnotation, ImageEditState } from "../api/inspectionWork";
 import {
+  CROP_HANDLES,
   MAX_ANNOTATIONS,
+  annotationPlaneRect,
   annotationStrokeWidth,
   annotationSvgRect,
-  clearAnnotations,
+  appliedView,
+  clampCropToBounds,
   contentSvgTransform,
+  cropModeView,
   defaultEditState,
   dragAnnotationMove,
   dragAnnotationResize,
   dragCropMove,
   dragCropResize,
   dragPan,
+  fitCropToAspect,
+  flipAxis,
   normalizeEditState,
   planeToContent,
   resetTransform,
-  stageView,
+  rotateBy,
   toEditState,
+  transformedBounds,
   visibleAnnotations,
-  type Corner,
+  zoomAround,
+  type CropHandle,
+  type EditPoint,
+  type EditRect,
   type EditState,
 } from "./imageEditState";
+import "./InspectionImageEditor.css";
 
-/** Non-destructive image editor of one figure usage (ticket 18).
+/** Non-destructive image editor of one figure usage (ticket 18, 07).
+
+  The modal is a fixed, centred work area: title bar and toolbar stay put, the
+  stage takes the remaining space and scales the image to fit, so nothing ever
+  scrolls. Crop is a mouse mode with a draggable frame, eight handles, wheel
+  zoom and a free-angle slider. Leaving the mode applies the crop; the same
+  transform drives the preview and the applied result.
 
   The component owns a session copy of the edit state plus an in-memory undo
-  and redo history: gestures only re-render the stage, and one history entry
-  with one autosave is produced when a gesture ends or a number field is
-  confirmed. Closing awaits the last save through the parent, so the session
-  never leaves a state behind that the server has not accepted.
+  and redo history. A gesture only re-renders the stage; one history entry and
+  one autosave are produced when it ends. Closing awaits the last save through
+  the parent.
 */
 
-const STAGE_WIDTH = 640;
-const STAGE_HEIGHT = 420;
+/** jsdom and the first paint before ResizeObserver runs use this fallback. */
+const FALLBACK_STAGE = { width: 900, height: 520 };
+const HISTORY_LIMIT = 100;
+const DEFAULT_COLOR = "#ff0000";
+const DEFAULT_LINE_WIDTH: ImageEditAnnotation["line_width"] = "medium";
+
+const ASPECT_KEYS = ["free", "source", "1:1", "4:3", "3:4", "16:9", "9:16"] as const;
+type AspectKey = (typeof ASPECT_KEYS)[number];
 
 export type ImageEditorSaveState = "unsaved" | "saving" | "saved" | "failed";
 
-type EditorMode = "move" | "crop";
+type EditorMode = "select" | "crop";
 
-type DragSession = {
-  kind: "pan" | "crop-move" | "crop-resize" | "annotation-move" | "annotation-resize";
-  corner: Corner | null;
+type Gesture = {
+  kind: "crop-pan" | "crop-move" | "crop-resize" | "annotation-move" | "annotation-resize";
+  handle: CropHandle | null;
+  corner: "nw" | "ne" | "sw" | "se" | null;
   annotationId: string | null;
   startX: number;
   startY: number;
-  /** Plane units per stage pixel, fixed for the whole gesture. */
+  /** Plane units per screen pixel, fixed for the whole gesture. */
   factor: number;
-  /** State at pointer-down: the gesture is applied relative to it. */
   base: EditState;
   latest: EditState;
 };
@@ -78,6 +122,26 @@ function nextAnnotationId(): string {
   return `annotation-${Date.now().toString(36)}-${annotationSequence}`;
 }
 
+/** antd v6 dropped CropOutlined; this is the same crop glyph drawn locally. */
+function CropIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="1em"
+      height="1em"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+      <path d="M2 6h14a2 2 0 0 1 2 2v14" />
+    </svg>
+  );
+}
+
 function isTextEntryElement(element: Element | null): boolean {
   if (!(element instanceof HTMLElement)) {
     return false;
@@ -90,76 +154,30 @@ function isTextEntryElement(element: Element | null): boolean {
   );
 }
 
-/** One numeric field: it edits a local draft and confirms on blur or Enter.
-
-  The draft remembers the value it was typed against, so an external change
-  (undo, a drag) simply takes over the display without an effect.
-*/
-function NumberField({
-  label,
-  value,
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  onCommit: (value: number) => void;
-}) {
-  const [draft, setDraft] = useState<{ source: number; text: string } | null>(null);
-  const shown = draft !== null && draft.source === value ? draft.text : String(value);
-
-  function commit(): void {
-    if (draft === null || draft.source !== value) {
-      setDraft(null);
-      return;
-    }
-    const text = draft.text.trim();
-    const parsed = Number(text);
-    setDraft(null);
-    if (text === "" || !Number.isFinite(parsed) || parsed === value) {
-      return;
-    }
-    onCommit(parsed);
+function aspectRatioFor(key: AspectKey, state: EditState): number | null {
+  switch (key) {
+    case "free":
+      return null;
+    case "source":
+      return state.source_width / state.source_height;
+    case "1:1":
+      return 1;
+    case "4:3":
+      return 4 / 3;
+    case "3:4":
+      return 3 / 4;
+    case "16:9":
+      return 16 / 9;
+    case "9:16":
+      return 9 / 16;
   }
-
-  return (
-    <Input
-      size="small"
-      aria-label={label}
-      value={shown}
-      onChange={(event) => setDraft({ source: value, text: event.target.value })}
-      onBlur={commit}
-      onPressEnter={commit}
-    />
-  );
 }
 
-const CORNER_SIGNS: Array<[Corner, number, number]> = [
-  ["nw", -1, -1],
-  ["ne", 1, -1],
-  ["sw", -1, 1],
-  ["se", 1, 1],
-];
-
-/** Corner points of a rotated rectangle, in plane coordinates. */
-function rotatedCorners(
-  cx: number,
-  cy: number,
-  halfWidth: number,
-  halfHeight: number,
-  degrees: number,
-): Array<[Corner, number, number]> {
-  const radians = (degrees * Math.PI) / 180;
+function rotatedOffset(angle: number, x: number, y: number): EditPoint {
+  const radians = (angle * Math.PI) / 180;
   const cos = Math.cos(radians);
   const sin = Math.sin(radians);
-  return CORNER_SIGNS.map(([corner, signX, signY]) => {
-    const localX = signX * halfWidth;
-    const localY = signY * halfHeight;
-    return [corner, cx + localX * cos - localY * sin, cy + localX * sin + localY * cos] as [
-      Corner,
-      number,
-      number,
-    ];
-  });
+  return { x: x * cos - y * sin, y: x * sin + y * cos };
 }
 
 export function InspectionImageEditor({
@@ -172,17 +190,35 @@ export function InspectionImageEditor({
   onClose,
 }: InspectionImageEditorProps) {
   const { t } = useTranslation();
+  const checkerId = `image-editor-checker-${useId().replace(/:/g, "")}`;
+  const clipId = `image-editor-clip-${useId().replace(/:/g, "")}`;
   const [edit, setEditState] = useState<EditState | null>(() => toEditState(initialEdit));
   const editRef = useRef<EditState | null>(edit);
   const [undoStack, setUndoStack] = useState<EditState[]>([]);
   const [redoStack, setRedoStack] = useState<EditState[]>([]);
-  const [mode, setMode] = useState<EditorMode>("move");
+  const [mode, setMode] = useState<EditorMode>("select");
+  const modeRef = useRef<EditorMode>("select");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  const [aspect, setAspect] = useState<AspectKey>("free");
   const [closing, setClosing] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const dragRef = useRef<DragSession | null>(null);
+  const [gestureActive, setGestureActive] = useState(false);
+  const [stageSize, setStageSize] = useState(FALLBACK_STAGE);
+  const gestureRef = useRef<Gesture | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const sourceRef = useRef<HTMLImageElement | null>(null);
   const onCommitRef = useRef(onCommit);
+  const wheelBaseRef = useRef<EditState | null>(null);
+  const wheelTimerRef = useRef<number | null>(null);
+  const rotationBaseRef = useRef<EditState | null>(null);
+  const keyboardRef = useRef({
+    undo: () => {},
+    redo: () => {},
+    deleteSelected: () => {},
+    escape: () => {},
+    hasSelection: false,
+  });
 
   useEffect(() => {
     onCommitRef.current = onCommit;
@@ -200,7 +236,7 @@ export function InspectionImageEditor({
     if (JSON.stringify(normalized) === JSON.stringify(base)) {
       return;
     }
-    setUndoStack((stack) => [...stack, base]);
+    setUndoStack((stack) => [...stack, base].slice(-HISTORY_LIMIT));
     setRedoStack([]);
     onCommitRef.current(normalized);
   }
@@ -212,9 +248,10 @@ export function InspectionImageEditor({
       return;
     }
     setUndoStack(undoStack.slice(0, -1));
-    setRedoStack([...redoStack, base]);
+    setRedoStack([base, ...redoStack].slice(0, HISTORY_LIMIT));
     const restored = normalizeEditState(previous);
     setEdit(restored);
+    setSelectedId(null);
     onCommitRef.current(restored);
   }
 
@@ -225,25 +262,101 @@ export function InspectionImageEditor({
       return;
     }
     setRedoStack(redoStack.slice(1));
-    setUndoStack([...undoStack, base]);
+    setUndoStack([...undoStack, base].slice(-HISTORY_LIMIT));
     const restored = normalizeEditState(next);
     setEdit(restored);
+    setSelectedId(null);
     onCommitRef.current(restored);
+  }
+
+  function deleteSelected(): void {
+    const base = editRef.current;
+    const id = selectedIdRef.current;
+    if (base === null || id === null) {
+      return;
+    }
+    if (!base.annotations.some((annotation) => annotation.annotation_id === id)) {
+      return;
+    }
+    commitState(
+      {
+        ...base,
+        annotations: base.annotations.filter((annotation) => annotation.annotation_id !== id),
+      },
+      base,
+    );
+    setSelectedId(null);
+  }
+
+  function leaveCrop(): void {
+    flushWheelCommit();
+    modeRef.current = "select";
+    setMode("select");
+  }
+
+  function changeMode(next: EditorMode): void {
+    if (next === modeRef.current) {
+      return;
+    }
+    if (next === "crop") {
+      flushWheelCommit();
+      setSelectedId(null);
+      setAspect("free");
+    } else {
+      flushWheelCommit();
+    }
+    modeRef.current = next;
+    setMode(next);
+  }
+
+  keyboardRef.current = {
+    undo,
+    redo,
+    deleteSelected,
+    escape: () => {
+      if (modeRef.current === "crop") {
+        leaveCrop();
+      } else {
+        setSelectedId(null);
+      }
+    },
+    hasSelection: selectedId !== null,
+  };
+
+  function flushWheelCommit(): void {
+    if (wheelTimerRef.current !== null) {
+      window.clearTimeout(wheelTimerRef.current);
+      wheelTimerRef.current = null;
+    }
+    const base = wheelBaseRef.current;
+    wheelBaseRef.current = null;
+    const current = editRef.current;
+    if (base !== null && current !== null) {
+      commitState(current, base);
+    }
   }
 
   // Editor shortcuts run in the capture phase and mark the event handled so
   // the canvas keyboard listener behind the modal never sees the same key.
-  const keyboardRef = useRef({ undo, redo });
-  useEffect(() => {
-    keyboardRef.current = { undo, redo };
-  });
-
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent): void {
-      if (event.defaultPrevented || event.altKey || !(event.ctrlKey || event.metaKey)) {
+      if (event.defaultPrevented || isTextEntryElement(document.activeElement)) {
         return;
       }
-      if (isTextEntryElement(document.activeElement)) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        keyboardRef.current.escape();
+        return;
+      }
+      if (event.key === "Delete" || event.key === "Backspace") {
+        if (keyboardRef.current.hasSelection) {
+          event.preventDefault();
+          keyboardRef.current.deleteSelected();
+        }
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) {
         return;
       }
       const key = event.key.toLowerCase();
@@ -265,6 +378,10 @@ export function InspectionImageEditor({
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
   // Source dimensions arrive from the original file for a usage that has no
   // stored edit state yet; stored states already carry their own.
   function handleSourceLoad(): void {
@@ -278,57 +395,154 @@ export function InspectionImageEditor({
       setEdit(defaultEditState(width, height));
     }
   }
+
   useEffect(() => {
     handleSourceLoad();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function handleStageMouseDown(event: React.MouseEvent<SVGSVGElement>): void {
+  useEffect(() => {
+    const element = stageWrapRef.current;
+    if (element === null) {
+      return;
+    }
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect !== undefined && rect.width > 0 && rect.height > 0) {
+        setStageSize({ width: rect.width, height: rect.height });
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (wheelTimerRef.current !== null) {
+        window.clearTimeout(wheelTimerRef.current);
+      }
+    };
+  }, []);
+
+  function currentView(): EditRect {
+    const base = editRef.current;
+    if (base === null) {
+      return { x: 0, y: 0, width: 1, height: 1 };
+    }
+    return modeRef.current === "crop" ? cropModeView(base) : appliedView(base);
+  }
+
+  /** Screen pixels per plane unit for the current stage size and view. */
+  function viewportScale(view: EditRect): number {
+    const rect = svgRef.current?.getBoundingClientRect();
+    const width = rect !== undefined && rect.width > 0 ? rect.width : stageSize.width;
+    const height = rect !== undefined && rect.height > 0 ? rect.height : stageSize.height;
+    return Math.min(width / Math.max(view.width, 1e-6), height / Math.max(view.height, 1e-6));
+  }
+
+  function clientToPlane(
+    clientX: number,
+    clientY: number,
+    view: EditRect,
+    scale: number,
+  ): EditPoint {
+    const rect = svgRef.current?.getBoundingClientRect();
+    const left = rect !== undefined ? rect.left : 0;
+    const top = rect !== undefined ? rect.top : 0;
+    const width = rect !== undefined && rect.width > 0 ? rect.width : stageSize.width;
+    const height = rect !== undefined && rect.height > 0 ? rect.height : stageSize.height;
+    const offsetX = (width - view.width * scale) / 2;
+    const offsetY = (height - view.height * scale) / 2;
+    return {
+      x: view.x + (clientX - left - offsetX) / scale,
+      y: view.y + (clientY - top - offsetY) / scale,
+    };
+  }
+
+  function handleStageMouseDown(event: ReactMouseEvent<SVGSVGElement>): void {
+    if (event.button !== 0) {
+      return;
+    }
     const base = editRef.current;
     if (base === null) {
       return;
     }
-    const target = event.target as SVGElement;
-    const kind = target.getAttribute("data-drag");
-    if (kind === null) {
-      setSelectedId(null);
+    const target = event.target instanceof Element ? event.target.closest("[data-drag]") : null;
+    const drag = target?.getAttribute("data-drag") ?? null;
+    const view = currentView();
+    const scale = viewportScale(view);
+    const factor = 1 / Math.max(scale, 1e-6);
+    const baseState: EditState = base;
+
+    function start(kind: Gesture["kind"], extra: Partial<Gesture> = {}): void {
+      event.preventDefault();
+      gestureRef.current = {
+        kind,
+        handle: null,
+        corner: null,
+        annotationId: null,
+        startX: event.clientX,
+        startY: event.clientY,
+        factor,
+        base: baseState,
+        latest: baseState,
+        ...extra,
+      };
+      setGestureActive(true);
+    }
+
+    if (modeRef.current === "crop") {
+      if (drag === "crop-pan") {
+        start("crop-pan");
+        return;
+      }
+      if (drag === "crop-move") {
+        start("crop-move");
+        return;
+      }
+      if (drag === "crop-resize") {
+        const handle = (target?.getAttribute("data-handle") ?? "se") as CropHandle;
+        start("crop-resize", { handle });
+      }
       return;
     }
-    event.preventDefault();
-    const annotationId = target.getAttribute("data-annotation-id");
-    const corner = target.getAttribute("data-corner") as Corner | null;
-    if (annotationId !== null) {
+
+    const annotationId = target?.getAttribute("data-annotation-id") ?? null;
+    if (annotationId !== null && drag === "annotation-move") {
       setSelectedId(annotationId);
+      start("annotation-move", { annotationId });
+      return;
     }
-    const view = stageView(base, STAGE_WIDTH, STAGE_HEIGHT);
-    dragRef.current = {
-      kind: kind as DragSession["kind"],
-      corner,
-      annotationId,
-      startX: event.clientX,
-      startY: event.clientY,
-      factor: view.width / STAGE_WIDTH,
-      base,
-      latest: base,
-    };
-    setDragging(true);
+    if (annotationId !== null && drag === "annotation-resize") {
+      const corner = (target?.getAttribute("data-corner") ?? "se") as Gesture["corner"];
+      setSelectedId(annotationId);
+      start("annotation-resize", { annotationId, corner });
+      return;
+    }
+    setSelectedId(null);
   }
 
-  function applyDrag(session: DragSession, dx: number, dy: number): EditState {
-    switch (session.kind) {
-      case "pan":
-        return dragPan(session.base, dx, dy);
+  function applyGesture(gesture: Gesture, dx: number, dy: number): EditState {
+    switch (gesture.kind) {
+      case "crop-pan":
+        return dragPan(gesture.base, dx, dy);
       case "crop-move":
-        return dragCropMove(session.base, dx, dy);
+        return dragCropMove(gesture.base, dx, dy);
       case "crop-resize":
-        return dragCropResize(session.base, session.corner ?? "se", dx, dy);
+        return dragCropResize(
+          gesture.base,
+          gesture.handle ?? "se",
+          dx,
+          dy,
+          aspectRatioFor(aspect, gesture.base),
+        );
       case "annotation-move":
-        return dragAnnotationMove(session.base, session.annotationId ?? "", dx, dy);
+        return dragAnnotationMove(gesture.base, gesture.annotationId ?? "", dx, dy);
       case "annotation-resize":
         return dragAnnotationResize(
-          session.base,
-          session.annotationId ?? "",
-          session.corner ?? "se",
+          gesture.base,
+          gesture.annotationId ?? "",
+          gesture.corner ?? "se",
           dx,
           dy,
         );
@@ -336,30 +550,28 @@ export function InspectionImageEditor({
   }
 
   useEffect(() => {
-    if (!dragging) {
+    if (!gestureActive) {
       return;
     }
     function onMouseMove(event: MouseEvent): void {
-      const session = dragRef.current;
-      if (session === null) {
+      const gesture = gestureRef.current;
+      if (gesture === null) {
         return;
       }
-      const dx = (event.clientX - session.startX) * session.factor;
-      const dy = (event.clientY - session.startY) * session.factor;
-      const next = normalizeEditState(applyDrag(session, dx, dy));
-      session.latest = next;
+      const dx = (event.clientX - gesture.startX) * gesture.factor;
+      const dy = (event.clientY - gesture.startY) * gesture.factor;
+      const next = normalizeEditState(applyGesture(gesture, dx, dy));
+      gesture.latest = next;
       setEdit(next);
     }
     function onMouseUp(): void {
-      const session = dragRef.current;
-      dragRef.current = null;
-      setDragging(false);
-      if (session === null || JSON.stringify(session.latest) === JSON.stringify(session.base)) {
+      const gesture = gestureRef.current;
+      gestureRef.current = null;
+      setGestureActive(false);
+      if (gesture === null) {
         return;
       }
-      setUndoStack((stack) => [...stack, session.base]);
-      setRedoStack([]);
-      onCommitRef.current(session.latest);
+      commitState(gesture.latest, gesture.base);
     }
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
@@ -367,18 +579,117 @@ export function InspectionImageEditor({
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
     };
-  }, [dragging]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gestureActive]);
 
-  async function requestClose(): Promise<void> {
-    if (closing) {
+  function onWheelZoom(clientX: number, clientY: number, deltaY: number): void {
+    if (modeRef.current !== "crop") {
       return;
     }
-    setClosing(true);
-    try {
-      await onClose();
-    } finally {
-      setClosing(false);
+    const base = wheelBaseRef.current ?? editRef.current;
+    const current = editRef.current;
+    if (base === null || current === null) {
+      return;
     }
+    wheelBaseRef.current = base;
+    const view = currentView();
+    const scale = viewportScale(view);
+    const anchor = clientToPlane(clientX, clientY, view, scale);
+    const factor = Math.exp(-deltaY * 0.0015);
+    setEdit(normalizeEditState(zoomAround(current, factor, anchor)));
+    if (wheelTimerRef.current !== null) {
+      window.clearTimeout(wheelTimerRef.current);
+    }
+    wheelTimerRef.current = window.setTimeout(() => {
+      wheelTimerRef.current = null;
+      flushWheelCommit();
+    }, 220);
+  }
+
+  useEffect(() => {
+    if (mode !== "crop") {
+      return;
+    }
+    const element = svgRef.current;
+    if (element === null) {
+      return;
+    }
+    function onWheel(event: WheelEvent): void {
+      event.preventDefault();
+      onWheelZoom(event.clientX, event.clientY, event.deltaY);
+    }
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  function rotate(delta: number): void {
+    const base = editRef.current;
+    if (base === null) {
+      return;
+    }
+    commitState(rotateBy(base, delta), base);
+  }
+
+  function flip(axis: "x" | "y"): void {
+    const base = editRef.current;
+    if (base === null) {
+      return;
+    }
+    commitState(flipAxis(base, axis), base);
+  }
+
+  function onRotationChange(value: number): void {
+    const base = rotationBaseRef.current ?? editRef.current;
+    if (base === null) {
+      return;
+    }
+    rotationBaseRef.current = base;
+    // A tiny accidental drag snaps back to zero instead of storing 1 degree.
+    const rotation = Math.abs(value) <= 5 ? 0 : value;
+    setEdit(normalizeEditState({ ...base, rotation }));
+  }
+
+  function onRotationComplete(): void {
+    const base = rotationBaseRef.current;
+    rotationBaseRef.current = null;
+    const current = editRef.current;
+    if (base !== null && current !== null) {
+      commitState(current, base);
+    }
+  }
+
+  function changeAspect(next: AspectKey): void {
+    setAspect(next);
+    const base = editRef.current;
+    if (base === null) {
+      return;
+    }
+    commitState(fitCropToAspect(base, aspectRatioFor(next, base)), base);
+  }
+
+  function resetCrop(): void {
+    const base = editRef.current;
+    if (base === null) {
+      return;
+    }
+    setAspect("free");
+    commitState(
+      clampCropToBounds({
+        ...base,
+        crop: { x: 0, y: 0, width: base.source_width, height: base.source_height },
+      }),
+      base,
+    );
+  }
+
+  function resetAll(): void {
+    const base = editRef.current;
+    if (base === null) {
+      return;
+    }
+    setAspect("free");
+    commitState(resetTransform(base), base);
   }
 
   function addAnnotation(): void {
@@ -397,230 +708,393 @@ export function InspectionImageEditor({
       width: (base.crop.width * 0.25) / base.scale,
       height: (base.crop.height * 0.25) / base.scale,
       rotation: 0,
-      color: "#ff0000",
-      line_width: "medium",
+      color: DEFAULT_COLOR,
+      line_width: DEFAULT_LINE_WIDTH,
     };
     commitState({ ...base, annotations: [...base.annotations, annotation] }, base);
     setSelectedId(annotation.annotation_id);
   }
 
-  function updateAnnotation(annotationId: string, patch: Partial<ImageEditAnnotation>): void {
-    const base = editRef.current;
-    if (base === null) {
+  async function requestClose(): Promise<void> {
+    if (closing) {
       return;
     }
-    commitState(
-      {
-        ...base,
-        annotations: base.annotations.map((annotation) =>
-          annotation.annotation_id === annotationId ? { ...annotation, ...patch } : annotation,
-        ),
-      },
-      base,
+    flushWheelCommit();
+    setClosing(true);
+    try {
+      await onClose();
+    } finally {
+      setClosing(false);
+    }
+  }
+
+  function toolButton(
+    label: string,
+    icon: ReactNode,
+    options: { active?: boolean; disabled?: boolean; danger?: boolean; onClick: () => void },
+  ): ReactNode {
+    return (
+      <Tooltip key={label} title={label}>
+        <Button
+          type={options.active === true ? "primary" : "text"}
+          size="small"
+          aria-label={label}
+          icon={icon}
+          danger={options.danger === true}
+          disabled={options.disabled === true}
+          onClick={options.onClick}
+        />
+      </Tooltip>
     );
   }
 
-  function removeAnnotation(annotationId: string): void {
-    const base = editRef.current;
-    if (base === null) {
-      return;
+  const title = (
+    <div className="image-editor-titlebar">
+      <div className="image-editor-title-main">
+        <span className="image-editor-title-text">
+          {t("inspectionWork.imageEditor.title", { name })}
+        </span>
+        <Tag color={SAVE_COLORS[saveState]} className="image-editor-save">
+          {t(`inspectionWork.saveState.${saveState}`)}
+        </Tag>
+      </div>
+    </div>
+  );
+
+  const outOfCrop = edit === null ? 0 : edit.annotations.length - visibleAnnotations(edit).length;
+
+  const contextBar = (() => {
+    if (edit === null) {
+      return <div className="image-editor-context-hint" />;
     }
-    commitState(
-      {
-        ...base,
-        annotations: base.annotations.filter((entry) => entry.annotation_id !== annotationId),
-      },
-      base,
+    if (mode === "crop") {
+      return (
+        <div className="image-editor-cropbar">
+          {toolButton(t("inspectionWork.imageEditor.rotateLeft"), <RotateLeftOutlined />, {
+            onClick: () => rotate(-90),
+          })}
+          {toolButton(t("inspectionWork.imageEditor.rotateRight"), <RotateRightOutlined />, {
+            onClick: () => rotate(90),
+          })}
+          {toolButton(t("inspectionWork.imageEditor.flipHorizontal"), <SwapOutlined />, {
+            onClick: () => flip("x"),
+          })}
+          {toolButton(t("inspectionWork.imageEditor.flipVertical"), <SwapOutlined rotate={90} />, {
+            onClick: () => flip("y"),
+          })}
+          <Tooltip title={t("inspectionWork.imageEditor.angle")}>
+            <div className="image-editor-slider-field">
+              <span className="image-editor-slider-label">
+                {t("inspectionWork.imageEditor.angle")}
+              </span>
+              <Slider
+                className="image-editor-angle-slider"
+                min={-180}
+                max={180}
+                step={1}
+                value={edit.rotation}
+                ariaLabelForHandle={t("inspectionWork.imageEditor.angle")}
+                tooltip={{ formatter: (value) => `${value}°` }}
+                onChange={onRotationChange}
+                onChangeComplete={onRotationComplete}
+              />
+            </div>
+          </Tooltip>
+          <Tooltip title={t("inspectionWork.imageEditor.aspect")}>
+            <Select
+              size="small"
+              className="image-editor-aspect-select"
+              aria-label={t("inspectionWork.imageEditor.aspect")}
+              value={aspect}
+              options={ASPECT_KEYS.map((key) => ({
+                value: key,
+                label:
+                  key === "free"
+                    ? t("inspectionWork.imageEditor.aspectFree")
+                    : key === "source"
+                      ? t("inspectionWork.imageEditor.aspectSource")
+                      : key,
+              }))}
+              onChange={(value: AspectKey) => changeAspect(value)}
+              popupMatchSelectWidth={false}
+            />
+          </Tooltip>
+          {toolButton(t("inspectionWork.imageEditor.resetCrop"), <ReloadOutlined />, {
+            onClick: resetCrop,
+          })}
+        </div>
+      );
+    }
+    return (
+      <div className="image-editor-context-hint">
+        {outOfCrop > 0
+          ? t("inspectionWork.imageEditor.outOfCrop", { count: outOfCrop })
+          : t("inspectionWork.imageEditor.selectHint")}
+      </div>
     );
-    if (selectedId === annotationId) {
-      setSelectedId(null);
-    }
-  }
-
-  function resetTransformState(): void {
-    const base = editRef.current;
-    if (base === null) {
-      return;
-    }
-    commitState(resetTransform(base), base);
-  }
-
-  function confirmClearAnnotations(): void {
-    Modal.confirm({
-      title: t("inspectionWork.imageEditor.removeAllAnnotations"),
-      content: t("inspectionWork.imageEditor.removeAllConfirm"),
-      okText: t("inspectionWork.figures.deleteConfirm"),
-      cancelText: t("inspectionWork.canvas.cancel"),
-      okButtonProps: { danger: true, autoInsertSpace: false },
-      cancelButtonProps: { autoInsertSpace: false },
-      onOk: () => {
-        const base = editRef.current;
-        if (base !== null) {
-          commitState(clearAnnotations(base), base);
-        }
-      },
-    });
-  }
+  })();
 
   const stage = (() => {
     if (edit === null) {
       return null;
     }
-    const view = stageView(edit, STAGE_WIDTH, STAGE_HEIGHT);
-    const factor = view.width / STAGE_WIDTH;
-    const handle = 8 * factor;
+    const view = mode === "crop" ? cropModeView(edit) : appliedView(edit);
+    const renderScale = Math.min(
+      stageSize.width / Math.max(view.width, 1e-6),
+      stageSize.height / Math.max(view.height, 1e-6),
+    );
+    const unit = 1 / Math.max(renderScale, 1e-6);
+    const handleSize = 10 * unit;
+    const strokeUnit = 1.4 * unit;
+    // Checkerboard sits behind the image footprint; in crop mode the padding
+    // stays plain, and in the applied view it fills the whole crop window.
+    const planeBounds = mode === "crop" ? transformedBounds(edit) : view;
     const crop = edit.crop;
-    const dim =
-      `M${view.x},${view.y} h${view.width} v${view.height} h${-view.width} Z ` +
-      `M${crop.x},${crop.y} h${crop.width} v${crop.height} h${-crop.width} Z`;
-    const cropCorners: Array<[Corner, number, number]> = [
-      ["nw", crop.x, crop.y],
-      ["ne", crop.x + crop.width, crop.y],
-      ["sw", crop.x, crop.y + crop.height],
-      ["se", crop.x + crop.width, crop.y + crop.height],
-    ];
-    const selected = edit.annotations.find((entry) => entry.annotation_id === selectedId) ?? null;
-    const selectedRect = selected === null ? null : annotationSvgRect(edit, selected);
+    const selected =
+      edit.annotations.find((annotation) => annotation.annotation_id === selectedId) ?? null;
+    const selectedPlane = selected === null ? null : annotationPlaneRect(edit, selected);
+    const interactive = mode === "select";
+    const handles =
+      selectedPlane === null || !interactive
+        ? []
+        : (
+            [
+              ["nw", -1, -1],
+              ["ne", 1, -1],
+              ["sw", -1, 1],
+              ["se", 1, 1],
+            ] as const
+          ).map(([corner, sx, sy]) => {
+            const offset = rotatedOffset(
+              selectedPlane.rotation,
+              (sx * selectedPlane.width) / 2,
+              (sy * selectedPlane.height) / 2,
+            );
+            return {
+              corner,
+              x: selectedPlane.cx + offset.x,
+              y: selectedPlane.cy + offset.y,
+            };
+          });
+
     return (
       <svg
-        className="image-editor__stage"
-        width={STAGE_WIDTH}
-        height={STAGE_HEIGHT}
+        ref={svgRef}
+        className="image-editor-stage"
         viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`}
+        preserveAspectRatio="xMidYMid meet"
         aria-label={t("inspectionWork.imageEditor.stage")}
         onMouseDown={handleStageMouseDown}
       >
+        <defs>
+          <pattern id={checkerId} patternUnits="userSpaceOnUse" width="32" height="32">
+            <rect width="32" height="32" fill="#ffffff" />
+            <rect width="16" height="16" fill="#dde3ea" />
+            <rect x="16" y="16" width="16" height="16" fill="#dde3ea" />
+          </pattern>
+          <clipPath id={clipId}>
+            <rect x={0} y={0} width={edit.source_width} height={edit.source_height} />
+          </clipPath>
+        </defs>
         <rect
           x={view.x}
           y={view.y}
           width={view.width}
           height={view.height}
-          fill="#f6f8fa"
-          data-drag={mode === "move" ? "pan" : undefined}
+          fill="#e9edf2"
+          pointerEvents="none"
         />
-        <image
-          href={contentUrl}
-          width={edit.source_width}
-          height={edit.source_height}
-          transform={contentSvgTransform(edit)}
-          data-drag={mode === "move" ? "pan" : undefined}
-        />
-        <path d={dim} fill="rgba(16,22,26,0.45)" fillRule="evenodd" pointerEvents="none" />
         <rect
-          x={crop.x}
-          y={crop.y}
-          width={crop.width}
-          height={crop.height}
-          fill="none"
-          stroke="#0969da"
-          strokeWidth={2 * factor}
-          data-drag={mode === "crop" ? "crop-move" : undefined}
-          pointerEvents={mode === "crop" ? "all" : "none"}
+          x={planeBounds.x}
+          y={planeBounds.y}
+          width={planeBounds.width}
+          height={planeBounds.height}
+          fill={`url(#${checkerId})`}
+          pointerEvents="none"
         />
-        {mode === "crop" &&
-          cropCorners.map(([corner, x, y]) => (
+        {/* Image, annotations and the crop preview share one transform group,
+            so flips, rotation and the applied view can never diverge. */}
+        <g transform={contentSvgTransform(edit)}>
+          <image
+            href={contentUrl}
+            x={0}
+            y={0}
+            width={edit.source_width}
+            height={edit.source_height}
+            preserveAspectRatio="none"
+            pointerEvents="none"
+          />
+          <g clipPath={`url(#${clipId})`}>
+            {edit.annotations.map((annotation) => (
+              <rect
+                key={annotation.annotation_id}
+                {...annotationSvgRect(edit, annotation)}
+                fill="transparent"
+                stroke={annotation.color}
+                strokeWidth={annotationStrokeWidth(edit, annotation.line_width)}
+                strokeOpacity={mode === "crop" ? 0.28 : 1}
+                pointerEvents={interactive ? "all" : "none"}
+                data-drag={interactive ? "annotation-move" : undefined}
+                data-annotation-id={annotation.annotation_id}
+              />
+            ))}
+          </g>
+        </g>
+        {selectedPlane !== null && interactive && (
+          <g>
             <rect
-              key={corner}
-              x={x - handle / 2}
-              y={y - handle / 2}
-              width={handle}
-              height={handle}
-              fill="#ffffff"
-              stroke="#0969da"
-              strokeWidth={factor}
-              data-drag="crop-resize"
-              data-corner={corner}
-            />
-          ))}
-        {edit.annotations.map((annotation) => {
-          const rect = annotationSvgRect(edit, annotation);
-          return (
-            <rect
-              key={annotation.annotation_id}
-              {...rect}
+              x={selectedPlane.cx - selectedPlane.width / 2}
+              y={selectedPlane.cy - selectedPlane.height / 2}
+              width={selectedPlane.width}
+              height={selectedPlane.height}
+              transform={`rotate(${selectedPlane.rotation} ${selectedPlane.cx} ${selectedPlane.cy})`}
               fill="none"
-              stroke={annotation.color}
-              strokeWidth={annotationStrokeWidth(edit, annotation.line_width)}
-              pointerEvents="all"
-              data-drag="annotation-move"
-              data-annotation-id={annotation.annotation_id}
-            />
-          );
-        })}
-        {selected !== null &&
-          selectedRect !== null &&
-          rotatedCorners(
-            selectedRect.x + selectedRect.width / 2,
-            selectedRect.y + selectedRect.height / 2,
-            selectedRect.width / 2,
-            selectedRect.height / 2,
-            edit.rotation + selected.rotation,
-          ).map(([corner, x, y]) => (
-            <rect
-              key={corner}
-              x={x - handle / 2}
-              y={y - handle / 2}
-              width={handle}
-              height={handle}
-              fill="#ffffff"
               stroke="#0969da"
-              strokeWidth={factor}
-              data-drag="annotation-resize"
-              data-corner={corner}
-              data-annotation-id={selected.annotation_id}
+              strokeWidth={strokeUnit}
+              strokeDasharray={`${5 * unit} ${4 * unit}`}
+              pointerEvents="none"
             />
-          ))}
+            {handles.map((handle) => (
+              <rect
+                key={handle.corner}
+                x={handle.x - handleSize / 2}
+                y={handle.y - handleSize / 2}
+                width={handleSize}
+                height={handleSize}
+                fill="#ffffff"
+                stroke="#0969da"
+                strokeWidth={strokeUnit}
+                data-drag="annotation-resize"
+                data-corner={handle.corner}
+                data-annotation-id={selected?.annotation_id}
+              />
+            ))}
+          </g>
+        )}
+        {mode === "crop" && (
+          <g>
+            <rect
+              x={crop.x}
+              y={crop.y}
+              width={crop.width}
+              height={crop.height}
+              fill="transparent"
+              data-drag="crop-pan"
+            />
+            <rect
+              x={crop.x}
+              y={crop.y}
+              width={crop.width}
+              height={crop.height}
+              fill="none"
+              stroke="rgba(0,0,0,0.55)"
+              strokeWidth={3 * unit}
+              pointerEvents="none"
+            />
+            <rect
+              x={crop.x}
+              y={crop.y}
+              width={crop.width}
+              height={crop.height}
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth={1.4 * unit}
+              pointerEvents="none"
+            />
+            {[1, 2].map((third) => (
+              <g key={third} pointerEvents="none">
+                <line
+                  x1={crop.x + (crop.width * third) / 3}
+                  y1={crop.y}
+                  x2={crop.x + (crop.width * third) / 3}
+                  y2={crop.y + crop.height}
+                  stroke="rgba(255,255,255,0.45)"
+                  strokeWidth={strokeUnit}
+                  strokeDasharray={`${4 * unit} ${4 * unit}`}
+                />
+                <line
+                  x1={crop.x}
+                  y1={crop.y + (crop.height * third) / 3}
+                  x2={crop.x + crop.width}
+                  y2={crop.y + (crop.height * third) / 3}
+                  stroke="rgba(255,255,255,0.45)"
+                  strokeWidth={strokeUnit}
+                  strokeDasharray={`${4 * unit} ${4 * unit}`}
+                />
+              </g>
+            ))}
+            <circle
+              cx={crop.x + crop.width / 2}
+              cy={crop.y + crop.height / 2}
+              r={11 * unit}
+              fill="rgba(9,105,218,0.92)"
+              stroke="#ffffff"
+              strokeWidth={strokeUnit}
+              data-drag="crop-move"
+            />
+            <path
+              d={`M${crop.x + crop.width / 2 - 5 * unit},${crop.y + crop.height / 2} h${
+                10 * unit
+              } M${crop.x + crop.width / 2},${crop.y + crop.height / 2 - 5 * unit} v${10 * unit}`}
+              stroke="#ffffff"
+              strokeWidth={strokeUnit}
+              pointerEvents="none"
+            />
+            {CROP_HANDLES.map(([handle, sx, sy]) => (
+              <rect
+                key={handle}
+                x={crop.x + sx * crop.width - handleSize / 2}
+                y={crop.y + sy * crop.height - handleSize / 2}
+                width={handleSize}
+                height={handleSize}
+                fill="#ffffff"
+                stroke="#0969da"
+                strokeWidth={strokeUnit}
+                data-drag="crop-resize"
+                data-handle={handle}
+              />
+            ))}
+          </g>
+        )}
       </svg>
     );
   })();
 
-  const outOfCrop = edit === null ? 0 : edit.annotations.length - visibleAnnotations(edit).length;
-
-  const footer = (
-    <div className="image-editor__footer">
-      <Button size="small" autoInsertSpace={false} disabled={undoStack.length === 0} onClick={undo}>
-        {t("inspectionWork.imageEditor.undo")}
-      </Button>
-      <Button size="small" autoInsertSpace={false} disabled={redoStack.length === 0} onClick={redo}>
-        {t("inspectionWork.imageEditor.redo")}
-      </Button>
-      <Button
-        size="small"
-        autoInsertSpace={false}
-        disabled={edit === null}
-        onClick={resetTransformState}
-      >
-        {t("inspectionWork.imageEditor.resetTransform")}
-      </Button>
-      <Button
-        size="small"
-        danger
-        autoInsertSpace={false}
-        disabled={edit === null || edit.annotations.length === 0}
-        onClick={confirmClearAnnotations}
-      >
-        {t("inspectionWork.imageEditor.removeAllAnnotations")}
-      </Button>
-      <Button
-        size="small"
-        type="primary"
-        autoInsertSpace={false}
-        loading={closing}
-        style={{ marginInlineStart: "auto" }}
-        onClick={() => void requestClose()}
-      >
-        {t("inspectionWork.imageEditor.close")}
-      </Button>
-    </div>
-  );
-
   return (
     <Modal
       open
-      title={t("inspectionWork.imageEditor.title", { name })}
-      width={760}
+      centered
+      closable={false}
+      keyboard={false}
+      footer={null}
+      width="min(1200px, 96vw)"
+      title={title}
+      className="image-editor-modal"
       onCancel={() => void requestClose()}
-      footer={footer}
+      styles={{
+        container: {
+          height: "min(880px, 92vh)",
+          maxHeight: "min(880px, 92vh)",
+          display: "flex",
+          flexDirection: "column",
+          padding: 0,
+          overflow: "hidden",
+        },
+        header: {
+          margin: 0,
+          padding: "10px 16px",
+          borderBottom: "1px solid #e5e9ef",
+          flex: "0 0 auto",
+        },
+        body: {
+          flex: "1 1 auto",
+          minHeight: 0,
+          overflow: "hidden",
+          padding: 0,
+          display: "flex",
+          flexDirection: "column",
+        },
+      }}
     >
       <div className="image-editor">
         <img
@@ -631,201 +1105,54 @@ export function InspectionImageEditor({
           aria-hidden="true"
           onLoad={handleSourceLoad}
         />
-        <div className="image-editor__header">
-          <Tag color={SAVE_COLORS[saveState]}>{t(`inspectionWork.saveState.${saveState}`)}</Tag>
-          <Radio.Group
-            size="small"
-            optionType="button"
-            value={mode}
-            aria-label={t("inspectionWork.imageEditor.editMode")}
-            onChange={(event) => setMode(event.target.value)}
-            options={[
-              { value: "move", label: t("inspectionWork.imageEditor.moveMode") },
-              { value: "crop", label: t("inspectionWork.imageEditor.cropMode") },
-            ]}
-          />
-          <Button
-            size="small"
-            autoInsertSpace={false}
-            disabled={edit === null || edit.annotations.length >= MAX_ANNOTATIONS}
-            onClick={addAnnotation}
-          >
-            {t("inspectionWork.imageEditor.addAnnotation")}
-          </Button>
+        <div className="image-editor-toolbar">
+          {toolButton(t("inspectionWork.imageEditor.selectTool"), <SelectOutlined />, {
+            active: mode === "select",
+            onClick: () => changeMode("select"),
+          })}
+          {toolButton(t("inspectionWork.imageEditor.cropTool"), <CropIcon />, {
+            active: mode === "crop",
+            onClick: () => changeMode("crop"),
+          })}
+          {toolButton(t("inspectionWork.imageEditor.addAnnotation"), <BorderOutlined />, {
+            disabled: edit === null || edit.annotations.length >= MAX_ANNOTATIONS,
+            onClick: addAnnotation,
+          })}
+          <span className="image-editor-toolbar__divider" />
+          {toolButton(t("inspectionWork.imageEditor.undo"), <UndoOutlined />, {
+            disabled: undoStack.length === 0,
+            onClick: undo,
+          })}
+          {toolButton(t("inspectionWork.imageEditor.redo"), <RedoOutlined />, {
+            disabled: redoStack.length === 0,
+            onClick: redo,
+          })}
+          {toolButton(t("inspectionWork.imageEditor.resetTransform"), <ReloadOutlined />, {
+            disabled: edit === null,
+            onClick: resetAll,
+          })}
+          <span className="image-editor-toolbar__spacer" />
+          {toolButton(t("inspectionWork.imageEditor.close"), <CloseOutlined />, {
+            disabled: closing,
+            onClick: () => void requestClose(),
+          })}
         </div>
         {saveState === "failed" && (
-          <div className="image-editor__error" role="alert">
+          <div className="image-editor-error" role="alert">
             <span>{t("inspectionWork.imageEditor.saveFailed")}</span>
             <Button size="small" autoInsertSpace={false} onClick={onRetrySave}>
               {t("inspectionWork.retrySave")}
             </Button>
           </div>
         )}
-        {edit === null ? (
-          <p className="image-editor__loading">{t("inspectionWork.imageEditor.loading")}</p>
-        ) : (
-          <div className="image-editor__body">
-            {stage}
-            {outOfCrop > 0 && (
-              <p className="image-editor__notice" role="status">
-                {t("inspectionWork.imageEditor.outOfCrop", { count: outOfCrop })}
-              </p>
-            )}
-            <div className="image-editor__fields">
-              <NumberField
-                label={t("inspectionWork.imageEditor.rotation")}
-                value={edit.rotation}
-                onCommit={(value) => commitState({ ...edit, rotation: value }, edit)}
-              />
-              <NumberField
-                label={t("inspectionWork.imageEditor.scale")}
-                value={edit.scale}
-                onCommit={(value) => commitState({ ...edit, scale: value }, edit)}
-              />
-              <NumberField
-                label={t("inspectionWork.imageEditor.translateX")}
-                value={edit.translate.x}
-                onCommit={(value) =>
-                  commitState({ ...edit, translate: { ...edit.translate, x: value } }, edit)
-                }
-              />
-              <NumberField
-                label={t("inspectionWork.imageEditor.translateY")}
-                value={edit.translate.y}
-                onCommit={(value) =>
-                  commitState({ ...edit, translate: { ...edit.translate, y: value } }, edit)
-                }
-              />
-              <NumberField
-                label={t("inspectionWork.imageEditor.cropX")}
-                value={edit.crop.x}
-                onCommit={(value) =>
-                  commitState({ ...edit, crop: { ...edit.crop, x: value } }, edit)
-                }
-              />
-              <NumberField
-                label={t("inspectionWork.imageEditor.cropY")}
-                value={edit.crop.y}
-                onCommit={(value) =>
-                  commitState({ ...edit, crop: { ...edit.crop, y: value } }, edit)
-                }
-              />
-              <NumberField
-                label={t("inspectionWork.imageEditor.cropWidth")}
-                value={edit.crop.width}
-                onCommit={(value) =>
-                  commitState({ ...edit, crop: { ...edit.crop, width: value } }, edit)
-                }
-              />
-              <NumberField
-                label={t("inspectionWork.imageEditor.cropHeight")}
-                value={edit.crop.height}
-                onCommit={(value) =>
-                  commitState({ ...edit, crop: { ...edit.crop, height: value } }, edit)
-                }
-              />
-            </div>
-            <div className="image-editor__annotations">
-              <div className="image-editor__annotation-list">
-                {edit.annotations.length === 0 && (
-                  <p className="image-editor__empty">
-                    {t("inspectionWork.imageEditor.noAnnotations")}
-                  </p>
-                )}
-                {edit.annotations.map((annotation, index) => (
-                  <div className="image-editor__annotation" key={annotation.annotation_id}>
-                    <Button
-                      size="small"
-                      type={selectedId === annotation.annotation_id ? "primary" : "default"}
-                      autoInsertSpace={false}
-                      onClick={() => setSelectedId(annotation.annotation_id)}
-                    >
-                      {t("inspectionWork.imageEditor.annotationItem", { index: index + 1 })}
-                    </Button>
-                    <div className="image-editor__fields">
-                      <NumberField
-                        label={t("inspectionWork.imageEditor.annotationCenterX")}
-                        value={annotation.cx}
-                        onCommit={(value) =>
-                          updateAnnotation(annotation.annotation_id, { cx: value })
-                        }
-                      />
-                      <NumberField
-                        label={t("inspectionWork.imageEditor.annotationCenterY")}
-                        value={annotation.cy}
-                        onCommit={(value) =>
-                          updateAnnotation(annotation.annotation_id, { cy: value })
-                        }
-                      />
-                      <NumberField
-                        label={t("inspectionWork.imageEditor.annotationWidth")}
-                        value={annotation.width}
-                        onCommit={(value) =>
-                          updateAnnotation(annotation.annotation_id, { width: value })
-                        }
-                      />
-                      <NumberField
-                        label={t("inspectionWork.imageEditor.annotationHeight")}
-                        value={annotation.height}
-                        onCommit={(value) =>
-                          updateAnnotation(annotation.annotation_id, { height: value })
-                        }
-                      />
-                      <NumberField
-                        label={t("inspectionWork.imageEditor.annotationRotation")}
-                        value={annotation.rotation}
-                        onCommit={(value) =>
-                          updateAnnotation(annotation.annotation_id, { rotation: value })
-                        }
-                      />
-                      <label className="image-editor__color-field">
-                        <span>{t("inspectionWork.imageEditor.annotationColor")}</span>
-                        <input
-                          className="image-editor__color"
-                          type="color"
-                          aria-label={t("inspectionWork.imageEditor.annotationColor")}
-                          value={annotation.color}
-                          onChange={(event) =>
-                            updateAnnotation(annotation.annotation_id, {
-                              color: event.target.value,
-                            })
-                          }
-                        />
-                      </label>
-                      <Radio.Group
-                        size="small"
-                        optionType="button"
-                        aria-label={t("inspectionWork.imageEditor.annotationLineWidth")}
-                        value={annotation.line_width}
-                        onChange={(event) =>
-                          updateAnnotation(annotation.annotation_id, {
-                            line_width: event.target.value,
-                          })
-                        }
-                        options={[
-                          { value: "thin", label: t("inspectionWork.imageEditor.lineWidthThin") },
-                          {
-                            value: "medium",
-                            label: t("inspectionWork.imageEditor.lineWidthMedium"),
-                          },
-                          { value: "thick", label: t("inspectionWork.imageEditor.lineWidthThick") },
-                        ]}
-                      />
-                      <Button
-                        size="small"
-                        danger
-                        autoInsertSpace={false}
-                        onClick={() => removeAnnotation(annotation.annotation_id)}
-                      >
-                        {t("inspectionWork.imageEditor.deleteAnnotation")}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
+        <div className="image-editor-stage-wrap" ref={stageWrapRef}>
+          {edit === null ? (
+            <p className="image-editor-loading">{t("inspectionWork.imageEditor.loading")}</p>
+          ) : (
+            stage
+          )}
+        </div>
+        <div className="image-editor-contextbar">{contextBar}</div>
       </div>
     </Modal>
   );
