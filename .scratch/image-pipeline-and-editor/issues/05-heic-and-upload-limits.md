@@ -64,9 +64,11 @@ E        +  where 201 = <Response [201 Created]>.status_code
 
 ### 指令與結果
 
+於合併 `image-pipeline-and-editor`（含票 08）後重跑：
+
 ```text
 $ uv run --project backend pytest
-615 passed in 517.94s (0:08:37)
+617 passed in 454.72s (0:07:34)
 
 $ uv run --project backend ruff check backend
 All checks passed!
@@ -77,6 +79,9 @@ $ uv run --project backend ruff format --check backend
 $ uv run --project backend pyright --project backend
 0 errors, 0 warnings, 0 informations
 
+$ pnpm api:types:check
+exit=0
+
 $ pnpm lint:frontend
 eslint .（無錯誤）
 prettier --check . All matched files use Prettier code style!
@@ -85,10 +90,11 @@ $ pnpm --filter uavshield-frontend typecheck
 tsc --noEmit（無錯誤）
 
 $ pnpm build
-vite build ✓ 3318 modules transformed，built in 21.41s
+vite build ✓ built in 15.48s
 （僅有既有的大 chunk 警告）
 ```
 
+合併前的同樹結果為 `615 passed`；合併後多出的兩個測試來自票 08。
 `pnpm api:types:check` 在 `generated.ts` 重新產生並提交後通過；未提交前它會如預期以 diff 失敗。
 
 ### 已知限制
