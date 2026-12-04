@@ -3073,10 +3073,10 @@ class InspectionWorkService:
             staged = storage.stage(test_item_id, target)
             try:
                 size, head = storage.write_stream(staged, stream)
-                if size > MAX_MATERIAL_BYTES:
-                    raise MaterialTooLargeError
                 if commit_gate is not None:
                     commit_gate()
+                if size > MAX_MATERIAL_BYTES:
+                    raise MaterialTooLargeError
                 kind, media = classify_upload(head, filename, content_type)
                 if kind == "photo" and image_pipeline.exceeds_long_edge(staged.path):
                     raise MaterialDimensionsTooLargeError

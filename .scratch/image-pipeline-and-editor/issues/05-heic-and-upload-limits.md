@@ -68,7 +68,7 @@ E        +  where 201 = <Response [201 Created]>.status_code
 
 ```text
 $ uv run --project backend pytest
-617 passed in 454.72s (0:07:34)
+617 passed in 420.58s (0:07:00)
 
 $ uv run --project backend ruff check backend
 All checks passed!
