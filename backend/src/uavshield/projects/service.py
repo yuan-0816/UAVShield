@@ -88,6 +88,7 @@ from uavshield.projects.models import (
 )
 from uavshield.projects.photos import (
     MAX_PHOTO_BYTES,
+    MAX_PHOTO_LONG_EDGE,
     PHOTO_GROUP_DIRS,
     STAGING_DIR_NAME,
     detect_media,
@@ -178,6 +179,10 @@ class PhotoTypeInvalidError(Exception):
 
 
 class PhotoTooLargeError(Exception):
+    pass
+
+
+class PhotoDimensionsTooLargeError(Exception):
     pass
 
 
@@ -935,6 +940,8 @@ class ProjectService:
         detected = detect_media(filename, content)
         if detected is None:
             raise PhotoTypeInvalidError
+        if image_pipeline.exceeds_long_edge(content, MAX_PHOTO_LONG_EDGE):
+            raise PhotoDimensionsTooLargeError
         extension, media = detected
 
         staged_id = uuid.uuid4().hex
@@ -1027,7 +1034,7 @@ class ProjectService:
         return PhotoEditResponse(slot_id=request.slot_id, edit=edit)
 
     def photo_content_path(
-        self, raw_path: str, slot_id: str, variant: str = "original"
+        self, raw_path: str, slot_id: str, variant: str = "display"
     ) -> tuple[Path, str]:
         resolved, path_issues = resolve_project_path(raw_path)
         if path_issues or resolved is None:
@@ -1051,6 +1058,10 @@ class ProjectService:
                 thumbnail = image_pipeline.ensure_thumbnail(safe)
                 if thumbnail is not None:
                     return thumbnail, "image/webp"
+            if variant == "display":
+                display = image_pipeline.ensure_display_copy(safe)
+                if display is not None:
+                    return display, "image/jpeg"
             suffix = safe.suffix.lower()
             media = "image/png" if suffix == ".png" else "image/jpeg"
             return safe, media
@@ -1111,7 +1122,7 @@ class ProjectService:
                         )
                         moved = move_to_trash(current_path, trash_dir, slot_id)
                         trash_moves.append((moved, current_path))
-                    image_pipeline.remove_thumbnail(current_path)
+                    image_pipeline.remove_derived(current_path)
                 if change.action == "remove" or change.staged_id is None:
                     continue
                 staged_file = next(
@@ -1123,7 +1134,7 @@ class ProjectService:
                 existed = final.is_file()
                 # A leftover thumb from an earlier file with this slot name can
                 # never be served for the new pixels; it is rebuilt on demand.
-                image_pipeline.remove_thumbnail(final)
+                image_pipeline.remove_derived(final)
                 try:
                     shutil.copy2(staged_file, final)
                 except OSError:

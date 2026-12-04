@@ -36,6 +36,7 @@ from uavshield.projects.service import (
     DeclarationTypeInvalidError,
     DeclarationUnreadableError,
     DeclarationWriteError,
+    PhotoDimensionsTooLargeError,
     PhotoEditInvalidError,
     PhotoEditWriteError,
     PhotoNotFoundError,
@@ -395,6 +396,13 @@ def build_projects_router(
                 "errors.photos.tooLarge",
                 field_path=f"photos.{request.slot_id}",
             )
+        except PhotoDimensionsTooLargeError:
+            return error_response(
+                422,
+                "photo_dimensions_too_large",
+                "errors.photos.dimensionsTooLarge",
+                field_path=f"photos.{request.slot_id}",
+            )
         except PhotoWriteError:
             return error_response(500, "photo_write_failed", "errors.photos.writeFailed")
 
@@ -574,7 +582,7 @@ def build_projects_router(
     def photo_content(
         path: str,
         slot_id: str,
-        variant: Literal["original", "thumb"] = "original",
+        variant: Literal["original", "display", "thumb"] = "display",
     ) -> FileResponse | JSONResponse:
         try:
             resolved, media = service.photo_content_path(path, slot_id, variant)
