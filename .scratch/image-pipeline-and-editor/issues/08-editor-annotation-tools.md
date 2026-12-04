@@ -43,7 +43,8 @@
 - `cd frontend; npx tsc --noEmit`：通過（無輸出）。
 - `pnpm build`：通過（僅既有 chunk 大小警告）。
 - `pnpm lint`：通過。
-- `pnpm api:types:check`：見提交後紀錄。
+- `pnpm api:types:check`：通過（提交後重跑，無差異）。
+- 合併 `image-pipeline-and-editor` 後重跑 `pnpm api:types:check` 與 `pnpm --filter uavshield-frontend typecheck`：通過。
 
 ### 已知限制
 
