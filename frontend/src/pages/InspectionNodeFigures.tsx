@@ -7,7 +7,7 @@ import {
 } from "@ant-design/icons";
 import { Button, Dropdown, Input, Modal } from "antd";
 import type { MenuProps } from "antd";
-import { type ClipboardEvent, type DragEvent, type ReactNode } from "react";
+import { type ClipboardEvent, type DragEvent, type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { InspectionFigureGroup, InspectionFigureUsage } from "../api/inspectionWork";
@@ -152,6 +152,7 @@ function UsageThumbnail({
 }) {
   const { t } = useTranslation();
   const edit = toEditState(usage.edit);
+  const clipId = `figure-edit-clip-${useId().replace(/:/g, "")}`;
 
   return (
     <button
@@ -172,21 +173,38 @@ function UsageThumbnail({
           viewBox={`${edit.crop.x} ${edit.crop.y} ${edit.crop.width} ${edit.crop.height}`}
           preserveAspectRatio="xMidYMid slice"
         >
+          <defs>
+            <clipPath id={clipId}>
+              {/* The annotation overlay is drawn in plane coordinates; clip it
+                  to the transformed image footprint so it never paints into
+                  the transparent corners. */}
+              <rect
+                x={0}
+                y={0}
+                width={edit.source_width}
+                height={edit.source_height}
+                transform={contentSvgTransform(edit)}
+              />
+            </clipPath>
+          </defs>
           <image
             href={thumbnailUrl}
             width={edit.source_width}
             height={edit.source_height}
             transform={contentSvgTransform(edit)}
           />
-          {visibleAnnotations(edit).map((annotation) => (
-            <rect
-              key={annotation.annotation_id}
-              {...annotationSvgRect(edit, annotation)}
-              fill="none"
-              stroke={annotation.color}
-              strokeWidth={annotationStrokeWidth(edit, annotation.line_width)}
-            />
-          ))}
+          <g clipPath={`url(#${clipId})`}>
+            {visibleAnnotations(edit).map((annotation) => (
+              <rect
+                key={annotation.annotation_id}
+                {...annotationSvgRect(edit, annotation)}
+                fill="none"
+                stroke={annotation.color}
+                strokeWidth={annotationStrokeWidth(edit, annotation.line_width)}
+                data-annotation-id={annotation.annotation_id}
+              />
+            ))}
+          </g>
         </svg>
       )}
     </button>

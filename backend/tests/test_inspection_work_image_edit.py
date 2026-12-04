@@ -34,7 +34,7 @@ def full_edit_state() -> dict[str, Any]:
                 "height": 1.5,
                 "rotation": 15,
                 "color": "#ff0000",
-                "line_width": "thick",
+                "line_width": 1,
             }
         ],
     }
@@ -184,6 +184,8 @@ def test_edit_state_is_normalized_on_save(tmp_path: Path) -> None:
     assert edit["rotation"] == 90
     assert edit["annotations"][0]["rotation"] == 90
     assert edit["annotations"][0]["color"] == "#aabbcc"
+    # The legacy "thin" value becomes 0.5% of the 4px short edge, floored to 1px.
+    assert edit["annotations"][0]["line_width"] == 1
     # Transparent corners are allowed now, so the scale is no longer raised.
     assert edit["scale"] == 1
 
@@ -281,7 +283,7 @@ def test_edit_state_rejects_duplicate_annotation_ids(tmp_path: Path) -> None:
         "height": 2,
         "rotation": 0,
         "color": "#00ff00",
-        "line_width": "medium",
+        "line_width": 1,
     }
     saved = save_single_edit(
         client,
@@ -339,7 +341,7 @@ def test_annotation_outside_crop_is_kept_verbatim(tmp_path: Path) -> None:
         "height": 40,
         "rotation": 10,
         "color": "#ffffff",
-        "line_width": "medium",
+        "line_width": 1,
     }
     saved = save_single_edit(client, target, normalized_state(annotations=[far_away]))
     assert saved.status_code == 200, saved.text
@@ -386,3 +388,85 @@ def test_reset_transform_and_clear_annotations_stay_separate(tmp_path: Path) -> 
     assert edit["annotations"] == []
     assert edit["rotation"] == 30
     assert edit["scale"] == 2
+
+
+def wide_edit(annotations: list[dict[str, Any]], **overrides: Any) -> dict[str, Any]:
+    state = {
+        "source_width": 800,
+        "source_height": 600,
+        "crop": {"x": 0, "y": 0, "width": 800, "height": 600},
+        "rotation": 0,
+        "scale": 1,
+        "flip_x": False,
+        "flip_y": False,
+        "translate": {"x": 0, "y": 0},
+        "annotations": annotations,
+    }
+    state.update(overrides)
+    return state
+
+
+def annotation_with(line_width: Any, index: int = 0) -> dict[str, Any]:
+    return {
+        "annotation_id": f"ann-{index}",
+        "cx": 100 + index * 60,
+        "cy": 100,
+        "width": 40,
+        "height": 30,
+        "rotation": 0,
+        "color": "#ff0000",
+        "line_width": line_width,
+    }
+
+
+def test_legacy_line_widths_convert_to_source_pixel_fractions(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    upload(client, target, "證據.png", PNG_BYTES, "image/png")
+
+    saved = save_single_edit(
+        client,
+        target,
+        wide_edit(
+            [
+                annotation_with("thin", 0),
+                annotation_with("medium", 1),
+                annotation_with("thick", 2),
+            ]
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+    annotations = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"][
+        "annotations"
+    ]
+    # The 600px short edge gives 0.5% = 3px, 1% = 6px and 2% = 12px.
+    assert [entry["line_width"] for entry in annotations] == [3, 6, 12]
+
+    reopened = read_work(client, target)
+    assert [
+        entry["line_width"]
+        for entry in reopened.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"][
+            "annotations"
+        ]
+    ] == [3, 6, 12]
+
+
+def test_numeric_line_width_is_clamped_to_one_and_three_percent(tmp_path: Path) -> None:
+    client, target = prepare(tmp_path)
+    upload(client, target, "證據.png", PNG_BYTES, "image/png")
+
+    saved = save_single_edit(
+        client,
+        target,
+        wide_edit(
+            [
+                annotation_with(0.2, 0),
+                annotation_with(999, 1),
+                annotation_with(7.5, 2),
+            ]
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+    annotations = saved.json()["common_steps"][0]["figure_groups"][0]["usages"][0]["edit"][
+        "annotations"
+    ]
+    assert [entry["line_width"] for entry in annotations] == [1, 18, 7.5]

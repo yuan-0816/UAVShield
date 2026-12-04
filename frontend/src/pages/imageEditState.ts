@@ -31,12 +31,23 @@ export const MIN_CROP = 1;
 export const MIN_SCALE = 0.01;
 export const MAX_SCALE = 12;
 
-/** Semantic line width as a fraction of the shorter crop edge. */
-const LINE_WIDTH_RATIO = {
+/** Annotation strokes are stored in source pixels (ticket 08).
+ *
+ * The slider runs from one pixel to 3% of the source image's short edge, so
+ * the visible weight stays proportional to the photo instead of the crop. The
+ * legacy thin/medium/thick values are read as 0.5% / 1% / 2% of that edge.
+ */
+export const MIN_STROKE_WIDTH = 1;
+export const MAX_STROKE_RATIO = 0.03;
+export const DEFAULT_STROKE_RATIO = 0.01;
+
+const LEGACY_STROKE_RATIOS = {
   thin: 0.005,
   medium: 0.01,
   thick: 0.02,
 } as const;
+
+type LegacyLineWidth = keyof typeof LEGACY_STROKE_RATIOS;
 
 /** The crop window catches the image if they overlap even slightly. */
 const MIN_VISIBLE = 0.01;
@@ -45,6 +56,12 @@ export type EditPoint = { x: number; y: number };
 export type EditRect = { x: number; y: number; width: number; height: number };
 
 export type CropHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+export type AnnotationHandle = CropHandle;
+
+/** One editable annotation: the API shape with its width already in pixels. */
+export type EditableAnnotation = Omit<ImageEditAnnotation, "line_width"> & {
+  line_width: number;
+};
 
 /** Corner and edge handles of the crop frame, with their unit offsets. */
 export const CROP_HANDLES: Array<[CropHandle, number, number]> = [
@@ -58,6 +75,18 @@ export const CROP_HANDLES: Array<[CropHandle, number, number]> = [
   ["w", 0, 0.5],
 ];
 
+/** Corner and edge handles of a selected annotation, with unit offsets. */
+export const ANNOTATION_HANDLES: Array<[AnnotationHandle, number, number]> = [
+  ["nw", -1, -1],
+  ["n", 0, -1],
+  ["ne", 1, -1],
+  ["e", 1, 0],
+  ["se", 1, 1],
+  ["s", 0, 1],
+  ["sw", -1, 1],
+  ["w", -1, 0],
+];
+
 /** Fully-required working copy of the API edit state. */
 export type EditState = {
   source_width: number;
@@ -68,7 +97,7 @@ export type EditState = {
   translate: EditPoint;
   flip_x: boolean;
   flip_y: boolean;
-  annotations: ImageEditAnnotation[];
+  annotations: EditableAnnotation[];
 };
 
 function round(value: number): number {
@@ -83,6 +112,44 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+/** Short edge of the original image, the basis of every stroke width rule. */
+export function sourceShortEdge(state: EditState): number {
+  return Math.min(state.source_width, state.source_height);
+}
+
+/** Largest selectable stroke: 3% of the source short edge, at least 1px. */
+export function maxAnnotationLineWidth(state: EditState): number {
+  return Math.max(MIN_STROKE_WIDTH, round(sourceShortEdge(state) * MAX_STROKE_RATIO));
+}
+
+/** Default stroke of a new annotation: 1% of the source short edge. */
+export function defaultAnnotationLineWidth(state: EditState): number {
+  return normalizeAnnotationLineWidth(state, sourceShortEdge(state) * DEFAULT_STROKE_RATIO);
+}
+
+/** Clamp and round a stroke width so the frontend stores what the backend does. */
+export function normalizeAnnotationLineWidth(state: EditState, value: number): number {
+  return round(clamp(value, MIN_STROKE_WIDTH, maxAnnotationLineWidth(state)));
+}
+
+function isLegacyLineWidth(value: number | LegacyLineWidth): value is LegacyLineWidth {
+  return typeof value === "string";
+}
+
+/** Read a stored width: legacy semantic values become source pixels. */
+export function annotationLineWidthInPixels(
+  state: EditState,
+  value: number | LegacyLineWidth,
+): number {
+  if (isLegacyLineWidth(value)) {
+    return normalizeAnnotationLineWidth(
+      state,
+      LEGACY_STROKE_RATIOS[value] * sourceShortEdge(state),
+    );
+  }
+  return normalizeAnnotationLineWidth(state, value);
+}
+
 /** One axis-flipped transform reverses the visible rotation direction. */
 function flipSign(state: EditState): number {
   return state.flip_x === state.flip_y ? 1 : -1;
@@ -94,6 +161,13 @@ export function wrapRotation(degrees: number): number {
     wrapped += 360;
   }
   return round(wrapped - 180);
+}
+
+/** Snap an angle to the nearest 45-degree step when within about 5 degrees. */
+export function snapRotation(degrees: number): number {
+  const nearest = Math.round(degrees / 45) * 45;
+  const delta = Math.abs(wrapRotation(degrees - nearest));
+  return delta <= 5 ? wrapRotation(nearest) : wrapRotation(degrees);
 }
 
 /** Source point -> plane point under the unified content transform. */
@@ -240,6 +314,7 @@ export function normalizeEditState(state: EditState): EditState {
       height: roundSize(annotation.height),
       rotation: wrapRotation(annotation.rotation),
       color: annotation.color.toLowerCase(),
+      line_width: annotationLineWidthInPixels(state, annotation.line_width),
     })),
   };
   const withCrop = clampCropToBounds(normalized);
@@ -267,7 +342,7 @@ export function toEditState(raw: ImageEditState | null | undefined): EditState |
   if (raw == null) {
     return null;
   }
-  return {
+  const state: EditState = {
     source_width: raw.source_width,
     source_height: raw.source_height,
     crop: { ...raw.crop },
@@ -276,7 +351,14 @@ export function toEditState(raw: ImageEditState | null | undefined): EditState |
     translate: { x: raw.translate?.x ?? 0, y: raw.translate?.y ?? 0 },
     flip_x: raw.flip_x ?? false,
     flip_y: raw.flip_y ?? false,
-    annotations: (raw.annotations ?? []).map((annotation) => ({ ...annotation })),
+    annotations: [],
+  };
+  return {
+    ...state,
+    annotations: (raw.annotations ?? []).map((annotation) => ({
+      ...annotation,
+      line_width: annotationLineWidthInPixels(state, annotation.line_width),
+    })),
   };
 }
 
@@ -304,7 +386,7 @@ export function clearAnnotations(state: EditState): EditState {
 /** Where one annotation lands in the plane after the content transform. */
 export function annotationPlaneRect(
   state: EditState,
-  annotation: ImageEditAnnotation,
+  annotation: EditableAnnotation,
 ): { cx: number; cy: number; width: number; height: number; rotation: number } {
   const center = transformedPoint(state, { x: annotation.cx, y: annotation.cy });
   return {
@@ -317,7 +399,7 @@ export function annotationPlaneRect(
 }
 
 /** Does the transformed annotation rect reach into the crop window? */
-export function annotationVisible(state: EditState, annotation: ImageEditAnnotation): boolean {
+export function annotationVisible(state: EditState, annotation: EditableAnnotation): boolean {
   const rect = annotationPlaneRect(state, annotation);
   const halfW = rect.width / 2;
   const halfH = rect.height / 2;
@@ -368,7 +450,7 @@ export function annotationVisible(state: EditState, annotation: ImageEditAnnotat
 }
 
 /** Annotations that reach into the crop window; the rest are kept but hidden. */
-export function visibleAnnotations(state: EditState): ImageEditAnnotation[] {
+export function visibleAnnotations(state: EditState): EditableAnnotation[] {
   return state.annotations.filter((annotation) => annotationVisible(state, annotation));
 }
 
@@ -382,7 +464,7 @@ export const MAX_ANNOTATIONS = 200;
 */
 export function annotationSvgRect(
   state: EditState,
-  annotation: ImageEditAnnotation,
+  annotation: EditableAnnotation,
 ): { x: number; y: number; width: number; height: number; transform: string } {
   const rect = annotationPlaneRect(state, annotation);
   return {
@@ -405,22 +487,48 @@ export function contentSvgTransform(state: EditState): string {
   )},${cx},${cy}) scale(${round(sx)},${round(sy)},${cx},${cy})`;
 }
 
-/** Stroke width in source pixels for one semantic line width.
+/** Stroke width in plane pixels: source pixels scaled onto the visible plane.
 
-  The value depends only on the semantic width and the crop size, so the
-  rendered stroke stays a fixed fraction of the output size no matter how
-  far the content is zoomed — the same rule the report projection must use.
+  The editor draws annotations inside the content transform, so there it uses
+  the raw source width. The thumbnail projection draws in plane coordinates
+  and multiplies by the content scale here.
 */
-export function annotationStrokeWidth(
-  state: EditState,
-  lineWidth: ImageEditAnnotation["line_width"],
-): number {
-  const ratio = LINE_WIDTH_RATIO[lineWidth];
-  const cropMin = Math.min(state.crop.width, state.crop.height);
-  return ratio * cropMin;
+export function annotationStrokeWidth(state: EditState, lineWidth: number): number {
+  return lineWidth * state.scale;
 }
 
-function findAnnotation(state: EditState, annotationId: string): ImageEditAnnotation {
+/** Create an annotation from a rectangle drawn on the visible plane.
+
+  The drawn rectangle is axis-aligned on screen, so its own rotation cancels
+  the image rotation (and one-axis flips reverse that sign). Sizes convert
+  back into source pixels so the box stays glued to the image content.
+*/
+export function addAnnotationFromPlaneRect(
+  state: EditState,
+  annotationId: string,
+  planeRect: EditRect,
+  color: string,
+  lineWidth: number,
+): EditState {
+  const center = planeToContent(state, {
+    x: planeRect.x + planeRect.width / 2,
+    y: planeRect.y + planeRect.height / 2,
+  });
+  const sign = flipSign(state);
+  const annotation: EditableAnnotation = {
+    annotation_id: annotationId,
+    cx: center.x,
+    cy: center.y,
+    width: Math.max(MIN_SIZE, planeRect.width / state.scale),
+    height: Math.max(MIN_SIZE, planeRect.height / state.scale),
+    rotation: wrapRotation(-sign * state.rotation),
+    color: color.toLowerCase(),
+    line_width: normalizeAnnotationLineWidth(state, lineWidth),
+  };
+  return { ...state, annotations: [...state.annotations, annotation] };
+}
+
+function findAnnotation(state: EditState, annotationId: string): EditableAnnotation {
   const annotation = state.annotations.find((entry) => entry.annotation_id === annotationId);
   if (annotation === undefined) {
     throw new Error(`unknown annotation ${annotationId}`);
@@ -689,16 +797,17 @@ export function dragAnnotationMove(
   };
 }
 
-/** Resize one annotation from a corner, anchored at the opposite corner.
+/** Resize one annotation from any of its eight handles.
 
   The plane delta is converted into content coordinates and then into the
   annotation's own rotated frame, so handles track the visible geometry even
-  when the image (or an annotation) is flipped.
+  when the image (or an annotation) is flipped. Edge handles change one axis
+  only; the opposite edge or corner stays anchored.
 */
 export function dragAnnotationResize(
   state: EditState,
   annotationId: string,
-  corner: "nw" | "ne" | "sw" | "se",
+  handle: AnnotationHandle,
   dx: number,
   dy: number,
 ): EditState {
@@ -709,11 +818,11 @@ export function dragAnnotationResize(
   const sin = Math.sin(radians);
   const localX = dx * cos + dy * sin;
   const localY = -dx * sin + dy * cos;
-  const signX = corner === "nw" || corner === "sw" ? -1 : 1;
-  const signY = corner === "nw" || corner === "ne" ? -1 : 1;
-  const newWidth = Math.max(MIN_SIZE, plane.width + signX * localX);
-  const newHeight = Math.max(MIN_SIZE, plane.height + signY * localY);
-  // Shift the center so the opposite corner stays anchored.
+  const signX = handle.includes("e") ? 1 : handle.includes("w") ? -1 : 0;
+  const signY = handle.includes("s") ? 1 : handle.includes("n") ? -1 : 0;
+  const newWidth = signX === 0 ? plane.width : Math.max(MIN_SIZE, plane.width + signX * localX);
+  const newHeight = signY === 0 ? plane.height : Math.max(MIN_SIZE, plane.height + signY * localY);
+  // Shift the center so the opposite edge or corner stays anchored.
   const shiftX = (signX * (newWidth - plane.width)) / 2;
   const shiftY = (signY * (newHeight - plane.height)) / 2;
   const planeCenter = {
@@ -732,6 +841,34 @@ export function dragAnnotationResize(
             cx: center.x,
             cy: center.y,
           }
+        : entry,
+    ),
+  };
+}
+
+/** Rotate one annotation around its own centre from a plane delta.
+
+  The delta is measured on screen, so it is divided by the flip sign before it
+  becomes the annotation's own angle. With snapping on (the default), the
+  resulting plane angle lands on a 45-degree step when within about 5 degrees;
+  holding Alt passes `false` and keeps the raw angle.
+*/
+export function rotateAnnotationBy(
+  state: EditState,
+  annotationId: string,
+  planeDeltaDegrees: number,
+  snap: boolean,
+): EditState {
+  const annotation = findAnnotation(state, annotationId);
+  const plane = annotationPlaneRect(state, annotation);
+  const raw = plane.rotation + planeDeltaDegrees;
+  const target = snap ? snapRotation(raw) : wrapRotation(raw);
+  const delta = (target - plane.rotation) / flipSign(state);
+  return {
+    ...state,
+    annotations: state.annotations.map((entry) =>
+      entry.annotation_id === annotationId
+        ? { ...entry, rotation: wrapRotation(entry.rotation + delta) }
         : entry,
     ),
   };

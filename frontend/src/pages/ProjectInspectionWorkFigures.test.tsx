@@ -1173,6 +1173,8 @@ describe("圖組縮圖", () => {
     const projected = container.querySelector("svg.inspection-figure__image image");
     expect(projected?.getAttribute("href")).toContain("photo-2");
     expect(projected?.getAttribute("href")).toContain("variant=thumb");
+    // The annotation overlay is clipped to the source image footprint.
+    expect(container.querySelector("svg.inspection-figure__image g[clip-path]")).not.toBeNull();
   });
 });
 

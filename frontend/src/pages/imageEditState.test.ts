@@ -2,18 +2,28 @@ import { describe, expect, it } from "vitest";
 
 import type { ImageEditState } from "../api/inspectionWork";
 import {
+  ANNOTATION_HANDLES,
+  addAnnotationFromPlaneRect,
   annotationPlaneRect,
+  annotationStrokeWidth,
   annotationVisible,
   appliedView,
   contentSvgTransform,
   cropModeView,
+  defaultAnnotationLineWidth,
   defaultEditState,
+  dragAnnotationMove,
+  dragAnnotationResize,
   dragCropMove,
   dragCropResize,
   flipAxis,
+  maxAnnotationLineWidth,
+  normalizeAnnotationLineWidth,
   normalizeEditState,
   planeToContent,
   resetTransform,
+  rotateAnnotationBy,
+  snapRotation,
   toEditState,
   transformedBounds,
   transformedPoint,
@@ -115,7 +125,7 @@ describe("圖片編輯狀態幾何", () => {
           height: 1,
           rotation: 0,
           color: "#ff0000",
-          line_width: "medium",
+          line_width: 1,
         },
       ],
     });
@@ -141,7 +151,7 @@ describe("圖片編輯狀態幾何", () => {
             height: 1,
             rotation: 30,
             color: "#ff0000",
-            line_width: "medium",
+            line_width: 1,
           },
         ],
       }),
@@ -171,7 +181,7 @@ describe("圖片編輯狀態幾何", () => {
             height: 2,
             rotation: -270,
             color: "#AABBCC",
-            line_width: "thin",
+            line_width: 1,
           },
         ],
       }),
@@ -303,7 +313,7 @@ describe("標註可見性與投影", () => {
           height: 1,
           rotation: 0,
           color: "#ffffff",
-          line_width: "medium",
+          line_width: 1,
         },
       ],
     });
@@ -350,7 +360,7 @@ describe("重設操作互相獨立", () => {
             height: 1,
             rotation: 10,
             color: "#123456",
-            line_width: "thick",
+            line_width: 12,
           },
         ],
       }),
@@ -389,5 +399,166 @@ describe("預設狀態與型別轉換", () => {
     } as unknown as ImageEditState;
     expect(toEditState(raw)).toEqual(defaultEditState(8, 4));
     expect(toEditState(null)).toBeNull();
+  });
+});
+
+function wideState(overrides: Partial<EditState> = {}): EditState {
+  return {
+    source_width: 800,
+    source_height: 600,
+    crop: { x: 0, y: 0, width: 800, height: 600 },
+    rotation: 0,
+    scale: 1,
+    translate: { x: 0, y: 0 },
+    flip_x: false,
+    flip_y: false,
+    annotations: [],
+    ...overrides,
+  };
+}
+
+function annotation(overrides: Partial<EditState["annotations"][number]> = {}) {
+  return {
+    annotation_id: "ann",
+    cx: 400,
+    cy: 300,
+    width: 100,
+    height: 80,
+    rotation: 0,
+    color: "#ff0000",
+    line_width: 6,
+    ...overrides,
+  };
+}
+
+function legacyState(values: Array<"thin" | "medium" | "thick">): ImageEditState {
+  return {
+    source_width: 800,
+    source_height: 600,
+    crop: { x: 0, y: 0, width: 800, height: 600 },
+    rotation: 0,
+    scale: 1,
+    translate: { x: 0, y: 0 },
+    flip_x: false,
+    flip_y: false,
+    annotations: values.map((lineWidth, index) => ({
+      annotation_id: `ann-${index}`,
+      cx: 100 + index * 50,
+      cy: 100,
+      width: 40,
+      height: 30,
+      rotation: 0,
+      color: "#ff0000",
+      line_width: lineWidth,
+    })),
+  } as ImageEditState;
+}
+
+describe("標註像素線寬", () => {
+  it("舊的細中粗以原圖短邊百分比換算成像素", () => {
+    const converted = toEditState(legacyState(["thin", "medium", "thick"]));
+    expect(converted?.annotations.map((entry) => entry.line_width)).toEqual([3, 6, 12]);
+  });
+
+  it("預設短邊 1%，夾在 1px 到短邊 3% 之間", () => {
+    expect(defaultAnnotationLineWidth(wideState())).toBe(6);
+    expect(maxAnnotationLineWidth(wideState())).toBe(18);
+    expect(normalizeAnnotationLineWidth(wideState(), 0.2)).toBe(1);
+    expect(normalizeAnnotationLineWidth(wideState(), 99)).toBe(18);
+  });
+
+  it("數值線寬存檔往返不變，渲染時乘上顯示縮放", () => {
+    const normalized = normalizeEditState(
+      wideState({ annotations: [annotation({ line_width: 7.5 })] }),
+    );
+    expect(normalized.annotations[0]?.line_width).toBe(7.5);
+    expect(annotationStrokeWidth(wideState({ scale: 2 }), 3)).toBe(6);
+  });
+});
+
+describe("標註繪製、八個把手與旋轉", () => {
+  it("在畫面上拖曳的矩形轉回原圖座標並保持軸對齊", () => {
+    const drawn = addAnnotationFromPlaneRect(
+      wideState({ rotation: 30 }),
+      "new",
+      { x: 100, y: 100, width: 200, height: 100 },
+      "#ff3b30",
+      6,
+    );
+    const created = drawn.annotations[0]!;
+    expect(created.annotation_id).toBe("new");
+    expect(created.color).toBe("#ff3b30");
+    expect(created.width).toBeCloseTo(200, 4);
+    expect(created.height).toBeCloseTo(100, 4);
+    const plane = annotationPlaneRect(drawn, created);
+    expect(plane.cx).toBeCloseTo(200, 6);
+    expect(plane.cy).toBeCloseTo(150, 6);
+    expect(plane.rotation).toBeCloseTo(0, 6);
+  });
+
+  it("拖曳移動把畫面位移換回原圖座標", () => {
+    const base = wideState({ annotations: [annotation()] });
+    const moved = dragAnnotationMove(base, "ann", 10, -20).annotations[0]!;
+    expect(moved.cx).toBeCloseTo(410, 6);
+    expect(moved.cy).toBeCloseTo(280, 6);
+  });
+
+  it("八個把手都能縮放，且只改動對應的方向", () => {
+    expect(ANNOTATION_HANDLES.map(([handle]) => handle)).toEqual([
+      "nw",
+      "n",
+      "ne",
+      "e",
+      "se",
+      "s",
+      "sw",
+      "w",
+    ]);
+    const base = wideState({ annotations: [annotation()] });
+    const east = dragAnnotationResize(base, "ann", "e", 20, 5).annotations[0]!;
+    expect(east.width).toBe(120);
+    expect(east.height).toBe(80);
+    const north = dragAnnotationResize(base, "ann", "n", 0, -10).annotations[0]!;
+    expect(north.width).toBe(100);
+    expect(north.height).toBe(90);
+    const corner = dragAnnotationResize(base, "ann", "se", 20, 10).annotations[0]!;
+    expect(corner.width).toBe(120);
+    expect(corner.height).toBe(90);
+  });
+
+  it("縮放尊重標註自身的旋轉", () => {
+    const base = wideState({ annotations: [annotation({ rotation: 90 })] });
+    // A 90-degree annotation: dragging east on the plane grows its local width
+    // through the rotated frame.
+    const east = dragAnnotationResize(base, "ann", "e", 0, 10).annotations[0]!;
+    expect(east.width).toBeCloseTo(110, 5);
+    expect(east.height).toBeCloseTo(80, 5);
+  });
+
+  it("旋轉吸附 45 度倍數，門檻約 5 度", () => {
+    expect(snapRotation(43)).toBe(45);
+    expect(snapRotation(41)).toBe(45);
+    expect(snapRotation(39)).toBe(39);
+    // Outside the threshold the angle is only wrapped into (-180, 180].
+    expect(snapRotation(200)).toBe(-160);
+    expect(snapRotation(-2)).toBe(0);
+  });
+
+  it("旋轉把手吸附，關閉吸附時保留原始角度", () => {
+    const base = wideState({ annotations: [annotation()] });
+    const snapped = rotateAnnotationBy(base, "ann", 43, true).annotations[0]!;
+    expect(snapped.rotation).toBe(45);
+    const free = rotateAnnotationBy(base, "ann", 43, false).annotations[0]!;
+    expect(free.rotation).toBe(43);
+  });
+
+  it("翻轉後旋轉方向反向套用在標註自身角度", () => {
+    const base = wideState({
+      flip_x: true,
+      annotations: [annotation()],
+    });
+    const rotated = rotateAnnotationBy(base, "ann", 45, true);
+    // The plane rotation reaches 45 through the reversed flip sign.
+    expect(annotationPlaneRect(rotated, rotated.annotations[0]!).rotation).toBeCloseTo(45, 5);
   });
 });

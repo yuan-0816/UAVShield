@@ -354,6 +354,33 @@ function dragHandle(
   fireEvent.mouseUp(window);
 }
 
+/** Plane point -> client point for the jsdom fallback stage (900x520). */
+function clientPoint(x: number, y: number): { clientX: number; clientY: number } {
+  const width = 900;
+  const height = 520;
+  const scale = Math.min(width / 800, height / 600);
+  const offsetX = (width - 800 * scale) / 2;
+  const offsetY = (height - 600 * scale) / 2;
+  return { clientX: offsetX + x * scale, clientY: offsetY + y * scale };
+}
+
+/** Draw one rectangle on the stage in plane coordinates (rect tool). */
+async function drawRect(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+): Promise<void> {
+  await user.click(within(dialog).getByRole("button", { name: "矩形" }));
+  const stage = dialog.querySelector("svg.image-editor-stage");
+  if (stage === null) {
+    throw new Error("stage not rendered");
+  }
+  fireEvent.mouseDown(stage, clientPoint(from.x, from.y));
+  fireEvent.mouseMove(window, clientPoint(to.x, to.y));
+  fireEvent.mouseUp(window);
+}
+
 /** The persisted edit state of one usage inside the latest saved payload. */
 function savedEdit(
   body: Record<string, unknown>,
@@ -523,7 +550,7 @@ describe("非破壞式圖片編輯器", () => {
                     height: 40,
                     rotation: 0,
                     color: "#ff0000",
-                    line_width: "medium",
+                    line_width: 6,
                   },
                 ],
               }),
@@ -540,7 +567,7 @@ describe("非破壞式圖片編輯器", () => {
     const thumb = thumbs()[0]!;
     const preview = within(thumb).getByRole("img", { name: "第 1 張圖片" });
     expect(preview.tagName.toLowerCase()).toBe("svg");
-    expect(preview.querySelectorAll("rect")).toHaveLength(0);
+    expect(preview.querySelectorAll("[data-annotation-id]")).toHaveLength(0);
 
     const dialog = await openEditorAt(user, 0);
     expect(within(dialog).getByText("有 1 個標註位於裁切範圍外")).toBeInTheDocument();
@@ -564,10 +591,10 @@ describe("非破壞式圖片編輯器", () => {
     expect(last!.annotations![0]!.annotation_id).toBe("far");
 
     const shown = within(thumbs()[0]!).getByRole("img", { name: "第 1 張圖片" });
-    expect(shown.querySelectorAll("rect")).toHaveLength(1);
+    expect(shown.querySelectorAll("[data-annotation-id]")).toHaveLength(1);
   });
 
-  it("新增標註落在裁切中心，重設圖片變換與刪除單一標註互相獨立", async () => {
+  it("拖曳繪製的標註落在拖曳範圍，重設圖片變換與刪除單一標註互相獨立", async () => {
     const annotation = {
       annotation_id: "seeded",
       cx: 400,
@@ -576,7 +603,7 @@ describe("非破壞式圖片編輯器", () => {
       height: 80,
       rotation: 15,
       color: "#ff0000",
-      line_width: "thick" as const,
+      line_width: 12,
     };
     const api = mockInspectionApi({
       groups: [
@@ -601,14 +628,18 @@ describe("非破壞式圖片編輯器", () => {
     const dialog = await openEditorAt(user, 0);
     expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(30,400,300)");
 
-    await user.click(within(dialog).getByRole("button", { name: "新增標註" }));
+    // Drag a 200x200 plane rectangle centred on the crop; the image is scaled
+    // by 2, so the stored annotation is 100x100 and stays axis-aligned.
+    await drawRect(user, dialog, { x: 300, y: 200 }, { x: 500, y: 400 });
     await waitFor(() => expect(api.putBodies).toHaveLength(1));
     const added = savedEdit(api.putBodies[0]!);
     expect(added!.annotations).toHaveLength(2);
-    // A quarter of the crop window, centered on the crop.
     expect(added!.annotations![1]!.cx).toBeCloseTo(400, 4);
     expect(added!.annotations![1]!.cy).toBeCloseTo(300, 4);
     expect(added!.annotations![1]!.width).toBeCloseTo(100, 4);
+    expect(added!.annotations![1]!.height).toBeCloseTo(100, 4);
+    expect(added!.annotations![1]!.rotation).toBeCloseTo(-30, 4);
+    expect(added!.annotations![1]!.line_width).toBe(6);
 
     await user.click(within(dialog).getByRole("button", { name: "重設圖片變換" }));
     await waitFor(() => expect(api.putBodies).toHaveLength(2));
