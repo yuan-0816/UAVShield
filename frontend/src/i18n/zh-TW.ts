@@ -746,6 +746,9 @@ export const zhTW = {
         cancelPending: "取消待辦",
         staging: "暫存中",
         previewAlt: "照片預覽：{{name}}",
+        editPhoto: "編輯照片：{{name}}",
+        resetEdit: "重設照片編輯",
+        editSaveFailed: "照片編輯儲存失敗，請確認磁碟狀態後重試",
         invalidType: "只接受 JPEG 或 PNG 檔案",
         stageFailed: "照片暫存失敗，請重試",
       },
@@ -963,6 +966,8 @@ export const zhTW = {
         stagedMissing: "暫存照片已遺失，請重新選擇照片",
         notFound: "找不到已儲存的照片",
         writeFailed: "照片暫存失敗，請確認磁碟狀態後重試",
+        editInvalid: "照片編輯狀態不正確，請重新調整後再試",
+        editWriteFailed: "照片編輯儲存失敗，請確認磁碟狀態後重試",
       },
       declaration: {
         invalidPath: "客戶文件路徑無效，請選擇 DOCX 檔案",

@@ -5,7 +5,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, model_validator
 
 from uavshield.inspection_tools.models import ProjectTool
-from uavshield.inspection_work.models import InspectionPeriod, InspectionWorkDocument
+from uavshield.inspection_work.models import (
+    ImageEditState,
+    InspectionPeriod,
+    InspectionWorkDocument,
+)
 
 
 class ProjectCreateRequest(BaseModel):
@@ -30,6 +34,10 @@ class ProjectDocument(BaseModel):
     chapter_ids: list[str]
     values: dict[str, Any] = {}
     photos: dict[str, dict[str, str]] = {}
+    # Non-destructive edit state per fixed photo group and slot, stored next to
+    # the filename. Projects written before ticket 09 simply have no entry and
+    # read as unedited.
+    photo_edits: dict[str, dict[str, ImageEditState]] = {}
     declaration: ProjectDeclaration = ProjectDeclaration()
     inspection_work: InspectionWorkDocument = InspectionWorkDocument()
     tools: list[ProjectTool] = []
@@ -74,6 +82,7 @@ class ProjectOpenResponse(BaseModel):
     chapter_ids: list[str]
     values: dict[str, Any] = {}
     photos: dict[str, dict[str, str]] = {}
+    photo_edits: dict[str, dict[str, ImageEditState]] = {}
     declaration: ProjectDeclaration = ProjectDeclaration()
     tools: list[ProjectTool] = []
     inspection_period: InspectionPeriod | None = None
@@ -165,6 +174,20 @@ class PhotoStageResponse(BaseModel):
     file_name: str
     content_type: str
     size: int
+
+
+class PhotoEditRequest(BaseModel):
+    """Replace or clear the edit state of one saved project photo slot."""
+
+    path: str
+    slot_id: str
+    # None resets the slot to the original image, leaving the file untouched.
+    edit: ImageEditState | None = None
+
+
+class PhotoEditResponse(BaseModel):
+    slot_id: str
+    edit: ImageEditState | None = None
 
 
 class PhotoDiscardRequest(BaseModel):
