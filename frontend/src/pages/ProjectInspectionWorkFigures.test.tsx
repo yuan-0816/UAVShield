@@ -1108,6 +1108,8 @@ describe("報告圖組", () => {
 function blockedFigureContext(): FigureContext {
   return {
     contentUrl: (materialId) => `/api/inspection-work/materials/${materialId}/content`,
+    thumbnailUrl: (materialId) =>
+      `/api/inspection-work/materials/${materialId}/content?variant=thumb`,
     materialName: (materialId) => materialId,
     blocked: true,
     onAddGroup: vi.fn(),
@@ -1129,6 +1131,50 @@ function blockedFigureContext(): FigureContext {
     unresolved: new Set<string>(),
   };
 }
+
+describe("圖組縮圖", () => {
+  it("未編輯與已編輯的畫布縮圖都使用縮圖變體", () => {
+    const { container } = render(
+      <NodeFigures
+        target={{ scenarioId: null, nodeId: "step-1" }}
+        groups={[
+          {
+            group_id: "group-a",
+            layout: "single",
+            caption: "外觀",
+            usages: [
+              { usage_id: "usage-1", material_id: "photo-1" },
+              {
+                usage_id: "usage-2",
+                material_id: "photo-2",
+                edit: {
+                  source_width: 800,
+                  source_height: 600,
+                  crop: { x: 0, y: 0, width: 800, height: 600 },
+                  rotation: 0,
+                  scale: 1,
+                  translate: { x: 0, y: 0 },
+                  flip_x: false,
+                  flip_y: false,
+                  annotations: [],
+                },
+              },
+            ],
+          },
+        ]}
+        context={blockedFigureContext()}
+      />,
+    );
+
+    const plain = container.querySelector("img.inspection-figure__image");
+    expect(plain?.getAttribute("src")).toContain("photo-1");
+    expect(plain?.getAttribute("src")).toContain("variant=thumb");
+
+    const projected = container.querySelector("svg.inspection-figure__image image");
+    expect(projected?.getAttribute("href")).toContain("photo-2");
+    expect(projected?.getAttribute("href")).toContain("variant=thumb");
+  });
+});
 
 describe("圖組封鎖狀態", () => {
   it("作業封鎖時所有圖組、圖片與新增控制都停用", () => {

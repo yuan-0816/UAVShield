@@ -378,6 +378,33 @@ afterEach(() => {
 });
 
 describe("非破壞式圖片編輯器", () => {
+  it("畫布縮圖載入縮圖變體，編輯器仍載入原圖", async () => {
+    mockInspectionApi({
+      groups: [
+        {
+          group_id: "group-a",
+          layout: "single",
+          caption: "圖組一",
+          usages: [{ usage_id: "usage-1", material_id: "photo-1" }],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const canvasImage = await within(nodeOf("step-1")).findByRole("img", {
+      name: "第 1 張圖片",
+    });
+    expect(canvasImage.getAttribute("src")).toContain("variant=thumb");
+
+    const dialog = await openEditorAt(user, 0);
+    const source = dialog.querySelector<HTMLImageElement>("img.image-editor__source");
+    expect(source).not.toBeNull();
+    expect(source?.getAttribute("src")).toContain("photo-1");
+    expect(source?.getAttribute("src")).not.toContain("variant=thumb");
+  });
+
   it("載入原始素材與預設狀態；裁切模式旋轉 90 度不放大圖片，重載後延續編輯", async () => {
     const api = mockInspectionApi({
       groups: [

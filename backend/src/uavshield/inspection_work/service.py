@@ -13,8 +13,9 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Protocol, cast
+from typing import Any, BinaryIO, Literal, Protocol, cast
 
+from uavshield import image_pipeline
 from uavshield.inspection_work.completion import collect_completion_problems
 from uavshield.inspection_work.field_tokens import (
     field_ids_in,
@@ -3088,7 +3089,7 @@ class InspectionWorkService:
                 )
                 bucket[material_id] = record
 
-                storage.promote(staged, kind, stored_name)
+                promoted = storage.promote(staged, kind, stored_name)
                 updated = self._replace_target_materials(
                     document,
                     test_item_id,
@@ -3100,6 +3101,8 @@ class InspectionWorkService:
                 except InspectionWorkWriteError as error:
                     storage.remove(relative_path)
                     raise MaterialWriteError from error
+                if kind == "photo":
+                    image_pipeline.try_generate_thumbnail(promoted)
                 return record_response(record, kind)
             finally:
                 storage.discard(staged)
@@ -3514,7 +3517,12 @@ class InspectionWorkService:
         return candidate if candidate.is_file() else None
 
     def material_content(
-        self, raw_path: str, test_item_id: str, target: WorkTarget, material_id: str
+        self,
+        raw_path: str,
+        test_item_id: str,
+        target: WorkTarget,
+        material_id: str,
+        variant: Literal["original", "thumb"] = "original",
     ) -> tuple[Path, str, MaterialKind, str]:
         resolved = self._resolve(raw_path)
         with project_lock(resolved):
@@ -3539,6 +3547,10 @@ class InspectionWorkService:
                 raise MaterialNotFoundError from error
             if not path.is_file():
                 raise MaterialNotFoundError
+            if variant == "thumb" and kind == "photo":
+                thumbnail = image_pipeline.thumbnail_path(path)
+                if thumbnail.is_file():
+                    return thumbnail, "image/webp", kind, ""
             return path, record.content_type, kind, record.original_filename
 
     def _resolve(self, raw_path: str) -> Path:

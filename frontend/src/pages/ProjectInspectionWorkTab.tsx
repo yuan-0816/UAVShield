@@ -2598,6 +2598,14 @@ function WorkEditor({
   const figureActions: FigureActions = {
     contentUrl: (materialId) =>
       inspectionMaterialContentUrl(projectPath, work.test_item_id, work.target, materialId),
+    thumbnailUrl: (materialId) =>
+      inspectionMaterialContentUrl(
+        projectPath,
+        work.test_item_id,
+        work.target,
+        materialId,
+        "thumb",
+      ),
     materialName: (materialId) => {
       const record = (materialsQuery.data?.photos ?? []).find(
         (entry) => entry.material_id === materialId,
