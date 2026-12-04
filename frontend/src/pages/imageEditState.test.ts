@@ -22,8 +22,10 @@ import {
   normalizeAnnotationLineWidth,
   normalizeEditState,
   planeToContent,
+  rectCenter,
   resetTransform,
   rotateAnnotationBy,
+  rotateAroundCropCenter,
   snapRotation,
   toEditState,
   transformedBounds,
@@ -202,7 +204,7 @@ describe("圖片編輯狀態幾何", () => {
       ],
     });
     const flipped = flipAxis(base, "x");
-    expect(contentSvgTransform(flipped)).toContain("scale(-1,1,4,2)");
+    expect(contentSvgTransform(flipped)).toContain("scale(-1,1)");
     // The annotation at x=6 mirrors about the image centre x=4.
     expect(annotationPlaneRect(flipped, flipped.annotations[0]!).cx).toBeCloseTo(2, 10);
     // The footprint of a symmetric rectangle is unchanged by a flip.
@@ -406,11 +408,47 @@ describe("標註可見性與投影", () => {
     expect(turned.cy).toBeCloseTo(0, 10);
   });
 
-  it("內容轉換字串以圖片中心為旋轉與縮放基準", () => {
-    expect(contentSvgTransform(state({}))).toBe("translate(0,0) rotate(0,4,2) scale(1,1,4,2)");
+  it("內容轉換字串以圖片中心為旋轉與縮放基準，且使用合法的 SVG scale", () => {
+    // SVG `scale()` has no centre arguments; a four-argument scale makes the
+    // browser reject the whole transform list.
+    expect(contentSvgTransform(state({}))).toBe(
+      "translate(0,0) translate(4,2) rotate(0) scale(1,1) translate(-4,-2)",
+    );
     expect(
       contentSvgTransform(state({ translate: { x: 1, y: -2 }, rotation: 30, scale: 1.5 })),
-    ).toBe("translate(1,-2) rotate(30,4,2) scale(1.5,1.5,4,2)");
+    ).toBe("translate(1,-2) translate(4,2) rotate(30) scale(1.5,1.5) translate(-4,-2)");
+    for (const value of [
+      contentSvgTransform(state({})),
+      contentSvgTransform(state({ rotation: 30, scale: 1.5, flip_x: true })),
+    ]) {
+      expect(value).not.toMatch(/scale\([^)]*,[^)]*,/);
+    }
+  });
+});
+
+describe("以裁切框中心旋轉", () => {
+  it("旋轉 90 度後裁切中心仍對應同一個內容點", () => {
+    const base = state({ crop: { x: 2, y: 1, width: 2, height: 2 } });
+    const pivot = { x: 3, y: 2 };
+    const before = planeToContent(base, pivot);
+
+    const rotated = normalizeEditState(rotateAroundCropCenter(base, 90));
+    const after = planeToContent(rotated, rectCenter(rotated.crop));
+
+    expect(rotated.crop).toEqual({ x: 2, y: 1, width: 2, height: 2 });
+    expect(after.x).toBeCloseTo(before.x, 4);
+    expect(after.y).toBeCloseTo(before.y, 4);
+    expect(contains(transformedBounds(rotated), rotated.crop)).toBe(true);
+  });
+
+  it("整張圖旋轉 90 度時裁切框以中心等比縮小，不貼邊", () => {
+    const base = state({ crop: { x: 0, y: 0, width: 8, height: 4 } });
+    const rotated = normalizeEditState(rotateAroundCropCenter(base, 90));
+
+    // 8x4 footprint becomes 4x8; the crop keeps its 2:1 aspect at half size.
+    expect(rotated.crop).toEqual({ x: 2, y: 1, width: 4, height: 2 });
+    expect(rectCenter(rotated.crop)).toEqual({ x: 4, y: 2 });
+    expect(contains(transformedBounds(rotated), rotated.crop)).toBe(true);
   });
 });
 

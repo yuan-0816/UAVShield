@@ -8,6 +8,11 @@ from fastapi.testclient import TestClient
 
 from test_inspection_work_canvas import prepare, read_work, save_work
 from test_inspection_work_materials import PNG_BYTES, upload
+from uavshield.inspection_work.image_edit import (
+    normalize_image_edit,
+    transformed_bounds,
+)
+from uavshield.inspection_work.models import ImageEditState
 
 
 def stored_work(project: Path) -> dict[str, Any]:
@@ -56,6 +61,30 @@ def structure_with(usages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "figure_groups": [{"group_id": "group-a", "usages": usages}],
         }
     ]
+
+
+def test_normalization_keeps_an_off_centre_rotation_crop_in_place() -> None:
+    """Rotating about the crop centre must not drag the crop back to an edge."""
+
+    state = ImageEditState.model_validate(
+        {
+            "source_width": 480,
+            "source_height": 640,
+            # Post-rotation crop centred on the framed content point.
+            "crop": {"x": 58.2177, "y": 94.8959, "width": 184.8132, "height": 301.2487},
+            "rotation": 90,
+            "translate": {"x": -163.8554, "y": 14.8959},
+        }
+    )
+    normalized = normalize_image_edit(state)
+
+    assert normalized.crop == state.crop
+    assert normalized.translate == state.translate
+    bounds_x, bounds_y, bounds_width, bounds_height = transformed_bounds(normalized)
+    assert normalized.crop.x >= bounds_x - 1e-3
+    assert normalized.crop.y >= bounds_y - 1e-3
+    assert normalized.crop.x + normalized.crop.width <= bounds_x + bounds_width + 1e-3
+    assert normalized.crop.y + normalized.crop.height <= bounds_y + bounds_height + 1e-3
 
 
 def test_image_edit_state_round_trips_and_survives_reopen(tmp_path: Path) -> None:

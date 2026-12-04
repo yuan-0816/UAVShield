@@ -23,7 +23,11 @@ from __future__ import annotations
 
 import math
 
-from uavshield.inspection_work.models import ImageEditState, InspectionCanvasNode
+from uavshield.inspection_work.models import (
+    ImageEditRect,
+    ImageEditState,
+    InspectionCanvasNode,
+)
 from uavshield.projects.validation import ProjectIssue
 
 # Geometry is rounded to this many decimals so stored states compare equal
@@ -117,11 +121,11 @@ def transformed_bounds(edit: ImageEditState) -> tuple[float, float, float, float
 
 
 def _image_bounds(edit: ImageEditState) -> tuple[float, float, float, float]:
-    """Transformed footprint before pan, the single source of crop bounds.
+    """Transformed footprint before pan.
 
-    Rotation and scale move the footprint; translation only shifts it. The
-    crop is first clamped into this un-panned footprint, then `clamp_translation`
-    places the footprint so the crop stays entirely inside it.
+    Rotation and scale move the footprint; translation only shifts it.
+    `clamp_translation` places the footprint so the crop stays entirely inside
+    it, and normalization clamps the crop against the translated footprint.
     """
 
     return transformed_bounds(
@@ -151,13 +155,20 @@ def clamp_translation(edit: ImageEditState) -> tuple[float, float]:
 
 
 def _clamp_crop_to_bounds(edit: ImageEditState) -> ImageEditState:
-    """Round the crop and pull it inside the un-panned image footprint.
+    """Round the crop and pull it inside the transformed image footprint.
 
-    Translation is handled separately: `clamp_translation` then places that
-    footprint so the same crop stays inside the translated bounds too.
+    The footprint includes the current translation, because rotation about an
+    off-centre crop needs a large translation, not just a pan. Clamping the
+    crop against the un-panned footprint would drag it back to an edge.
     """
 
-    bounds_x, bounds_y, bounds_width, bounds_height = _image_bounds(edit)
+    return _clamp_crop_within(edit, transformed_bounds(edit))
+
+
+def _clamp_crop_within(
+    edit: ImageEditState, bounds: tuple[float, float, float, float]
+) -> ImageEditState:
+    bounds_x, bounds_y, bounds_width, bounds_height = bounds
     bounds_width = max(bounds_width, MIN_SIZE)
     bounds_height = max(bounds_height, MIN_SIZE)
     width = min(max(edit.crop.width, min(MIN_CROP, bounds_width)), bounds_width)
@@ -178,10 +189,11 @@ def _clamp_crop_to_bounds(edit: ImageEditState) -> ImageEditState:
 def normalize_image_edit(edit: ImageEditState) -> ImageEditState:
     """Bring one edit state into its canonical stored form.
 
-    Normalization wraps the rotation into (-180, 180], clamps the crop into
-    the transformed image bounds, keeps the image overlapping the crop and
-    rounds geometry so round trips are stable. The scale is never raised to
-    cover the crop anymore: transparent corners are part of the design.
+    Normalization wraps the rotation into (-180, 180], clamps the translation,
+    clamps the crop into the translated image bounds, then clamps the
+    translation again, and rounds geometry so round trips are stable. The scale
+    is never raised to cover the crop anymore: transparent corners are part of
+    the design.
     """
 
     normalized = edit.model_copy(
@@ -208,10 +220,33 @@ def normalize_image_edit(edit: ImageEditState) -> ImageEditState:
             ],
         }
     )
-    with_crop = _clamp_crop_to_bounds(normalized)
-    t_x, t_y = clamp_translation(with_crop)
-    return with_crop.model_copy(
-        update={"translate": with_crop.translate.model_copy(update={"x": t_x, "y": t_y})}
+    t_x, t_y = clamp_translation(normalized)
+    translated = normalized.model_copy(
+        update={"translate": normalized.translate.model_copy(update={"x": t_x, "y": t_y})}
+    )
+    if _rect_contains(transformed_bounds(translated), translated.crop, 1e-3):
+        return _clamp_crop_to_bounds(translated)
+    # A crop that is genuinely out of bounds keeps the old path: clamp the
+    # window into the image and then place the image, so stray coordinates
+    # move the window instead of dragging the picture.
+    fallback = _clamp_crop_within(normalized, _image_bounds(normalized))
+    t_x, t_y = clamp_translation(fallback)
+    return fallback.model_copy(
+        update={"translate": fallback.translate.model_copy(update={"x": t_x, "y": t_y})}
+    )
+
+
+def _rect_contains(
+    outer: tuple[float, float, float, float],
+    inner: ImageEditRect,
+    epsilon: float,
+) -> bool:
+    outer_x, outer_y, outer_width, outer_height = outer
+    return (
+        inner.x >= outer_x - epsilon
+        and inner.y >= outer_y - epsilon
+        and inner.x + inner.width <= outer_x + outer_width + epsilon
+        and inner.y + inner.height <= outer_y + outer_height + epsilon
     )
 
 

@@ -51,7 +51,7 @@ import {
   normalizeEditState,
   planeToContent,
   resetTransform,
-  rotateBy,
+  rotateAroundCropCenter,
   toEditState,
   transformedBounds,
   visibleAnnotations,
@@ -654,7 +654,9 @@ export function InspectionImageEditor({
     if (base === null) {
       return;
     }
-    commitState(rotateBy(base, delta), base);
+    // Keep the framed content under the crop: rotating about the image centre
+    // would swing an off-centre crop out of its frame.
+    commitState(rotateAroundCropCenter(base, delta), base);
   }
 
   function flip(axis: "x" | "y"): void {
@@ -671,7 +673,7 @@ export function InspectionImageEditor({
       return;
     }
     rotationBaseRef.current = base;
-    setEdit(normalizeEditState({ ...base, rotation: value }));
+    setEdit(normalizeEditState(rotateAroundCropCenter(base, value - base.rotation)));
   }
 
   function onRotationComplete(): void {
@@ -1034,7 +1036,8 @@ export function InspectionImageEditor({
           width={view.width}
           height={view.height}
           fill="#e9edf2"
-          pointerEvents="none"
+          pointerEvents={mode === "crop" ? "all" : "none"}
+          data-drag={mode === "crop" ? "crop-pan" : undefined}
         />
         <rect
           x={planeBounds.x}
@@ -1132,13 +1135,16 @@ export function InspectionImageEditor({
         )}
         {mode === "crop" && (
           <g>
+            {/* The frame interior moves the crop frame; the image pans only
+                when dragged outside the frame. One mousedown therefore feeds
+                exactly one gesture. */}
             <rect
               x={crop.x}
               y={crop.y}
               width={crop.width}
               height={crop.height}
               fill="transparent"
-              data-drag="crop-pan"
+              data-drag="crop-move"
             />
             <rect
               x={crop.x}

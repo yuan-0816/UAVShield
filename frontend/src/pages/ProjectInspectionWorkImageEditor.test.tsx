@@ -329,7 +329,7 @@ function transformGroup(dialog: HTMLElement): Element {
 }
 
 function cropFrame(dialog: HTMLElement): { x: number; y: number; width: number; height: number } {
-  const frame = dialog.querySelector('[data-drag="crop-pan"]');
+  const frame = dialog.querySelector('rect[data-drag="crop-move"]');
   if (!(frame instanceof Element)) {
     throw new Error("crop frame not found");
   }
@@ -464,10 +464,10 @@ describe("非破壞式圖片編輯器", () => {
     expect(edit).not.toBeNull();
     expect(edit!.rotation).toBe(90);
     expect(edit!.source_width).toBe(800);
-    // Transparent corners are allowed: the scale stays 1 and the crop window
-    // shrinks into the rotated image's footprint instead.
+    // The scale stays 1. The crop shrinks about its centre to fit the rotated
+    // footprint, so the framed content does not jump to an edge.
     expect(edit!.scale).toBe(1);
-    expect(edit!.crop).toEqual({ x: 100, y: 0, width: 600, height: 600 });
+    expect(edit!.crop).toEqual({ x: 100, y: 75, width: 600, height: 450 });
     await waitFor(() => expect(within(dialog).getByText("已儲存")).toBeInTheDocument());
 
     await user.click(within(dialog).getByRole("button", { name: "關閉" }));
@@ -479,7 +479,7 @@ describe("非破壞式圖片編輯器", () => {
     await openWork(user);
     const reopened = await openEditorAt(user, 0);
     await enterCrop(user, reopened);
-    expect(cropFrame(reopened)).toMatchObject({ x: 100, y: 0, width: 600, height: 600 });
+    expect(cropFrame(reopened)).toMatchObject({ x: 100, y: 75, width: 600, height: 450 });
     expect(api.putBodies).toHaveLength(1);
   });
 
@@ -629,7 +629,7 @@ describe("非破壞式圖片編輯器", () => {
     await openWork(user);
 
     const dialog = await openEditorAt(user, 0);
-    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(30,400,300)");
+    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(30)");
 
     // Drag a 200x200 plane rectangle centred on the crop; the image is scaled
     // by 2, so the stored annotation is 100x100 and stays axis-aligned.
@@ -715,15 +715,15 @@ describe("非破壞式圖片編輯器", () => {
 
     const second = await openEditorAt(user, 1);
     loadSourceImage();
-    expect(transformGroup(second).getAttribute("transform")).toContain("rotate(0,400,300)");
+    expect(transformGroup(second).getAttribute("transform")).toContain("rotate(0)");
     await user.click(within(second).getByRole("button", { name: "關閉" }));
     await waitFor(() => expect(editorOpen()).toBe(false));
     // Opening and closing the untouched usage saved nothing.
     expect(api.putBodies).toHaveLength(1);
 
     const reopened = await openEditorAt(user, 0);
-    expect(transformGroup(reopened).getAttribute("transform")).toContain("rotate(120,400,300)");
-    expect(transformGroup(reopened).getAttribute("transform")).toContain("scale(2,2,400,300)");
+    expect(transformGroup(reopened).getAttribute("transform")).toContain("rotate(120)");
+    expect(transformGroup(reopened).getAttribute("transform")).toContain("scale(2,2)");
   });
 
   it("保存失敗時保留本機狀態並顯示重新儲存，關閉被擋下直到保存成功", async () => {
@@ -749,7 +749,7 @@ describe("非破壞式圖片編輯器", () => {
     expect(failure).toBeInTheDocument();
     expect(within(dialog).getByText("儲存失敗")).toBeInTheDocument();
     // The local state survives the failure instead of reverting.
-    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(90,400,300)");
+    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(90)");
 
     // Closing while the save is failed keeps the editor open.
     await user.click(within(dialog).getByRole("button", { name: "關閉" }));
@@ -825,12 +825,12 @@ describe("非破壞式圖片編輯器", () => {
     fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
     await waitFor(() => expect(api.putBodies).toHaveLength(3));
     expect(savedEdit(api.putBodies[2]!)!.rotation).toBe(90);
-    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(90,400,300)");
+    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(90)");
 
     await user.click(within(dialog).getByRole("button", { name: "重做" }));
     await waitFor(() => expect(api.putBodies).toHaveLength(4));
     expect(savedEdit(api.putBodies[3]!)!.rotation).toBe(180);
-    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(180,400,300)");
+    expect(transformGroup(dialog).getAttribute("transform")).toContain("rotate(180)");
 
     await waitFor(() => expect(within(dialog).getByText("已儲存")).toBeInTheDocument());
     await user.click(within(dialog).getByRole("button", { name: "關閉" }));

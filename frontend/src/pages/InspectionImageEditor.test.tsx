@@ -230,7 +230,7 @@ describe("裁切模式的滑鼠操作", () => {
     expect(saved.crop.y + saved.crop.height).toBeLessThanOrEqual(bounds.y + bounds.height + 1e-3);
   });
 
-  it("框內拖曳平移圖片，滾輪縮放後仍以游標下的像素為錨點", async () => {
+  it("拖曳裁切框外圍平移圖片，滾輪縮放後仍以游標下的像素為錨點", async () => {
     const user = userEvent.setup();
     // A crop smaller than the image so the pan has room inside its bounds.
     const { dialog, onCommit } = renderEditor({
@@ -255,6 +255,26 @@ describe("裁切模式的滑鼠操作", () => {
     fireEvent.wheel(stage(dialog), { deltaY: -240, clientX: 320, clientY: 280 });
     await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(2), { timeout: 2000 });
     expect(lastCommit(onCommit).scale).toBeGreaterThan(1);
+  });
+
+  it("框內拖曳只移動裁切框，不平移圖片", async () => {
+    const user = userEvent.setup();
+    const { dialog, onCommit } = renderEditor({
+      initialEdit: fixture({ crop: { x: 100, y: 100, width: 400, height: 300 } }),
+    });
+    await user.click(within(dialog).getByRole("button", { name: "裁切" }));
+
+    const frame = dialog.querySelector('rect[data-drag="crop-move"]');
+    expect(frame).not.toBeNull();
+    fireEvent.mouseDown(frame!, clientPoint(300, 300));
+    fireEvent.mouseMove(window, clientPoint(360, 340));
+    fireEvent.mouseUp(window);
+    await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(1));
+
+    const moved = lastCommit(onCommit);
+    expect(moved.translate).toEqual({ x: 0, y: 0 });
+    expect(moved.crop.x).toBeGreaterThan(100);
+    expect(moved.crop.y).toBeGreaterThan(100);
   });
 });
 
@@ -306,8 +326,9 @@ describe("翻轉、旋轉與裁切預覽共用同一條 transform", () => {
     expect(saved.rotation).toBe(90);
     // The preview group owns one transform: flip and rotation together.
     const group = stage(dialog).querySelector("g[transform]");
-    expect(group?.getAttribute("transform")).toContain("rotate(90,400,300)");
-    expect(group?.getAttribute("transform")).toContain("scale(-1,1,400,300)");
+    expect(group?.getAttribute("transform")).toContain("rotate(90)");
+    expect(group?.getAttribute("transform")).toContain("scale(-1,1)");
+    expect(group?.getAttribute("transform")).toContain("translate(400,300)");
 
     await user.click(within(dialog).getByRole("button", { name: "選取" }));
     const view = numbers(stage(dialog).getAttribute("viewBox"));
@@ -337,8 +358,9 @@ describe("翻轉、旋轉與裁切預覽共用同一條 transform", () => {
     const { dialog } = renderEditor({ initialEdit: rotated });
     expect(dialog.querySelector("pattern")).not.toBeNull();
     const group = stage(dialog).querySelector("g[transform]");
-    expect(group?.getAttribute("transform")).toContain("rotate(45,400,300)");
-    expect(group?.getAttribute("transform")).toContain("scale(1,1,400,300)");
+    expect(group?.getAttribute("transform")).toContain("rotate(45)");
+    expect(group?.getAttribute("transform")).toContain("scale(1,1)");
+    expect(group?.getAttribute("transform")).toContain("translate(400,300)");
   });
 });
 

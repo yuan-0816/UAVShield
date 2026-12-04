@@ -283,9 +283,9 @@ export function clampTranslation(state: EditState): EditPoint {
 /** Bring one edit state into its canonical stored form.
 
   Mirrors `normalize_image_edit` on the backend: wrap the rotation, clamp the
-  crop into the un-panned transformed bounds, then clamp the translation so
-  that crop stays inside the translated bounds too. The scale is never raised
-  to cover the crop anymore.
+  translation, clamp the crop into the translated transformed bounds, then
+  clamp the translation once more. The scale is never raised to cover the crop
+  anymore.
 */
 export function normalizeEditState(state: EditState): EditState {
   const normalized: EditState = {
@@ -310,11 +310,31 @@ export function normalizeEditState(state: EditState): EditState {
       line_width: annotationLineWidthInPixels(state, annotation.line_width),
     })),
   };
-  const withCrop = {
-    ...normalized,
-    crop: clampCropRect(normalized.crop, imageBounds(normalized)),
-  };
-  return { ...withCrop, translate: clampTranslation(withCrop) };
+  // Rotation about an off-centre crop produces a large translation, not just
+  // a pan. When the current translation already places the crop inside the
+  // translated footprint, keep that translation and the crop centre instead
+  // of first dragging the crop back into the un-panned footprint. A crop that
+  // is genuinely out of bounds still takes the old path: clamp it into the
+  // image and then place the image, so stray coordinates move the window, not
+  // the picture.
+  const translated = { ...normalized, translate: clampTranslation(normalized) };
+  const translatedBounds = transformedBounds(translated);
+  if (rectContains(translatedBounds, translated.crop, 1e-3)) {
+    return clampCropToBounds(translated);
+  }
+  const fallbackCrop = clampCropRect(normalized.crop, imageBounds(normalized));
+  const fallback = { ...normalized, crop: fallbackCrop };
+  return { ...fallback, translate: clampTranslation(fallback) };
+}
+
+/** Does `inner` fit inside `outer`, allowing a small rounding tolerance? */
+function rectContains(outer: EditRect, inner: EditRect, epsilon: number): boolean {
+  return (
+    inner.x >= outer.x - epsilon &&
+    inner.y >= outer.y - epsilon &&
+    inner.x + inner.width <= outer.x + outer.width + epsilon &&
+    inner.y + inner.height <= outer.y + outer.height + epsilon
+  );
 }
 
 /** Canonical structural comparison of two edit states.
@@ -512,15 +532,24 @@ export function annotationSvgRect(
   };
 }
 
-/** SVG transform mapping the source image onto the plane. */
+/** SVG transform mapping the source image onto the plane.
+
+  `scale()` in SVG takes only the axis factors: the four-argument form is not
+  valid SVG, and a browser drops the whole transform list when it sees one.
+  The centre is therefore restored by translating into and out of it, which
+  produces the same matrix as `transformedPoint`:
+  `T(t) * T(c) * R(theta) * S * T(-c)`.
+*/
 export function contentSvgTransform(state: EditState): string {
   const cx = state.source_width / 2;
   const cy = state.source_height / 2;
   const sx = state.scale * (state.flip_x ? -1 : 1);
   const sy = state.scale * (state.flip_y ? -1 : 1);
-  return `translate(${round(state.translate.x)},${round(state.translate.y)}) rotate(${round(
-    state.rotation,
-  )},${cx},${cy}) scale(${round(sx)},${round(sy)},${cx},${cy})`;
+  return `translate(${round(state.translate.x)},${round(state.translate.y)}) translate(${round(
+    cx,
+  )},${round(cy)}) rotate(${round(state.rotation)}) scale(${round(sx)},${round(
+    sy,
+  )}) translate(${round(-cx)},${round(-cy)})`;
 }
 
 /** Stroke width in plane pixels: source pixels scaled onto the visible plane.
@@ -602,6 +631,91 @@ export function dragCropMove(state: EditState, dx: number, dy: number): EditStat
 /** Rotate the content by a whole number of degrees. */
 export function rotateBy(state: EditState, degrees: number): EditState {
   return { ...state, rotation: wrapRotation(state.rotation + degrees) };
+}
+
+/** Centre of a plane rectangle. */
+export function rectCenter(rect: EditRect): EditPoint {
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}
+
+/** Rotate the plane content about one point, keeping that point fixed.
+
+  The stored transform always rotates about the source-image centre, so
+  rotating about another plane point also has to move the translation. Without
+  this adjustment the visible content swings out of the crop frame whenever
+  the frame is not centred on the image.
+*/
+export function rotateContentAround(
+  state: EditState,
+  degrees: number,
+  pivot: EditPoint,
+): EditState {
+  if (degrees === 0) {
+    return state;
+  }
+  const radians = (degrees * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  const centerX = state.source_width / 2;
+  const centerY = state.source_height / 2;
+  const anchorX = centerX + state.translate.x;
+  const anchorY = centerY + state.translate.y;
+  const dx = anchorX - pivot.x;
+  const dy = anchorY - pivot.y;
+  return {
+    ...state,
+    rotation: wrapRotation(state.rotation + degrees),
+    translate: {
+      x: round(pivot.x + dx * cos - dy * sin - centerX),
+      y: round(pivot.y + dx * sin + dy * cos - centerY),
+    },
+  };
+}
+
+/** Shrink a crop uniformly about its centre until it fits the bounds.
+
+  The centre is not necessarily the bounds centre, so the available half
+  extents on each side matter, not just the bounds size.
+*/
+function fitCropAboutCenter(crop: EditRect, bounds: EditRect): EditRect {
+  const center = rectCenter(crop);
+  const halfWidth = Math.max(
+    MIN_SIZE,
+    Math.min(center.x - bounds.x, bounds.x + bounds.width - center.x),
+  );
+  const halfHeight = Math.max(
+    MIN_SIZE,
+    Math.min(center.y - bounds.y, bounds.y + bounds.height - center.y),
+  );
+  const ratio = Math.min(
+    1,
+    (2 * halfWidth) / Math.max(crop.width, MIN_SIZE),
+    (2 * halfHeight) / Math.max(crop.height, MIN_SIZE),
+  );
+  const width = roundSize(crop.width * ratio);
+  const height = roundSize(crop.height * ratio);
+  return {
+    x: round(center.x - width / 2),
+    y: round(center.y - height / 2),
+    width,
+    height,
+  };
+}
+
+/** Rotate the content about the crop centre and keep that region framed.
+
+  A 90-degree turn of a non-square crop cannot fit the rotated footprint at
+  its old size, so the crop shrinks uniformly around its centre instead of
+  being pushed against one edge. Normalization still guarantees the result is
+  inside the rotated image bounds.
+*/
+export function rotateAroundCropCenter(state: EditState, degrees: number): EditState {
+  const pivot = rectCenter(state.crop);
+  const rotated = rotateContentAround(state, degrees, pivot);
+  // Fit against the translated footprint: rotation about an off-centre crop
+  // moves the image, and the old crop may now sit closer to one edge.
+  const bounds = transformedBounds(rotated);
+  return { ...rotated, crop: fitCropAboutCenter(rotated.crop, bounds) };
 }
 
 /** Mirror the content on one axis; the other flip flag stays untouched. */
