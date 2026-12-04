@@ -26,30 +26,31 @@ import {
 import { useTranslation } from "react-i18next";
 
 import type { ImageEditState } from "../api/inspectionWork";
+import { applyGesture, type Gesture, type GestureKind } from "./imageEditorGesture";
+import {
+  emptyHistory,
+  recordHistory,
+  redoHistory,
+  undoHistory,
+  type EditorHistory,
+} from "./imageEditorHistory";
 import {
   ANNOTATION_HANDLES,
   CROP_HANDLES,
   MAX_ANNOTATIONS,
-  addAnnotationFromPlaneRect,
   annotationPlaneRect,
   appliedView,
   clampCropToBounds,
   contentSvgTransform,
   cropModeView,
-  defaultAnnotationLineWidth,
   defaultEditState,
-  dragAnnotationMove,
-  dragAnnotationResize,
-  dragCropMove,
-  dragCropResize,
-  dragPan,
+  editStatesEqual,
   fitCropToAspect,
   flipAxis,
   maxAnnotationLineWidth,
   normalizeEditState,
   planeToContent,
   resetTransform,
-  rotateAnnotationBy,
   rotateBy,
   toEditState,
   transformedBounds,
@@ -79,7 +80,6 @@ import "./InspectionImageEditor.css";
 
 /** jsdom and the first paint before ResizeObserver runs use this fallback. */
 const FALLBACK_STAGE = { width: 900, height: 520 };
-const HISTORY_LIMIT = 100;
 const DEFAULT_COLOR = "#ff3b30";
 const SWATCH_COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#007aff", "#1c1c1e"];
 const ROTATION_HANDLE_GAP = 26;
@@ -92,33 +92,6 @@ type AspectKey = (typeof ASPECT_KEYS)[number];
 export type ImageEditorSaveState = "unsaved" | "saving" | "saved" | "failed";
 
 type EditorMode = "select" | "crop" | "rect";
-
-type GestureKind =
-  | "crop-pan"
-  | "crop-move"
-  | "crop-resize"
-  | "annotation-move"
-  | "annotation-resize"
-  | "annotation-rotate"
-  | "draw";
-
-type Gesture = {
-  kind: GestureKind;
-  handle: CropHandle | null;
-  annotationId: string | null;
-  startX: number;
-  startY: number;
-  /** Plane units per screen pixel, fixed for the whole gesture. */
-  factor: number;
-  /** Pointer position on the plane when the gesture started. */
-  startPlane: EditPoint;
-  /** Plane angle from the annotation centre, for the rotation handle. */
-  startAngle: number;
-  /** Minimum drawn size before the gesture counts as a click. */
-  minPlane: number;
-  base: EditState;
-  latest: EditState;
-};
 
 type InspectionImageEditorProps = {
   name: string;
@@ -216,8 +189,7 @@ export function InspectionImageEditor({
   const clipId = `image-editor-clip-${useId().replace(/:/g, "")}`;
   const [edit, setEditState] = useState<EditState | null>(() => toEditState(initialEdit));
   const editRef = useRef<EditState | null>(edit);
-  const [undoStack, setUndoStack] = useState<EditState[]>([]);
-  const [redoStack, setRedoStack] = useState<EditState[]>([]);
+  const [history, setHistory] = useState<EditorHistory>(emptyHistory);
   const [mode, setMode] = useState<EditorMode>("select");
   const modeRef = useRef<EditorMode>("select");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -257,40 +229,41 @@ export function InspectionImageEditor({
   function commitState(next: EditState, base: EditState): void {
     const normalized = normalizeEditState(next);
     setEdit(normalized);
-    if (JSON.stringify(normalized) === JSON.stringify(base)) {
+    if (editStatesEqual(normalized, base)) {
       return;
     }
-    setUndoStack((stack) => [...stack, base].slice(-HISTORY_LIMIT));
-    setRedoStack([]);
+    setHistory((current) => recordHistory(current, base));
     onCommitRef.current(normalized);
   }
 
   function undo(): void {
     const base = editRef.current;
-    const previous = undoStack[undoStack.length - 1];
-    if (base === null || previous === undefined) {
+    if (base === null) {
       return;
     }
-    setUndoStack(undoStack.slice(0, -1));
-    setRedoStack([base, ...redoStack].slice(0, HISTORY_LIMIT));
-    const restored = normalizeEditState(previous);
-    setEdit(restored);
+    const previous = undoHistory(history, base);
+    if (previous === null) {
+      return;
+    }
+    setHistory(previous.history);
+    setEdit(previous.state);
     setSelectedId(null);
-    onCommitRef.current(restored);
+    onCommitRef.current(previous.state);
   }
 
   function redo(): void {
     const base = editRef.current;
-    const next = redoStack[0];
-    if (base === null || next === undefined) {
+    if (base === null) {
       return;
     }
-    setRedoStack(redoStack.slice(1));
-    setUndoStack([...undoStack, base].slice(-HISTORY_LIMIT));
-    const restored = normalizeEditState(next);
-    setEdit(restored);
+    const next = redoHistory(history, base);
+    if (next === null) {
+      return;
+    }
+    setHistory(next.history);
+    setEdit(next.state);
     setSelectedId(null);
-    onCommitRef.current(restored);
+    onCommitRef.current(next.state);
   }
 
   function deleteSelected(): void {
@@ -325,7 +298,6 @@ export function InspectionImageEditor({
     if (next === "crop") {
       flushWheelCommit();
       setSelectedId(null);
-      setAspect("free");
     } else {
       flushWheelCommit();
     }
@@ -511,6 +483,7 @@ export function InspectionImageEditor({
         startPlane,
         startAngle: 0,
         minPlane: MIN_DRAW_PLANE,
+        drawColor: DEFAULT_COLOR,
         base: baseState,
         latest: baseState,
         ...extra,
@@ -574,68 +547,13 @@ export function InspectionImageEditor({
     setSelectedId(null);
   }
 
-  function applyGesture(gesture: Gesture, dx: number, dy: number, altKey: boolean): EditState {
-    switch (gesture.kind) {
-      case "crop-pan":
-        return dragPan(gesture.base, dx, dy);
-      case "crop-move":
-        return dragCropMove(gesture.base, dx, dy);
-      case "crop-resize":
-        return dragCropResize(
-          gesture.base,
-          gesture.handle ?? "se",
-          dx,
-          dy,
-          aspectRatioFor(aspect, gesture.base),
-        );
-      case "annotation-move":
-        return dragAnnotationMove(gesture.base, gesture.annotationId ?? "", dx, dy);
-      case "annotation-resize":
-        return dragAnnotationResize(
-          gesture.base,
-          gesture.annotationId ?? "",
-          gesture.handle ?? "se",
-          dx,
-          dy,
-        );
-      case "annotation-rotate": {
-        const annotationId = gesture.annotationId ?? "";
-        const annotation = gesture.base.annotations.find(
-          (entry) => entry.annotation_id === annotationId,
-        );
-        if (annotation === undefined) {
-          return gesture.base;
-        }
-        const plane = annotationPlaneRect(gesture.base, annotation);
-        const point = {
-          x: gesture.startPlane.x + dx,
-          y: gesture.startPlane.y + dy,
-        };
-        const angle = Math.atan2(point.y - plane.cy, point.x - plane.cx);
-        const delta = ((angle - gesture.startAngle) * 180) / Math.PI;
-        return rotateAnnotationBy(gesture.base, annotationId, delta, !altKey);
-      }
-      case "draw": {
-        const annotationId = gesture.annotationId ?? "";
-        const current = {
-          x: gesture.startPlane.x + dx,
-          y: gesture.startPlane.y + dy,
-        };
-        const rect: EditRect = {
-          x: Math.min(gesture.startPlane.x, current.x),
-          y: Math.min(gesture.startPlane.y, current.y),
-          width: Math.abs(current.x - gesture.startPlane.x),
-          height: Math.abs(current.y - gesture.startPlane.y),
-        };
-        return addAnnotationFromPlaneRect(
-          gesture.base,
-          annotationId,
-          rect,
-          DEFAULT_COLOR,
-          defaultAnnotationLineWidth(gesture.base),
-        );
-      }
-    }
+  function applyDraggedGesture(
+    gesture: Gesture,
+    dx: number,
+    dy: number,
+    altKey: boolean,
+  ): EditState {
+    return applyGesture(gesture, dx, dy, altKey, aspectRatioFor(aspect, gesture.base));
   }
 
   useEffect(() => {
@@ -649,7 +567,7 @@ export function InspectionImageEditor({
       }
       const dx = (event.clientX - gesture.startX) * gesture.factor;
       const dy = (event.clientY - gesture.startY) * gesture.factor;
-      const next = normalizeEditState(applyGesture(gesture, dx, dy, event.altKey));
+      const next = normalizeEditState(applyDraggedGesture(gesture, dx, dy, event.altKey));
       gesture.latest = next;
       setEdit(next);
     }
@@ -753,9 +671,7 @@ export function InspectionImageEditor({
       return;
     }
     rotationBaseRef.current = base;
-    // A tiny accidental drag snaps back to zero instead of storing 1 degree.
-    const rotation = Math.abs(value) <= 5 ? 0 : value;
-    setEdit(normalizeEditState({ ...base, rotation }));
+    setEdit(normalizeEditState({ ...base, rotation: value }));
   }
 
   function onRotationComplete(): void {
@@ -1364,11 +1280,11 @@ export function InspectionImageEditor({
           })}
           <span className="image-editor-toolbar__divider" />
           {toolButton(t("inspectionWork.imageEditor.undo"), <UndoOutlined />, {
-            disabled: undoStack.length === 0,
+            disabled: history.undo.length === 0,
             onClick: undo,
           })}
           {toolButton(t("inspectionWork.imageEditor.redo"), <RedoOutlined />, {
-            disabled: redoStack.length === 0,
+            disabled: history.redo.length === 0,
             onClick: redo,
           })}
           {toolButton(t("inspectionWork.imageEditor.resetTransform"), <ReloadOutlined />, {

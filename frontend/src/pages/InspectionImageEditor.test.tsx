@@ -232,7 +232,10 @@ describe("裁切模式的滑鼠操作", () => {
 
   it("框內拖曳平移圖片，滾輪縮放後仍以游標下的像素為錨點", async () => {
     const user = userEvent.setup();
-    const { dialog, onCommit } = renderEditor();
+    // A crop smaller than the image so the pan has room inside its bounds.
+    const { dialog, onCommit } = renderEditor({
+      initialEdit: fixture({ crop: { x: 100, y: 100, width: 400, height: 300 } }),
+    });
     await user.click(within(dialog).getByRole("button", { name: "裁切" }));
 
     const pan = dialog.querySelector('[data-drag="crop-pan"]')!;
@@ -242,14 +245,49 @@ describe("裁切模式的滑鼠操作", () => {
     await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(1));
     const panned = lastCommit(onCommit);
     expect(panned.translate.x).not.toBe(0);
-    // The image must still overlap the crop window.
+    // The crop must stay inside the translated image bounds.
     const pannedBounds = transformedBounds(panned);
-    expect(pannedBounds.x).toBeLessThan(panned.crop.x + panned.crop.width);
-    expect(pannedBounds.x + pannedBounds.width).toBeGreaterThan(panned.crop.x);
+    expect(panned.crop.x).toBeGreaterThanOrEqual(pannedBounds.x - 1e-3);
+    expect(panned.crop.x + panned.crop.width).toBeLessThanOrEqual(
+      pannedBounds.x + pannedBounds.width + 1e-3,
+    );
 
     fireEvent.wheel(stage(dialog), { deltaY: -240, clientX: 320, clientY: 280 });
     await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(2), { timeout: 2000 });
     expect(lastCommit(onCommit).scale).toBeGreaterThan(1);
+  });
+});
+
+describe("裁切比例的記憶與自由角度", () => {
+  it("再次進入裁切模式時保留先前選定的比例", async () => {
+    const user = userEvent.setup();
+    const { dialog } = renderEditor();
+    await user.click(within(dialog).getByRole("button", { name: "裁切" }));
+
+    const select = within(dialog).getByRole("combobox", { name: "比例" });
+    expect(within(dialog).getByText("自由")).toBeInTheDocument();
+    await user.click(select);
+    const option = await screen.findByRole("option", { name: "1:1" });
+    await user.click(option);
+
+    await user.click(within(dialog).getByRole("button", { name: "選取" }));
+    await user.click(within(dialog).getByRole("button", { name: "裁切" }));
+
+    expect(within(dialog).getByText("1:1")).toBeInTheDocument();
+  });
+
+  it("自由角度滑桿保留 5 度以內的角度，不強制歸零", async () => {
+    const user = userEvent.setup();
+    const { dialog } = renderEditor();
+    await user.click(within(dialog).getByRole("button", { name: "裁切" }));
+
+    const slider = within(dialog).getByRole("slider", { name: "角度" });
+    slider.focus();
+    for (let step = 0; step < 3; step += 1) {
+      fireEvent.keyDown(slider, { key: "ArrowRight", keyCode: 39, which: 39 });
+    }
+
+    await waitFor(() => expect(slider.getAttribute("aria-valuenow")).toBe("3"));
   });
 });
 

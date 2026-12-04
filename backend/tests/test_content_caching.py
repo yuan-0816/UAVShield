@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +94,40 @@ def test_original_response_asks_the_browser_to_revalidate(tmp_path: Path) -> Non
     assert "immutable" not in response.headers["cache-control"]
 
 
+def corrupt_stored_photo(project: Path, material_id: str) -> None:
+    """Make derivative generation fail while the original stays servable."""
+    stored = next((project / PHOTOS_RELATIVE).glob(f"{material_id}.*"))
+    stored.write_bytes(b"not an image")
+    future = time.time() + 10
+    os.utime(stored, (future, future))
+
+
+def test_failed_thumbnail_falls_back_to_a_revalidating_original(tmp_path: Path) -> None:
+    client, project = prepare_project(tmp_path)
+    material_id = uploaded_photo(client, project)
+    corrupt_stored_photo(project, material_id)
+
+    response = content(client, project, material_id, "thumb")
+
+    assert response.status_code == 200, response.text
+    cache_control = response.headers["cache-control"]
+    assert "immutable" not in cache_control
+    assert "no-cache" in cache_control
+
+
+def test_display_variant_without_a_derived_copy_revalidates(tmp_path: Path) -> None:
+    client, project = prepare_project(tmp_path)
+    material_id = uploaded_photo(client, project)
+
+    # A JPEG displays natively, so display falls back to the original bytes.
+    response = content(client, project, material_id, "display")
+
+    assert response.status_code == 200, response.text
+    cache_control = response.headers["cache-control"]
+    assert "immutable" not in cache_control
+    assert "no-cache" in cache_control
+
+
 def test_matching_etag_returns_304_without_a_body(tmp_path: Path) -> None:
     client, project = prepare_project(tmp_path)
     material_id = uploaded_photo(client, project)
@@ -152,6 +187,7 @@ def test_replacing_the_original_changes_the_version_and_revalidates_the_thumbnai
     regenerated = content(client, project, material_id, "thumb")
     assert regenerated.status_code == 200, regenerated.text
     assert regenerated.content != old_thumb.content
+    assert regenerated.headers["etag"] != old_thumb.headers["etag"]
 
     after = material_list(client, project).json()["photos"][0]["content_version"]
     assert after != before
@@ -275,6 +311,20 @@ def test_project_photo_content_returns_304_on_a_matching_etag(tmp_path: Path) ->
 
     assert second.status_code == 304
     assert second.content == b""
+
+
+def test_project_photo_display_fallback_revalidates(tmp_path: Path) -> None:
+    client, target = project_with_photo(tmp_path)
+
+    response = client.get(
+        "/api/projects/photos/content",
+        params={"path": str(target), "slot_id": "uav.front", "variant": "display"},
+    )
+
+    assert response.status_code == 200, response.text
+    cache_control = response.headers["cache-control"]
+    assert "immutable" not in cache_control
+    assert "no-cache" in cache_control
 
 
 def test_project_photo_original_revalidates_after_replacement(tmp_path: Path) -> None:

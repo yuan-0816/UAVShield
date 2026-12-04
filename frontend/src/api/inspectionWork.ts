@@ -572,8 +572,8 @@ export function inspectionMaterialContentUrl(
   testItemId: string,
   target: InspectionWorkTarget,
   materialId: string,
+  contentVersion: string | null,
   variant: InspectionMaterialContentVariant = "display",
-  contentVersion: string | null = null,
 ): string {
   const params = new URLSearchParams({
     path,

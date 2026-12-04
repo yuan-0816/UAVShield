@@ -2355,11 +2355,8 @@ export interface components {
             presence: "normal" | "missing" | "missing_confirmed";
             /** Used */
             used: boolean;
-            /**
-             * Content Version
-             * @default
-             */
-            content_version: string;
+            /** Content Version */
+            content_version?: string | null;
         };
         /**
          * InspectionMaterialRestoreRequest

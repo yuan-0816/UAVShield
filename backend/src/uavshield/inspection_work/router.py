@@ -7,11 +7,8 @@ from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 
 from uavshield.errors import ApiError, ApiIssue, error_response
-from uavshield.http_cache import (
-    LONG_LIVED_CACHE_CONTROL,
-    REVALIDATE_CACHE_CONTROL,
-    conditional_file_response,
-)
+from uavshield.http_cache import conditional_file_response
+from uavshield.image_content import cache_control_for
 from uavshield.inspection_work.material_storage import (
     ImageContentInvalidError,
     MaterialDestinationInvalidError,
@@ -691,18 +688,13 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         )
         if isinstance(outcome, JSONResponse):
             return outcome
-        resolved, media, kind, original_filename = outcome
+        served, kind, original_filename = outcome
         disposition = "attachment" if kind == "file" else "inline"
-        cache_control = (
-            LONG_LIVED_CACHE_CONTROL
-            if kind == "photo" and variant in ("thumb", "display")
-            else REVALIDATE_CACHE_CONTROL
-        )
         return conditional_file_response(
             request,
-            resolved,
-            media_type=media,
-            cache_control=cache_control,
+            served.path,
+            media_type=served.media_type,
+            cache_control=cache_control_for(served),
             filename=original_filename or None,
             content_disposition_type=disposition,
         )

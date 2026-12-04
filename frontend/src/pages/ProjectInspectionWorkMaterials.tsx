@@ -112,8 +112,8 @@ function MaterialRow({
     testItemId,
     target,
     record.material_id,
+    record.content_version ?? null,
     "display",
-    record.content_version,
   );
 
   async function saveDescription(): Promise<void> {

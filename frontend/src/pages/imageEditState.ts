@@ -49,9 +49,6 @@ const LEGACY_STROKE_RATIOS = {
 
 type LegacyLineWidth = keyof typeof LEGACY_STROKE_RATIOS;
 
-/** The crop window catches the image if they overlap even slightly. */
-const MIN_VISIBLE = 0.01;
-
 export type EditPoint = { x: number; y: number };
 export type EditRect = { x: number; y: number; width: number; height: number };
 
@@ -241,47 +238,42 @@ export function cropModeView(state: EditState): EditRect {
 
 /** Axis-aligned bounds of the transformed image on the plane, before pan.
 
-  Rotation and scale move the footprint; translation only shifts it. Crop
-  constraints use the un-panned footprint so dragging the image never drags
-  the crop window along with it.
+  Rotation and scale move the footprint; translation only shifts it. The crop
+  is first clamped into this un-panned footprint, then `clampTranslation`
+  places the footprint so the same crop stays inside the translated bounds.
 */
 export function imageBounds(state: EditState): EditRect {
   return transformedBounds({ ...state, translate: { x: 0, y: 0 } });
 }
 
-/** Round and floor the crop, then pull it into the transformed image bounds. */
-export function clampCropToBounds(state: EditState): EditState {
-  const bounds = imageBounds(state);
+function clampCropRect(crop: EditRect, bounds: EditRect): EditRect {
   const boundsWidth = Math.max(bounds.width, MIN_SIZE);
   const boundsHeight = Math.max(bounds.height, MIN_SIZE);
-  const width = roundSize(clamp(state.crop.width, Math.min(MIN_CROP, boundsWidth), boundsWidth));
-  const height = roundSize(
-    clamp(state.crop.height, Math.min(MIN_CROP, boundsHeight), boundsHeight),
-  );
-  const x = round(clamp(state.crop.x, bounds.x, bounds.x + boundsWidth - width));
-  const y = round(clamp(state.crop.y, bounds.y, bounds.y + boundsHeight - height));
-  return { ...state, crop: { x, y, width, height } };
+  const width = roundSize(clamp(crop.width, Math.min(MIN_CROP, boundsWidth), boundsWidth));
+  const height = roundSize(clamp(crop.height, Math.min(MIN_CROP, boundsHeight), boundsHeight));
+  const x = round(clamp(crop.x, bounds.x, bounds.x + boundsWidth - width));
+  const y = round(clamp(crop.y, bounds.y, bounds.y + boundsHeight - height));
+  return { x, y, width, height };
 }
 
-/** Keep the image from leaving the crop window entirely.
+/** Round and floor the crop, then pull it into the transformed image bounds. */
+export function clampCropToBounds(state: EditState): EditState {
+  return { ...state, crop: clampCropRect(state.crop, transformedBounds(state)) };
+}
 
-  The image may partly (or mostly) leave the window so transparent corners
-  show, but a little overlap always remains. Moving the image is additive on
-  the plane bounds, so a per-axis box is exact.
+/** Place the image so the crop window stays inside its transformed bounds.
+
+  Panning may move the image within the window, but never so far that part of
+  the crop falls outside the image's axis-aligned bounds. Moving the image is
+  additive on the plane, so a per-axis interval is exact.
 */
 export function clampTranslation(state: EditState): EditPoint {
-  const origin = transformedBounds({ ...state, translate: { x: 0, y: 0 } });
-  const visible = Math.min(
-    MIN_VISIBLE,
-    state.crop.width / 2,
-    state.crop.height / 2,
-    origin.width / 2,
-    origin.height / 2,
-  );
-  const minX = state.crop.x - (origin.x + origin.width) + visible;
-  const maxX = state.crop.x + state.crop.width - origin.x - visible;
-  const minY = state.crop.y - (origin.y + origin.height) + visible;
-  const maxY = state.crop.y + state.crop.height - origin.y - visible;
+  const origin = imageBounds(state);
+  const crop = state.crop;
+  const minX = crop.x + crop.width - (origin.x + origin.width);
+  const maxX = crop.x - origin.x;
+  const minY = crop.y + crop.height - (origin.y + origin.height);
+  const maxY = crop.y - origin.y;
   return {
     x: round(minX <= maxX ? clamp(state.translate.x, minX, maxX) : (minX + maxX) / 2),
     y: round(minY <= maxY ? clamp(state.translate.y, minY, maxY) : (minY + maxY) / 2),
@@ -291,8 +283,9 @@ export function clampTranslation(state: EditState): EditPoint {
 /** Bring one edit state into its canonical stored form.
 
   Mirrors `normalize_image_edit` on the backend: wrap the rotation, clamp the
-  crop into the transformed bounds, keep the image overlapping the crop and
-  round the geometry. The scale is never raised to cover the crop anymore.
+  crop into the un-panned transformed bounds, then clamp the translation so
+  that crop stays inside the translated bounds too. The scale is never raised
+  to cover the crop anymore.
 */
 export function normalizeEditState(state: EditState): EditState {
   const normalized: EditState = {
@@ -317,9 +310,52 @@ export function normalizeEditState(state: EditState): EditState {
       line_width: annotationLineWidthInPixels(state, annotation.line_width),
     })),
   };
-  const withCrop = clampCropToBounds(normalized);
-  const translated = { ...withCrop, translate: clampTranslation(withCrop) };
-  return clampCropToBounds(translated);
+  const withCrop = {
+    ...normalized,
+    crop: clampCropRect(normalized.crop, imageBounds(normalized)),
+  };
+  return { ...withCrop, translate: clampTranslation(withCrop) };
+}
+
+/** Canonical structural comparison of two edit states.
+
+  Keys may come from different objects (for example a spread copy and a JSON
+  round trip), so comparing serialized key order would report a change where
+  none exists. Comparing named fields in a fixed order does not.
+*/
+export function editStatesEqual(a: EditState, b: EditState): boolean {
+  if (
+    a.source_width !== b.source_width ||
+    a.source_height !== b.source_height ||
+    !rectsEqual(a.crop, b.crop) ||
+    a.rotation !== b.rotation ||
+    a.scale !== b.scale ||
+    a.translate.x !== b.translate.x ||
+    a.translate.y !== b.translate.y ||
+    a.flip_x !== b.flip_x ||
+    a.flip_y !== b.flip_y ||
+    a.annotations.length !== b.annotations.length
+  ) {
+    return false;
+  }
+  return a.annotations.every((annotation, index) => {
+    const other = b.annotations[index];
+    return (
+      other !== undefined &&
+      annotation.annotation_id === other.annotation_id &&
+      annotation.cx === other.cx &&
+      annotation.cy === other.cy &&
+      annotation.width === other.width &&
+      annotation.height === other.height &&
+      annotation.rotation === other.rotation &&
+      annotation.color === other.color &&
+      annotation.line_width === other.line_width
+    );
+  });
+}
+
+function rectsEqual(a: EditRect, b: EditRect): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
 /** Identity state over the whole source image. */
@@ -709,7 +745,7 @@ export function dragCropResize(
   dy: number,
   ratioInput: number | null,
 ): EditState {
-  const bounds = imageBounds(state);
+  const bounds = transformedBounds(state);
   const ratio = ratioFor(ratioInput);
   if (ratio !== null) {
     return clampCropToBounds({
@@ -765,7 +801,7 @@ export function fitCropToAspect(state: EditState, ratioInput: number | null): Ed
   if (ratio === null) {
     return state;
   }
-  const bounds = imageBounds(state);
+  const bounds = transformedBounds(state);
   const center = {
     x: state.crop.x + state.crop.width / 2,
     y: state.crop.y + state.crop.height / 2,

@@ -12,8 +12,8 @@ showing the transformed content.
 
 Since ticket 07 the transformed image no longer has to cover the crop: a
 rotated image may leave transparent corners. The crop only has to stay inside
-the axis-aligned bounds of the transformed image, and the image has to keep
-overlapping the crop so it cannot be panned completely out of sight.
+the axis-aligned bounds of the transformed image, translation included, so
+panning can never carry the window outside the picture.
 
 Both the backend (this module) and the frontend projection keep the same
 rules, so a state normalized here renders identically in the editor.
@@ -40,8 +40,6 @@ MIN_CROP = 1.0
 MIN_SCALE = 0.01
 MAX_SCALE = 12.0
 
-# The crop window catches the image if they overlap even slightly.
-MIN_VISIBLE = 0.01
 
 # Annotation strokes are stored in original image pixels (ticket 08): one
 # pixel up to 3% of the source image's short edge, defaulting to 1%. Legacy
@@ -118,42 +116,12 @@ def transformed_bounds(edit: ImageEditState) -> tuple[float, float, float, float
     return min_x, min_y, max_x - min_x, max_y - min_y
 
 
-def clamp_translation(edit: ImageEditState) -> tuple[float, float]:
-    """Keep the image from leaving the crop window entirely.
-
-    The image may partly leave the window so transparent corners show, but a
-    little overlap always remains. Moving the image is additive on the plane
-    bounds, so a per-axis box is exact.
-    """
-
-    origin_x, origin_y, origin_width, origin_height = transformed_bounds(
-        edit.model_copy(
-            update={"translate": edit.translate.model_copy(update={"x": 0.0, "y": 0.0})}
-        )
-    )
-    crop = edit.crop
-    visible = min(
-        MIN_VISIBLE,
-        crop.width / 2,
-        crop.height / 2,
-        origin_width / 2,
-        origin_height / 2,
-    )
-    min_x = crop.x - (origin_x + origin_width) + visible
-    max_x = crop.x + crop.width - origin_x - visible
-    min_y = crop.y - (origin_y + origin_height) + visible
-    max_y = crop.y + crop.height - origin_y - visible
-    t_x = min(max(edit.translate.x, min_x), max_x) if min_x <= max_x else (min_x + max_x) / 2
-    t_y = min(max(edit.translate.y, min_y), max_y) if min_y <= max_y else (min_y + max_y) / 2
-    return _round(t_x), _round(t_y)
-
-
 def _image_bounds(edit: ImageEditState) -> tuple[float, float, float, float]:
-    """Transformed footprint before pan.
+    """Transformed footprint before pan, the single source of crop bounds.
 
-    Rotation and scale move the footprint; translation only shifts it. Crop
-    constraints use the un-panned footprint so panning the image never drags
-    the crop window along with it.
+    Rotation and scale move the footprint; translation only shifts it. The
+    crop is first clamped into this un-panned footprint, then `clamp_translation`
+    places the footprint so the crop stays entirely inside it.
     """
 
     return transformed_bounds(
@@ -163,8 +131,31 @@ def _image_bounds(edit: ImageEditState) -> tuple[float, float, float, float]:
     )
 
 
+def clamp_translation(edit: ImageEditState) -> tuple[float, float]:
+    """Place the image so the crop window stays inside its transformed bounds.
+
+    Panning may move the image within the window, but never so far that part of
+    the crop falls outside the image's axis-aligned bounds. Moving the image is
+    additive on the plane, so a per-axis interval is exact.
+    """
+
+    origin_x, origin_y, origin_width, origin_height = _image_bounds(edit)
+    crop = edit.crop
+    min_x = crop.x + crop.width - (origin_x + origin_width)
+    max_x = crop.x - origin_x
+    min_y = crop.y + crop.height - (origin_y + origin_height)
+    max_y = crop.y - origin_y
+    t_x = min(max(edit.translate.x, min_x), max_x) if min_x <= max_x else (min_x + max_x) / 2
+    t_y = min(max(edit.translate.y, min_y), max_y) if min_y <= max_y else (min_y + max_y) / 2
+    return _round(t_x), _round(t_y)
+
+
 def _clamp_crop_to_bounds(edit: ImageEditState) -> ImageEditState:
-    """Round the crop and pull it inside the transformed image bounds."""
+    """Round the crop and pull it inside the un-panned image footprint.
+
+    Translation is handled separately: `clamp_translation` then places that
+    footprint so the same crop stays inside the translated bounds too.
+    """
 
     bounds_x, bounds_y, bounds_width, bounds_height = _image_bounds(edit)
     bounds_width = max(bounds_width, MIN_SIZE)
@@ -219,10 +210,9 @@ def normalize_image_edit(edit: ImageEditState) -> ImageEditState:
     )
     with_crop = _clamp_crop_to_bounds(normalized)
     t_x, t_y = clamp_translation(with_crop)
-    translated = with_crop.model_copy(
+    return with_crop.model_copy(
         update={"translate": with_crop.translate.model_copy(update={"x": t_x, "y": t_y})}
     )
-    return _clamp_crop_to_bounds(translated)
 
 
 MAX_ANNOTATIONS = 200
