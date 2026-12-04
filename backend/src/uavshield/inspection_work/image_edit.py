@@ -1,19 +1,19 @@
-"""Geometry and normalization for per-usage image edit state (ticket 18).
+"""Geometry and normalization for per-usage image edit state (ticket 18/07).
 
 The edit state lives in the original image pixel coordinate system. The
 image content transform is
 
-    T(p) = c + t + s * R(theta) * (p - c)
+    T(p) = c + t + s * R(theta) * F * (p - c)
 
-where c is the image center, s the scale, theta the rotation in degrees and
-t the translation. The crop window is an axis-aligned rectangle of the same
-plane; the rendered result is that window showing the transformed content.
-To never show blank edges, T(image) must cover the crop window, which gives
-a closed-form minimum scale and a bounded feasible translation:
+where c is the image center, s the scale, theta the rotation in degrees, t
+the translation and F = diag(flip_x, flip_y). The crop window is an
+axis-aligned rectangle of the same plane; the rendered result is that window
+showing the transformed content.
 
-    v = R(-theta) * (q - c - t)          for every crop corner q
-    coverage  <=>  |v.x| / s <= W/2 and |v.y| / s <= H/2
-    minScale  =  max over corners of max(2|v.x|/W, 2|v.y|/H)
+Since ticket 07 the transformed image no longer has to cover the crop: a
+rotated image may leave transparent corners. The crop only has to stay inside
+the axis-aligned bounds of the transformed image, and the image has to keep
+overlapping the crop so it cannot be panned completely out of sight.
 
 Both the backend (this module) and the frontend projection keep the same
 rules, so a state normalized here renders identically in the editor.
@@ -33,6 +33,20 @@ PRECISION = 4
 # Sizes are floored here so rounding can never store a non-positive size.
 MIN_SIZE = 0.0001
 
+# Smallest crop the mouse gestures may produce, in plane pixels.
+MIN_CROP = 1.0
+
+# Zoom limits of the editor wheel.
+MIN_SCALE = 0.01
+MAX_SCALE = 12.0
+
+# The crop window catches the image if they overlap even slightly.
+MIN_VISIBLE = 0.01
+
+
+def _round(value: float) -> float:
+    return round(value, PRECISION)
+
 
 def wrap_rotation(degrees: float) -> float:
     """Wrap an angle into (-180, 180]."""
@@ -43,120 +57,121 @@ def wrap_rotation(degrees: float) -> float:
     return round(wrapped - 180.0, PRECISION)
 
 
-def _corners(edit: ImageEditState) -> list[tuple[float, float]]:
-    crop = edit.crop
-    return [
-        (crop.x, crop.y),
-        (crop.x + crop.width, crop.y),
-        (crop.x, crop.y + crop.height),
-        (crop.x + crop.width, crop.y + crop.height),
-    ]
-
-
-def min_scale(edit: ImageEditState) -> float:
-    """Smallest content scale whose transformed image covers the crop window.
-
-    Depends on rotation, translation and crop; independent of the current
-    scale, so callers can always raise ``scale`` to this value.
-    """
-
-    width = edit.source_width
-    height = edit.source_height
-    center_x = width / 2
-    center_y = height / 2
+def _transformed_point(edit: ImageEditState, x: float, y: float) -> tuple[float, float]:
+    center_x = edit.source_width / 2
+    center_y = edit.source_height / 2
     theta = math.radians(edit.rotation)
     cos_t = math.cos(theta)
     sin_t = math.sin(theta)
-    needed = 0.0
-    for corner_x, corner_y in _corners(edit):
-        delta_x = corner_x - center_x - edit.translate.x
-        delta_y = corner_y - center_y - edit.translate.y
-        # R(-theta) * delta
-        v_x = delta_x * cos_t + delta_y * sin_t
-        v_y = -delta_x * sin_t + delta_y * cos_t
-        needed = max(needed, 2.0 * abs(v_x) / width, 2.0 * abs(v_y) / height)
-    return needed
+    dx = (x - center_x) * (-1.0 if edit.flip_x else 1.0)
+    dy = (y - center_y) * (-1.0 if edit.flip_y else 1.0)
+    return (
+        center_x + edit.translate.x + edit.scale * (dx * cos_t - dy * sin_t),
+        center_y + edit.translate.y + edit.scale * (dx * sin_t + dy * cos_t),
+    )
+
+
+def transformed_bounds(edit: ImageEditState) -> tuple[float, float, float, float]:
+    """Axis-aligned bounds (x, y, width, height) of the transformed image."""
+
+    corners = [
+        _transformed_point(edit, 0.0, 0.0),
+        _transformed_point(edit, float(edit.source_width), 0.0),
+        _transformed_point(edit, float(edit.source_width), float(edit.source_height)),
+        _transformed_point(edit, 0.0, float(edit.source_height)),
+    ]
+    xs = [x for x, _ in corners]
+    ys = [y for _, y in corners]
+    min_x = min(xs)
+    max_x = max(xs)
+    min_y = min(ys)
+    max_y = max(ys)
+    return min_x, min_y, max_x - min_x, max_y - min_y
 
 
 def clamp_translation(edit: ImageEditState) -> tuple[float, float]:
-    """Keep the translation inside the feasible box of the current scale.
+    """Keep the image from leaving the crop window entirely.
 
-    Feasible translations form a rotated box: in the b = R(-theta)*t frame
-    each crop corner bounds one axis, so clamping per axis is exact.
+    The image may partly leave the window so transparent corners show, but a
+    little overlap always remains. Moving the image is additive on the plane
+    bounds, so a per-axis box is exact.
     """
 
-    width = edit.source_width
-    height = edit.source_height
-    center_x = width / 2
-    center_y = height / 2
-    theta = math.radians(edit.rotation)
-    cos_t = math.cos(theta)
-    sin_t = math.sin(theta)
+    origin_x, origin_y, origin_width, origin_height = transformed_bounds(
+        edit.model_copy(
+            update={"translate": edit.translate.model_copy(update={"x": 0.0, "y": 0.0})}
+        )
+    )
+    crop = edit.crop
+    visible = min(
+        MIN_VISIBLE,
+        crop.width / 2,
+        crop.height / 2,
+        origin_width / 2,
+        origin_height / 2,
+    )
+    min_x = crop.x - (origin_x + origin_width) + visible
+    max_x = crop.x + crop.width - origin_x - visible
+    min_y = crop.y - (origin_y + origin_height) + visible
+    max_y = crop.y + crop.height - origin_y - visible
+    t_x = min(max(edit.translate.x, min_x), max_x) if min_x <= max_x else (min_x + max_x) / 2
+    t_y = min(max(edit.translate.y, min_y), max_y) if min_y <= max_y else (min_y + max_y) / 2
+    return _round(t_x), _round(t_y)
 
-    min_a_x = math.inf
-    max_a_x = -math.inf
-    min_a_y = math.inf
-    max_a_y = -math.inf
-    for corner_x, corner_y in _corners(edit):
-        delta_x = corner_x - center_x
-        delta_y = corner_y - center_y
-        a_x = delta_x * cos_t + delta_y * sin_t
-        a_y = -delta_x * sin_t + delta_y * cos_t
-        min_a_x = min(min_a_x, a_x)
-        max_a_x = max(max_a_x, a_x)
-        min_a_y = min(min_a_y, a_y)
-        max_a_y = max(max_a_y, a_y)
 
-    b_x = edit.translate.x * cos_t + edit.translate.y * sin_t
-    b_y = -edit.translate.x * sin_t + edit.translate.y * cos_t
-    half_w = edit.scale * width / 2
-    half_h = edit.scale * height / 2
-    low_x = max_a_x - half_w
-    high_x = min_a_x + half_w
-    low_y = max_a_y - half_h
-    high_y = min_a_y + half_h
-    # An empty box means the scale itself is too small; min_scale fixes that
-    # first, so this only runs for already covered states.
-    if low_x <= high_x:
-        b_x = min(max(b_x, low_x), high_x)
-    if low_y <= high_y:
-        b_y = min(max(b_y, low_y), high_y)
-    # Inverse of b = R(-theta) * t is t = R(theta) * b.
-    t_x = b_x * cos_t - b_y * sin_t
-    t_y = b_x * sin_t + b_y * cos_t
-    return round(t_x, PRECISION), round(t_y, PRECISION)
+def _image_bounds(edit: ImageEditState) -> tuple[float, float, float, float]:
+    """Transformed footprint before pan.
+
+    Rotation and scale move the footprint; translation only shifts it. Crop
+    constraints use the un-panned footprint so panning the image never drags
+    the crop window along with it.
+    """
+
+    return transformed_bounds(
+        edit.model_copy(
+            update={"translate": edit.translate.model_copy(update={"x": 0.0, "y": 0.0})}
+        )
+    )
+
+
+def _clamp_crop_to_bounds(edit: ImageEditState) -> ImageEditState:
+    """Round the crop and pull it inside the transformed image bounds."""
+
+    bounds_x, bounds_y, bounds_width, bounds_height = _image_bounds(edit)
+    bounds_width = max(bounds_width, MIN_SIZE)
+    bounds_height = max(bounds_height, MIN_SIZE)
+    width = min(max(edit.crop.width, min(MIN_CROP, bounds_width)), bounds_width)
+    height = min(max(edit.crop.height, min(MIN_CROP, bounds_height)), bounds_height)
+    width = max(_round(width), MIN_SIZE)
+    height = max(_round(height), MIN_SIZE)
+    x = min(max(edit.crop.x, bounds_x), bounds_x + bounds_width - width)
+    y = min(max(edit.crop.y, bounds_y), bounds_y + bounds_height - height)
+    return edit.model_copy(
+        update={
+            "crop": edit.crop.model_copy(
+                update={"x": _round(x), "y": _round(y), "width": width, "height": height}
+            )
+        }
+    )
 
 
 def normalize_image_edit(edit: ImageEditState) -> ImageEditState:
     """Bring one edit state into its canonical stored form.
 
-    Normalization clamps the crop into the source bounds, wraps the rotation
-    into (-180, 180], raises the scale to the minimum that still covers the
-    crop after that rotation, and rounds geometry so round trips are stable.
-    Sizes are floored at a tiny epsilon so rounding can never store a
-    non-positive size that would fail to reload.
+    Normalization wraps the rotation into (-180, 180], clamps the crop into
+    the transformed image bounds, keeps the image overlapping the crop and
+    rounds geometry so round trips are stable. The scale is never raised to
+    cover the crop anymore: transparent corners are part of the design.
     """
 
-    crop = edit.crop
-    width = float(edit.source_width)
-    height = float(edit.source_height)
-    crop_width = max(min(crop.width, width), MIN_SIZE)
-    crop_height = max(min(crop.height, height), MIN_SIZE)
-    crop_x = min(max(crop.x, 0.0), width - crop_width)
-    crop_y = min(max(crop.y, 0.0), height - crop_height)
     normalized = edit.model_copy(
         update={
-            "crop": edit.crop.model_copy(
-                update={
-                    "x": round(crop_x, PRECISION),
-                    "y": round(crop_y, PRECISION),
-                    "width": max(round(crop_width, PRECISION), MIN_SIZE),
-                    "height": max(round(crop_height, PRECISION), MIN_SIZE),
-                }
-            ),
+            "crop": edit.crop.model_copy(update={"width": max(edit.crop.width, MIN_SIZE)}),
             "rotation": wrap_rotation(edit.rotation),
-            "scale": edit.scale,
-            "translate": edit.translate,
+            "scale": _round(min(max(edit.scale, MIN_SCALE), MAX_SCALE)),
+            "translate": edit.translate.model_copy(
+                update={"x": _round(edit.translate.x), "y": _round(edit.translate.y)}
+            ),
             "annotations": [
                 annotation.model_copy(
                     update={
@@ -172,15 +187,12 @@ def normalize_image_edit(edit: ImageEditState) -> ImageEditState:
             ],
         }
     )
-    # Clamping first keeps the user's pan when the scale already covers the
-    # window; raising the scale afterwards only runs when it is too small.
-    t_x, t_y = clamp_translation(normalized)
-    normalized = normalized.model_copy(
-        update={"translate": normalized.translate.model_copy(update={"x": t_x, "y": t_y})}
+    with_crop = _clamp_crop_to_bounds(normalized)
+    t_x, t_y = clamp_translation(with_crop)
+    translated = with_crop.model_copy(
+        update={"translate": with_crop.translate.model_copy(update={"x": t_x, "y": t_y})}
     )
-    return normalized.model_copy(
-        update={"scale": round(max(normalized.scale, min_scale(normalized)), PRECISION)}
-    )
+    return _clamp_crop_to_bounds(translated)
 
 
 MAX_ANNOTATIONS = 200
