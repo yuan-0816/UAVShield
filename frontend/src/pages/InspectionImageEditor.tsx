@@ -5,6 +5,7 @@
 import {
   BorderOutlined,
   CloseOutlined,
+  DeleteOutlined,
   RedoOutlined,
   ReloadOutlined,
   RotateLeftOutlined,
@@ -24,17 +25,18 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { ImageEditAnnotation, ImageEditState } from "../api/inspectionWork";
+import type { ImageEditState } from "../api/inspectionWork";
 import {
+  ANNOTATION_HANDLES,
   CROP_HANDLES,
   MAX_ANNOTATIONS,
+  addAnnotationFromPlaneRect,
   annotationPlaneRect,
-  annotationStrokeWidth,
-  annotationSvgRect,
   appliedView,
   clampCropToBounds,
   contentSvgTransform,
   cropModeView,
+  defaultAnnotationLineWidth,
   defaultEditState,
   dragAnnotationMove,
   dragAnnotationResize,
@@ -43,14 +45,17 @@ import {
   dragPan,
   fitCropToAspect,
   flipAxis,
+  maxAnnotationLineWidth,
   normalizeEditState,
   planeToContent,
   resetTransform,
+  rotateAnnotationBy,
   rotateBy,
   toEditState,
   transformedBounds,
   visibleAnnotations,
   zoomAround,
+  type AnnotationHandle,
   type CropHandle,
   type EditPoint,
   type EditRect,
@@ -75,25 +80,42 @@ import "./InspectionImageEditor.css";
 /** jsdom and the first paint before ResizeObserver runs use this fallback. */
 const FALLBACK_STAGE = { width: 900, height: 520 };
 const HISTORY_LIMIT = 100;
-const DEFAULT_COLOR = "#ff0000";
-const DEFAULT_LINE_WIDTH: ImageEditAnnotation["line_width"] = "medium";
+const DEFAULT_COLOR = "#ff3b30";
+const SWATCH_COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#007aff", "#1c1c1e"];
+const ROTATION_HANDLE_GAP = 26;
+/** A drag shorter than this many plane pixels is a click, not a rectangle. */
+const MIN_DRAW_PLANE = 1;
 
 const ASPECT_KEYS = ["free", "source", "1:1", "4:3", "3:4", "16:9", "9:16"] as const;
 type AspectKey = (typeof ASPECT_KEYS)[number];
 
 export type ImageEditorSaveState = "unsaved" | "saving" | "saved" | "failed";
 
-type EditorMode = "select" | "crop";
+type EditorMode = "select" | "crop" | "rect";
+
+type GestureKind =
+  | "crop-pan"
+  | "crop-move"
+  | "crop-resize"
+  | "annotation-move"
+  | "annotation-resize"
+  | "annotation-rotate"
+  | "draw";
 
 type Gesture = {
-  kind: "crop-pan" | "crop-move" | "crop-resize" | "annotation-move" | "annotation-resize";
+  kind: GestureKind;
   handle: CropHandle | null;
-  corner: "nw" | "ne" | "sw" | "se" | null;
   annotationId: string | null;
   startX: number;
   startY: number;
   /** Plane units per screen pixel, fixed for the whole gesture. */
   factor: number;
+  /** Pointer position on the plane when the gesture started. */
+  startPlane: EditPoint;
+  /** Plane angle from the annotation centre, for the rotation handle. */
+  startAngle: number;
+  /** Minimum drawn size before the gesture counts as a click. */
+  minPlane: number;
   base: EditState;
   latest: EditState;
 };
@@ -212,6 +234,8 @@ export function InspectionImageEditor({
   const wheelBaseRef = useRef<EditState | null>(null);
   const wheelTimerRef = useRef<number | null>(null);
   const rotationBaseRef = useRef<EditState | null>(null);
+  const strokeBaseRef = useRef<EditState | null>(null);
+  const colorBaseRef = useRef<EditState | null>(null);
   const keyboardRef = useRef({
     undo: () => {},
     redo: () => {},
@@ -472,18 +496,21 @@ export function InspectionImageEditor({
     const view = currentView();
     const scale = viewportScale(view);
     const factor = 1 / Math.max(scale, 1e-6);
+    const startPlane = clientToPlane(event.clientX, event.clientY, view, scale);
     const baseState: EditState = base;
 
-    function start(kind: Gesture["kind"], extra: Partial<Gesture> = {}): void {
+    function start(kind: GestureKind, extra: Partial<Gesture> = {}): void {
       event.preventDefault();
       gestureRef.current = {
         kind,
         handle: null,
-        corner: null,
         annotationId: null,
         startX: event.clientX,
         startY: event.clientY,
         factor,
+        startPlane,
+        startAngle: 0,
+        minPlane: MIN_DRAW_PLANE,
         base: baseState,
         latest: baseState,
         ...extra,
@@ -514,15 +541,40 @@ export function InspectionImageEditor({
       return;
     }
     if (annotationId !== null && drag === "annotation-resize") {
-      const corner = (target?.getAttribute("data-corner") ?? "se") as Gesture["corner"];
+      const handle = (target?.getAttribute("data-handle") ?? "se") as AnnotationHandle;
       setSelectedId(annotationId);
-      start("annotation-resize", { annotationId, corner });
+      start("annotation-resize", { annotationId, handle });
       return;
     }
+    if (annotationId !== null && drag === "annotation-rotate") {
+      const annotation = base.annotations.find((entry) => entry.annotation_id === annotationId);
+      if (annotation === undefined) {
+        return;
+      }
+      const plane = annotationPlaneRect(base, annotation);
+      const startAngle = Math.atan2(startPlane.y - plane.cy, startPlane.x - plane.cx);
+      setSelectedId(annotationId);
+      start("annotation-rotate", { annotationId, startAngle });
+      return;
+    }
+
+    if (modeRef.current === "rect" && base.annotations.length < MAX_ANNOTATIONS) {
+      const source = planeToContent(base, startPlane);
+      const inside =
+        source.x >= 0 &&
+        source.x <= base.source_width &&
+        source.y >= 0 &&
+        source.y <= base.source_height;
+      if (inside) {
+        start("draw", { annotationId: nextAnnotationId() });
+        return;
+      }
+    }
+
     setSelectedId(null);
   }
 
-  function applyGesture(gesture: Gesture, dx: number, dy: number): EditState {
+  function applyGesture(gesture: Gesture, dx: number, dy: number, altKey: boolean): EditState {
     switch (gesture.kind) {
       case "crop-pan":
         return dragPan(gesture.base, dx, dy);
@@ -542,10 +594,47 @@ export function InspectionImageEditor({
         return dragAnnotationResize(
           gesture.base,
           gesture.annotationId ?? "",
-          gesture.corner ?? "se",
+          gesture.handle ?? "se",
           dx,
           dy,
         );
+      case "annotation-rotate": {
+        const annotationId = gesture.annotationId ?? "";
+        const annotation = gesture.base.annotations.find(
+          (entry) => entry.annotation_id === annotationId,
+        );
+        if (annotation === undefined) {
+          return gesture.base;
+        }
+        const plane = annotationPlaneRect(gesture.base, annotation);
+        const point = {
+          x: gesture.startPlane.x + dx,
+          y: gesture.startPlane.y + dy,
+        };
+        const angle = Math.atan2(point.y - plane.cy, point.x - plane.cx);
+        const delta = ((angle - gesture.startAngle) * 180) / Math.PI;
+        return rotateAnnotationBy(gesture.base, annotationId, delta, !altKey);
+      }
+      case "draw": {
+        const annotationId = gesture.annotationId ?? "";
+        const current = {
+          x: gesture.startPlane.x + dx,
+          y: gesture.startPlane.y + dy,
+        };
+        const rect: EditRect = {
+          x: Math.min(gesture.startPlane.x, current.x),
+          y: Math.min(gesture.startPlane.y, current.y),
+          width: Math.abs(current.x - gesture.startPlane.x),
+          height: Math.abs(current.y - gesture.startPlane.y),
+        };
+        return addAnnotationFromPlaneRect(
+          gesture.base,
+          annotationId,
+          rect,
+          DEFAULT_COLOR,
+          defaultAnnotationLineWidth(gesture.base),
+        );
+      }
     }
   }
 
@@ -560,7 +649,7 @@ export function InspectionImageEditor({
       }
       const dx = (event.clientX - gesture.startX) * gesture.factor;
       const dy = (event.clientY - gesture.startY) * gesture.factor;
-      const next = normalizeEditState(applyGesture(gesture, dx, dy));
+      const next = normalizeEditState(applyGesture(gesture, dx, dy, event.altKey));
       gesture.latest = next;
       setEdit(next);
     }
@@ -569,6 +658,25 @@ export function InspectionImageEditor({
       gestureRef.current = null;
       setGestureActive(false);
       if (gesture === null) {
+        return;
+      }
+      if (gesture.kind === "draw") {
+        const annotationId = gesture.annotationId ?? "";
+        const annotation = gesture.latest.annotations.find(
+          (entry) => entry.annotation_id === annotationId,
+        );
+        if (annotation === undefined) {
+          return;
+        }
+        const plane = annotationPlaneRect(gesture.latest, annotation);
+        if (plane.width < gesture.minPlane || plane.height < gesture.minPlane) {
+          // A click on empty space is not a rectangle: drop the stub and
+          // leave the previous selection/deselection as it was.
+          setEdit(gesture.base);
+          return;
+        }
+        setSelectedId(annotationId);
+        commitState(gesture.latest, gesture.base);
         return;
       }
       commitState(gesture.latest, gesture.base);
@@ -692,27 +800,64 @@ export function InspectionImageEditor({
     commitState(resetTransform(base), base);
   }
 
-  function addAnnotation(): void {
+  function patchAnnotation(
+    state: EditState,
+    annotationId: string,
+    patch: { color?: string; line_width?: number },
+  ): EditState {
+    return {
+      ...state,
+      annotations: state.annotations.map((entry) =>
+        entry.annotation_id === annotationId ? { ...entry, ...patch } : entry,
+      ),
+    };
+  }
+
+  function changeSelectedColor(color: string): void {
     const base = editRef.current;
-    if (base === null || base.annotations.length >= MAX_ANNOTATIONS) {
+    const id = selectedIdRef.current;
+    if (base === null || id === null) {
       return;
     }
-    const center = planeToContent(base, {
-      x: base.crop.x + base.crop.width / 2,
-      y: base.crop.y + base.crop.height / 2,
-    });
-    const annotation: ImageEditAnnotation = {
-      annotation_id: nextAnnotationId(),
-      cx: center.x,
-      cy: center.y,
-      width: (base.crop.width * 0.25) / base.scale,
-      height: (base.crop.height * 0.25) / base.scale,
-      rotation: 0,
-      color: DEFAULT_COLOR,
-      line_width: DEFAULT_LINE_WIDTH,
-    };
-    commitState({ ...base, annotations: [...base.annotations, annotation] }, base);
-    setSelectedId(annotation.annotation_id);
+    commitState(patchAnnotation(base, id, { color }), base);
+  }
+
+  function previewSelectedColor(color: string): void {
+    const base = colorBaseRef.current ?? editRef.current;
+    const id = selectedIdRef.current;
+    if (base === null || id === null) {
+      return;
+    }
+    colorBaseRef.current = base;
+    setEdit(normalizeEditState(patchAnnotation(base, id, { color })));
+  }
+
+  function commitSelectedColor(): void {
+    const base = colorBaseRef.current;
+    colorBaseRef.current = null;
+    const current = editRef.current;
+    if (base !== null && current !== null) {
+      commitState(current, base);
+    }
+  }
+
+  function previewSelectedStroke(value: number): void {
+    const base = strokeBaseRef.current ?? editRef.current;
+    const id = selectedIdRef.current;
+    if (base === null || id === null) {
+      return;
+    }
+    strokeBaseRef.current = base;
+    setEdit(normalizeEditState(patchAnnotation(base, id, { line_width: value })));
+  }
+
+  function commitSelectedStroke(): void {
+    const base = strokeBaseRef.current;
+    strokeBaseRef.current = null;
+    const current = editRef.current;
+    if (base !== null && current !== null) {
+      commitState(current, base);
+    }
   }
 
   async function requestClose(): Promise<void> {
@@ -825,11 +970,68 @@ export function InspectionImageEditor({
         </div>
       );
     }
+    const selected =
+      edit.annotations.find((annotation) => annotation.annotation_id === selectedId) ?? null;
+    if (selected !== null) {
+      const maxStroke = maxAnnotationLineWidth(edit);
+      return (
+        <div className="image-editor-propertybar">
+          <span className="image-editor-property-label">
+            {t("inspectionWork.imageEditor.annotation")}
+          </span>
+          <div className="image-editor-swatches">
+            {SWATCH_COLORS.map((color) => (
+              <button
+                key={color}
+                type="button"
+                className={`image-editor-swatch${
+                  selected.color === color ? " image-editor-swatch--active" : ""
+                }`}
+                style={{ background: color }}
+                aria-label={t("inspectionWork.imageEditor.colorSwatch", { color })}
+                onClick={() => changeSelectedColor(color)}
+              />
+            ))}
+            <input
+              className="image-editor-color-input"
+              type="color"
+              aria-label={t("inspectionWork.imageEditor.customColor")}
+              value={selected.color}
+              onChange={(event) => previewSelectedColor(event.target.value)}
+              onBlur={commitSelectedColor}
+            />
+          </div>
+          <span className="image-editor-property-divider" />
+          <span className="image-editor-property-label">
+            {t("inspectionWork.imageEditor.annotationLineWidth")}
+          </span>
+          <Slider
+            className="image-editor-stroke-slider"
+            min={1}
+            max={maxStroke}
+            step={1}
+            value={Math.min(maxStroke, Math.round(selected.line_width))}
+            ariaLabelForHandle={t("inspectionWork.imageEditor.annotationLineWidth")}
+            tooltip={{ formatter: (value) => `${value} px` }}
+            onChange={previewSelectedStroke}
+            onChangeComplete={commitSelectedStroke}
+          />
+          <span className="image-editor-stroke-value">{Math.round(selected.line_width)} px</span>
+          <span className="image-editor-toolbar__spacer" />
+          {toolButton(t("inspectionWork.imageEditor.deleteAnnotation"), <DeleteOutlined />, {
+            danger: true,
+            onClick: deleteSelected,
+          })}
+        </div>
+      );
+    }
     return (
       <div className="image-editor-context-hint">
         {outOfCrop > 0
           ? t("inspectionWork.imageEditor.outOfCrop", { count: outOfCrop })
-          : t("inspectionWork.imageEditor.selectHint")}
+          : mode === "rect"
+            ? t("inspectionWork.imageEditor.drawHint")
+            : t("inspectionWork.imageEditor.selectHint")}
       </div>
     );
   })();
@@ -853,29 +1055,43 @@ export function InspectionImageEditor({
     const selected =
       edit.annotations.find((annotation) => annotation.annotation_id === selectedId) ?? null;
     const selectedPlane = selected === null ? null : annotationPlaneRect(edit, selected);
-    const interactive = mode === "select";
+    const interactive = mode !== "crop";
+    // In the applied view only annotations touching the crop are drawn; the
+    // rest stay stored and are counted in the context bar. Crop mode shows the
+    // whole image, so every annotation is visible there (faint and inert).
+    const rendered = mode === "crop" ? edit.annotations : visibleAnnotations(edit);
     const handles =
       selectedPlane === null || !interactive
         ? []
-        : (
-            [
-              ["nw", -1, -1],
-              ["ne", 1, -1],
-              ["sw", -1, 1],
-              ["se", 1, 1],
-            ] as const
-          ).map(([corner, sx, sy]) => {
+        : ANNOTATION_HANDLES.map(([handle, sx, sy]) => {
             const offset = rotatedOffset(
               selectedPlane.rotation,
               (sx * selectedPlane.width) / 2,
               (sy * selectedPlane.height) / 2,
             );
             return {
-              corner,
+              handle,
               x: selectedPlane.cx + offset.x,
               y: selectedPlane.cy + offset.y,
             };
           });
+    const rotationHandle =
+      selectedPlane === null || !interactive
+        ? null
+        : (() => {
+            const top = rotatedOffset(selectedPlane.rotation, 0, -selectedPlane.height / 2);
+            const knob = rotatedOffset(
+              selectedPlane.rotation,
+              0,
+              -selectedPlane.height / 2 - ROTATION_HANDLE_GAP * unit,
+            );
+            return {
+              stemX: selectedPlane.cx + top.x,
+              stemY: selectedPlane.cy + top.y,
+              x: selectedPlane.cx + knob.x,
+              y: selectedPlane.cy + knob.y,
+            };
+          })();
 
     return (
       <svg
@@ -925,13 +1141,17 @@ export function InspectionImageEditor({
             pointerEvents="none"
           />
           <g clipPath={`url(#${clipId})`}>
-            {edit.annotations.map((annotation) => (
+            {rendered.map((annotation) => (
               <rect
                 key={annotation.annotation_id}
-                {...annotationSvgRect(edit, annotation)}
+                x={annotation.cx - annotation.width / 2}
+                y={annotation.cy - annotation.height / 2}
+                width={annotation.width}
+                height={annotation.height}
+                transform={`rotate(${annotation.rotation} ${annotation.cx} ${annotation.cy})`}
                 fill="transparent"
                 stroke={annotation.color}
-                strokeWidth={annotationStrokeWidth(edit, annotation.line_width)}
+                strokeWidth={annotation.line_width}
                 strokeOpacity={mode === "crop" ? 0.28 : 1}
                 pointerEvents={interactive ? "all" : "none"}
                 data-drag={interactive ? "annotation-move" : undefined}
@@ -954,9 +1174,32 @@ export function InspectionImageEditor({
               strokeDasharray={`${5 * unit} ${4 * unit}`}
               pointerEvents="none"
             />
+            {rotationHandle !== null && (
+              <>
+                <line
+                  x1={rotationHandle.stemX}
+                  y1={rotationHandle.stemY}
+                  x2={rotationHandle.x}
+                  y2={rotationHandle.y}
+                  stroke="#0969da"
+                  strokeWidth={strokeUnit}
+                  pointerEvents="none"
+                />
+                <circle
+                  cx={rotationHandle.x}
+                  cy={rotationHandle.y}
+                  r={5 * unit}
+                  fill="#ffffff"
+                  stroke="#0969da"
+                  strokeWidth={strokeUnit}
+                  data-drag="annotation-rotate"
+                  data-annotation-id={selected?.annotation_id}
+                />
+              </>
+            )}
             {handles.map((handle) => (
               <rect
-                key={handle.corner}
+                key={handle.handle}
                 x={handle.x - handleSize / 2}
                 y={handle.y - handleSize / 2}
                 width={handleSize}
@@ -965,7 +1208,7 @@ export function InspectionImageEditor({
                 stroke="#0969da"
                 strokeWidth={strokeUnit}
                 data-drag="annotation-resize"
-                data-corner={handle.corner}
+                data-handle={handle.handle}
                 data-annotation-id={selected?.annotation_id}
               />
             ))}
@@ -1114,9 +1357,10 @@ export function InspectionImageEditor({
             active: mode === "crop",
             onClick: () => changeMode("crop"),
           })}
-          {toolButton(t("inspectionWork.imageEditor.addAnnotation"), <BorderOutlined />, {
+          {toolButton(t("inspectionWork.imageEditor.rectTool"), <BorderOutlined />, {
+            active: mode === "rect",
             disabled: edit === null || edit.annotations.length >= MAX_ANNOTATIONS,
-            onClick: addAnnotation,
+            onClick: () => changeMode("rect"),
           })}
           <span className="image-editor-toolbar__divider" />
           {toolButton(t("inspectionWork.imageEditor.undo"), <UndoOutlined />, {
