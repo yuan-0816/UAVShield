@@ -220,7 +220,7 @@ Status: ready-for-agent
 ## Further Notes
 
 - 原型掛在 `?prototype=image-editor` 開發路由，使用假資料與可上傳的測試圖；已在 2026-12-04 由使用者試用確認。
-- 原型四點回饋已修正：移除裁切暗色遮罩、固定脈絡列避免舞台跳動、標註旋轉 45 度磁吸、翻轉與裁切統一 transform。原型保留在分支 `ticket/01-editor-prototype`（commit `1f77f1d`），不併入 `main`。
+- 原型四點回饋已修正：移除裁切暗色遮罩、固定脈絡列避免舞台跳動、標註旋轉 45 度磁吸、翻轉與裁切統一 transform。原型保留在分支 `ticket/01-editor-prototype`（commit `1f77f1d`），不併入 `main`；正式實作以原型為行為基準，版面、工具列、手勢與磁吸都要一致。
 - 使用者提供的兩張測試照片是對話附件，沒有落成檔案；原型內建範例圖並支援上傳。
 - 決策來源：2026-12-04 訪談。素材區改版已明確移出本輪。
 - 圖片管線的決策另見 `docs/adr/0037-generate-display-copies-and-thumbnails-at-upload.md`。

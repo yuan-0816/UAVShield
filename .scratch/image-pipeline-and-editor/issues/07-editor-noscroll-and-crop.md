@@ -17,3 +17,7 @@
 - [ ] 既有標註仍可顯示、選取、移動、縮放與刪除；新增標註暫時由工具列按鈕在中央建立，下一票改成拖曳繪製。
 - [ ] 復原、重做、Delete、Esc 與關閉時自動儲存維持可用。
 - [ ] 測試涵蓋：無卷軸、模式切換不改變舞台尺寸、裁切把手、裁切界線、透明留白、翻轉後裁切範圍一致。
+
+## Comments
+
+2026-12-04：設計必須與原型一致。參考分支 `ticket/01-editor-prototype`（commit `1f77f1d`）的 `ImageEditorPrototype`，可用 `git show ticket/01-editor-prototype:frontend/src/pages/ImageEditorPrototype.tsx` 閱讀。版面、工具列圖示與懸停名稱、固定脈絡列、裁切手勢、透明留白與棋盤格都要相同；程式碼重寫成正式元件並補 i18n 與測試，不直接搬用原型。
