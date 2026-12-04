@@ -581,6 +581,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/photos/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Photo Edit */
+        put: operations["save_photo_edit_api_projects_photos_edit_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/declaration/preview": {
         parameters: {
             query?: never;
@@ -3181,6 +3198,23 @@ export interface components {
              */
             deleted: string[];
         };
+        /**
+         * PhotoEditRequest
+         * @description Replace or clear the edit state of one saved project photo slot.
+         */
+        PhotoEditRequest: {
+            /** Path */
+            path: string;
+            /** Slot Id */
+            slot_id: string;
+            edit?: components["schemas"]["ImageEditState"] | null;
+        };
+        /** PhotoEditResponse */
+        PhotoEditResponse: {
+            /** Slot Id */
+            slot_id: string;
+            edit?: components["schemas"]["ImageEditState"] | null;
+        };
         /** PhotoStageRequest */
         PhotoStageRequest: {
             /** Path */
@@ -3455,6 +3489,15 @@ export interface components {
             photo_versions: {
                 [key: string]: {
                     [key: string]: string;
+                };
+            };
+            /**
+             * Photo Edits
+             * @default {}
+             */
+            photo_edits: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["ImageEditState"];
                 };
             };
             /** @default {} */
@@ -6376,6 +6419,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhotoDiscardResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_photo_edit_api_projects_photos_edit_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotoEditRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoEditResponse"];
                 };
             };
             /** @description Not Found */

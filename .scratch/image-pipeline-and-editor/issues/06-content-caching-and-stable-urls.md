@@ -97,6 +97,15 @@ changing after an unrelated save, and the preview not adopting `version-2`.
 - `pnpm build`: passed (existing chunk-size warning only).
 - `pnpm lint`: backend and frontend passed, including Prettier.
 
+After merging `image-pipeline-and-editor` (which now contains ticket 09), the
+same checks were repeated: backend `635 passed in 484.98s`, ruff check and
+format clean, pyright 0 errors, `npx tsc --noEmit` clean, `pnpm build` passed,
+`pnpm lint` passed, and `ProjectWorkspacePhotos`, `ProjectWorkspacePhotoEditor`,
+`ProjectInspectionWorkImageEditor` and `ProjectWorkspacePage` Vitest files each
+passed on their own. Ticket 09's per-slot edit state and its `photo_edits`
+payload were kept unchanged; project photo previews now use the thumbnail
+variant with the per-photo content version.
+
 ### Known limitations
 
 - The version uses modification time plus size, not a content hash. A file

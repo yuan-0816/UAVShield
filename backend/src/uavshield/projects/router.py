@@ -21,6 +21,8 @@ from uavshield.projects.models import (
     DeclarationStageResponse,
     PhotoDiscardRequest,
     PhotoDiscardResponse,
+    PhotoEditRequest,
+    PhotoEditResponse,
     PhotoStageRequest,
     PhotoStageResponse,
     ProjectCreateRequest,
@@ -40,6 +42,8 @@ from uavshield.projects.service import (
     DeclarationUnreadableError,
     DeclarationWriteError,
     PhotoDimensionsTooLargeError,
+    PhotoEditInvalidError,
+    PhotoEditWriteError,
     PhotoNotFoundError,
     PhotoSlotInactiveError,
     PhotoSlotUnknownError,
@@ -424,6 +428,48 @@ def build_projects_router(
             return error_response(404, "project_not_found", "errors.projects.notFound")
         except ProjectCorruptError:
             return error_response(422, "project_corrupt", "errors.projects.corrupt")
+
+    @router.put("/projects/photos/edit", response_model=PhotoEditResponse)
+    def save_photo_edit(request: PhotoEditRequest) -> PhotoEditResponse | JSONResponse:
+        try:
+            return service.save_photo_edit(request)
+        except ProjectPathInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "project_path_invalid",
+                "errors.projects.pathInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectNotFoundError:
+            return error_response(404, "project_not_found", "errors.projects.notFound")
+        except ProjectCorruptError:
+            return error_response(422, "project_corrupt", "errors.projects.corrupt")
+        except PhotoSlotUnknownError as error:
+            return error_response(
+                422,
+                "photo_slot_unknown",
+                "errors.photos.slotUnknown",
+                field_path=f"photos.{error.slot_id}",
+            )
+        except PhotoNotFoundError:
+            return error_response(404, "photo_not_found", "errors.photos.notFound")
+        except PhotoEditInvalidError as error:
+            issues = _issues(error.issues)
+            return error_response(
+                422,
+                "photo_edit_invalid",
+                "errors.photos.editInvalid",
+                field_path=error.issues[0].field_path if error.issues else None,
+                issues=issues,
+            )
+        except ProjectCatalogCorruptError:
+            return error_response(
+                500, "project_information_corrupt", "errors.projectInformation.corrupt"
+            )
+        except PhotoEditWriteError:
+            return error_response(500, "photo_edit_write_failed", "errors.photos.editWriteFailed")
 
     @router.post("/projects/declaration/preview", response_model=DeclarationPreviewResponse)
     def preview_declaration(

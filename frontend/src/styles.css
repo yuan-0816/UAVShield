@@ -854,6 +854,26 @@ body {
   background: #ffffff;
 }
 
+/* 專案基本照片：預覽本身是開啟編輯器的按鈕，不加多餘邊框（票 09）。 */
+.project-photo-preview-button {
+  display: inline-block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
+.project-photo-preview-button:disabled {
+  cursor: default;
+}
+
+.project-photo-preview-button img,
+.project-photo-preview {
+  display: block;
+  max-width: 240px;
+  max-height: 140px;
+}
+
 .project-overview-entries {
   display: flex;
   flex-direction: column;

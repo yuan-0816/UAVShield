@@ -1,18 +1,32 @@
 import { Tag } from "antd";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { ImageEditState } from "../api/inspectionWork";
 import { photoContentUrl } from "../api/projects";
+import {
+  annotationStrokeWidth,
+  annotationSvgRect,
+  contentSvgTransform,
+  toEditState,
+  visibleAnnotations,
+} from "./imageEditState";
 
 export type PhotoPending =
   { kind: "replace"; stagedId: string; fileName: string; previewUrl: string } | { kind: "remove" };
 
 export interface PhotoSlotView {
   slotId: string;
+  groupId: string;
   displayName: string;
   requirement: "required_on_create" | "required_before_report" | "optional";
   isActive: boolean;
   savedFile: string | null;
   contentVersion: string | null;
+  // Per-slot non-destructive edit state beside the filename. Absent or null
+  // means the original photo is shown unchanged.
+  edit?: ImageEditState | null;
+  editIssue?: string;
   pending?: PhotoPending;
   staging: boolean;
 }
@@ -30,6 +44,56 @@ interface PhotoSectionProps {
   onSelectFile: (slotId: string, file: File) => void;
   onRemove: (slotId: string) => void;
   onCancelPending: (slotId: string) => void;
+  onEditPhoto: (slotId: string, groupId: string, displayName: string) => void;
+  onResetEdit: (slotId: string, groupId: string) => void;
+}
+
+/** One preview with its saved edit state projected onto the crop. */
+function PhotoPreview({ edit, src, alt }: { edit: ImageEditState; src: string; alt: string }) {
+  const clipId = `project-photo-clip-${useId().replace(/:/g, "")}`;
+  const state = toEditState(edit);
+  if (state === null) {
+    return <img alt={alt} src={src} />;
+  }
+  return (
+    <svg
+      className="project-photo-preview"
+      role="img"
+      aria-label={alt}
+      viewBox={`${state.crop.x} ${state.crop.y} ${state.crop.width} ${state.crop.height}`}
+      preserveAspectRatio="xMidYMid slice"
+    >
+      <defs>
+        <clipPath id={clipId}>
+          <rect
+            x={0}
+            y={0}
+            width={state.source_width}
+            height={state.source_height}
+            transform={contentSvgTransform(state)}
+          />
+        </clipPath>
+      </defs>
+      <image
+        href={src}
+        width={state.source_width}
+        height={state.source_height}
+        transform={contentSvgTransform(state)}
+      />
+      <g clipPath={`url(#${clipId})`}>
+        {visibleAnnotations(state).map((annotation) => (
+          <rect
+            key={annotation.annotation_id}
+            {...annotationSvgRect(state, annotation)}
+            fill="none"
+            stroke={annotation.color}
+            strokeWidth={annotationStrokeWidth(state, annotation.line_width)}
+            data-annotation-id={annotation.annotation_id}
+          />
+        ))}
+      </g>
+    </svg>
+  );
 }
 
 export function ProjectWorkspacePhotos({
@@ -39,6 +103,8 @@ export function ProjectWorkspacePhotos({
   onSelectFile,
   onRemove,
   onCancelPending,
+  onEditPhoto,
+  onResetEdit,
 }: PhotoSectionProps) {
   return (
     <>
@@ -54,6 +120,8 @@ export function ProjectWorkspacePhotos({
               onSelectFile={onSelectFile}
               onRemove={onRemove}
               onCancelPending={onCancelPending}
+              onEditPhoto={onEditPhoto}
+              onResetEdit={onResetEdit}
             />
           ))}
         </section>
@@ -69,6 +137,8 @@ function PhotoSlotRow({
   onSelectFile,
   onRemove,
   onCancelPending,
+  onEditPhoto,
+  onResetEdit,
 }: {
   slot: PhotoSlotView;
   projectPath: string;
@@ -76,6 +146,8 @@ function PhotoSlotRow({
   onSelectFile: (slotId: string, file: File) => void;
   onRemove: (slotId: string) => void;
   onCancelPending: (slotId: string) => void;
+  onEditPhoto: (slotId: string, groupId: string, displayName: string) => void;
+  onResetEdit: (slotId: string, groupId: string) => void;
 }) {
   const { t } = useTranslation();
   const pending = slot.pending;
@@ -84,8 +156,9 @@ function PhotoSlotRow({
     pending?.kind === "replace"
       ? pending.previewUrl
       : slot.savedFile !== null
-        ? photoContentUrl(projectPath, slot.slotId, slot.contentVersion)
+        ? photoContentUrl(projectPath, slot.slotId, slot.contentVersion, "thumb")
         : null;
+  const canEdit = slot.savedFile !== null && pending === undefined;
   const status =
     pending?.kind === "remove"
       ? { key: "pendingRemove", color: "error" as const }
@@ -104,6 +177,7 @@ function PhotoSlotRow({
     slot.requirement !== "optional"
       ? slot.requirement
       : null;
+  const previewAlt = t("projectWorkspace.photos.previewAlt", { name: slot.displayName });
 
   return (
     <div data-field-path={`photos.${slot.slotId}`}>
@@ -119,15 +193,30 @@ function PhotoSlotRow({
         <Tag color={status.color}>{t(`projectWorkspace.photos.${status.key}`)}</Tag>
       )}
       {previewSrc !== null && (
-        <img
-          alt={t("projectWorkspace.photos.previewAlt", { name: slot.displayName })}
-          src={previewSrc}
-        />
+        <button
+          type="button"
+          className="project-photo-preview-button"
+          aria-label={t("projectWorkspace.photos.editPhoto", { name: slot.displayName })}
+          disabled={!canEdit}
+          onClick={() => onEditPhoto(slot.slotId, slot.groupId, slot.displayName)}
+        >
+          {slot.edit != null ? (
+            <PhotoPreview edit={slot.edit} src={previewSrc} alt={previewAlt} />
+          ) : (
+            <img alt={previewAlt} src={previewSrc} />
+          )}
+        </button>
       )}
       <span>
         {t("projectWorkspace.photos.fileName")}：
         <span>{effectiveFile ?? t("projectWorkspace.photos.noPhoto")}</span>
       </span>
+      {slot.edit != null && canEdit && (
+        <button type="button" onClick={() => onResetEdit(slot.slotId, slot.groupId)}>
+          {t("projectWorkspace.photos.resetEdit")}：{slot.displayName}
+        </button>
+      )}
+      {slot.editIssue !== undefined && <p role="alert">{slot.editIssue}</p>}
       {missingRequirement === "required_on_create" && (
         <p role="alert">{t("projectWorkspace.photos.missingRequiredOnCreate")}</p>
       )}

@@ -22,7 +22,8 @@ from uavshield import image_pipeline
 from uavshield.inspection_tools.models import ProjectTool
 from uavshield.inspection_tools.repository import ToolCorruptError
 from uavshield.inspection_tools.service import InspectionToolsService
-from uavshield.inspection_work.models import InspectionPeriod
+from uavshield.inspection_work.image_edit import normalize_image_edit, validate_image_edit
+from uavshield.inspection_work.models import ImageEditState, InspectionPeriod
 from uavshield.inspection_work.period import freeze_completed_works
 from uavshield.project_information.models import (
     ProjectInfoCatalog,
@@ -75,6 +76,8 @@ from uavshield.projects.models import (
     DeclarationStageResponse,
     PhotoChange,
     PhotoDiscardResponse,
+    PhotoEditRequest,
+    PhotoEditResponse,
     PhotoStageResponse,
     ProjectCreateRequest,
     ProjectCreateResponse,
@@ -195,6 +198,16 @@ class PhotoWriteError(Exception):
     pass
 
 
+class PhotoEditInvalidError(Exception):
+    def __init__(self, issues: list[ProjectIssue]) -> None:
+        super().__init__("photo edit state is invalid")
+        self.issues = issues
+
+
+class PhotoEditWriteError(Exception):
+    pass
+
+
 # Declaration file errors are defined once in uavshield.projects.declarations
 # and re-exported here (via the import above) so that routers import a single
 # identity instead of translating between two same-named hierarchies.
@@ -278,6 +291,14 @@ def _photo_versions(resolved: Path, photos: dict[str, dict[str, str]]) -> dict[s
         if group_versions:
             versions[group_id] = group_versions
     return versions
+
+
+def _photo_edits_or_empty(document: ProjectDocument) -> dict[str, dict[str, ImageEditState]]:
+    edits: dict[str, dict[str, ImageEditState]] = {group_id: {} for group_id in FIXED_PHOTO_GROUPS}
+    for group_id, slots in (document.photo_edits or {}).items():
+        if group_id in edits:
+            edits[group_id] = dict(slots)
+    return edits
 
 
 def _normalize_value(field_type: str, raw: Any) -> Any | None:
@@ -610,6 +631,7 @@ class ProjectService:
             values=dict(document.values),
             photos=photos,
             photo_versions=_photo_versions(resolved, photos),
+            photo_edits=_photo_edits_or_empty(document),
             declaration=ProjectDeclaration(
                 current_path=document.declaration.current_path,
                 confirmed_at=document.declaration.confirmed_at,
@@ -724,6 +746,7 @@ class ProjectService:
         # staged reference never leaves photo trash or archive moves behind.
         declaration_plan = self._validate_declaration_intent(resolved, document, request)
         photos = _photos_or_empty(document)
+        photo_edits = _photo_edits_or_empty(document)
         trash_moves: list[tuple[Path, Path]] = []
         placed: list[tuple[Path, bool]] = []
         consumed: list[Path] = []
@@ -731,7 +754,17 @@ class ProjectService:
             photos, trash_moves, placed, consumed = self._stage_photo_files(
                 resolved, photos, request.photo_changes
             )
-            updated = updated.model_copy(update={"photos": photos})
+            # The stored state describes the pixels of the old file, so a
+            # replaced or removed slot starts unedited again. Untouched slots
+            # keep their own independent state.
+            for slot_id, change in request.photo_changes.items():
+                if change.action == "keep":
+                    continue
+                for slots in photo_edits.values():
+                    slots.pop(slot_id, None)
+            updated = updated.model_copy(update={"photos": photos, "photo_edits": photo_edits})
+        else:
+            updated = updated.model_copy(update={"photo_edits": photo_edits})
         declaration_archive_moves: list[tuple[Path, Path]] = []
         declaration_placed: list[tuple[Path, bool]] = []
         declaration_consumed: list[Path] = []
@@ -791,6 +824,7 @@ class ProjectService:
             values=dict(updated.values),
             photos=photos,
             photo_versions=_photo_versions(resolved, photos),
+            photo_edits=_photo_edits_or_empty(updated),
             declaration=ProjectDeclaration(
                 current_path=updated.declaration.current_path,
                 confirmed_at=updated.declaration.confirmed_at,
@@ -970,6 +1004,60 @@ class ProjectService:
                     continue
                 break
         return PhotoDiscardResponse(deleted=deleted)
+
+    def save_photo_edit(self, request: PhotoEditRequest) -> PhotoEditResponse:
+        """Replace or clear one slot's edit state without a full project save.
+
+        The document is written with the same atomic temp-and-replace helper as
+        every other project file, so a failure leaves the previous state and the
+        original photo untouched. Only the addressed slot is rewritten; name,
+        values, declaration and the other slots stay exactly as stored.
+        """
+        resolved, path_issues = resolve_project_path(request.path)
+        if path_issues or resolved is None:
+            raise ProjectPathInvalidError(path_issues)
+        document = load_project_document(resolved)
+        self._require_bound_standard(document)
+        try:
+            catalog = self._catalogs.get()
+        except ProjectInfoCorruptError as error:
+            raise ProjectCatalogCorruptError from error
+        located = _slot_by_id(catalog).get(request.slot_id)
+        if located is None:
+            raise PhotoSlotUnknownError(request.slot_id)
+        group_id, _ = located
+        photos = _photos_or_empty(document)
+        filename = photos.get(group_id, {}).get(request.slot_id)
+        if filename is None:
+            raise PhotoNotFoundError
+        group_dir = PHOTO_GROUP_DIRS.get(group_id)
+        if group_dir is None:
+            raise PhotoSlotUnknownError(request.slot_id)
+        candidate = resolved / "project-information" / group_dir / filename
+        try:
+            safe = candidate.resolve()
+        except OSError:
+            raise PhotoNotFoundError from None
+        if not safe.is_relative_to(resolved) or not safe.is_file():
+            raise PhotoNotFoundError
+
+        edit: ImageEditState | None = request.edit
+        if edit is not None:
+            issues = validate_image_edit(edit, f"photos.{request.slot_id}.edit")
+            if issues:
+                raise PhotoEditInvalidError(issues)
+            edit = normalize_image_edit(edit)
+        photo_edits = _photo_edits_or_empty(document)
+        if edit is None:
+            photo_edits[group_id].pop(request.slot_id, None)
+        else:
+            photo_edits[group_id][request.slot_id] = edit
+        updated = document.model_copy(update={"photo_edits": photo_edits})
+        try:
+            write_json(resolved / "project.json", updated.model_dump(mode="json"))
+        except (OSError, ValueError) as error:
+            raise PhotoEditWriteError from error
+        return PhotoEditResponse(slot_id=request.slot_id, edit=edit)
 
     def photo_content_path(
         self, raw_path: str, slot_id: str, variant: str = "display"
