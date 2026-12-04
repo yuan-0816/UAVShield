@@ -1,17 +1,19 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Input, Spin, Tabs, Tag } from "antd";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useOutletContext, useSearchParams } from "react-router-dom";
 
 import { ApiRequestError, type ApiIssue } from "../api/client";
-import type { InspectionPeriod } from "../api/inspectionWork";
+import type { ImageEditState, InspectionPeriod } from "../api/inspectionWork";
 import { translateApiError } from "../api/messages";
 import { fetchProjectInfoCatalog } from "../api/projectInformation";
 import {
   closeProject,
   discardStagedPhotos,
   openProject,
+  photoContentUrl,
+  savePhotoEdit,
   saveProject,
   stagePhoto,
 } from "../api/projects";
@@ -27,6 +29,8 @@ import { formatTaipeiDateTime } from "../format";
 import { defaultPeriodIssue } from "../period";
 import { ProjectInspectionPeriod } from "./ProjectInspectionPeriod";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
+import { InspectionImageEditor, type ImageEditorSaveState } from "./InspectionImageEditor";
+import type { EditState } from "./imageEditState";
 import { useWorkspacePanels, WorkspacePanelsContext } from "./workspacePanels";
 import { ProjectToolsTab } from "./ProjectToolsTab";
 import { ProjectWorkspaceOverview } from "./ProjectWorkspaceOverview";
@@ -42,6 +46,30 @@ import {
 } from "./ProjectWorkspacePhotos";
 
 type FieldError = { path: string; message: string };
+
+type PhotoEditMap = Record<string, Record<string, ImageEditState | null>>;
+
+function copyPhotoEdits(
+  source: Record<string, Record<string, ImageEditState>> | undefined,
+): PhotoEditMap {
+  const copy: PhotoEditMap = {};
+  for (const [groupId, slots] of Object.entries(source ?? {})) {
+    copy[groupId] = { ...slots };
+  }
+  return copy;
+}
+
+function withPhotoEdit(
+  map: PhotoEditMap,
+  groupId: string,
+  slotId: string,
+  edit: ImageEditState | null,
+): PhotoEditMap {
+  return {
+    ...map,
+    [groupId]: { ...(map[groupId] ?? {}), [slotId]: edit },
+  };
+}
 
 const WINDOWS_RESERVED = new Set(["\\", "/", ":", "*", "?", '"', "<", ">", "|"]);
 const RESERVED_NAMES = new Set([
@@ -189,6 +217,7 @@ function WorkspaceLoader({
           chapter_ids: fallback.chapter_ids,
           values: (fallback.values ?? {}) as Record<string, unknown>,
           photos: {},
+          photo_edits: {},
           declaration: { current_path: null, confirmed_at: null },
           tools: [],
         }
@@ -348,6 +377,29 @@ function ProjectForm({
   const [savedPhotos, setSavedPhotos] = useState<Record<string, Record<string, string>>>(() => ({
     ...((project.photos ?? {}) as Record<string, Record<string, string>>),
   }));
+  // Photo edit state is saved one slot at a time by its own endpoint, so it is
+  // kept beside the saved values instead of inside the project save payload.
+  const [savedPhotoEdits, setSavedPhotoEdits] = useState<PhotoEditMap>(() =>
+    copyPhotoEdits(project.photo_edits),
+  );
+  const [photoEdits, setPhotoEdits] = useState<PhotoEditMap>(() =>
+    copyPhotoEdits(project.photo_edits),
+  );
+  const [photoEditErrors, setPhotoEditErrors] = useState<Record<string, string>>({});
+  const [photoEditor, setPhotoEditor] = useState<{
+    slotId: string;
+    groupId: string;
+    displayName: string;
+    initialEdit: ImageEditState | null;
+  } | null>(null);
+  const [photoSaveState, setPhotoSaveState] = useState<ImageEditorSaveState>("saved");
+  const photoSaveTimer = useRef<number | null>(null);
+  const pendingPhotoSave = useRef<{
+    slotId: string;
+    groupId: string;
+    edit: EditState;
+  } | null>(null);
+  const photoSaveInFlight = useRef<Promise<boolean> | null>(null);
   const [savedDeclaration, setSavedDeclaration] = useState<CurrentDeclaration>(() => ({
     current_path: (project.declaration?.current_path ?? null) as string | null,
     confirmed_at: (project.declaration?.confirmed_at ?? null) as string | null,
@@ -408,10 +460,13 @@ function ProjectForm({
             if (!slot.is_active && savedFile === null) continue;
             slots.push({
               slotId: slot.id,
+              groupId: field.id,
               displayName: slot.display_name,
               requirement: slot.requirement ?? "optional",
               isActive: slot.is_active,
               savedFile,
+              edit: photoEdits[field.id]?.[slot.id] ?? null,
+              editIssue: photoEditErrors[slot.id],
               pending: pendingPhotos[slot.id],
               staging: stagingSlot === slot.id,
             });
@@ -457,7 +512,7 @@ function ProjectForm({
       }
     }
     return groups;
-  }, [catalog, savedRaw, savedPhotos, pendingPhotos, stagingSlot]);
+  }, [catalog, savedRaw, savedPhotos, pendingPhotos, stagingSlot, photoEdits, photoEditErrors]);
 
   const savedChapterSet = useMemo(() => new Set(savedChapters), [savedChapters]);
   const currentChapterSet = useMemo(() => new Set(chapterIds), [chapterIds]);
@@ -654,6 +709,119 @@ function ProjectForm({
     });
   }
 
+  /** Save the pending slot edit now; callers await this before closing. */
+  async function flushPhotoEdit(): Promise<boolean> {
+    if (photoSaveTimer.current !== null) {
+      window.clearTimeout(photoSaveTimer.current);
+      photoSaveTimer.current = null;
+    }
+    if (photoSaveInFlight.current !== null) {
+      const ok = await photoSaveInFlight.current;
+      if (!ok) return false;
+      return pendingPhotoSave.current !== null ? flushPhotoEdit() : true;
+    }
+    const pending = pendingPhotoSave.current;
+    if (pending === null) return true;
+    pendingPhotoSave.current = null;
+    setPhotoSaveState("saving");
+    const run = (async () => {
+      try {
+        const response = await savePhotoEdit({
+          path: project.path,
+          slot_id: pending.slotId,
+          edit: pending.edit,
+        });
+        const normalized = response.edit ?? null;
+        setSavedPhotoEdits((previous) =>
+          withPhotoEdit(previous, pending.groupId, pending.slotId, normalized),
+        );
+        setPhotoEdits((previous) =>
+          withPhotoEdit(previous, pending.groupId, pending.slotId, normalized),
+        );
+        setPhotoEditErrors((previous) => {
+          const next = { ...previous };
+          delete next[pending.slotId];
+          return next;
+        });
+        setPhotoSaveState(pendingPhotoSave.current === null ? "saved" : "unsaved");
+        return true;
+      } catch (error) {
+        if (pendingPhotoSave.current === null) {
+          // Keep the unsaved state so the editor's retry button resends it.
+          pendingPhotoSave.current = pending;
+        }
+        setPhotoSaveState("failed");
+        setPhotoEditErrors((previous) => ({
+          ...previous,
+          [pending.slotId]:
+            translateApiError(t, error) || t("projectWorkspace.photos.editSaveFailed"),
+        }));
+        return false;
+      } finally {
+        photoSaveInFlight.current = null;
+      }
+    })();
+    photoSaveInFlight.current = run;
+    return run;
+  }
+
+  /** One finished gesture updates the preview and debounces its own save. */
+  function schedulePhotoEdit(slotId: string, groupId: string, edit: EditState): void {
+    pendingPhotoSave.current = { slotId, groupId, edit };
+    setPhotoEdits((previous) => withPhotoEdit(previous, groupId, slotId, edit));
+    setPhotoSaveState("unsaved");
+    if (photoSaveTimer.current !== null) {
+      window.clearTimeout(photoSaveTimer.current);
+    }
+    photoSaveTimer.current = window.setTimeout(() => {
+      photoSaveTimer.current = null;
+      void flushPhotoEdit();
+    }, 600);
+  }
+
+  function openPhotoEditor(slotId: string, groupId: string, displayName: string): void {
+    pendingPhotoSave.current = null;
+    setPhotoSaveState("saved");
+    setPhotoEditor({
+      slotId,
+      groupId,
+      displayName,
+      initialEdit: savedPhotoEdits[groupId]?.[slotId] ?? null,
+    });
+  }
+
+  /** Closing waits for the last scheduled save; a failure keeps the editor
+    open with its local state and the retry affordance instead of losing it. */
+  async function closePhotoEditor(): Promise<boolean> {
+    if (photoSaveState === "failed") {
+      return false;
+    }
+    const ok = await flushPhotoEdit();
+    if (!ok) return false;
+    setPhotoEditor(null);
+    return true;
+  }
+
+  /** Reset clears only this slot's edit state; other slots and the file stay. */
+  async function resetPhotoEdit(slotId: string, groupId: string): Promise<void> {
+    try {
+      const response = await savePhotoEdit({ path: project.path, slot_id: slotId, edit: null });
+      const cleared = response.edit ?? null;
+      setSavedPhotoEdits((previous) => withPhotoEdit(previous, groupId, slotId, cleared));
+      setPhotoEdits((previous) => withPhotoEdit(previous, groupId, slotId, null));
+      setPhotoEditErrors((previous) => {
+        const next = { ...previous };
+        delete next[slotId];
+        return next;
+      });
+    } catch (error) {
+      setPhotoEditErrors((previous) => ({
+        ...previous,
+        [slotId]: translateApiError(t, error) || t("projectWorkspace.photos.editSaveFailed"),
+      }));
+    }
+  }
+
   async function handleSave(): Promise<void> {
     const local: FieldError[] = [];
     if (!isNameValid(name)) {
@@ -731,6 +899,10 @@ function ProjectForm({
       setSavedRaw({ ...(stored as Record<string, unknown>) });
       setSavedChapters([...saved.chapter_ids]);
       setSavedPhotos({ ...((saved.photos ?? {}) as Record<string, Record<string, string>>) });
+      const nextEdits = copyPhotoEdits(saved.photo_edits);
+      setSavedPhotoEdits(nextEdits);
+      setPhotoEdits(nextEdits);
+      setPhotoEditErrors({});
       setSavedDeclaration({
         current_path: (saved.declaration?.current_path ?? null) as string | null,
         confirmed_at: (saved.declaration?.confirmed_at ?? null) as string | null,
@@ -999,6 +1171,12 @@ function ProjectForm({
                                   onSelectFile={(slotId, file) => void handleSlotFile(slotId, file)}
                                   onRemove={(slotId) => void handleRemoveSlot(slotId)}
                                   onCancelPending={handleCancelPending}
+                                  onEditPhoto={(slotId, groupId, displayName) =>
+                                    openPhotoEditor(slotId, groupId, displayName)
+                                  }
+                                  onResetEdit={(slotId, groupId) =>
+                                    void resetPhotoEdit(slotId, groupId)
+                                  }
                                 />
                               )}
                             </section>
@@ -1049,6 +1227,19 @@ function ProjectForm({
             )}
           </div>
         </div>
+
+        {photoEditor !== null && (
+          <InspectionImageEditor
+            key={photoEditor.slotId}
+            name={photoEditor.displayName}
+            contentUrl={photoContentUrl(project.path, photoEditor.slotId, photoNonce)}
+            initialEdit={photoEditor.initialEdit}
+            saveState={photoSaveState}
+            onCommit={(edit) => schedulePhotoEdit(photoEditor.slotId, photoEditor.groupId, edit)}
+            onRetrySave={() => void flushPhotoEdit()}
+            onClose={closePhotoEditor}
+          />
+        )}
 
         {/* 檢測作業由自動儲存保存，專案表單的儲存列在作業頁只於有未儲存內容時
           出現：既不佔用畫布高度，使用者也不會在作業頁存不了專案層修改（票 35）。 */}

@@ -9,6 +9,8 @@ export type ProjectSaveRequest = components["schemas"]["ProjectSaveRequest"];
 export type PhotoChange = components["schemas"]["PhotoChange"];
 export type PhotoStageRequest = components["schemas"]["PhotoStageRequest"];
 export type PhotoStageResponse = components["schemas"]["PhotoStageResponse"];
+export type PhotoEditRequest = components["schemas"]["PhotoEditRequest"];
+export type PhotoEditResponse = components["schemas"]["PhotoEditResponse"];
 export type PhotoDiscardRequest = components["schemas"]["PhotoDiscardRequest"];
 export type PhotoDiscardResponse = components["schemas"]["PhotoDiscardResponse"];
 
@@ -52,8 +54,28 @@ export function discardStagedPhotos(request: PhotoDiscardRequest): Promise<Photo
   });
 }
 
-export function photoContentUrl(path: string, slotId: string, nonce: number): string {
-  const params = new URLSearchParams({ path, slot_id: slotId, t: String(nonce) });
+/** Save or clear one slot's edit state without touching the rest of the project. */
+export function savePhotoEdit(request: PhotoEditRequest): Promise<PhotoEditResponse> {
+  return apiRequest<PhotoEditResponse>("/api/projects/photos/edit", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+/** Project photo previews read the thumbnail; the editor reads the original. */
+export function photoContentUrl(
+  path: string,
+  slotId: string,
+  nonce: number,
+  variant: "original" | "thumb" = "original",
+): string {
+  const params = new URLSearchParams({
+    path,
+    slot_id: slotId,
+    variant,
+    t: String(nonce),
+  });
   return `/api/projects/photos/content?${params.toString()}`;
 }
 
