@@ -16,6 +16,10 @@ const perfDataDir = path.resolve(frontendRoot, "test-results/perf-e2e-data");
 
 export default defineConfig({
   testDir: "./specs",
+  // Playwright empties its output directory at the start of every run. Keep the
+  // benchmark JSON and generated sample under test-results/perf-canvas-images
+  // across runs by pointing the disposable artifacts at a subdirectory.
+  outputDir: path.resolve(frontendRoot, "test-results/perf-artifacts"),
   fullyParallel: false,
   workers: 1,
   forbidOnly: false,
