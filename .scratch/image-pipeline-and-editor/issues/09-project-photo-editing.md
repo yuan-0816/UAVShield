@@ -49,6 +49,21 @@
 - `pnpm lint`：通過（backend ruff 與 frontend eslint、prettier）。
 - `$env:PLAYWRIGHT_PORT="8124"; cd frontend; npx playwright test e2e/project-open-save.spec.ts e2e/project-atomic-save.spec.ts`：5 passed（27.6s）。
 
+### 合併後重跑
+
+- 合併 `image-pipeline-and-editor`（tip `1f8eccd`，含票 05）後僅 `router.py` 匯入清單衝突，保留兩邊的錯誤型別後解決。合併提交 `89cdca3`。
+- `uv run --project backend pytest`：624 passed（337.98s）。
+- `uv run --project backend pytest tests/test_project_photo_edits.py tests/test_projects_photos.py tests/test_projects_photo_lifecycle.py -q`：21 passed。
+- `uv run --project backend pyright --project backend`：0 errors, 0 warnings, 0 informations。
+- `cd frontend; npx tsc --noEmit`：通過。
+- `cd frontend; npx vitest run src/pages/ProjectWorkspacePhotoEditor.test.tsx`：6 passed。
+- `cd frontend; npx vitest run src/pages/ProjectWorkspacePhotos.test.tsx`：7 passed。
+- `cd frontend; npx vitest run src/pages/ProjectWorkspacePage.test.tsx`：12 passed。
+- `pnpm build`：通過（17.51s）。
+- `pnpm lint`：通過。
+- `pnpm api:types:check`：通過（合併後重新產生型別，無差異）。
+- `$env:PLAYWRIGHT_PORT="8125"; cd frontend; npx playwright test e2e/project-open-save.spec.ts e2e/project-atomic-save.spec.ts`：5 passed（28.0s）。
+
 ### 已知限制
 
 - 單張自動儲存與整頁儲存沒有跨程序鎖，同時寫入時仍是最後寫入者勝出；沿用既有專案寫入模型，本票未新增鎖定機制。
