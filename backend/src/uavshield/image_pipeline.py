@@ -7,8 +7,10 @@ be rebuilt from the original file.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -17,6 +19,9 @@ DERIVED_DIR_NAME = ".derived"
 THUMBNAIL_LONG_EDGE = 480
 THUMBNAIL_QUALITY = 80
 THUMBNAIL_SUFFIX = ".thumb.webp"
+
+_THUMBNAIL_GUARDS: dict[str, threading.Lock] = {}
+_THUMBNAIL_GUARDS_LOCK = threading.Lock()
 
 
 def thumbnail_path(original: Path) -> Path:
@@ -64,3 +69,46 @@ def try_generate_thumbnail(original: Path) -> Path | None:
         return generate_thumbnail(original)
     except Exception:
         return None
+
+
+def _thumbnail_guard(original: Path) -> threading.Lock:
+    """One generation lock per original, so simultaneous requests share a run."""
+    key = os.path.normcase(str(original))
+    with _THUMBNAIL_GUARDS_LOCK:
+        guard = _THUMBNAIL_GUARDS.get(key)
+        if guard is None:
+            guard = threading.Lock()
+            _THUMBNAIL_GUARDS[key] = guard
+        return guard
+
+
+def ensure_thumbnail(original: Path) -> Path | None:
+    """Return the thumbnail, generating it lazily when it is absent or stale.
+
+    A photo that predates the pipeline, or one whose derived directory was
+    deleted, gets its thumbnail on the first request. Concurrent requests for
+    the same file wait for one generation instead of decoding the original
+    twice. A failed generation returns None so the caller serves the original
+    and a later request can retry.
+    """
+    with _thumbnail_guard(original):
+        destination = thumbnail_path(original)
+        try:
+            if destination.stat().st_mtime_ns >= original.stat().st_mtime_ns:
+                return destination
+        except OSError:
+            pass
+        return try_generate_thumbnail(original)
+
+
+def remove_thumbnail(original: Path) -> None:
+    """Drop the derived thumbnail of one original without ever failing.
+
+    Called when the original is moved to trash, replaced, or purged so that a
+    leftover file can never be served for the material that takes its place.
+    """
+    destination = thumbnail_path(original)
+    with contextlib.suppress(OSError):
+        destination.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        destination.parent.rmdir()
