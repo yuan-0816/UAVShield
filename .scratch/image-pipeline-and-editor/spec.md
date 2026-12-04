@@ -1,6 +1,6 @@
 # 圖片管線與圖片編輯器
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 
@@ -122,7 +122,7 @@ Status: ready-for-agent
 - 同一份樣本跑「真實照片」與「1x1 PNG」兩組，分離圖片本身的成本與畫布本身的成本。
 - 冷啟動以停用瀏覽器快取的方式量測；暖啟動用同一個瀏覽器 context 重新載入。
 - 效能門檻不變更；量測結果如實記錄，不放寬也不新增驗收門檻。
-- 量測 harness 目前留在分支 `ticket/02-measure-image-canvas`；票 10 重跑後再決定是否併入 `main` 成為正式 benchmark。
+- 量測 harness 已併入 `image-pipeline-and-editor`（commit `fecbfc3`），並由票 10 重跑確認，作為本專案的正式效能基準；不納入 CI，需以 `frontend/perf/playwright.config.ts` 明確執行。
 
 ### 衍生圖片
 
@@ -189,6 +189,38 @@ Status: ready-for-agent
 - 存檔重繪是第二個成本。圖片讓 dropCommit 的 p95 比對照多約 100 到 133 ms，圖說 autosave 的最長影格多約 84 到 117 ms；這是既有節點 identity 不穩定造成的整批重繪，圖片只是放大它。
 - JS 堆積在真實組冷 idle 多約 23 到 25 MiB，但 `performance.memory` 不含解碼點陣圖，不能當作圖片記憶體成本。
 
+## 修正後重跑（2026-12-04，整合驗收）
+
+同一份 20 張 4000x3000 JPEG、40 個圖組引用（其中 20 個帶編輯狀態）與 1x1 PNG 對照，在 production build、同機 loopback 重跑。真實組兩次分別使用 8154、8155 埠，1x1 對照使用 8156 埠；JSON 位於 `frontend/test-results/perf-canvas-images/`：
+
+- `real-2026-12-04T13-03-59-136Z.json`（8154）
+- `real-2026-12-04T13-04-54-821Z.json`（8155）
+- `tiny-2026-12-04T13-05-29-351Z.json`（8156）
+
+畫布縮圖與專案照片預覽已改走 480px WebP thumb；編輯器仍取得原圖或顯示副本。
+
+| 指標 | 真實組第一次 | 真實組第二次 | 1x1 對照 | 修正前基準 |
+| --- | --- | --- | --- | --- |
+| 冷啟動傳輸量 | 0.29 MiB | 0.29 MiB | 736 B | 96.74 MiB |
+| 冷啟動首次節點 | 2.17 秒 | 2.20 秒 | 1.56 秒 | 1.52 到 1.54 秒 |
+| 冷啟動畫布 idle | 3.93 秒 | 3.91 秒 | 3.27 秒 | 5.18 到 5.27 秒 |
+| 暖啟動畫布 idle | 3.37 秒 | 3.01 秒 | 3.30 秒 | 4.68 到 5.15 秒 |
+| 暖啟動傳輸量 | 0 B（40 筆皆快取） | 0 B（40 筆皆快取） | 0 B | 96.74 MiB |
+| 拖曳 p95 / max | 16.8 / 83.3 ms | 16.8 / 66.8 ms | 33.3 / 83.3 ms | p95 16.7 ms |
+| 平移 p95 / max | 16.8 / 66.6 ms | 16.8 / 83.3 ms | 16.8 / 50.1 ms | p95 16.8 ms |
+| dropCommit p95 / max | 666.6 / 666.6 ms | 700 / 750 ms | 516.6 / 516.6 ms | p95 383 到 433 ms |
+| 圖說 autosave p95 / max | 450 / 450 ms | 683.2 / 683.2 ms | 449.9 / 449.9 ms | 最長 333 到 433 ms |
+| JS 堆積 idle | 158.2 MiB | 153.7 MiB | 120.0 MiB | 真實組約多 23 到 25 MiB |
+| 縮圖解碼 probe 合計 | 112.5 ms | 466.7 ms | 無法量測 | 原圖約 1.9 秒 |
+
+結論：
+
+- 傳輸量從 96.74 MiB 降到 0.29 MiB，暖啟動不再重新下載圖片；載入與暖啟動的改善成立。
+- 冷啟動 idle 減少約 1.3 秒，暖啟動減少約 1.3 到 1.7 秒。剩餘約 3 秒與 1x1 對照相同，代表目前瓶頸已回到 65 節點畫布本身，而不是圖片傳輸或解碼。
+- 拖曳與平移 p95 維持 16.8 ms，與修正前相同，沒有因為縮圖或編輯狀態投影而退化。
+- 存檔重繪沒有改善：本次 dropCommit 與圖說 autosave 高於修正前，仍由節點 identity 不穩定造成的整批重繪主導；本輪未處理，列為下一輪工作。
+- `performance.memory` 仍不含解碼點陣圖，堆積數字只能看趨勢，不能當作圖片記憶體成本。
+
 ## Testing Decisions
 
 好的測試只驗使用者或呼叫端看得到的行為：HTTP 回應、快取標頭、內容變體、檔案是否仍可讀、畫面顯示的圖片與網址、手勢結果、儲存狀態，不測內部元件是否重繪，也不把實作細節當成斷言。測試沿用既有切點，不為這個功能另開新的測試層。
@@ -224,5 +256,5 @@ Status: ready-for-agent
 - 使用者提供的兩張測試照片是對話附件，沒有落成檔案；原型內建範例圖並支援上傳。
 - 決策來源：2026-12-04 訪談。素材區改版已明確移出本輪。
 - 圖片管線的決策另見 `docs/adr/0037-generate-display-copies-and-thumbnails-at-upload.md`。
-- 量測 harness 保留在分支 `ticket/02-measure-image-canvas`（commit `5bdb45f`），尚未併入 `main`。
+- 量測 harness 已併入 `image-pipeline-and-editor`（commit `fecbfc3`），票 10 重跑後確認為正式 benchmark；結果見下方「修正後重跑」。
 - 依量測結果，本輪只修載入路徑：伺服器縮圖與顯示副本、內容端點快取與穩定網址、上傳限制。存檔重繪另開一輪。
