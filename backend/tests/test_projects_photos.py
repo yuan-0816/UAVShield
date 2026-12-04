@@ -39,6 +39,21 @@ def make_jpeg() -> bytes:
     )
 
 
+def make_png_header_only(width: int, height: int) -> bytes:
+    """A PNG whose pixel data is absent: only the IHDR tells the dimensions."""
+
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(payload))
+            + kind
+            + payload
+            + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+        )
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+
+
 def photo_group_payload() -> dict[str, Any]:
     return {
         "id": "photos",
@@ -278,6 +293,32 @@ def test_photo_size_cap_is_hardening_and_normal_fixture_passes(tmp_path: Path) -
         service_module.MAX_PHOTO_BYTES = real_max  # type: ignore[assignment]
     assert too_large.status_code == 422
     assert too_large.json()["code"] == "photo_too_large"
+
+
+def test_photo_dimension_cap_is_checked_from_the_header_and_leaves_no_staged_file(
+    tmp_path: Path,
+) -> None:
+    """The 12000px long edge cap applies to project photos too (ticket 05)."""
+    from uavshield.projects import photos as photos_module
+
+    assert photos_module.MAX_PHOTO_BYTES == 20 * 1024 * 1024
+    assert photos_module.MAX_PHOTO_LONG_EDGE == 12000
+
+    client, parent = make_client(tmp_path)
+    seed_catalog(client)
+    standard = seed_active_standard(client)
+    created = create_project(client, parent, standard["standard_version_id"])
+    target = Path(created["path"])
+
+    oversized = make_png_header_only(12001, 10)
+    rejected = stage(client, target, "uav.front", oversized, "too-wide.png")
+
+    assert rejected.status_code == 422
+    body = rejected.json()
+    assert body["code"] == "photo_dimensions_too_large"
+    assert body["message_key"] == "errors.photos.dimensionsTooLarge"
+    staging = target / ".pending-photos"
+    assert not staging.exists() or list(staging.iterdir()) == []
 
 
 def test_stage_rejects_unknown_and_inactive_slot(tmp_path: Path) -> None:

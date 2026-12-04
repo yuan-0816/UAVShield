@@ -82,10 +82,12 @@ from uavshield.inspection_work.service import (
     MaterialCopySameTargetError,
     MaterialCopySourceInvalidError,
     MaterialDescriptionInvalidError,
+    MaterialDimensionsTooLargeError,
     MaterialInUseError,
     MaterialNotFoundError,
     MaterialNotMissingError,
     MaterialPurgeConfirmRequiredError,
+    MaterialTooLargeError,
     ScenarioDeleteConfirmRequiredError,
 )
 from uavshield.projects.error_translation import (
@@ -256,6 +258,20 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             422,
             "material_image_content_invalid",
             "errors.inspectionWork.imageContentInvalid",
+            field_path="file",
+        )
+    except MaterialTooLargeError:
+        return error_response(
+            413,
+            "material_too_large",
+            "errors.inspectionWork.materialTooLarge",
+            field_path="file",
+        )
+    except MaterialDimensionsTooLargeError:
+        return error_response(
+            422,
+            "material_dimensions_too_large",
+            "errors.inspectionWork.materialDimensionsTooLarge",
             field_path="file",
         )
     except MaterialDescriptionInvalidError:
@@ -662,7 +678,7 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         test_item_id: str,
         target: WorkTarget,
         material_id: str,
-        variant: Literal["original", "thumb"] = "original",
+        variant: Literal["original", "display", "thumb"] = "display",
     ) -> FileResponse | JSONResponse:
         outcome = _run(
             lambda: service.material_content(path, test_item_id, target, material_id, variant)

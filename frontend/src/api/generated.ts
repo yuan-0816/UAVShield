@@ -6587,7 +6587,7 @@ export interface operations {
             query: {
                 path: string;
                 slot_id: string;
-                variant?: "original" | "thumb";
+                variant?: "original" | "display" | "thumb";
             };
             header?: never;
             path?: never;
@@ -9349,7 +9349,7 @@ export interface operations {
                 test_item_id: string;
                 target: "UAV" | "GCS" | "UAV_GCS";
                 material_id: string;
-                variant?: "original" | "thumb";
+                variant?: "original" | "display" | "thumb";
             };
             header?: never;
             path?: never;

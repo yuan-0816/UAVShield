@@ -565,14 +565,14 @@ export function updateInspectionMaterialDescription(
   });
 }
 
-export type InspectionMaterialContentVariant = "original" | "thumb";
+export type InspectionMaterialContentVariant = "original" | "display" | "thumb";
 
 export function inspectionMaterialContentUrl(
   path: string,
   testItemId: string,
   target: InspectionWorkTarget,
   materialId: string,
-  variant: InspectionMaterialContentVariant = "original",
+  variant: InspectionMaterialContentVariant = "display",
 ): string {
   const params = new URLSearchParams({
     path,
@@ -580,7 +580,7 @@ export function inspectionMaterialContentUrl(
     target,
     material_id: materialId,
   });
-  if (variant !== "original") {
+  if (variant !== "display") {
     params.set("variant", variant);
   }
   return `/api/inspection-work/materials/content?${params.toString()}`;

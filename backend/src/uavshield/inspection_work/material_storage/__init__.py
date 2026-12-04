@@ -12,6 +12,7 @@ from uavshield.inspection_work.material_storage.scan import (
 )
 from uavshield.inspection_work.material_storage.storage import (
     MATERIALS_DIR_NAME,
+    MAX_MATERIAL_BYTES,
     MaterialDestinationInvalidError,
     MaterialPathInvalidError,
     MaterialStorage,
@@ -26,6 +27,7 @@ from uavshield.inspection_work.material_storage.trash import (
 
 __all__ = [
     "MATERIALS_DIR_NAME",
+    "MAX_MATERIAL_BYTES",
     "DiscoveredMaterial",
     "ImageContentInvalidError",
     "MaterialDestinationInvalidError",
