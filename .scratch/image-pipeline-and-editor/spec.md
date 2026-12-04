@@ -1,6 +1,6 @@
 # 圖片管線與圖片編輯器
 
-Status: resolved
+Status: ready-for-agent
 
 ## Problem Statement
 
