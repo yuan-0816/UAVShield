@@ -1,8 +1,8 @@
-# 04: 重跑真實照片量測
+# 08: 重跑真實照片量測
 
-**What to build:** 用票 02、03 完成後的程式，重跑同一份真實照片量測，確認下載量、冷啟動、暖啟動與記憶體變化，並記錄與基準線的差異。
+**What to build:** 用票 03、04 完成後的程式，重跑同一份真實照片量測，確認下載量、冷啟動、暖啟動與記憶體變化，並記錄與基準線的差異。
 
-**Blocked by:** 03
+**Blocked by:** 04
 
 **Status:** ready-for-agent
 
@@ -13,4 +13,4 @@
 - [ ] 同機至少跑兩次，兩次都列出。
 - [ ] 與基準線並排比較，標明改善幅度。
 - [ ] 若傳輸量沒有降到合理範圍（預期 2MB 以下），記錄原因，不要調整門檻。
-- [ ] 結果寫回 `canvas-image-performance/spec.md` 與本票，並決定量測 harness 是否併入 `main` 成為正式 benchmark。
+- [ ] 結果寫回 `image-pipeline-and-editor/spec.md` 與本票，並決定量測 harness 是否併入 `main` 成為正式 benchmark。

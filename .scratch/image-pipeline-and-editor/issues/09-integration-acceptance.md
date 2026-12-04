@@ -1,8 +1,8 @@
-# 05: 整合作業畫布與專案照片驗收
+# 09: 整合作業畫布與專案照片驗收
 
 **What to build:** 把編輯器、專案照片與新的圖片管線整合後做一次完整驗收：檢測作業畫布的圖組編輯流程、專案資訊照片流程、無卷軸、儲存狀態、正式 tracer E2E 與真實照片量測。
 
-**Blocked by:** 03, 04, canvas-image-performance 04
+**Blocked by:** 06, 07, 08
 
 **Status:** ready-for-agent
 

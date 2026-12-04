@@ -1,8 +1,8 @@
-# 02: 編輯器幾何與線寬資料格式
+# 05: 編輯器幾何與線寬資料格式
 
 **What to build:** 把標註線寬從 `thin / medium / thick` 改成以原圖像素為單位的數值，並讓裁切允許透明留白：圖片不必蓋滿裁切框，裁切框不得超出旋轉後圖片的軸對齊範圍。前後端使用同一套座標與正規化規則，舊資料讀取時自動換算。
 
-**Blocked by:** None (can start immediately)
+**Blocked by:** 04
 
 **Status:** ready-for-agent
 
