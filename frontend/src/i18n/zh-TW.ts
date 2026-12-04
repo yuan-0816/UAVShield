@@ -960,6 +960,7 @@ export const zhTW = {
         slotInactive: "此照片槽位已停用，無法新增照片",
         typeInvalid: "只接受 JPEG 或 PNG 檔案",
         tooLarge: "照片檔案過大，請選擇較小的檔案",
+        dimensionsTooLarge: "照片長邊超過 12000 像素，請先縮小圖片再上傳",
         stagedMissing: "暫存照片已遺失，請重新選擇照片",
         notFound: "找不到已儲存的照片",
         writeFailed: "照片暫存失敗，請確認磁碟狀態後重試",
@@ -1030,6 +1031,8 @@ export const zhTW = {
         singleScenarioMismatch: "唯一情境到達的結果與作業判定不一致",
         imageContentInvalid:
           "檔案內容不是支援的圖片格式（JPEG、PNG、WebP、HEIC、HEIF），未存入照片區",
+        materialTooLarge: "素材檔案超過 40MB，請選擇較小的檔案",
+        materialDimensionsTooLarge: "素材圖片長邊超過 12000 像素，請先縮小圖片再上傳",
         materialDestinationInvalid: "上傳目的地無效，請重新選擇測項與檢測對象",
         materialDescriptionInvalid: "素材描述最多 100 個字元",
         materialNotFound: "找不到指定的素材",

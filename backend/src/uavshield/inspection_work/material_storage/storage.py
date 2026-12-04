@@ -22,6 +22,7 @@ FILES_DIR_NAME = "files"
 TRASH_DIR_NAME = "trash"
 CHUNK_SIZE = 1024 * 1024
 HEAD_BYTES = 64
+MAX_MATERIAL_BYTES = 40 * 1024 * 1024
 
 _SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _SUFFIX_PATTERN = re.compile(r"^\.[A-Za-z0-9]{1,10}$")

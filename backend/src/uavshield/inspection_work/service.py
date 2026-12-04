@@ -33,6 +33,7 @@ from uavshield.inspection_work.judgment import (
     validate_condition_values,
 )
 from uavshield.inspection_work.material_storage import (
+    MAX_MATERIAL_BYTES,
     MaterialPathInvalidError,
     MaterialStorage,
     MaterialWriteError,
@@ -246,6 +247,14 @@ class StructureCommandRequest(Protocol):
 
 class MaterialNotFoundError(Exception):
     """The addressed material does not exist for this target work."""
+
+
+class MaterialDimensionsTooLargeError(Exception):
+    """The uploaded photo is longer than the accepted long edge."""
+
+
+class MaterialTooLargeError(Exception):
+    """The uploaded material exceeds the accepted single-file byte limit."""
 
 
 class MaterialDescriptionInvalidError(Exception):
@@ -3064,9 +3073,13 @@ class InspectionWorkService:
             staged = storage.stage(test_item_id, target)
             try:
                 size, head = storage.write_stream(staged, stream)
+                if size > MAX_MATERIAL_BYTES:
+                    raise MaterialTooLargeError
                 if commit_gate is not None:
                     commit_gate()
                 kind, media = classify_upload(head, filename, content_type)
+                if kind == "photo" and image_pipeline.exceeds_long_edge(staged.path):
+                    raise MaterialDimensionsTooLargeError
                 material_id = uuid.uuid4().hex
                 original_filename = Path(filename.replace("\\", "/")).name
                 stored_name = f"{material_id}{stored_suffix(kind, media, original_filename)}"
@@ -3103,6 +3116,7 @@ class InspectionWorkService:
                     raise MaterialWriteError from error
                 if kind == "photo":
                     image_pipeline.ensure_thumbnail(promoted)
+                    image_pipeline.ensure_display_copy(promoted)
                 return record_response(record, kind)
             finally:
                 storage.discard(staged)
@@ -3233,7 +3247,7 @@ class InspectionWorkService:
             source = self._existing_material_path(storage, record.relative_path)
             if source is not None:
                 storage.move_file(source, trash_folder / trash_name)
-            self._remove_material_thumbnail(storage, record.relative_path)
+            self._remove_material_derived(storage, record.relative_path)
 
             trash_record = MaterialTrashRecord(
                 material_id=record.material_id,
@@ -3347,7 +3361,9 @@ class InspectionWorkService:
                         os.replace(destination_dir / restored_name, source)
                 raise MaterialWriteError from error
             if source is not None and entry.kind == "photo":
-                image_pipeline.ensure_thumbnail(destination_dir / restored_name)
+                restored = destination_dir / restored_name
+                image_pipeline.ensure_thumbnail(restored)
+                image_pipeline.ensure_display_copy(restored)
             return record_response(record, entry.kind)
 
     def copy_material(self, request: InspectionMaterialCopyRequest) -> InspectionMaterialRecord:
@@ -3429,7 +3445,9 @@ class InspectionWorkService:
                 storage.remove(relative_path)
                 raise MaterialWriteError from error
             if kind == "photo":
-                image_pipeline.ensure_thumbnail(storage.resolve(relative_path))
+                copied = storage.resolve(relative_path)
+                image_pipeline.ensure_thumbnail(copied)
+                image_pipeline.ensure_display_copy(copied)
             return record_response(record, kind)
 
     def purge_material(self, request: InspectionMaterialPurgeRequest) -> MaterialTrashRecord:
@@ -3491,8 +3509,8 @@ class InspectionWorkService:
                     raise MaterialWriteError from error
             # Older projects may still carry a thumb from before the lifecycle
             # cleanup; purging the original must not leave it addressable.
-            self._remove_material_thumbnail(storage, entry.original_relative_path)
-            self._remove_material_thumbnail(storage, entry.relative_path)
+            self._remove_material_derived(storage, entry.original_relative_path)
+            self._remove_material_derived(storage, entry.relative_path)
             return entry
 
     def list_material_trash(
@@ -3526,13 +3544,13 @@ class InspectionWorkService:
         return candidate if candidate.is_file() else None
 
     @staticmethod
-    def _remove_material_thumbnail(storage: MaterialStorage, relative_path: str) -> None:
-        """Drop the derived file of a stored path, even when the original is gone."""
+    def _remove_material_derived(storage: MaterialStorage, relative_path: str) -> None:
+        """Drop every derived file of a stored path, even when the original is gone."""
         try:
             original = storage.resolve(relative_path)
         except MaterialPathInvalidError:
             return
-        image_pipeline.remove_thumbnail(original)
+        image_pipeline.remove_derived(original)
 
     def material_content(
         self,
@@ -3540,7 +3558,7 @@ class InspectionWorkService:
         test_item_id: str,
         target: WorkTarget,
         material_id: str,
-        variant: Literal["original", "thumb"] = "original",
+        variant: Literal["original", "display", "thumb"] = "display",
     ) -> tuple[Path, str, MaterialKind, str]:
         resolved = self._resolve(raw_path)
         with project_lock(resolved):
@@ -3569,6 +3587,10 @@ class InspectionWorkService:
                 thumbnail = image_pipeline.ensure_thumbnail(path)
                 if thumbnail is not None:
                     return thumbnail, "image/webp", kind, ""
+            if variant == "display" and kind == "photo":
+                display = image_pipeline.ensure_display_copy(path)
+                if display is not None:
+                    return display, "image/jpeg", kind, ""
             return path, record.content_type, kind, record.original_filename
 
     def _resolve(self, raw_path: str) -> Path:

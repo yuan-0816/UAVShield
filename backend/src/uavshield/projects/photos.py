@@ -7,6 +7,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+from uavshield import image_pipeline
 from uavshield.projects.file_transactions import move_no_residue
 
 PHOTO_GROUP_DIRS = {"uav.photos": "UAV", "gcs.photos": "GCS", "environment.photos": "ENV"}
@@ -16,6 +17,7 @@ STAGING_DIR_NAME = ".pending-photos"
 # truncated file never enters the save transaction. If a legitimate fixture
 # hits this ceiling, widen the limit rather than deleting the check.
 MAX_PHOTO_BYTES = 20 * 1024 * 1024
+MAX_PHOTO_LONG_EDGE = image_pipeline.MAX_IMAGE_LONG_EDGE
 EXTENSION_MEDIA = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 JPEG_MAGIC = b"\xff\xd8\xff"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
