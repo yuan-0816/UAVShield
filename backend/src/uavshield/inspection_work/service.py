@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import threading
 import uuid
 from collections.abc import Callable
 from datetime import datetime
@@ -1801,9 +1802,26 @@ def build_progress(
     return InspectionProgressOverview(targets=targets, chapters=chapters)
 
 
+MaterialIndexEntry = tuple[Path, MaterialKind, str, str]
+"""Physical path, kind, content type and original filename of one material."""
+
+MaterialIndexKey = tuple[str, str, str]
+"""Test item, target and material id."""
+
+
 class InspectionWorkService:
     def __init__(self, standards: StandardsRepository) -> None:
         self._standards = standards
+        # Content requests repeat for every canvas preview. Resolving a
+        # material id through project.json and the standard on each request is
+        # pure overhead once the path is known, so the material list publishes
+        # a path index here. It is keyed by the project.json signature: any
+        # save that changes materials changes that signature, and a stale
+        # entry is ignored.
+        self._material_index: dict[
+            Path, tuple[tuple[int, int], dict[MaterialIndexKey, MaterialIndexEntry]]
+        ] = {}
+        self._material_index_lock = threading.Lock()
 
     def workspace(self, raw_path: str) -> InspectionWorkspaceResponse:
         resolved = self._resolve(raw_path)
@@ -2964,13 +2982,21 @@ class InspectionWorkService:
             self._locate(document, standard, test_item_id, target)
             materials = self._target_materials(document, test_item_id, target)
             storage = MaterialStorage(resolved)
-            return InspectionMaterialListResponse(
+            response = InspectionMaterialListResponse(
                 project_id=document.project_id,
                 test_item_id=test_item_id,
                 target=target,
                 photos=sorted_records(materials.photos, "photo", storage),
                 files=sorted_records(materials.files, "file", storage),
             )
+        self._publish_material_index(
+            resolved, test_item_id, target, materials.photos, materials.files
+        )
+        # The list is what the canvas fetches just before it asks for every
+        # preview, so start the missing thumbnails now, outside the lock and
+        # without delaying the response.
+        self._prefetch_thumbnails(resolved, materials.photos)
+        return response
 
     def scan_materials(
         self, raw_path: str, test_item_id: str, target: WorkTarget
@@ -3041,13 +3067,29 @@ class InspectionWorkService:
                     materials.model_copy(update={"photos": photos, "files": files}),
                 )
                 self._persist(resolved, updated)
-            return InspectionMaterialListResponse(
+            response = InspectionMaterialListResponse(
                 project_id=document.project_id,
                 test_item_id=test_item_id,
                 target=target,
                 photos=sorted_records(photos, "photo", storage),
                 files=sorted_records(files, "file", storage),
             )
+        self._publish_material_index(resolved, test_item_id, target, photos, files)
+        self._prefetch_thumbnails(resolved, photos)
+        return response
+
+    @staticmethod
+    def _prefetch_thumbnails(resolved: Path, photos: dict[str, MaterialRecordData]) -> None:
+        """Warm the derived thumbnails of a target's photos in the background."""
+        storage = MaterialStorage(resolved)
+        originals: list[Path] = []
+        for record in photos.values():
+            try:
+                originals.append(storage.resolve(record.relative_path))
+            except MaterialPathInvalidError:
+                continue
+        if originals:
+            image_pipeline.prefetch_thumbnails(originals)
 
     @staticmethod
     def _material_file_exists(storage: MaterialStorage, record: MaterialRecordData) -> bool:
@@ -3591,15 +3633,20 @@ class InspectionWorkService:
         variant: Literal["original", "display", "thumb"] = "display",
     ) -> tuple[ServedImage, MaterialKind, str]:
         resolved = self._resolve(raw_path)
-        with project_lock(resolved):
-            document, standard = self._load(resolved)
-            document, prepared = self._ensure_works(document, standard)
-            if prepared:
-                self._persist(resolved, document)
+        # The material list has usually resolved this path already. Content
+        # requests are read-only, so they use that index instead of reading
+        # project.json and the standard for every canvas preview. Only a miss
+        # does the read; it never takes the write lock just to serve bytes, and
+        # the atomic project.json replace keeps a concurrent save invisible.
+        indexed = self._material_from_index(resolved, test_item_id, target, material_id)
+        if indexed is not None:
+            path, kind, content_type, original_filename = indexed
+        else:
+            document, standard = self._load_for_content(resolved)
             self._locate(document, standard, test_item_id, target)
             materials = self._target_materials(document, test_item_id, target)
             if material_id in materials.photos:
-                kind: MaterialKind = "photo"
+                kind = "photo"
                 record = materials.photos[material_id]
             elif material_id in materials.files:
                 kind = "file"
@@ -3613,13 +3660,99 @@ class InspectionWorkService:
                 raise MaterialNotFoundError from error
             if not path.is_file():
                 raise MaterialNotFoundError
-            served = resolve_image_variant(
-                path,
-                variant,
-                derived=kind == "photo",
-                fallback_media_type=record.content_type,
+            content_type = record.content_type
+            original_filename = record.original_filename
+            self._index_material(
+                resolved,
+                test_item_id,
+                target,
+                material_id,
+                (path, kind, content_type, original_filename),
             )
-            return served, kind, record.original_filename
+        served = resolve_image_variant(
+            path,
+            variant,
+            derived=kind == "photo",
+            fallback_media_type=content_type,
+        )
+        return served, kind, original_filename
+
+    @staticmethod
+    def _project_signature(resolved: Path) -> tuple[int, int] | None:
+        """Cheap identity of `project.json`: any save changes it."""
+        try:
+            stat_result = (resolved / "project.json").stat()
+        except OSError:
+            return None
+        return stat_result.st_mtime_ns, stat_result.st_size
+
+    def _material_from_index(
+        self, resolved: Path, test_item_id: str, target: WorkTarget, material_id: str
+    ) -> MaterialIndexEntry | None:
+        signature = self._project_signature(resolved)
+        if signature is None:
+            return None
+        with self._material_index_lock:
+            entry = self._material_index.get(resolved)
+        if entry is None or entry[0] != signature:
+            return None
+        indexed = entry[1].get((test_item_id, target, material_id))
+        if indexed is None or not indexed[0].is_file():
+            return None
+        return indexed
+
+    def _index_material(
+        self,
+        resolved: Path,
+        test_item_id: str,
+        target: WorkTarget,
+        material_id: str,
+        entry: MaterialIndexEntry,
+    ) -> None:
+        """Add one resolved path, but only while the published index is current."""
+        signature = self._project_signature(resolved)
+        if signature is None:
+            return
+        key = (test_item_id, target, material_id)
+        with self._material_index_lock:
+            cached = self._material_index.get(resolved)
+            if cached is None or cached[0] != signature:
+                self._material_index[resolved] = (signature, {key: entry})
+            else:
+                cached[1][key] = entry
+
+    def _publish_material_index(
+        self,
+        resolved: Path,
+        test_item_id: str,
+        target: WorkTarget,
+        photos: dict[str, MaterialRecordData],
+        files: dict[str, MaterialRecordData],
+    ) -> None:
+        """Record every material of one target after a list has resolved them."""
+        signature = self._project_signature(resolved)
+        if signature is None:
+            return
+        storage = MaterialStorage(resolved)
+        index: dict[MaterialIndexKey, MaterialIndexEntry] = {}
+        buckets: tuple[tuple[MaterialKind, dict[str, MaterialRecordData]], ...] = (
+            ("photo", photos),
+            ("file", files),
+        )
+        for kind, bucket in buckets:
+            for material_id, record in bucket.items():
+                try:
+                    path = storage.resolve(record.relative_path)
+                except MaterialPathInvalidError:
+                    continue
+                index[(test_item_id, target, material_id)] = (
+                    path,
+                    kind,
+                    record.content_type,
+                    record.original_filename,
+                )
+        with self._material_index_lock:
+            self._material_index[resolved] = (signature, index)
 
     def _resolve(self, raw_path: str) -> Path:
         resolved, path_issues = resolve_project_path(raw_path)
@@ -3666,6 +3799,25 @@ class InspectionWorkService:
     def _load(self, resolved: Path) -> tuple[ProjectDocument, StandardDocument]:
         document = load_project_document(resolved)
         return document, self._require_bound_standard(document)
+
+    def _load_for_content(self, resolved: Path) -> tuple[ProjectDocument, StandardDocument]:
+        """Load a document for a read-only request without queueing on the lock.
+
+        Most requests only read. The one case that writes is `_ensure_works`
+        preparing legal works for a project that has never been opened; that
+        case re-reads under the project lock before persisting, so a concurrent
+        save cannot be overwritten by a stale copy.
+        """
+        document, standard = self._load(resolved)
+        document, prepared = self._ensure_works(document, standard)
+        if not prepared:
+            return document, standard
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+        return document, standard
 
     def _require_bound_standard(self, document: ProjectDocument) -> StandardDocument:
         try:

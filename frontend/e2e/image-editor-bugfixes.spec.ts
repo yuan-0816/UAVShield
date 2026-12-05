@@ -303,3 +303,68 @@ test("框內拖曳移動裁切框，不平移圖片", async ({ page, request }) 
     "框內拖曳應移動裁切框",
   ).toBeGreaterThan(1);
 });
+
+/**
+ * The save-failure message used to be inserted between the toolbar and the
+ * stage, so flipping into the failed state shortened the stage and moved the
+ * picture. The stage box, not just its content, has to be identical across the
+ * saved and failed states at both supported viewport sizes.
+ */
+for (const viewport of [
+  { width: 1280, height: 720 },
+  { width: 1920, height: 1080 },
+]) {
+  test(`儲存失敗橫幅不改變舞台範圍 ${viewport.width}x${viewport.height}`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize(viewport);
+    await openProjectPhoto(page, request, `save-fail-${viewport.width}`);
+
+    const stageWrap = page.locator(".image-editor-stage-wrap");
+    const stage = page.locator("svg.image-editor-stage");
+    const beforeWrap = await stageWrap.boundingBox();
+    const beforeStage = await stage.boundingBox();
+    if (beforeWrap === null || beforeStage === null) throw new Error("no stage box");
+
+    await page.route("**/api/projects/photos/edit", async (route) => {
+      if (route.request().method() !== "PUT") {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ code: "inspection_work_save_failed", message: "forced failure" }),
+      });
+    });
+
+    // One finished gesture schedules the autosave that now fails.
+    await page.locator(".image-editor-toolbar").getByRole("button", { name: "矩形" }).click();
+    await drag(
+      page,
+      beforeStage.x + beforeStage.width / 2 - 60,
+      beforeStage.y + beforeStage.height / 2 - 40,
+      140,
+      120,
+    );
+    await expect(page.locator(".image-editor-error")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".image-editor-save")).toContainText("儲存失敗");
+
+    const afterWrap = await stageWrap.boundingBox();
+    const afterStage = await stage.boundingBox();
+    if (afterWrap === null || afterStage === null) throw new Error("stage box vanished");
+
+    for (const [name, before, after] of [
+      ["舞台外框", beforeWrap, afterWrap],
+      ["舞台", beforeStage, afterStage],
+    ] as const) {
+      expect(Math.abs(after.x - before.x), `${name} x 不變`).toBeLessThan(0.5);
+      expect(Math.abs(after.y - before.y), `${name} y 不變`).toBeLessThan(0.5);
+      expect(Math.abs(after.width - before.width), `${name} 寬度不變`).toBeLessThan(0.5);
+      expect(Math.abs(after.height - before.height), `${name} 高度不變`).toBeLessThan(0.5);
+    }
+    await page.unroute("**/api/projects/photos/edit");
+  });
+}
