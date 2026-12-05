@@ -394,6 +394,9 @@ test("畫布圖組縮圖開啟編輯器、標註、關閉後縮圖更新且重�
   await expect(
     page.locator('svg.image-editor-stage rect[data-drag="annotation-move"]'),
   ).toHaveCount(1);
+  // A successful figure autosave must leave both the editor tag and the work
+  // header saved, not just the autosave coordinator.
+  await expect(page.locator(".image-editor-save")).toContainText("已儲存", { timeout: 10_000 });
 
   // Crop on the canvas path too: shrink the frame and apply it before closing.
   await page.locator(".image-editor-toolbar").getByRole("button", { name: "裁切" }).click();

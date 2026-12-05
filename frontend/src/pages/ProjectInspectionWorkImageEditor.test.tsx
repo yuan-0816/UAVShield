@@ -106,11 +106,58 @@ function isUsed(server: ServerWork, photos: ServerMaterial[], materialId: string
 
 type RecordedRequest = { path: string; body: Record<string, unknown>; method: string };
 
+/** Rebuild image edit objects in the same key order the backend serializes.
+
+  Pydantic writes `flip_x/flip_y` before `translate`, while the editor builds
+  new states with `translate` before the flips. A key-order sensitive
+  comparison therefore sees a difference that is not a content difference.
+*/
+function backendOrder<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((entry) => backendOrder(entry)) as T;
+  }
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if ("annotation_id" in record) {
+      return {
+        annotation_id: record["annotation_id"],
+        cx: record["cx"],
+        cy: record["cy"],
+        width: record["width"],
+        height: record["height"],
+        rotation: record["rotation"],
+        color: record["color"],
+        line_width: record["line_width"],
+      } as T;
+    }
+    if ("source_width" in record && "annotations" in record) {
+      return {
+        source_width: record["source_width"],
+        source_height: record["source_height"],
+        crop: backendOrder(record["crop"]),
+        rotation: record["rotation"],
+        scale: record["scale"],
+        flip_x: record["flip_x"],
+        flip_y: record["flip_y"],
+        translate: backendOrder(record["translate"]),
+        annotations: backendOrder(record["annotations"]),
+      } as T;
+    }
+    const ordered: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(record)) {
+      ordered[key] = backendOrder(entry);
+    }
+    return ordered as T;
+  }
+  return value;
+}
+
 function mockInspectionApi(
   options: {
     groups?: InspectionFigureGroup[];
     failWorkSaves?: number;
     holdWorkSaves?: boolean;
+    backendOrderedResponses?: boolean;
   } = {},
 ) {
   const server: ServerWork = {
@@ -135,6 +182,10 @@ function mockInspectionApi(
   const hold = options.holdWorkSaves === true;
   let heldSaves = 0;
   let holdResolve: (() => void) | null = null;
+
+  function responseWork(): unknown {
+    return options.backendOrderedResponses === true ? backendOrder(server) : { ...server };
+  }
 
   function materialsBody(): unknown {
     return {
@@ -215,10 +266,10 @@ function mockInspectionApi(
       if (Array.isArray(body["scenarios"])) {
         server.scenarios = body["scenarios"] as InspectionScenario[];
       }
-      return jsonResponse({ ...server });
+      return jsonResponse(responseWork());
     }
     if (method === "GET" && url.includes("/api/inspection-work/work")) {
-      return jsonResponse({ ...server });
+      return jsonResponse(responseWork());
     }
     throw new Error(`unexpected ${method} ${url}`);
   });
@@ -481,6 +532,34 @@ describe("非破壞式圖片編輯器", () => {
     await enterCrop(user, reopened);
     expect(cropFrame(reopened)).toMatchObject({ x: 100, y: 75, width: 600, height: 450 });
     expect(api.putBodies).toHaveLength(1);
+  });
+
+  it("後端以不同欄位順序回傳圖片編輯後仍顯示已儲存", async () => {
+    const api = mockInspectionApi({
+      backendOrderedResponses: true,
+      groups: [
+        {
+          group_id: "group-a",
+          layout: "single",
+          caption: "圖組一",
+          usages: [{ usage_id: "usage-1", material_id: "photo-1" }],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const dialog = await openEditorAt(user, 0);
+    loadSourceImage();
+    await enterCrop(user, dialog);
+    await user.click(within(dialog).getByRole("button", { name: "右轉 90 度" }));
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    // The server normalized edit uses a different key order; the editor must
+    // adopt it instead of reporting a permanent unsaved state.
+    await waitFor(() =>
+      expect(dialog.querySelector(".image-editor-save")?.textContent).toBe("已儲存"),
+    );
   });
 
   it("拖曳期間不保存，手勢結束時保存一次；框內平移與把手縮放各自一次保存", async () => {

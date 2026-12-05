@@ -1115,9 +1115,18 @@ function WorkEditor({
       revisionRef.current = updated.revision;
       notifySaved(updated);
       const sent = lastSentRef.current;
+      // Compare the structure only with the structure part of the snapshot:
+      // a snapshot also carries note, period, tools and judgment, so comparing
+      // the whole object always failed. The local copy then never adopted the
+      // server-normalized edit, and a saved image edit still read as unsaved
+      // because the backend serializes `flip_x/flip_y` before `translate`
+      // while the editor builds them in the other order.
+      const sentStructure =
+        sent === null ? null : { common_steps: sent.common_steps, scenarios: sent.scenarios };
       if (
         sent !== null &&
-        sameStructure(structureRef.current, sent) &&
+        sentStructure !== null &&
+        sameStructure(structureRef.current, sentStructure) &&
         sameValues(commonFieldValuesRef.current, sent.common_field_values)
       ) {
         updateStructure(normalizeWorkStructure(updated));

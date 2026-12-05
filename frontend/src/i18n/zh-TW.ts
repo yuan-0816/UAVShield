@@ -1395,6 +1395,7 @@ export const zhTW = {
         customColor: "自訂顏色",
         deleteAnnotation: "刪除標註",
         outOfCrop: "有 {{count}} 個標註位於裁切範圍外",
+        outOfCropAction: "前往裁切模式",
         resetTransform: "重設圖片變換",
         undo: "復原",
         redo: "重做",

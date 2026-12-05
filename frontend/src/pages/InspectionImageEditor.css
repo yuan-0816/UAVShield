@@ -153,6 +153,27 @@
   font-size: 12px;
 }
 
+/* Applied-view recovery entry for annotations hidden by the crop. It shares
+   the fixed context row, so the stage never shrinks when the count appears. */
+.image-editor-out-of-crop {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-left: 1px solid #f0d9a8;
+  background: #fff8e6;
+  color: #8a5a00;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.image-editor-out-of-crop .ant-btn {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
 /* Selection-only annotation bar: colour, pixel stroke width and delete. It
    lives in the same fixed 52px row as the crop controls, so selecting an
    annotation never changes the stage size. */

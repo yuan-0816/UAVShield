@@ -93,6 +93,24 @@ function dragOnStage(
   fireEvent.mouseUp(window);
 }
 
+/** Plane point -> client point using the stage's current viewBox. */
+function clientPointInView(
+  stageElement: SVGSVGElement,
+  x: number,
+  y: number,
+): { clientX: number; clientY: number } {
+  const viewBox = numbers(stageElement.getAttribute("viewBox"));
+  const width = 900;
+  const height = 520;
+  const scale = Math.min(width / (viewBox[2] ?? 1), height / (viewBox[3] ?? 1));
+  const offsetX = (width - (viewBox[2] ?? 1) * scale) / 2;
+  const offsetY = (height - (viewBox[3] ?? 1) * scale) / 2;
+  return {
+    clientX: offsetX + (x - (viewBox[0] ?? 0)) * scale,
+    clientY: offsetY + (y - (viewBox[1] ?? 0)) * scale,
+  };
+}
+
 async function drawRect(
   user: ReturnType<typeof userEvent.setup>,
   dialog: HTMLElement,
@@ -516,5 +534,103 @@ describe("標註工具的滑鼠操作", () => {
     fireEvent.keyDown(document.body, { key: "Delete" });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(onCommit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("套用裁切後的可見範圍", () => {
+  it("套用檢視以裁切框為可見範圍並裁掉框外內容", () => {
+    const { dialog } = renderEditor({
+      initialEdit: fixture({ crop: { x: 120, y: 80, width: 400, height: 300 } }),
+    });
+    const svg = stage(dialog);
+    const view = numbers(svg.getAttribute("viewBox"));
+    // The viewBox is the crop window itself.
+    expect(view[0]).toBeCloseTo(120, 3);
+    expect(view[1]).toBeCloseTo(80, 3);
+    expect(view[2]).toBeCloseTo(400, 3);
+    expect(view[3]).toBeCloseTo(300, 3);
+
+    // The stage must clip its content to that window. Otherwise a stage whose
+    // aspect ratio differs from the crop letterboxes and paints content from
+    // outside the crop into the empty margins.
+    const content = svg.querySelector("g[clip-path]");
+    const clipValue = content?.getAttribute("clip-path") ?? "";
+    expect(clipValue).toMatch(/^url\(#.+\)$/);
+    const clipId = clipValue.slice(5, -1);
+    const clipRect = svg.querySelector(`clipPath[id="${clipId}"] rect`);
+    expect(clipRect).not.toBeNull();
+    const clip = numbers(
+      [
+        clipRect?.getAttribute("x"),
+        clipRect?.getAttribute("y"),
+        clipRect?.getAttribute("width"),
+        clipRect?.getAttribute("height"),
+      ].join(" "),
+    );
+    expect(clip).toEqual(view);
+  });
+});
+
+describe("裁切範圍外的標註可恢復", () => {
+  it("顯示數量提示與前往裁切的按鈕，切換後可選取並拖回裁切範圍", async () => {
+    const user = userEvent.setup();
+    const { dialog, onCommit } = renderEditor({
+      initialEdit: fixture({
+        annotations: [
+          {
+            annotation_id: "outside",
+            cx: 150,
+            cy: 150,
+            width: 100,
+            height: 100,
+            rotation: 0,
+            color: "#ff0000",
+            line_width: 6,
+          },
+        ],
+      }),
+    });
+
+    await user.click(within(dialog).getByRole("button", { name: "裁切" }));
+    const svg = stage(dialog);
+    const northWest = dialog.querySelector('[data-drag="crop-resize"][data-handle="nw"]')!;
+    fireEvent.mouseDown(northWest, clientPointInView(svg, 0, 0));
+    fireEvent.mouseMove(window, clientPointInView(svg, 350, 250));
+    fireEvent.mouseUp(window);
+    await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(1));
+    const cropped = lastCommit(onCommit);
+    expect(cropped.crop.x).toBeGreaterThan(200);
+    expect(cropped.crop.y).toBeGreaterThan(200);
+    // The annotation is now completely outside the crop.
+    expect(
+      cropped.annotations.every(
+        (annotation) =>
+          annotation.cx + annotation.width / 2 < cropped.crop.x ||
+          annotation.cy + annotation.height / 2 < cropped.crop.y,
+      ),
+    ).toBe(true);
+
+    await user.click(within(dialog).getByRole("button", { name: "選取" }));
+    expect(within(dialog).getByText("有 1 個標註位於裁切範圍外")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "前往裁切模式" }));
+    expect(within(dialog).getByRole("button", { name: "右轉 90 度" })).toBeInTheDocument();
+
+    // Crop mode shows every annotation and lets it take the gesture over the
+    // crop frame, so the hidden one can be dragged back inside.
+    const annotation = dialog.querySelector('[data-annotation-id="outside"]');
+    expect(annotation).not.toBeNull();
+    expect(annotation?.getAttribute("data-drag")).toBe("annotation-move");
+    fireEvent.mouseDown(annotation!, clientPointInView(svg, 150, 150));
+    fireEvent.mouseMove(window, clientPointInView(svg, 500, 450));
+    fireEvent.mouseUp(window);
+    await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(2));
+    const moved = lastCommit(onCommit);
+    expect(moved.crop).toEqual(cropped.crop);
+    expect(moved.annotations[0]!.cx).toBeGreaterThan(350);
+    expect(moved.annotations[0]!.cy).toBeGreaterThan(250);
+
+    await user.click(within(dialog).getByRole("button", { name: "選取" }));
+    expect(dialog.querySelector('[data-annotation-id="outside"]')).not.toBeNull();
+    expect(within(dialog).queryByText("有 1 個標註位於裁切範圍外")).toBeNull();
   });
 });
