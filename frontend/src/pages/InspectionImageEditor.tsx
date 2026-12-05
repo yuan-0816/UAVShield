@@ -187,6 +187,7 @@ export function InspectionImageEditor({
   const { t } = useTranslation();
   const checkerId = `image-editor-checker-${useId().replace(/:/g, "")}`;
   const clipId = `image-editor-clip-${useId().replace(/:/g, "")}`;
+  const viewClipId = `image-editor-view-${useId().replace(/:/g, "")}`;
   const [edit, setEditState] = useState<EditState | null>(() => toEditState(initialEdit));
   const editRef = useRef<EditState | null>(edit);
   const [history, setHistory] = useState<EditorHistory>(emptyHistory);
@@ -491,22 +492,6 @@ export function InspectionImageEditor({
       setGestureActive(true);
     }
 
-    if (modeRef.current === "crop") {
-      if (drag === "crop-pan") {
-        start("crop-pan");
-        return;
-      }
-      if (drag === "crop-move") {
-        start("crop-move");
-        return;
-      }
-      if (drag === "crop-resize") {
-        const handle = (target?.getAttribute("data-handle") ?? "se") as CropHandle;
-        start("crop-resize", { handle });
-      }
-      return;
-    }
-
     const annotationId = target?.getAttribute("data-annotation-id") ?? null;
     if (annotationId !== null && drag === "annotation-move") {
       setSelectedId(annotationId);
@@ -528,6 +513,23 @@ export function InspectionImageEditor({
       const startAngle = Math.atan2(startPlane.y - plane.cy, startPlane.x - plane.cx);
       setSelectedId(annotationId);
       start("annotation-rotate", { annotationId, startAngle });
+      return;
+    }
+
+    if (modeRef.current === "crop") {
+      if (drag === "crop-pan") {
+        start("crop-pan");
+        return;
+      }
+      if (drag === "crop-move") {
+        start("crop-move");
+        return;
+      }
+      if (drag === "crop-resize") {
+        const handle = (target?.getAttribute("data-handle") ?? "se") as CropHandle;
+        start("crop-resize", { handle });
+        return;
+      }
       return;
     }
 
@@ -945,14 +947,25 @@ export function InspectionImageEditor({
     }
     return (
       <div className="image-editor-context-hint">
-        {outOfCrop > 0
-          ? t("inspectionWork.imageEditor.outOfCrop", { count: outOfCrop })
-          : mode === "rect"
-            ? t("inspectionWork.imageEditor.drawHint")
-            : t("inspectionWork.imageEditor.selectHint")}
+        {mode === "rect"
+          ? t("inspectionWork.imageEditor.drawHint")
+          : t("inspectionWork.imageEditor.selectHint")}
       </div>
     );
   })();
+
+  // Hidden annotations are recoverable from the applied view: the existing
+  // count hint becomes the entry point into crop mode, where every annotation
+  // is visible and draggable back inside the frame.
+  const outOfCropNotice =
+    outOfCrop > 0 && mode !== "crop" ? (
+      <div className="image-editor-out-of-crop">
+        <span>{t("inspectionWork.imageEditor.outOfCrop", { count: outOfCrop })}</span>
+        <Button size="small" autoInsertSpace={false} onClick={() => changeMode("crop")}>
+          {t("inspectionWork.imageEditor.outOfCropAction")}
+        </Button>
+      </div>
+    ) : null;
 
   const stage = (() => {
     if (edit === null) {
@@ -973,13 +986,12 @@ export function InspectionImageEditor({
     const selected =
       edit.annotations.find((annotation) => annotation.annotation_id === selectedId) ?? null;
     const selectedPlane = selected === null ? null : annotationPlaneRect(edit, selected);
-    const interactive = mode !== "crop";
     // In the applied view only annotations touching the crop are drawn; the
     // rest stay stored and are counted in the context bar. Crop mode shows the
-    // whole image, so every annotation is visible there (faint and inert).
+    // whole image, so every annotation is visible and can be dragged back in.
     const rendered = mode === "crop" ? edit.annotations : visibleAnnotations(edit);
     const handles =
-      selectedPlane === null || !interactive
+      selectedPlane === null
         ? []
         : ANNOTATION_HANDLES.map(([handle, sx, sy]) => {
             const offset = rotatedOffset(
@@ -994,7 +1006,7 @@ export function InspectionImageEditor({
             };
           });
     const rotationHandle =
-      selectedPlane === null || !interactive
+      selectedPlane === null
         ? null
         : (() => {
             const top = rotatedOffset(selectedPlane.rotation, 0, -selectedPlane.height / 2);
@@ -1029,115 +1041,33 @@ export function InspectionImageEditor({
           <clipPath id={clipId}>
             <rect x={0} y={0} width={edit.source_width} height={edit.source_height} />
           </clipPath>
+          {/* The viewBox only defines a transform: with xMidYMid meet the
+              stage viewport is wider than the crop, and image pixels can still
+              paint into the letterbox margins. Clipping to the current view
+              makes the applied view exactly the crop frame's content. */}
+          <clipPath id={viewClipId}>
+            <rect x={view.x} y={view.y} width={view.width} height={view.height} />
+          </clipPath>
         </defs>
-        <rect
-          x={view.x}
-          y={view.y}
-          width={view.width}
-          height={view.height}
-          fill="#e9edf2"
-          pointerEvents={mode === "crop" ? "all" : "none"}
-          data-drag={mode === "crop" ? "crop-pan" : undefined}
-        />
-        <rect
-          x={planeBounds.x}
-          y={planeBounds.y}
-          width={planeBounds.width}
-          height={planeBounds.height}
-          fill={`url(#${checkerId})`}
-          pointerEvents="none"
-        />
-        {/* Image, annotations and the crop preview share one transform group,
-            so flips, rotation and the applied view can never diverge. */}
-        <g transform={contentSvgTransform(edit)}>
-          <image
-            href={contentUrl}
-            x={0}
-            y={0}
-            width={edit.source_width}
-            height={edit.source_height}
-            preserveAspectRatio="none"
+        <g clipPath={`url(#${viewClipId})`}>
+          <rect
+            x={view.x}
+            y={view.y}
+            width={view.width}
+            height={view.height}
+            fill="#e9edf2"
+            pointerEvents={mode === "crop" ? "all" : "none"}
+            data-drag={mode === "crop" ? "crop-pan" : undefined}
+          />
+          <rect
+            x={planeBounds.x}
+            y={planeBounds.y}
+            width={planeBounds.width}
+            height={planeBounds.height}
+            fill={`url(#${checkerId})`}
             pointerEvents="none"
           />
-          <g clipPath={`url(#${clipId})`}>
-            {rendered.map((annotation) => (
-              <rect
-                key={annotation.annotation_id}
-                x={annotation.cx - annotation.width / 2}
-                y={annotation.cy - annotation.height / 2}
-                width={annotation.width}
-                height={annotation.height}
-                transform={`rotate(${annotation.rotation} ${annotation.cx} ${annotation.cy})`}
-                fill="transparent"
-                stroke={annotation.color}
-                strokeWidth={annotation.line_width}
-                strokeOpacity={mode === "crop" ? 0.28 : 1}
-                pointerEvents={interactive ? "all" : "none"}
-                data-drag={interactive ? "annotation-move" : undefined}
-                data-annotation-id={annotation.annotation_id}
-              />
-            ))}
-          </g>
-        </g>
-        {selectedPlane !== null && interactive && (
-          <g>
-            <rect
-              x={selectedPlane.cx - selectedPlane.width / 2}
-              y={selectedPlane.cy - selectedPlane.height / 2}
-              width={selectedPlane.width}
-              height={selectedPlane.height}
-              transform={`rotate(${selectedPlane.rotation} ${selectedPlane.cx} ${selectedPlane.cy})`}
-              fill="none"
-              stroke="#0969da"
-              strokeWidth={strokeUnit}
-              strokeDasharray={`${5 * unit} ${4 * unit}`}
-              pointerEvents="none"
-            />
-            {rotationHandle !== null && (
-              <>
-                <line
-                  x1={rotationHandle.stemX}
-                  y1={rotationHandle.stemY}
-                  x2={rotationHandle.x}
-                  y2={rotationHandle.y}
-                  stroke="#0969da"
-                  strokeWidth={strokeUnit}
-                  pointerEvents="none"
-                />
-                <circle
-                  cx={rotationHandle.x}
-                  cy={rotationHandle.y}
-                  r={5 * unit}
-                  fill="#ffffff"
-                  stroke="#0969da"
-                  strokeWidth={strokeUnit}
-                  data-drag="annotation-rotate"
-                  data-annotation-id={selected?.annotation_id}
-                />
-              </>
-            )}
-            {handles.map((handle) => (
-              <rect
-                key={handle.handle}
-                x={handle.x - handleSize / 2}
-                y={handle.y - handleSize / 2}
-                width={handleSize}
-                height={handleSize}
-                fill="#ffffff"
-                stroke="#0969da"
-                strokeWidth={strokeUnit}
-                data-drag="annotation-resize"
-                data-handle={handle.handle}
-                data-annotation-id={selected?.annotation_id}
-              />
-            ))}
-          </g>
-        )}
-        {mode === "crop" && (
-          <g>
-            {/* The frame interior moves the crop frame; the image pans only
-                when dragged outside the frame. One mousedown therefore feeds
-                exactly one gesture. */}
+          {mode === "crop" && (
             <rect
               x={crop.x}
               y={crop.y}
@@ -1146,81 +1076,175 @@ export function InspectionImageEditor({
               fill="transparent"
               data-drag="crop-move"
             />
-            <rect
-              x={crop.x}
-              y={crop.y}
-              width={crop.width}
-              height={crop.height}
-              fill="none"
-              stroke="rgba(0,0,0,0.55)"
-              strokeWidth={3 * unit}
+          )}
+          {/* Image, annotations and the crop preview share one transform group,
+              so flips, rotation and the applied view can never diverge. */}
+          <g transform={contentSvgTransform(edit)}>
+            <image
+              href={contentUrl}
+              x={0}
+              y={0}
+              width={edit.source_width}
+              height={edit.source_height}
+              preserveAspectRatio="none"
               pointerEvents="none"
             />
-            <rect
-              x={crop.x}
-              y={crop.y}
-              width={crop.width}
-              height={crop.height}
-              fill="none"
-              stroke="#ffffff"
-              strokeWidth={1.4 * unit}
-              pointerEvents="none"
-            />
-            {[1, 2].map((third) => (
-              <g key={third} pointerEvents="none">
-                <line
-                  x1={crop.x + (crop.width * third) / 3}
-                  y1={crop.y}
-                  x2={crop.x + (crop.width * third) / 3}
-                  y2={crop.y + crop.height}
-                  stroke="rgba(255,255,255,0.45)"
-                  strokeWidth={strokeUnit}
-                  strokeDasharray={`${4 * unit} ${4 * unit}`}
+            <g clipPath={`url(#${clipId})`}>
+              {rendered.map((annotation) => (
+                <rect
+                  key={annotation.annotation_id}
+                  x={annotation.cx - annotation.width / 2}
+                  y={annotation.cy - annotation.height / 2}
+                  width={annotation.width}
+                  height={annotation.height}
+                  transform={`rotate(${annotation.rotation} ${annotation.cx} ${annotation.cy})`}
+                  fill="transparent"
+                  stroke={annotation.color}
+                  strokeWidth={annotation.line_width}
+                  strokeOpacity={
+                    mode === "crop" && annotation.annotation_id !== selectedId ? 0.28 : 1
+                  }
+                  // Annotation targets take the gesture over the crop frame:
+                  // this rect sits above the crop-move rect.
+                  pointerEvents="all"
+                  data-drag="annotation-move"
+                  data-annotation-id={annotation.annotation_id}
                 />
-                <line
-                  x1={crop.x}
-                  y1={crop.y + (crop.height * third) / 3}
-                  x2={crop.x + crop.width}
-                  y2={crop.y + (crop.height * third) / 3}
-                  stroke="rgba(255,255,255,0.45)"
-                  strokeWidth={strokeUnit}
-                  strokeDasharray={`${4 * unit} ${4 * unit}`}
-                />
-              </g>
-            ))}
-            <circle
-              cx={crop.x + crop.width / 2}
-              cy={crop.y + crop.height / 2}
-              r={11 * unit}
-              fill="rgba(9,105,218,0.92)"
-              stroke="#ffffff"
-              strokeWidth={strokeUnit}
-              data-drag="crop-move"
-            />
-            <path
-              d={`M${crop.x + crop.width / 2 - 5 * unit},${crop.y + crop.height / 2} h${
-                10 * unit
-              } M${crop.x + crop.width / 2},${crop.y + crop.height / 2 - 5 * unit} v${10 * unit}`}
-              stroke="#ffffff"
-              strokeWidth={strokeUnit}
-              pointerEvents="none"
-            />
-            {CROP_HANDLES.map(([handle, sx, sy]) => (
+              ))}
+            </g>
+          </g>
+          {mode === "crop" && (
+            <g pointerEvents="none">
               <rect
-                key={handle}
-                x={crop.x + sx * crop.width - handleSize / 2}
-                y={crop.y + sy * crop.height - handleSize / 2}
-                width={handleSize}
-                height={handleSize}
-                fill="#ffffff"
+                x={crop.x}
+                y={crop.y}
+                width={crop.width}
+                height={crop.height}
+                fill="none"
+                stroke="rgba(0,0,0,0.55)"
+                strokeWidth={3 * unit}
+              />
+              <rect
+                x={crop.x}
+                y={crop.y}
+                width={crop.width}
+                height={crop.height}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth={1.4 * unit}
+              />
+              {[1, 2].map((third) => (
+                <g key={third}>
+                  <line
+                    x1={crop.x + (crop.width * third) / 3}
+                    y1={crop.y}
+                    x2={crop.x + (crop.width * third) / 3}
+                    y2={crop.y + crop.height}
+                    stroke="rgba(255,255,255,0.45)"
+                    strokeWidth={strokeUnit}
+                    strokeDasharray={`${4 * unit} ${4 * unit}`}
+                  />
+                  <line
+                    x1={crop.x}
+                    y1={crop.y + (crop.height * third) / 3}
+                    x2={crop.x + crop.width}
+                    y2={crop.y + (crop.height * third) / 3}
+                    stroke="rgba(255,255,255,0.45)"
+                    strokeWidth={strokeUnit}
+                    strokeDasharray={`${4 * unit} ${4 * unit}`}
+                  />
+                </g>
+              ))}
+              <circle
+                cx={crop.x + crop.width / 2}
+                cy={crop.y + crop.height / 2}
+                r={11 * unit}
+                fill="rgba(9,105,218,0.92)"
+                stroke="#ffffff"
+                strokeWidth={strokeUnit}
+              />
+              <path
+                d={`M${crop.x + crop.width / 2 - 5 * unit},${crop.y + crop.height / 2} h${
+                  10 * unit
+                } M${crop.x + crop.width / 2},${crop.y + crop.height / 2 - 5 * unit} v${10 * unit}`}
+                stroke="#ffffff"
+                strokeWidth={strokeUnit}
+              />
+            </g>
+          )}
+          {selectedPlane !== null && (
+            <g>
+              <rect
+                x={selectedPlane.cx - selectedPlane.width / 2}
+                y={selectedPlane.cy - selectedPlane.height / 2}
+                width={selectedPlane.width}
+                height={selectedPlane.height}
+                transform={`rotate(${selectedPlane.rotation} ${selectedPlane.cx} ${selectedPlane.cy})`}
+                fill="none"
                 stroke="#0969da"
                 strokeWidth={strokeUnit}
-                data-drag="crop-resize"
-                data-handle={handle}
+                strokeDasharray={`${5 * unit} ${4 * unit}`}
+                pointerEvents="none"
               />
-            ))}
-          </g>
-        )}
+              {rotationHandle !== null && (
+                <>
+                  <line
+                    x1={rotationHandle.stemX}
+                    y1={rotationHandle.stemY}
+                    x2={rotationHandle.x}
+                    y2={rotationHandle.y}
+                    stroke="#0969da"
+                    strokeWidth={strokeUnit}
+                    pointerEvents="none"
+                  />
+                  <circle
+                    cx={rotationHandle.x}
+                    cy={rotationHandle.y}
+                    r={5 * unit}
+                    fill="#ffffff"
+                    stroke="#0969da"
+                    strokeWidth={strokeUnit}
+                    data-drag="annotation-rotate"
+                    data-annotation-id={selected?.annotation_id}
+                  />
+                </>
+              )}
+              {handles.map((handle) => (
+                <rect
+                  key={handle.handle}
+                  x={handle.x - handleSize / 2}
+                  y={handle.y - handleSize / 2}
+                  width={handleSize}
+                  height={handleSize}
+                  fill="#ffffff"
+                  stroke="#0969da"
+                  strokeWidth={strokeUnit}
+                  data-drag="annotation-resize"
+                  data-handle={handle.handle}
+                  data-annotation-id={selected?.annotation_id}
+                />
+              ))}
+            </g>
+          )}
+          {mode === "crop" && (
+            <g>
+              {CROP_HANDLES.map(([handle, sx, sy]) => (
+                <rect
+                  key={handle}
+                  x={crop.x + sx * crop.width - handleSize / 2}
+                  y={crop.y + sy * crop.height - handleSize / 2}
+                  width={handleSize}
+                  height={handleSize}
+                  fill="#ffffff"
+                  stroke="#0969da"
+                  strokeWidth={strokeUnit}
+                  data-drag="crop-resize"
+                  data-handle={handle}
+                />
+              ))}
+            </g>
+          )}
+        </g>
       </svg>
     );
   })();
@@ -1318,7 +1342,10 @@ export function InspectionImageEditor({
             </div>
           )}
         </div>
-        <div className="image-editor-contextbar">{contextBar}</div>
+        <div className="image-editor-contextbar">
+          {contextBar}
+          {outOfCropNotice}
+        </div>
       </div>
     </Modal>
   );

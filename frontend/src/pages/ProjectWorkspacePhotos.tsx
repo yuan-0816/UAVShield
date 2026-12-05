@@ -10,6 +10,7 @@ import {
   contentSvgTransform,
   toEditState,
   visibleAnnotations,
+  type EditState,
 } from "./imageEditState";
 
 export type PhotoPending =
@@ -48,6 +49,27 @@ interface PhotoSectionProps {
   onResetEdit: (slotId: string, groupId: string) => void;
 }
 
+/** Largest box the photo list gives one preview, in CSS pixels. */
+const PREVIEW_MAX_WIDTH = 240;
+const PREVIEW_MAX_HEIGHT = 140;
+
+/** Fit the crop into the preview box while keeping its aspect ratio.
+
+  An inline SVG with only a viewBox and `display: block` has no intrinsic
+  width: inside the shrink-to-fit preview button it collapses to 0x0, so the
+  saved edit hid the preview completely. Explicit attributes give it a real
+  box without changing the thumbnail pipeline.
+*/
+function previewBox(state: EditState): { width: number; height: number } {
+  const width = Math.max(state.crop.width, 1e-6);
+  const height = Math.max(state.crop.height, 1e-6);
+  const scale = Math.min(PREVIEW_MAX_WIDTH / width, PREVIEW_MAX_HEIGHT / height);
+  return {
+    width: Math.max(1, Math.round(width * scale * 100) / 100),
+    height: Math.max(1, Math.round(height * scale * 100) / 100),
+  };
+}
+
 /** One preview with its saved edit state projected onto the crop. */
 function PhotoPreview({ edit, src, alt }: { edit: ImageEditState; src: string; alt: string }) {
   const clipId = `project-photo-clip-${useId().replace(/:/g, "")}`;
@@ -55,11 +77,14 @@ function PhotoPreview({ edit, src, alt }: { edit: ImageEditState; src: string; a
   if (state === null) {
     return <img alt={alt} src={src} />;
   }
+  const box = previewBox(state);
   return (
     <svg
       className="project-photo-preview"
       role="img"
       aria-label={alt}
+      width={box.width}
+      height={box.height}
       viewBox={`${state.crop.x} ${state.crop.y} ${state.crop.width} ${state.crop.height}`}
       preserveAspectRatio="xMidYMid slice"
     >

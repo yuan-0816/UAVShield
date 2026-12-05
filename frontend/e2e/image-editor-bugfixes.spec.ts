@@ -96,7 +96,7 @@ async function openProjectPhoto(
   page: Page,
   request: APIRequestContext,
   key: string,
-): Promise<void> {
+): Promise<string> {
   const projectPath = await seedProject(request, key);
   await gotoWorkspace(page, projectPath);
   await openProjectInformation(page);
@@ -117,6 +117,7 @@ async function openProjectPhoto(
   const stage = page.locator("svg.image-editor-stage");
   await expect(stage).toHaveAttribute("viewBox", /\d/);
   await page.waitForTimeout(500);
+  return projectPath;
 }
 
 async function drag(
@@ -178,7 +179,7 @@ async function screenBox(locator: Locator): Promise<[number, number, number, num
 async function cropCentreContentPoint(page: Page): Promise<{ x: number; y: number }> {
   return page.evaluate(() => {
     const frame = document.querySelector('svg.image-editor-stage rect[data-drag="crop-move"]');
-    const content = document.querySelector("svg.image-editor-stage > g[transform]");
+    const content = document.querySelector("svg.image-editor-stage g[transform]");
     if (!(frame instanceof SVGGraphicsElement) || !(content instanceof SVGGraphicsElement)) {
       throw new Error("crop frame or content group missing");
     }
@@ -196,7 +197,7 @@ async function cropCentreContentPoint(page: Page): Promise<{ x: number; y: numbe
 
 async function contentTransform(page: Page): Promise<string> {
   return (
-    (await page.locator("svg.image-editor-stage > g[transform]").getAttribute("transform")) ?? ""
+    (await page.locator("svg.image-editor-stage g[transform]").getAttribute("transform")) ?? ""
   );
 }
 
@@ -239,7 +240,7 @@ test("旋轉後標註紅框與選取框重合，且自動儲存成功", async ({
 
   const annotation = page.locator('svg.image-editor-stage rect[data-drag="annotation-move"]');
   const selection = page.locator(
-    "svg.image-editor-stage > g > rect[stroke='#0969da'][stroke-dasharray]",
+    "svg.image-editor-stage g > rect[stroke='#0969da'][stroke-dasharray]",
   );
   await expect(annotation).toHaveCount(1);
   await expect(selection).toHaveCount(1);
@@ -368,3 +369,234 @@ for (const viewport of [
     await page.unroute("**/api/projects/photos/edit");
   });
 }
+
+/** Resolve a plain (untransformed) clip rect applied to the stage, if any. */
+async function stageViewClip(page: Page): Promise<number[] | null> {
+  return page.evaluate(() => {
+    const stage = document.querySelector("svg.image-editor-stage");
+    if (!(stage instanceof SVGSVGElement)) return null;
+    for (const group of Array.from(stage.querySelectorAll(":scope > g[clip-path]"))) {
+      const value = group.getAttribute("clip-path") ?? "";
+      const match = /^url\(#(.+)\)$/.exec(value);
+      if (match === null) continue;
+      const clip = stage.querySelector(`clipPath[id="${match[1]}"] rect`);
+      if (!(clip instanceof SVGRectElement) || clip.hasAttribute("transform")) continue;
+      return ["x", "y", "width", "height"].map((name) => Number(clip.getAttribute(name)));
+    }
+    return null;
+  });
+}
+
+test("套用裁切後只顯示裁切框圈住的區域", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openProjectPhoto(page, request, "crop-applied-view");
+
+  await enterCrop(page);
+  // An off-centre crop: shrink from the south-east, then move the frame.
+  await dragLocator(page, page.locator('[data-drag="crop-resize"][data-handle="se"]'), -170, -130);
+  const frame = await cropFrame(page).boundingBox();
+  if (frame === null) throw new Error("no crop frame");
+  await drag(page, frame.x + frame.width * 0.65, frame.y + frame.height * 0.65, 70, 45);
+  // A small rotation and a flip make the applied view collide with the
+  // letterbox margins if it is not clipped to the crop window.
+  const slider = page.getByRole("slider", { name: "角度" });
+  await slider.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.locator(".image-editor-cropbar").getByRole("button", { name: "水平翻轉" }).click();
+  await page.waitForTimeout(300);
+
+  const cropRect = await cropFrame(page).evaluate((element) => ({
+    x: Number(element.getAttribute("x")),
+    y: Number(element.getAttribute("y")),
+    width: Number(element.getAttribute("width")),
+    height: Number(element.getAttribute("height")),
+  }));
+
+  await leaveCrop(page);
+  const stage = page.locator("svg.image-editor-stage");
+  const viewBox = ((await stage.getAttribute("viewBox")) ?? "").split(/\s+/).map(Number);
+  expect(viewBox[0]).toBeCloseTo(cropRect.x, 2);
+  expect(viewBox[1]).toBeCloseTo(cropRect.y, 2);
+  expect(viewBox[2]).toBeCloseTo(cropRect.width, 2);
+  expect(viewBox[3]).toBeCloseTo(cropRect.height, 2);
+
+  // The viewBox alone is not enough: with xMidYMid meet the SVG viewport can
+  // be wider than the crop and paint content into the empty margins. The
+  // stage content must be clipped to exactly the crop window.
+  const clip = await stageViewClip(page);
+  expect(clip).not.toBeNull();
+  expect(clip![0]).toBeCloseTo(cropRect.x, 2);
+  expect(clip![1]).toBeCloseTo(cropRect.y, 2);
+  expect(clip![2]).toBeCloseTo(cropRect.width, 2);
+  expect(clip![3]).toBeCloseTo(cropRect.height, 2);
+
+  // Closing waits for the autosave; reopening and reloading read that state.
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "關閉" }).click();
+  await expect(page.locator(".image-editor-modal")).toHaveCount(0);
+  const reopen = page.getByRole("button", { name: "編輯照片：UAV 正面" });
+  await expect(reopen).toBeVisible();
+  await reopen.click();
+  await expect(page.locator("svg.image-editor-stage")).toHaveAttribute("viewBox", /\d/);
+  await page.waitForTimeout(300);
+  const reopenedView = ((await stage.getAttribute("viewBox")) ?? "").split(/\s+/).map(Number);
+  expect(reopenedView[0]).toBeCloseTo(cropRect.x, 2);
+  expect(reopenedView[1]).toBeCloseTo(cropRect.y, 2);
+  expect(reopenedView[2]).toBeCloseTo(cropRect.width, 2);
+  expect(reopenedView[3]).toBeCloseTo(cropRect.height, 2);
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "關閉" }).click();
+  await expect(page.locator(".image-editor-modal")).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
+  await openProjectInformation(page);
+  const reloaded = page.getByRole("button", { name: "編輯照片：UAV 正面" });
+  await expect(reloaded).toBeVisible();
+  await reloaded.click();
+  await expect(page.locator("svg.image-editor-stage")).toHaveAttribute("viewBox", /\d/);
+  await page.waitForTimeout(300);
+  const reloadedView = ((await stage.getAttribute("viewBox")) ?? "").split(/\s+/).map(Number);
+  expect(reloadedView[0]).toBeCloseTo(cropRect.x, 2);
+  expect(reloadedView[1]).toBeCloseTo(cropRect.y, 2);
+  expect(reloadedView[2]).toBeCloseTo(cropRect.width, 2);
+  expect(reloadedView[3]).toBeCloseTo(cropRect.height, 2);
+});
+
+test("專案照片自動儲存後預覽仍在、可點開並保留標註", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const projectPath = await openProjectPhoto(page, request, "photo-preview-reopen");
+
+  // One crop and one annotation: both go through the per-photo autosave.
+  await enterCrop(page);
+  await dragLocator(page, page.locator('[data-drag="crop-resize"][data-handle="se"]'), -90, -70);
+  await leaveCrop(page);
+  const stage = page.locator("svg.image-editor-stage");
+  const stageBox = await stage.boundingBox();
+  if (stageBox === null) throw new Error("no stage");
+  const save = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/projects/photos/edit") && response.request().method() === "PUT",
+  );
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "矩形" }).click();
+  await drag(
+    page,
+    stageBox.x + stageBox.width / 2 - 60,
+    stageBox.y + stageBox.height / 2 - 40,
+    140,
+    110,
+  );
+  expect((await save).ok()).toBeTruthy();
+  await expect(page.locator(".image-editor-save")).toContainText("已儲存", { timeout: 10_000 });
+  // A successful per-photo save is not a project-level unsaved change.
+  await expect(page.locator(".app-header-save")).toContainText("已儲存");
+
+  const opened = await request.post("/api/projects/open", { data: { path: projectPath } });
+  expect(opened.ok()).toBeTruthy();
+  const stored = (await opened.json()) as {
+    photo_edits?: Record<string, Record<string, { annotations?: unknown[] }>>;
+  };
+  expect(stored.photo_edits?.["uav.photos"]?.["uav.front"]?.annotations).toHaveLength(1);
+
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "關閉" }).click();
+  await expect(page.locator(".image-editor-modal")).toHaveCount(0);
+
+  const preview = page.getByRole("button", { name: "編輯照片：UAV 正面" });
+  await expect(preview).toBeVisible();
+  const previewBox = await preview.boundingBox();
+  if (previewBox === null) throw new Error("preview has no box");
+  expect(previewBox.width).toBeGreaterThan(20);
+  expect(previewBox.height).toBeGreaterThan(20);
+
+  const previewSvg = preview.locator("svg.project-photo-preview");
+  await expect(previewSvg).toBeVisible();
+  const svgBox = await previewSvg.boundingBox();
+  if (svgBox === null) throw new Error("preview svg has no box");
+  expect(svgBox.width).toBeGreaterThan(20);
+  expect(svgBox.height).toBeGreaterThan(20);
+  const href = await previewSvg
+    .locator("image")
+    .evaluate((element) => (element as SVGImageElement).href.baseVal);
+  const content = await page.request.get(href);
+  expect(content.status()).toBe(200);
+
+  await preview.click();
+  await expect(page.locator(".image-editor-modal")).toBeVisible();
+  await expect(
+    page.locator('svg.image-editor-stage rect[data-drag="annotation-move"]'),
+  ).toHaveCount(1);
+});
+
+/** Client point for one plane coordinate, honoring the stage's meet fit. */
+async function stagePoint(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
+  const stage = page.locator("svg.image-editor-stage");
+  const box = await stage.boundingBox();
+  const view = ((await stage.getAttribute("viewBox")) ?? "").split(/\s+/).map(Number);
+  if (box === null) throw new Error("no stage box");
+  const scale = Math.min(box.width / (view[2] ?? 1), box.height / (view[3] ?? 1));
+  return {
+    x: box.x + (box.width - (view[2] ?? 1) * scale) / 2 + (x - (view[0] ?? 0)) * scale,
+    y: box.y + (box.height - (view[3] ?? 1) * scale) / 2 + (y - (view[1] ?? 0)) * scale,
+  };
+}
+
+test("裁切外的標註可從提示切回裁切模式拖回範圍內", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openProjectPhoto(page, request, "annotation-recover");
+
+  // Draw an annotation in the top-left, then crop it out from that corner.
+  const save = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/projects/photos/edit") && response.request().method() === "PUT",
+  );
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "矩形" }).click();
+  const drawStart = await stagePoint(page, 40, 40);
+  const drawEnd = await stagePoint(page, 170, 150);
+  await page.mouse.move(drawStart.x, drawStart.y);
+  await page.mouse.down();
+  await page.mouse.move(drawEnd.x, drawEnd.y, { steps: 10 });
+  await page.mouse.up();
+  await expect(
+    page.locator('svg.image-editor-stage rect[data-drag="annotation-move"]'),
+  ).toHaveCount(1);
+  expect((await save).ok()).toBeTruthy();
+  await expect(page.locator(".image-editor-save")).toContainText("已儲存", { timeout: 10_000 });
+
+  await enterCrop(page);
+  const northWest = await stagePoint(page, 0, 0);
+  const shrink = await stagePoint(page, 320, 260);
+  await drag(page, northWest.x, northWest.y, shrink.x - northWest.x, shrink.y - northWest.y);
+  await expect
+    .poll(async () => Number(await cropFrame(page).getAttribute("x")))
+    .toBeGreaterThan(250);
+  await leaveCrop(page);
+
+  await expect(page.getByText("有 1 個標註位於裁切範圍外")).toBeVisible();
+  await page.getByRole("button", { name: "前往裁切模式" }).click();
+  await expect(page.locator(".image-editor-cropbar")).toBeVisible();
+
+  const annotation = page.locator('svg.image-editor-stage rect[data-drag="annotation-move"]');
+  await expect(annotation).toHaveCount(1);
+  const cropBefore = await cropFrame(page).evaluate((element) => ({
+    x: element.getAttribute("x"),
+    y: element.getAttribute("y"),
+    width: element.getAttribute("width"),
+    height: element.getAttribute("height"),
+  }));
+  // The annotation takes the gesture over the crop frame: the frame stays put.
+  const from = await stagePoint(page, 105, 95);
+  const to = await stagePoint(page, 520, 400);
+  await drag(page, from.x, from.y, to.x - from.x, to.y - from.y);
+  const cropAfter = await cropFrame(page).evaluate((element) => ({
+    x: element.getAttribute("x"),
+    y: element.getAttribute("y"),
+    width: element.getAttribute("width"),
+    height: element.getAttribute("height"),
+  }));
+  expect(cropAfter).toEqual(cropBefore);
+
+  await leaveCrop(page);
+  await expect(page.getByText("有 1 個標註位於裁切範圍外")).toHaveCount(0);
+  await expect(annotation).toHaveCount(1);
+});

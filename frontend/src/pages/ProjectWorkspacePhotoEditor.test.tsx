@@ -234,6 +234,31 @@ describe("專案照片編輯與自動儲存", () => {
     expect(fullSaves).toBe(0);
   });
 
+  it("照片自動儲存成功後專案與編輯器都顯示已儲存", async () => {
+    mockWorkspace(baseProject, async (url, init) => {
+      if (url === "/api/projects/photos/edit" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse({ slot_id: body.slot_id, edit: body.edit });
+      }
+      return null;
+    });
+    const user = userEvent.setup();
+    renderWorkspace();
+    await openInfo();
+    const dialog = await openEditor(user);
+    loadSourceImage();
+    await rotateRight(user, dialog);
+
+    await waitFor(() => expect(within(dialog).getByText("已儲存")).toBeInTheDocument(), {
+      timeout: 2000,
+    });
+    // The photo autosave is separate from the project save: a finished photo
+    // gesture must not leave the project header marked unsaved.
+    const projectState = document.querySelector(".app-header-save");
+    expect(projectState?.textContent).toBe("已儲存");
+    expect(within(dialog).queryByText("未儲存")).toBeNull();
+  });
+
   it("關閉編輯器後預覽立即套用最新狀態", async () => {
     mockWorkspace(baseProject, async (url, init) => {
       if (url === "/api/projects/photos/edit" && init?.method === "PUT") {
