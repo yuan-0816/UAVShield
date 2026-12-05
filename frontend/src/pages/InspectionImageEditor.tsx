@@ -1303,19 +1303,19 @@ export function InspectionImageEditor({
             onClick: () => void requestClose(),
           })}
         </div>
-        {saveState === "failed" && (
-          <div className="image-editor-error" role="alert">
-            <span>{t("inspectionWork.imageEditor.saveFailed")}</span>
-            <Button size="small" autoInsertSpace={false} onClick={onRetrySave}>
-              {t("inspectionWork.retrySave")}
-            </Button>
-          </div>
-        )}
         <div className="image-editor-stage-wrap" ref={stageWrapRef}>
           {edit === null ? (
             <p className="image-editor-loading">{t("inspectionWork.imageEditor.loading")}</p>
           ) : (
             stage
+          )}
+          {saveState === "failed" && (
+            <div className="image-editor-error" role="alert">
+              <span>{t("inspectionWork.imageEditor.saveFailed")}</span>
+              <Button size="small" autoInsertSpace={false} onClick={onRetrySave}>
+                {t("inspectionWork.retrySave")}
+              </Button>
+            </div>
           )}
         </div>
         <div className="image-editor-contextbar">{contextBar}</div>

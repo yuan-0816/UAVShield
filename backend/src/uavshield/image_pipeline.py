@@ -13,6 +13,8 @@ import io
 import os
 import tempfile
 import threading
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pillow_heif
@@ -32,6 +34,21 @@ MAX_IMAGE_LONG_EDGE = 12000
 
 _DERIVED_GUARDS: dict[tuple[str, str], threading.Lock] = {}
 _DERIVED_GUARDS_LOCK = threading.Lock()
+
+# Thumbnail work is CPU and memory bound. A missing-thumbnail project can ask
+# for dozens at once when the canvas opens, so generation is capped instead of
+# unbounded: eight workers on a big machine, fewer on a small one.
+_GENERATION_WORKERS = max(2, min(8, os.cpu_count() or 4))
+_GENERATION_SEMAPHORE = threading.BoundedSemaphore(_GENERATION_WORKERS)
+# Prefetch is deliberately smaller than the generation cap: an actual content
+# request (the one the user is waiting for) must never queue behind a queue of
+# speculative work. Two background workers leave the rest of the semaphore for
+# the browser's requests.
+_PREFETCH_POOL = ThreadPoolExecutor(
+    max_workers=max(1, _GENERATION_WORKERS // 4), thread_name_prefix="thumb-prefetch"
+)
+_PREFETCH_PENDING: set[tuple[str, str]] = set()
+_PREFETCH_LOCK = threading.Lock()
 
 
 def content_version(path: Path) -> str | None:
@@ -95,6 +112,7 @@ def _save_derived(
     format: str,
     quality: int,
     prefix: str,
+    method: int | None = None,
 ) -> Path:
     """Write one derived image to a temporary sibling and replace it into place.
 
@@ -109,7 +127,10 @@ def _save_derived(
     os.close(descriptor)
     temporary = Path(temporary_name)
     try:
-        image.save(temporary, format=format, quality=quality)
+        if method is None:
+            image.save(temporary, format=format, quality=quality)
+        else:
+            image.save(temporary, format=format, quality=quality, method=method)
         os.replace(temporary, destination)
     except Exception:
         temporary.unlink(missing_ok=True)
@@ -117,16 +138,40 @@ def _save_derived(
     return destination
 
 
+def _draft_target(size: tuple[int, int]) -> tuple[int, int]:
+    """The decode target that lets the JPEG decoder discard the most pixels.
+
+    Pillow picks its DCT scale from the *short* edge, so asking for 480px on a
+    4:3 photo only decodes at 1/4. Asking for the short edge that results from
+    a 1/8 decode makes it pick 1/8 while the long edge still stays at or above
+    the thumbnail size. Smaller photos that would fall below 480px fall back to
+    the normal request so the thumbnail is never upscaled.
+    """
+    long_edge = max(size)
+    if long_edge < THUMBNAIL_LONG_EDGE * 8:
+        return (THUMBNAIL_LONG_EDGE, THUMBNAIL_LONG_EDGE)
+    edge = max(1, min(size) // 8)
+    return (edge, edge)
+
+
 def generate_thumbnail(original: Path) -> Path:
     """Write the 480px WebP thumbnail of one original and return its path.
 
     The pixels are transposed by their EXIF orientation before scaling, so a
-    portrait phone photo stays portrait.
+    portrait phone photo stays portrait. JPEG decoders are asked to decode at a
+    reduced scale ("draft") first: a 12 megapixel phone photo is never decoded
+    at full resolution just to become a 480px thumbnail, which roughly halves
+    the cost. The transparent padding of a draft-reduced JPEG is not needed for
+    a symmetric target, so EXIF rotation stays correct.
     """
     destination = thumbnail_path(original)
-    with Image.open(original) as source:
+    with _GENERATION_SEMAPHORE, Image.open(original) as source:
+        if source.format == "JPEG" and source.mode in ("RGB", "L"):
+            source.draft(source.mode, _draft_target(source.size))
         image = ImageOps.exif_transpose(source)
-        image.thumbnail((THUMBNAIL_LONG_EDGE, THUMBNAIL_LONG_EDGE), Image.Resampling.LANCZOS)
+        # The decoded frame is already near the target size, so a cheap filter
+        # loses nothing visible and keeps first-open generation fast.
+        image.thumbnail((THUMBNAIL_LONG_EDGE, THUMBNAIL_LONG_EDGE), Image.Resampling.BILINEAR)
         if image.mode not in ("RGB", "RGBA"):
             image = image.convert("RGBA")
         return _save_derived(
@@ -134,6 +179,9 @@ def generate_thumbnail(original: Path) -> Path:
             destination,
             format="WEBP",
             quality=THUMBNAIL_QUALITY,
+            # method 0 is the fast encoder: the same visual quality and a
+            # nearly identical file size, at roughly half the encode cost.
+            method=0,
             prefix=".thumb-",
         )
 
@@ -214,6 +262,47 @@ def ensure_thumbnail(original: Path) -> Path | None:
         if _is_fresh(destination, original):
             return destination
         return try_generate_thumbnail(original)
+
+
+def prefetch_thumbnails(originals: Iterable[Path]) -> int:
+    """Generate missing thumbnails in the background with bounded concurrency.
+
+    Opening a project that predates thumbnails asks for every canvas preview at
+    once. Doing that work only when the content request arrives serializes the
+    first paint behind one decode at a time, so the material list starts the
+    work ahead of the browser and lets several decodes run in parallel. Each
+    file still goes through its own guard, so a content request that needs the
+    same thumbnail waits for the run already in flight instead of repeating it.
+
+    Returns how many files were newly scheduled. A fresh thumbnail is skipped.
+    """
+    scheduled = 0
+    for original in originals:
+        if not original.is_file():
+            continue
+        if _is_fresh(thumbnail_path(original), original):
+            continue
+        key = ("thumb", os.path.normcase(str(original)))
+        with _PREFETCH_LOCK:
+            if key in _PREFETCH_PENDING:
+                continue
+            _PREFETCH_PENDING.add(key)
+        _PREFETCH_POOL.submit(_prefetch_thumbnail, original, key)
+        scheduled += 1
+    return scheduled
+
+
+def _prefetch_thumbnail(original: Path, key: tuple[str, str]) -> None:
+    """One background thumbnail run; it never raises into the caller."""
+    try:
+        ensure_thumbnail(original)
+    except Exception:
+        # ensure_thumbnail already swallows expected failures; this is only a
+        # last line of defence so a pool worker is never lost to a surprise.
+        pass
+    finally:
+        with _PREFETCH_LOCK:
+            _PREFETCH_PENDING.discard(key)
 
 
 def ensure_display_copy(original: Path) -> Path | None:

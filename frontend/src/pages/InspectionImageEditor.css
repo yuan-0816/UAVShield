@@ -254,8 +254,15 @@
   cursor: grab;
 }
 
+/* The save-failure message floats over the top of the stage instead of taking
+   a row of its own: the stage bounding box must stay identical through the
+   saved, saving and failed states, so the failure never resizes the picture. */
 .image-editor-error {
-  flex: 0 0 auto;
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  left: 8px;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -263,7 +270,9 @@
   color: #b42318;
   font-size: 12px;
   background: #fff4f2;
-  border-bottom: 1px solid #ffd7d2;
+  border: 1px solid #ffd7d2;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(23, 32, 51, 0.12);
 }
 
 .image-editor-loading {
