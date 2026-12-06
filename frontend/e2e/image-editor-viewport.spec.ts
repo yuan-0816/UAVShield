@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
 import { createProject, gotoWorkspace, seedActiveStandard, seedCatalog } from "./seed-helpers";
 import { openProjectInformation } from "./workspace-helpers";
@@ -158,14 +158,22 @@ async function waitForEditor(page: Page): Promise<Locator> {
   return dialog;
 }
 
+async function drag(
+  page: Page,
+  fromX: number,
+  fromY: number,
+  dx: number,
+  dy: number,
+): Promise<void> {
+  await page.mouse.move(fromX, fromY);
+  await page.mouse.down();
+  await page.mouse.move(fromX + dx, fromY + dy, { steps: 8 });
+  await page.mouse.up();
+}
+
 async function dragBy(page: Page, locator: Locator, dx: number, dy: number): Promise<void> {
   const box = await boxOf(locator);
-  const startX = box.x + box.width / 2;
-  const startY = box.y + box.height / 2;
-  await page.mouse.move(startX, startY);
-  await page.mouse.down();
-  await page.mouse.move(startX + dx, startY + dy, { steps: 8 });
-  await page.mouse.up();
+  await drag(page, box.x + box.width / 2, box.y + box.height / 2, dx, dy);
 }
 
 async function cropAndAnnotate(page: Page): Promise<void> {
@@ -270,6 +278,51 @@ function toolbarOf(page: Page): Locator {
 async function fitCanvas(page: Page): Promise<void> {
   await toolbarOf(page).getByRole("button", { name: "顯示全部" }).click();
   await page.waitForTimeout(200);
+}
+
+async function uploadPhoto(page: Page, request: APIRequestContext, key: string): Promise<string> {
+  const projectPath = await seedProject(request, key, `圖片編輯-${key}`);
+  await gotoWorkspace(page, projectPath);
+  await openProjectInformation(page);
+  await page.getByLabel("選擇照片：UAV 正面").setInputFiles(photoPath);
+  await expect(page.getByText("未儲存・新照片")).toBeVisible();
+  await page.getByRole("button", { name: "儲存專案" }).click();
+  await expect(page.getByText("專案已儲存")).toBeVisible();
+  await expect(page.getByText("uav.front.png", { exact: true })).toBeVisible();
+  return projectPath;
+}
+
+async function openPhotoEditor(page: Page): Promise<void> {
+  const editPhoto = page.getByRole("button", { name: "編輯照片：UAV 正面" });
+  await expect(editPhoto).toBeEnabled({ timeout: 15_000 });
+  await editPhoto.click();
+  await waitForEditor(page);
+}
+
+function cropFrame(page: Page): Locator {
+  return page.locator('svg.image-editor-stage rect[data-drag="crop-move"]');
+}
+
+async function stagePoint(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
+  const stage = page.locator("svg.image-editor-stage");
+  const box = await boxOf(stage);
+  const view = ((await stage.getAttribute("viewBox")) ?? "").split(/\s+/).map(Number);
+  const scale = Math.min(box.width / (view[2] ?? 1), box.height / (view[3] ?? 1));
+  return {
+    x: box.x + (box.width - (view[2] ?? 1) * scale) / 2 + (x - (view[0] ?? 0)) * scale,
+    y: box.y + (box.height - (view[3] ?? 1) * scale) / 2 + (y - (view[1] ?? 0)) * scale,
+  };
+}
+
+async function savePhotoEdit(
+  request: APIRequestContext,
+  projectPath: string,
+  edit: unknown,
+): Promise<void> {
+  const response = await request.put("/api/projects/photos/edit", {
+    data: { path: projectPath, slot_id: "uav.front", edit },
+  });
+  expect(response.ok()).toBeTruthy();
 }
 
 test.beforeAll(async () => {
@@ -432,4 +485,174 @@ test("畫布圖組縮圖開啟編輯器、標註、關閉後縮圖更新且重�
   await expect(
     page.locator('svg.image-editor-stage rect[data-drag="annotation-move"]'),
   ).toHaveCount(1);
+});
+
+test("滾輪縮放與框外拖曳只動照片，裁切框留在原位", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await uploadPhoto(page, request, "fixed-viewport");
+  await openPhotoEditor(page);
+
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "裁切" }).click();
+  await expect(page.locator(".image-editor-cropbar")).toBeVisible();
+  // Shrink the crop so the photo has room to pan inside its bounds.
+  await dragBy(page, page.locator('[data-drag="crop-resize"][data-handle="se"]'), -120, -100);
+  await page.waitForTimeout(250);
+
+  const frameBefore = await boxOf(cropFrame(page));
+  const stageBox = await boxOf(page.locator("svg.image-editor-stage"));
+
+  // Wheel over the stage zooms the photo only; the crop frame must not move.
+  await page.mouse.move(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
+  await page.mouse.wheel(0, -420);
+  await page.waitForTimeout(450);
+  const frameAfterWheel = await boxOf(cropFrame(page));
+  for (const key of ["x", "y", "width", "height"] as const) {
+    expect(
+      Math.abs(frameAfterWheel[key] - frameBefore[key]),
+      `滾輪後裁切框 ${key} 不變`,
+    ).toBeLessThan(1);
+  }
+
+  // A point in the stage padding is outside the crop frame: dragging there
+  // pans the photo, and the crop frame stays exactly where it was.
+  const transformBefore = await page
+    .locator("svg.image-editor-stage g[transform]")
+    .getAttribute("transform");
+  const viewBox = ((await page.locator("svg.image-editor-stage").getAttribute("viewBox")) ?? "")
+    .split(/\s+/)
+    .map(Number);
+  // A point near the view's top-left corner is inside the view padding, so it
+  // is outside the crop frame but still on the pan surface.
+  const outsideCrop = await stagePoint(page, (viewBox[0] ?? 0) + 5, (viewBox[1] ?? 0) + 5);
+  await drag(page, outsideCrop.x, outsideCrop.y, 50, 35);
+  await page.waitForTimeout(250);
+  expect(
+    await page.locator("svg.image-editor-stage g[transform]").getAttribute("transform"),
+    "框外拖曳應平移照片",
+  ).not.toBe(transformBefore);
+  const frameAfterPan = await boxOf(cropFrame(page));
+  for (const key of ["x", "y", "width", "height"] as const) {
+    expect(
+      Math.abs(frameAfterPan[key] - frameBefore[key]),
+      `平移後裁切框 ${key} 不變`,
+    ).toBeLessThan(1);
+  }
+});
+
+test("照片外的舊標註在裁切模式可見並能拖回照片內", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const projectPath = await uploadPhoto(page, request, "outside-photo-annotation");
+  await savePhotoEdit(request, projectPath, {
+    source_width: 640,
+    source_height: 480,
+    crop: { x: 0, y: 0, width: 640, height: 480 },
+    rotation: 0,
+    scale: 1,
+    translate: { x: 0, y: 0 },
+    flip_x: false,
+    flip_y: false,
+    annotations: [
+      {
+        annotation_id: "legacy",
+        cx: -60,
+        cy: 100,
+        width: 80,
+        height: 60,
+        rotation: 0,
+        color: "#ff3b30",
+        line_width: 6,
+      },
+    ],
+  });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
+  await openProjectInformation(page);
+  await openPhotoEditor(page);
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "裁切" }).click();
+  await expect(page.locator(".image-editor-cropbar")).toBeVisible();
+
+  const annotation = page.locator(
+    'svg.image-editor-stage rect[data-drag="annotation-move"][data-annotation-id="legacy"]',
+  );
+  await expect(annotation).toHaveCount(1);
+  // The point outside the photo reaches the annotation, so it is painted and
+  // hit-testable there instead of being clipped to the photo.
+  const outsidePoint = await stagePoint(page, -60, 100);
+  const hitId = await page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.getAttribute("data-annotation-id") ?? null,
+    outsidePoint,
+  );
+  expect(hitId).toBe("legacy");
+
+  const insidePoint = await stagePoint(page, 280, 220);
+  await drag(
+    page,
+    outsidePoint.x,
+    outsidePoint.y,
+    insidePoint.x - outsidePoint.x,
+    insidePoint.y - outsidePoint.y,
+  );
+  await page.waitForTimeout(300);
+
+  const box = await annotation.evaluate((element) => ({
+    x: Number(element.getAttribute("x")),
+    y: Number(element.getAttribute("y")),
+    width: Number(element.getAttribute("width")),
+    height: Number(element.getAttribute("height")),
+  }));
+  expect(box.x).toBeGreaterThanOrEqual(-0.01);
+  expect(box.y).toBeGreaterThanOrEqual(-0.01);
+  expect(box.x + box.width).toBeLessThanOrEqual(640.01);
+  expect(box.y + box.height).toBeLessThanOrEqual(480.01);
+});
+
+test("套用檢視與輸出只顯示裁切內的標註，裁切模式仍顯示全部", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const projectPath = await uploadPhoto(page, request, "applied-view-filter");
+  await savePhotoEdit(request, projectPath, {
+    source_width: 640,
+    source_height: 480,
+    crop: { x: 400, y: 300, width: 200, height: 150 },
+    rotation: 0,
+    scale: 1,
+    translate: { x: 0, y: 0 },
+    flip_x: false,
+    flip_y: false,
+    annotations: [
+      {
+        annotation_id: "outside-crop",
+        cx: 100,
+        cy: 100,
+        width: 60,
+        height: 40,
+        rotation: 0,
+        color: "#ff3b30",
+        line_width: 6,
+      },
+    ],
+  });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();
+  await openProjectInformation(page);
+  await openPhotoEditor(page);
+
+  await expect(
+    page.locator('svg.image-editor-stage rect[data-drag="annotation-move"]'),
+  ).toHaveCount(0);
+  await expect(page.getByText("有 1 個標註位於裁切範圍外")).toBeVisible();
+
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "裁切" }).click();
+  await expect(
+    page.locator('svg.image-editor-stage rect[data-annotation-id="outside-crop"]'),
+  ).toHaveCount(1);
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "選取" }).click();
+
+  await page.locator(".image-editor-toolbar").getByRole("button", { name: "關閉" }).click();
+  await expect(page.locator(".image-editor-modal")).toHaveCount(0);
+  await expect(
+    page.locator(".project-photo-preview-button svg rect[data-annotation-id]"),
+  ).toHaveCount(0);
 });
