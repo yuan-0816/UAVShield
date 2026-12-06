@@ -16,6 +16,7 @@ import {
   dragAnnotationResize,
   dragCropMove,
   dragCropResize,
+  dragPan,
   editStatesEqual,
   flipAxis,
   maxAnnotationLineWidth,
@@ -61,6 +62,23 @@ function contains(
     inner.x + inner.width <= outer.x + outer.width + epsilon &&
     inner.y + inner.height <= outer.y + outer.height + epsilon
   );
+}
+
+/** Axis-aligned box of one annotation's rotated rectangle in source pixels. */
+function annotationBounds(annotation: EditState["annotations"][number]) {
+  const radians = (annotation.rotation * Math.PI) / 180;
+  const width =
+    Math.abs(annotation.width * Math.cos(radians)) +
+    Math.abs(annotation.height * Math.sin(radians));
+  const height =
+    Math.abs(annotation.width * Math.sin(radians)) +
+    Math.abs(annotation.height * Math.cos(radians));
+  return {
+    x: annotation.cx - width / 2,
+    y: annotation.cy - height / 2,
+    width,
+    height,
+  };
 }
 
 describe("圖片編輯狀態幾何", () => {
@@ -332,6 +350,52 @@ describe("縮放與視圖", () => {
     expect(framed.y).toBeLessThan(bounds.y);
     expect(framed.width).toBeGreaterThan(bounds.width);
     expect(framed.height).toBeGreaterThan(bounds.height);
+  });
+
+  it("裁切模式視野納入照片與所有標註的聯集，包含照片外的舊標註", () => {
+    const base = state({
+      annotations: [
+        {
+          annotation_id: "far",
+          cx: 1000,
+          cy: 200,
+          width: 200,
+          height: 100,
+          rotation: 45,
+          color: "#ff0000",
+          line_width: 1,
+        },
+      ],
+    });
+    const framed = cropModeView(base);
+    expect(contains(framed, transformedBounds(base))).toBe(true);
+    const annotation = annotationBounds(base.annotations[0]!);
+    expect(contains(framed, annotation)).toBe(true);
+    expect(framed.x + framed.width).toBeGreaterThan(1000);
+  });
+
+  it("滾輪縮放只改照片，裁切框維持不變且仍在照片範圍內", () => {
+    const base = state({ crop: { x: 2, y: 1, width: 3, height: 2 } });
+    for (const factor of [0.5, 1.6]) {
+      const zoomed = normalizeEditState(zoomAround(base, factor, { x: 3, y: 2 }));
+      expect(zoomed.crop).toEqual(base.crop);
+      expect(contains(transformedBounds(zoomed), zoomed.crop)).toBe(true);
+    }
+  });
+
+  it("裁切框已佔滿照片時，滾輪縮小不得讓裁切框超出照片", () => {
+    const base = state({ crop: { x: 0, y: 0, width: 8, height: 4 } });
+    const zoomed = normalizeEditState(zoomAround(base, 0.5, { x: 4, y: 2 }));
+    expect(zoomed.crop).toEqual(base.crop);
+    expect(zoomed.scale).toBeGreaterThanOrEqual(1);
+    expect(contains(transformedBounds(zoomed), zoomed.crop)).toBe(true);
+  });
+
+  it("框外拖曳只改照片位移，裁切框維持不變", () => {
+    const base = state({ crop: { x: 2, y: 1, width: 4, height: 2 } });
+    const panned = normalizeEditState(dragPan(base, 1, 1));
+    expect(panned.crop).toEqual(base.crop);
+    expect(panned.translate).toEqual({ x: 1, y: 1 });
   });
 });
 
@@ -611,6 +675,43 @@ describe("標註繪製、八個把手與旋轉", () => {
     const moved = dragAnnotationMove(base, "ann", 10, -20).annotations[0]!;
     expect(moved.cx).toBeCloseTo(410, 6);
     expect(moved.cy).toBeCloseTo(280, 6);
+  });
+
+  it("移動後把旋轉標註的軸對齊框夾回照片邊界", () => {
+    const base = wideState({
+      annotations: [annotation({ cx: 60, cy: 60, width: 160, height: 100, rotation: 45 })],
+    });
+    const moved = dragAnnotationMove(base, "ann", -200, -200).annotations[0]!;
+    const bounds = annotationBounds(moved);
+    expect(contains({ x: 0, y: 0, width: 800, height: 600 }, bounds)).toBe(true);
+  });
+
+  it("縮放後把旋轉標註的軸對齊框夾回照片邊界", () => {
+    const base = wideState({
+      annotations: [annotation({ cx: 780, cy: 560, width: 100, height: 80, rotation: 45 })],
+    });
+    const resized = dragAnnotationResize(base, "ann", "se", 200, 200).annotations[0]!;
+    expect(contains({ x: 0, y: 0, width: 800, height: 600 }, annotationBounds(resized))).toBe(true);
+  });
+
+  it("旋轉後把標註的軸對齊框夾回照片邊界", () => {
+    const base = wideState({
+      annotations: [annotation({ cx: 760, cy: 580, width: 120, height: 120, rotation: 0 })],
+    });
+    const rotated = rotateAnnotationBy(base, "ann", 45, false).annotations[0]!;
+    expect(contains({ x: 0, y: 0, width: 800, height: 600 }, annotationBounds(rotated))).toBe(true);
+  });
+
+  it("繪製超出照片的矩形時，標註完成後被夾回照片邊界", () => {
+    const drawn = addAnnotationFromPlaneRect(
+      wideState(),
+      "new",
+      { x: 700, y: 500, width: 400, height: 300 },
+      "#ff3b30",
+      6,
+    );
+    const created = drawn.annotations[0]!;
+    expect(contains({ x: 0, y: 0, width: 800, height: 600 }, annotationBounds(created))).toBe(true);
   });
 
   it("八個把手都能縮放，且只改動對應的方向", () => {

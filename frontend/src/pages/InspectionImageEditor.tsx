@@ -53,7 +53,6 @@ import {
   resetTransform,
   rotateAroundCropCenter,
   toEditState,
-  transformedBounds,
   visibleAnnotations,
   zoomAround,
   type AnnotationHandle,
@@ -199,6 +198,10 @@ export function InspectionImageEditor({
   const [closing, setClosing] = useState(false);
   const [gestureActive, setGestureActive] = useState(false);
   const [stageSize, setStageSize] = useState(FALLBACK_STAGE);
+  // Crop mode is a fixed work area: this view is snapshotted when the mode
+  // starts and never re-fit by wheel, pan or crop-frame edits.
+  const [cropView, setCropView] = useState<EditRect | null>(null);
+  const cropViewRef = useRef<EditRect | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const stageWrapRef = useRef<HTMLDivElement | null>(null);
@@ -224,6 +227,11 @@ export function InspectionImageEditor({
   function setEdit(next: EditState | null): void {
     editRef.current = next;
     setEditState(next);
+  }
+
+  function setCropViewport(next: EditRect | null): void {
+    cropViewRef.current = next;
+    setCropView(next);
   }
 
   /** Normalize, record one history entry and hand the state to the parent. */
@@ -288,6 +296,7 @@ export function InspectionImageEditor({
 
   function leaveCrop(): void {
     flushWheelCommit();
+    setCropViewport(null);
     modeRef.current = "select";
     setMode("select");
   }
@@ -296,11 +305,13 @@ export function InspectionImageEditor({
     if (next === modeRef.current) {
       return;
     }
+    flushWheelCommit();
     if (next === "crop") {
-      flushWheelCommit();
       setSelectedId(null);
+      const base = editRef.current;
+      setCropViewport(base === null ? null : cropModeView(base));
     } else {
-      flushWheelCommit();
+      setCropViewport(null);
     }
     modeRef.current = next;
     setMode(next);
@@ -389,7 +400,11 @@ export function InspectionImageEditor({
     const width = image.naturalWidth;
     const height = image.naturalHeight;
     if (width > 0 && height > 0) {
-      setEdit(defaultEditState(width, height));
+      const next = defaultEditState(width, height);
+      setEdit(next);
+      if (modeRef.current === "crop") {
+        setCropViewport(cropModeView(next));
+      }
     }
   }
 
@@ -426,7 +441,9 @@ export function InspectionImageEditor({
     if (base === null) {
       return { x: 0, y: 0, width: 1, height: 1 };
     }
-    return modeRef.current === "crop" ? cropModeView(base) : appliedView(base);
+    return modeRef.current === "crop"
+      ? (cropViewRef.current ?? cropModeView(base))
+      : appliedView(base);
   }
 
   /** Screen pixels per plane unit for the current stage size and view. */
@@ -971,7 +988,7 @@ export function InspectionImageEditor({
     if (edit === null) {
       return null;
     }
-    const view = mode === "crop" ? cropModeView(edit) : appliedView(edit);
+    const view = mode === "crop" ? (cropView ?? cropModeView(edit)) : appliedView(edit);
     const renderScale = Math.min(
       stageSize.width / Math.max(view.width, 1e-6),
       stageSize.height / Math.max(view.height, 1e-6),
@@ -979,9 +996,9 @@ export function InspectionImageEditor({
     const unit = 1 / Math.max(renderScale, 1e-6);
     const handleSize = 10 * unit;
     const strokeUnit = 1.4 * unit;
-    // Checkerboard sits behind the image footprint; in crop mode the padding
-    // stays plain, and in the applied view it fills the whole crop window.
-    const planeBounds = mode === "crop" ? transformedBounds(edit) : view;
+    // Transparency is shown with a checkerboard across the whole work area, so
+    // annotations beyond the photo are read against it, not a plain margin.
+    const planeBounds = view;
     const crop = edit.crop;
     const selected =
       edit.annotations.find((annotation) => annotation.annotation_id === selectedId) ?? null;
@@ -990,6 +1007,25 @@ export function InspectionImageEditor({
     // rest stay stored and are counted in the context bar. Crop mode shows the
     // whole image, so every annotation is visible and can be dragged back in.
     const rendered = mode === "crop" ? edit.annotations : visibleAnnotations(edit);
+    const annotationRects = rendered.map((annotation) => (
+      <rect
+        key={annotation.annotation_id}
+        x={annotation.cx - annotation.width / 2}
+        y={annotation.cy - annotation.height / 2}
+        width={annotation.width}
+        height={annotation.height}
+        transform={`rotate(${annotation.rotation} ${annotation.cx} ${annotation.cy})`}
+        fill="transparent"
+        stroke={annotation.color}
+        strokeWidth={annotation.line_width}
+        strokeOpacity={mode === "crop" && annotation.annotation_id !== selectedId ? 0.28 : 1}
+        // Annotation targets take the gesture over the crop frame: this rect
+        // sits above the crop-move rect.
+        pointerEvents="all"
+        data-drag="annotation-move"
+        data-annotation-id={annotation.annotation_id}
+      />
+    ));
     const handles =
       selectedPlane === null
         ? []
@@ -1089,29 +1125,14 @@ export function InspectionImageEditor({
               preserveAspectRatio="none"
               pointerEvents="none"
             />
-            <g clipPath={`url(#${clipId})`}>
-              {rendered.map((annotation) => (
-                <rect
-                  key={annotation.annotation_id}
-                  x={annotation.cx - annotation.width / 2}
-                  y={annotation.cy - annotation.height / 2}
-                  width={annotation.width}
-                  height={annotation.height}
-                  transform={`rotate(${annotation.rotation} ${annotation.cx} ${annotation.cy})`}
-                  fill="transparent"
-                  stroke={annotation.color}
-                  strokeWidth={annotation.line_width}
-                  strokeOpacity={
-                    mode === "crop" && annotation.annotation_id !== selectedId ? 0.28 : 1
-                  }
-                  // Annotation targets take the gesture over the crop frame:
-                  // this rect sits above the crop-move rect.
-                  pointerEvents="all"
-                  data-drag="annotation-move"
-                  data-annotation-id={annotation.annotation_id}
-                />
-              ))}
-            </g>
+            {/* Crop mode keeps every annotation unclipped, including legacy
+                ones outside the photo, so they stay selectable. The applied
+                view still clips its visible annotations to the source. */}
+            {mode === "crop" ? (
+              annotationRects
+            ) : (
+              <g clipPath={`url(#${clipId})`}>{annotationRects}</g>
+            )}
           </g>
           {mode === "crop" && (
             <g pointerEvents="none">

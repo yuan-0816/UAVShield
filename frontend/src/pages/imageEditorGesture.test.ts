@@ -38,10 +38,12 @@ describe("編輯器手勢分派", () => {
     expect(next.annotations[0]!.color).toBe("#ff3b30");
   });
 
-  it("平移手勢只改變圖片位移", () => {
-    const next = applyGesture(gesture({ kind: "crop-pan" }), 12, -8, false, null);
+  it("平移手勢只改變圖片位移，裁切框不動", () => {
+    const base = state({ crop: { x: 100, y: 100, width: 400, height: 300 } });
+    const next = applyGesture(gesture({ kind: "crop-pan", base }), 12, -8, false, null);
 
     expect(next.translate).toEqual({ x: 12, y: -8 });
+    expect(next.crop).toEqual(base.crop);
   });
 
   it("裁切把手手勢使用傳入的比例並限制在圖片範圍內", () => {

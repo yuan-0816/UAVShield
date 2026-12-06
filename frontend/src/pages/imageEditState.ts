@@ -223,16 +223,58 @@ export function appliedView(state: EditState): EditRect {
   return { ...state.crop };
 }
 
-/** Crop mode shows the whole transformed image, framed with a little air. */
-export function cropModeView(state: EditState): EditRect {
-  const bounds = transformedBounds(state);
-  const padX = Math.max(bounds.width * 0.08, 12);
-  const padY = Math.max(bounds.height * 0.08, 12);
+/** Axis-aligned bounds of a rotated rectangle centred on (cx, cy). */
+function rotatedRectBounds(
+  cx: number,
+  cy: number,
+  width: number,
+  height: number,
+  rotation: number,
+): EditRect {
+  const radians = (rotation * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  const halfWidth = Math.abs(width * cos) / 2 + Math.abs(height * sin) / 2;
+  const halfHeight = Math.abs(width * sin) / 2 + Math.abs(height * cos) / 2;
   return {
-    x: bounds.x - padX,
-    y: bounds.y - padY,
-    width: bounds.width + padX * 2,
-    height: bounds.height + padY * 2,
+    x: cx - halfWidth,
+    y: cy - halfHeight,
+    width: halfWidth * 2,
+    height: halfHeight * 2,
+  };
+}
+
+/** Axis-aligned bounds of one annotation on the visible plane. */
+function annotationPlaneBounds(state: EditState, annotation: EditableAnnotation): EditRect {
+  const rect = annotationPlaneRect(state, annotation);
+  return rotatedRectBounds(rect.cx, rect.cy, rect.width, rect.height, rect.rotation);
+}
+
+/** Crop mode shows the transformed image and every annotation, with air.
+
+  The view is the union of the photo footprint and all annotation boxes, so an
+  old annotation that sits outside the photo is still visible and can be
+  dragged back. The component snapshots this when crop mode starts and never
+  re-fits it while the user zooms, pans or reshapes the crop frame.
+*/
+export function cropModeView(state: EditState): EditRect {
+  const boxes = [
+    transformedBounds(state),
+    ...state.annotations.map((annotation) => annotationPlaneBounds(state, annotation)),
+  ];
+  const minX = Math.min(...boxes.map((box) => box.x));
+  const minY = Math.min(...boxes.map((box) => box.y));
+  const maxX = Math.max(...boxes.map((box) => box.x + box.width));
+  const maxY = Math.max(...boxes.map((box) => box.y + box.height));
+  const width = maxX - minX;
+  const height = maxY - minY;
+  const padX = Math.max(width * 0.08, 12);
+  const padY = Math.max(height * 0.08, 12);
+  return {
+    x: minX - padX,
+    y: minY - padY,
+    width: width + padX * 2,
+    height: height + padY * 2,
   };
 }
 
@@ -562,6 +604,58 @@ export function annotationStrokeWidth(state: EditState, lineWidth: number): numb
   return lineWidth * state.scale;
 }
 
+/** Axis-aligned bounds of one annotation in source-image pixels. */
+function annotationSourceBounds(annotation: EditableAnnotation): EditRect {
+  return rotatedRectBounds(
+    annotation.cx,
+    annotation.cy,
+    annotation.width,
+    annotation.height,
+    annotation.rotation,
+  );
+}
+
+/** Clamp one annotation so its rotated box stays inside the photo.
+
+  Annotations may leave the crop frame, but never the source image itself. The
+  box is shrunk uniformly only when it is larger than the photo; otherwise the
+  centre is moved until the whole rotated box fits. This keeps legacy
+  annotations, which may have been stored outside the photo, recoverable: the
+  first drag brings them back inside.
+*/
+export function clampAnnotationToSource(
+  annotation: EditableAnnotation,
+  sourceWidth: number,
+  sourceHeight: number,
+): EditableAnnotation {
+  const photoWidth = Math.max(sourceWidth, MIN_SIZE);
+  const photoHeight = Math.max(sourceHeight, MIN_SIZE);
+  let width = Math.max(annotation.width, MIN_SIZE);
+  let height = Math.max(annotation.height, MIN_SIZE);
+  let bounds = annotationSourceBounds({ ...annotation, width, height });
+  const ratio = Math.min(
+    1,
+    photoWidth / Math.max(bounds.width, MIN_SIZE),
+    photoHeight / Math.max(bounds.height, MIN_SIZE),
+  );
+  if (ratio < 1) {
+    width = Math.max(MIN_SIZE, width * ratio);
+    height = Math.max(MIN_SIZE, height * ratio);
+    bounds = annotationSourceBounds({ ...annotation, width, height });
+  }
+  const cx = clamp(
+    annotation.cx,
+    bounds.width / 2,
+    Math.max(bounds.width / 2, photoWidth - bounds.width / 2),
+  );
+  const cy = clamp(
+    annotation.cy,
+    bounds.height / 2,
+    Math.max(bounds.height / 2, photoHeight - bounds.height / 2),
+  );
+  return { ...annotation, cx, cy, width, height };
+}
+
 /** Create an annotation from a rectangle drawn on the visible plane.
 
   The drawn rectangle is axis-aligned on screen, so its own rotation cancels
@@ -580,16 +674,20 @@ export function addAnnotationFromPlaneRect(
     y: planeRect.y + planeRect.height / 2,
   });
   const sign = flipSign(state);
-  const annotation: EditableAnnotation = {
-    annotation_id: annotationId,
-    cx: center.x,
-    cy: center.y,
-    width: Math.max(MIN_SIZE, planeRect.width / state.scale),
-    height: Math.max(MIN_SIZE, planeRect.height / state.scale),
-    rotation: wrapRotation(-sign * state.rotation),
-    color: color.toLowerCase(),
-    line_width: normalizeAnnotationLineWidth(state, lineWidth),
-  };
+  const annotation: EditableAnnotation = clampAnnotationToSource(
+    {
+      annotation_id: annotationId,
+      cx: center.x,
+      cy: center.y,
+      width: Math.max(MIN_SIZE, planeRect.width / state.scale),
+      height: Math.max(MIN_SIZE, planeRect.height / state.scale),
+      rotation: wrapRotation(-sign * state.rotation),
+      color: color.toLowerCase(),
+      line_width: normalizeAnnotationLineWidth(state, lineWidth),
+    },
+    state.source_width,
+    state.source_height,
+  );
   return { ...state, annotations: [...state.annotations, annotation] };
 }
 
@@ -727,9 +825,27 @@ export function flipAxis(state: EditState, axis: "x" | "y"): EditState {
   };
 }
 
+/** Smallest scale at which the photo footprint can still contain the crop.
+
+  Zooming out below this would force normalization to shrink the crop frame,
+  which the fixed crop viewport does not allow. The footprint grows linearly
+  with scale, so one un-panned footprint at scale 1 gives the bound.
+*/
+export function minimumScaleForCrop(state: EditState): number {
+  const footprint = transformedBounds({ ...state, scale: 1, translate: { x: 0, y: 0 } });
+  const scale = Math.max(
+    state.crop.width / Math.max(footprint.width, 1e-6),
+    state.crop.height / Math.max(footprint.height, 1e-6),
+  );
+  // Ceil to the stored precision so rounding can never leave the crop a hair
+  // larger than the footprint.
+  return Math.max(MIN_SCALE, Math.ceil(scale * 10 ** PRECISION) / 10 ** PRECISION);
+}
+
 /** Wheel zoom around one plane point, so the pixel under the cursor stays. */
 export function zoomAround(state: EditState, factor: number, anchor: EditPoint): EditState {
-  const scale = clamp(state.scale * factor, MIN_SCALE, MAX_SCALE);
+  const minScale = Math.max(MIN_SCALE, minimumScaleForCrop(state));
+  const scale = clamp(state.scale * factor, minScale, MAX_SCALE);
   const ratio = scale / state.scale;
   const centerX = state.source_width / 2;
   const centerY = state.source_height / 2;
@@ -941,7 +1057,11 @@ export function dragAnnotationMove(
     ...state,
     annotations: state.annotations.map((entry) =>
       entry.annotation_id === annotationId
-        ? { ...entry, cx: entry.cx + delta.x, cy: entry.cy + delta.y }
+        ? clampAnnotationToSource(
+            { ...entry, cx: entry.cx + delta.x, cy: entry.cy + delta.y },
+            state.source_width,
+            state.source_height,
+          )
         : entry,
     ),
   };
@@ -984,13 +1104,17 @@ export function dragAnnotationResize(
     ...state,
     annotations: state.annotations.map((entry) =>
       entry.annotation_id === annotationId
-        ? {
-            ...entry,
-            width: newWidth / state.scale,
-            height: newHeight / state.scale,
-            cx: center.x,
-            cy: center.y,
-          }
+        ? clampAnnotationToSource(
+            {
+              ...entry,
+              width: newWidth / state.scale,
+              height: newHeight / state.scale,
+              cx: center.x,
+              cy: center.y,
+            },
+            state.source_width,
+            state.source_height,
+          )
         : entry,
     ),
   };
@@ -1018,7 +1142,11 @@ export function rotateAnnotationBy(
     ...state,
     annotations: state.annotations.map((entry) =>
       entry.annotation_id === annotationId
-        ? { ...entry, rotation: wrapRotation(entry.rotation + delta) }
+        ? clampAnnotationToSource(
+            { ...entry, rotation: wrapRotation(entry.rotation + delta) },
+            state.source_width,
+            state.source_height,
+          )
         : entry,
     ),
   };

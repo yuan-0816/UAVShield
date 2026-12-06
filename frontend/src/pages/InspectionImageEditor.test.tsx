@@ -256,6 +256,11 @@ describe("裁切模式的滑鼠操作", () => {
     });
     await user.click(within(dialog).getByRole("button", { name: "裁切" }));
 
+    const svg = stage(dialog);
+    const viewBefore = svg.getAttribute("viewBox");
+    const frame = dialog.querySelector('rect[data-drag="crop-move"]')!;
+    const frameBefore = ["x", "y", "width", "height"].map((name) => frame.getAttribute(name));
+
     const pan = dialog.querySelector('[data-drag="crop-pan"]')!;
     fireEvent.mouseDown(pan, { clientX: 300, clientY: 300 });
     fireEvent.mouseMove(window, { clientX: 360, clientY: 320 });
@@ -269,10 +274,39 @@ describe("裁切模式的滑鼠操作", () => {
     expect(panned.crop.x + panned.crop.width).toBeLessThanOrEqual(
       pannedBounds.x + pannedBounds.width + 1e-3,
     );
+    // Panning the photo does not move the crop frame or refit the viewport.
+    expect(svg.getAttribute("viewBox")).toBe(viewBefore);
+    expect(["x", "y", "width", "height"].map((name) => frame.getAttribute(name))).toEqual(
+      frameBefore,
+    );
 
-    fireEvent.wheel(stage(dialog), { deltaY: -240, clientX: 320, clientY: 280 });
+    fireEvent.wheel(svg, { deltaY: -240, clientX: 320, clientY: 280 });
     await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(2), { timeout: 2000 });
     expect(lastCommit(onCommit).scale).toBeGreaterThan(1);
+  });
+
+  it("滾輪只縮放照片內容，裁切框與固定視野都不動", async () => {
+    const user = userEvent.setup();
+    const { dialog, onCommit } = renderEditor({
+      initialEdit: fixture({ crop: { x: 100, y: 100, width: 400, height: 300 } }),
+    });
+    await user.click(within(dialog).getByRole("button", { name: "裁切" }));
+
+    const svg = stage(dialog);
+    const viewBefore = svg.getAttribute("viewBox");
+    const frame = dialog.querySelector('rect[data-drag="crop-move"]')!;
+    const frameBefore = ["x", "y", "width", "height"].map((name) => frame.getAttribute(name));
+
+    fireEvent.wheel(svg, { deltaY: -240, clientX: 320, clientY: 280 });
+    await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(1), { timeout: 2000 });
+
+    const zoomed = lastCommit(onCommit);
+    expect(zoomed.scale).toBeGreaterThan(1);
+    expect(zoomed.crop).toEqual({ x: 100, y: 100, width: 400, height: 300 });
+    expect(svg.getAttribute("viewBox")).toBe(viewBefore);
+    expect(["x", "y", "width", "height"].map((name) => frame.getAttribute(name))).toEqual(
+      frameBefore,
+    );
   });
 
   it("框內拖曳只移動裁切框，不平移圖片", async () => {
@@ -632,5 +666,43 @@ describe("裁切範圍外的標註可恢復", () => {
     await user.click(within(dialog).getByRole("button", { name: "選取" }));
     expect(dialog.querySelector('[data-annotation-id="outside"]')).not.toBeNull();
     expect(within(dialog).queryByText("有 1 個標註位於裁切範圍外")).toBeNull();
+  });
+
+  it("照片外的舊標註在裁切模式看得到，拖曳後夾回照片邊界", async () => {
+    const user = userEvent.setup();
+    const { dialog, onCommit } = renderEditor({
+      initialEdit: fixture({
+        annotations: [
+          {
+            annotation_id: "legacy",
+            cx: -60,
+            cy: 100,
+            width: 100,
+            height: 80,
+            rotation: 0,
+            color: "#ff0000",
+            line_width: 6,
+          },
+        ],
+      }),
+    });
+
+    await user.click(within(dialog).getByRole("button", { name: "裁切" }));
+    const svg = stage(dialog);
+    const legacy = dialog.querySelector('[data-annotation-id="legacy"]');
+    expect(legacy).not.toBeNull();
+    // The viewport union includes the annotation, so its point maps on stage.
+    const from = clientPointInView(svg, -60, 100);
+    const to = clientPointInView(svg, 300, 300);
+    fireEvent.mouseDown(legacy!, from);
+    fireEvent.mouseMove(window, to);
+    fireEvent.mouseUp(window);
+    await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(1));
+
+    const moved = lastCommit(onCommit).annotations[0]!;
+    expect(moved.cx).toBeGreaterThanOrEqual(50);
+    expect(moved.cy).toBeGreaterThanOrEqual(40);
+    // The annotation is now inside the photo, not clipped away.
+    expect(dialog.querySelector('[data-annotation-id="legacy"]')).not.toBeNull();
   });
 });
