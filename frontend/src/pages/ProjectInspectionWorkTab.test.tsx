@@ -155,6 +155,11 @@ function renderTabWithGuard() {
   );
 }
 
+/** 右欄預設停在素材頁籤；工具、判定、備註與期間在其他頁籤。 */
+async function showOtherPanel(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("tab", { name: "其他" }));
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -196,6 +201,7 @@ describe("檢測作業頁籤", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
 
     const header = document.querySelector(".inspection-work-header");
     expect(header).toBeInstanceOf(HTMLElement);
@@ -233,6 +239,7 @@ describe("檢測作業頁籤", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     expect(input).toHaveValue("既有備註");
     // revision 收斂為儲存狀態標籤的輔助說明，不在作業區頂端顯示技術文字。
@@ -290,6 +297,7 @@ describe("檢測作業頁籤", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
 
     await user.type(input, "甲");
@@ -349,6 +357,7 @@ describe("檢測作業頁籤", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     await user.type(input, "失敗內容");
     await user.tab();
@@ -398,6 +407,7 @@ describe("檢測作業頁籤", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     await user.type(input, "第一次");
     await user.tab();
@@ -432,6 +442,7 @@ describe("檢測作業頁籤", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     await user.type(input, "尚未儲存的內容");
 
@@ -531,6 +542,7 @@ describe("檢測作業頁籤", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     expect(screen.getByText("UAV 未開始")).toBeInTheDocument();
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     await user.type(input, "第一筆內容");
@@ -574,6 +586,7 @@ describe("檢測作業頁籤", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     await user.type(input, "進行中的內容");
     // 備註在失焦時才提交並排程保存，此後才進入未儲存／儲存中狀態。
@@ -637,6 +650,7 @@ describe("檢測作業頁籤", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     await user.type(input, "已保存的內容");
     await user.tab();
@@ -676,6 +690,7 @@ describe("檢測作業頁籤", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     await user.clear(input);
     await user.type(input, "衝突內容");
@@ -740,6 +755,7 @@ describe("檢測作業頁籤", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     expect(input).toHaveValue("既有備註");
     await user.clear(input);
@@ -799,6 +815,7 @@ describe("作業工具選擇", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
 
     // 進入作業時工具區已展開, 不需要再點任何展開控制。
     const stateGroup = await screen.findByRole("group", { name: "工具狀態" });
@@ -835,6 +852,7 @@ describe("作業工具選擇", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     const stateGroup = await screen.findByRole("group", { name: "工具狀態" });
 
     // 使用工具但尚未勾選: 顯示缺漏且不送出保存。
@@ -873,6 +891,7 @@ describe("作業工具選擇", () => {
 
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     const input = await screen.findByPlaceholderText("輸入本作業的備註");
     await user.type(input, "進行中備註");
     await user.tab();
@@ -896,6 +915,7 @@ describe("作業工具選擇", () => {
     expect(onSelectionChange).toHaveBeenCalledWith(null, null);
     await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
     await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+    await showOtherPanel(user);
     expect(
       await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" }),
     ).toBeInTheDocument();

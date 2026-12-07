@@ -240,6 +240,8 @@ function renderTab() {
 async function openWork(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
   await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+  // 工具、判定、備註與期間在其他頁籤；完成檢測的判定條件要在那裡看。
+  await user.click(await screen.findByRole("tab", { name: "其他" }));
 }
 
 function toolbarOf(): HTMLElement {

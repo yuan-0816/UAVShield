@@ -591,7 +591,9 @@ describe("報告圖組", () => {
     expect(within(nodeOf("step-1")).getByText("圖 6.1.1-1")).toBeInTheDocument();
     // A group with a picture still lacks its shared caption.
     expect(within(nodeOf("step-1")).getByText("有照片的圖組必須填寫圖說")).toBeInTheDocument();
-    expect(await screen.findByText("已使用")).toBeInTheDocument();
+    // The photo list owns the badge; the filter above it uses the same wording.
+    const photoList = await screen.findByRole("list", { name: "照片區" });
+    expect(await within(photoList).findByText("已使用")).toBeInTheDocument();
   });
 
   it("排序圖片與排序圖組都會立即保存", async () => {
@@ -699,8 +701,8 @@ describe("報告圖組", () => {
     });
     expect(removeRequest?.body["usage_id"]).toBe("usage-2");
     // The original photo stays in the photo area and only its link is dropped.
-    expect(await screen.findByText("照片_002")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText("未使用")).toBeInTheDocument());
+    const remainingPhoto = (await screen.findByText("照片_002")).closest("li") as HTMLElement;
+    expect(within(remainingPhoto).queryByText("已使用")).toBeNull();
   });
 
   it("貼上截圖先以 PNG 保存素材再建立使用關聯，失敗時不留下引用", async () => {

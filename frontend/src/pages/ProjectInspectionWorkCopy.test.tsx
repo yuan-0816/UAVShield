@@ -316,6 +316,8 @@ describe("流程結構複製", () => {
     await openDualItem(user);
 
     await screen.findByRole("button", { name: "作業更多操作" });
+    // 備註收在右欄的其他頁籤。
+    await user.click(await screen.findByRole("tab", { name: "其他" }));
     await user.type(screen.getByPlaceholderText("輸入本作業的備註"), "尚未儲存的備註");
     // 備註是本地草稿，失焦才提交並排程保存，保存完成前複製保持停用。
     await user.tab();

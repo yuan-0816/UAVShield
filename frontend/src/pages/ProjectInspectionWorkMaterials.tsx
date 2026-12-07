@@ -1,7 +1,16 @@
+import { FileTextOutlined, PictureOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Modal, Progress, Radio, Tag } from "antd";
-import type { TFunction } from "i18next";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { Alert, Button, Dropdown, Input, Modal, Progress, Radio, Tag } from "antd";
+import type { MenuProps } from "antd";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -22,12 +31,16 @@ import {
   type MaterialTrashRecord,
 } from "../api/inspectionWork";
 import { translateApiError, translateApiIssues } from "../api/messages";
+import { InspectionMaterialViewer } from "./InspectionMaterialViewer";
+import { MaterialFacts } from "./MaterialFacts";
 import { FIGURE_MATERIAL_MIME } from "./inspectionFigureNumbers";
 
 type MaterialsProps = {
   projectPath: string;
   testItemId: string;
   target: InspectionWorkTarget;
+  /** A completed work is read-only: every material write stays client-gated. */
+  locked?: boolean;
 };
 
 type QueuePhase = "waiting" | "uploading" | "success" | "failed";
@@ -42,22 +55,12 @@ type QueueItem = {
 
 type Kind = "photo" | "file";
 
-type PresenceFilter = "general" | "confirmed";
+type Category = "photos" | "files" | "trash";
+
+type MaterialFilter = "all" | "used" | "unused" | "missing";
 
 /** Controlled low concurrency: a large selection never floods the browser. */
 const UPLOAD_CONCURRENCY = 2;
-
-function formatSize(t: TFunction, bytes: number): string {
-  if (bytes >= 1024 * 1024) {
-    return t("inspectionWork.materials.sizeMegabytes", {
-      value: (bytes / (1024 * 1024)).toFixed(1),
-    });
-  }
-  if (bytes >= 1024) {
-    return t("inspectionWork.materials.sizeKilobytes", { value: (bytes / 1024).toFixed(1) });
-  }
-  return t("inspectionWork.materials.sizeBytes", { value: bytes });
-}
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
@@ -80,15 +83,18 @@ function MaterialRow({
   projectPath,
   testItemId,
   target,
+  locked = false,
   record,
   onUpdated,
   onRemoved,
+  onView,
   copyTargets,
   onCopied,
 }: MaterialsProps & {
   record: InspectionMaterialRecord;
   onUpdated: (r: InspectionMaterialRecord) => void;
   onRemoved: () => void;
+  onView: (record: InspectionMaterialRecord) => void;
   copyTargets: InspectionWorkTarget[];
   onCopied: () => void;
 }) {
@@ -105,19 +111,32 @@ function MaterialRow({
   const [copying, setCopying] = useState(false);
   const [copyFailure, setCopyFailure] = useState<unknown>(null);
   const [copyDestination, setCopyDestination] = useState<InspectionWorkTarget | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const rowRef = useRef<HTMLLIElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  // Only a keyboard-opened menu moves focus into itself and returns it to the row.
+  const keyboardMenuRef = useRef(false);
 
   const kind: Kind = record.kind;
-  const contentUrl = inspectionMaterialContentUrl(
+  const downloadUrl = inspectionMaterialContentUrl(
     projectPath,
     testItemId,
     target,
     record.material_id,
     record.content_version ?? null,
-    "display",
+    "original",
+  );
+  const thumbnailUrl = inspectionMaterialContentUrl(
+    projectPath,
+    testItemId,
+    target,
+    record.material_id,
+    record.content_version ?? null,
+    "thumb",
   );
 
   async function saveDescription(): Promise<void> {
-    if (saving) return;
+    if (locked || saving) return;
     setSaving(true);
     setFailure(null);
     try {
@@ -138,7 +157,7 @@ function MaterialRow({
   }
 
   async function confirmMissing(): Promise<void> {
-    if (confirming) return;
+    if (locked || confirming) return;
     setConfirming(true);
     setConfirmFailure(null);
     try {
@@ -157,7 +176,7 @@ function MaterialRow({
   }
 
   async function moveToTrash(): Promise<void> {
-    if (deleting) return;
+    if (locked || deleting) return;
     setDeleting(true);
     setDeleteFailure(null);
     try {
@@ -182,7 +201,7 @@ function MaterialRow({
   }
 
   async function copyToTarget(): Promise<void> {
-    if (copying || copyDestination === null) return;
+    if (locked || copying || copyDestination === null) return;
     setCopying(true);
     setCopyFailure(null);
     try {
@@ -202,66 +221,300 @@ function MaterialRow({
     }
   }
 
+  function startEditing(): void {
+    setDraft(record.description);
+    setFailure(null);
+    setEditing(true);
+  }
+
+  function downloadContent(): void {
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = record.original_filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+
+  function handleRowKeyDown(event: ReactKeyboardEvent<HTMLLIElement>): void {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    event.preventDefault();
+    keyboardMenuRef.current = true;
+    setMenuOpen(true);
+  }
+
+  function handleMenuOpenChange(open: boolean): void {
+    setMenuOpen(open);
+    if (open) return;
+    const returnFocus = keyboardMenuRef.current;
+    keyboardMenuRef.current = false;
+    if (returnFocus) {
+      rowRef.current?.focus();
+    }
+  }
+
+  /** Keep arrow navigation working in the same menu regardless of layout metrics. */
+  function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
+    if (event.key === "Enter") {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active.getAttribute("role") === "menuitem" &&
+        menuRef.current?.contains(active) === true
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        active.click();
+      }
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>(
+        '[role="menuitem"]:not([aria-disabled="true"])',
+      ) ?? [],
+    );
+    if (items.length === 0) return;
+    const current = items.findIndex((item) => item === document.activeElement);
+    let next: number;
+    if (event.key === "Home") {
+      next = 0;
+    } else if (event.key === "End") {
+      next = items.length - 1;
+    } else if (event.key === "ArrowDown") {
+      next = current < 0 ? 0 : (current + 1) % items.length;
+    } else {
+      next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    items[next]?.focus();
+  }
+
+  // Keyboard-opened menus take focus on their first item so arrows and Enter work.
+  // The popup mounts in a portal on a later frame, so retry briefly until it exists.
+  useLayoutEffect(() => {
+    if (!menuOpen || !keyboardMenuRef.current) return undefined;
+    let frame = 0;
+    let attempts = 0;
+    let cancelled = false;
+    const focusFirst = () => {
+      if (cancelled) return;
+      const first = menuRef.current?.querySelector<HTMLElement>(
+        '[role="menuitem"]:not([aria-disabled="true"])',
+      );
+      if (first !== undefined && first !== null) {
+        first.focus();
+        return;
+      }
+      attempts += 1;
+      if (attempts < 30) {
+        frame = window.requestAnimationFrame(focusFirst);
+      }
+    };
+    frame = window.requestAnimationFrame(focusFirst);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+    };
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    function closeOnEscape(event: KeyboardEvent): void {
+      if (event.key === "Escape") {
+        handleMenuOpenChange(false);
+      }
+    }
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [menuOpen]);
+
+  const readOnlyItem =
+    kind === "photo"
+      ? {
+          key: "view",
+          label: t("inspectionWork.materials.view"),
+          onClick: () => {
+            setMenuOpen(false);
+            onView(record);
+          },
+        }
+      : {
+          key: "download",
+          label: t("inspectionWork.materials.download"),
+          onClick: () => {
+            setMenuOpen(false);
+            downloadContent();
+          },
+        };
+  const menuItems: MenuProps["items"] = [
+    readOnlyItem,
+    ...(locked
+      ? []
+      : [
+          {
+            key: "edit",
+            label: t("inspectionWork.materials.editDescription"),
+            onClick: () => {
+              setMenuOpen(false);
+              startEditing();
+            },
+          },
+          {
+            key: "copy",
+            label: t("inspectionWork.materials.copyToTarget"),
+            onClick: () => {
+              setMenuOpen(false);
+              openCopy();
+            },
+          },
+          ...(record.presence === "missing"
+            ? [
+                {
+                  key: "confirm",
+                  label: t("inspectionWork.materials.confirmMissing"),
+                  disabled: confirming,
+                  onClick: () => {
+                    setMenuOpen(false);
+                    void confirmMissing();
+                  },
+                },
+              ]
+            : []),
+          { type: "divider" as const },
+          {
+            key: "trash",
+            label: t("inspectionWork.materials.moveToTrash"),
+            danger: true,
+            disabled: deleting,
+            onClick: () => {
+              setMenuOpen(false);
+              void moveToTrash();
+            },
+          },
+        ]),
+  ];
+
   return (
-    <li>
-      {kind === "photo" && (
-        <span
-          className="inspection-material-drag"
-          draggable
-          aria-label={t("inspectionWork.materials.dragToFigure")}
-          title={t("inspectionWork.materials.dragToFigure")}
-          onDragStart={(event) => {
-            event.dataTransfer.setData(FIGURE_MATERIAL_MIME, record.material_id);
-            event.dataTransfer.effectAllowed = "copy";
-          }}
-        />
-      )}
-      <span>{record.display_name}</span>
-      {kind === "photo" && (
-        <Tag color={record.used ? "success" : "default"}>
-          {t(record.used ? "inspectionWork.materials.used" : "inspectionWork.materials.unused")}
-        </Tag>
-      )}
-      {record.presence !== "normal" && (
-        <Tag color={record.presence === "missing" ? "warning" : "default"}>
-          {t(
-            record.presence === "missing"
-              ? "inspectionWork.materials.presenceMissing"
-              : "inspectionWork.materials.presenceMissingConfirmed",
-          )}
-        </Tag>
-      )}
-      <span>{formatSize(t, record.size_bytes)}</span>
-      <span>{t("inspectionWork.materials.originalName", { value: record.original_filename })}</span>
-      <a
-        href={contentUrl}
-        target="_blank"
-        rel="noreferrer"
-        download={kind === "file" ? record.original_filename : undefined}
-      >
-        {t(
-          kind === "photo" ? "inspectionWork.materials.view" : "inspectionWork.materials.download",
+    <>
+      <Dropdown
+        menu={{ items: menuItems }}
+        trigger={["contextMenu"]}
+        open={menuOpen}
+        onOpenChange={handleMenuOpenChange}
+        popupRender={(node) => (
+          <div ref={menuRef} onKeyDownCapture={handleMenuKeyDown}>
+            {node}
+          </div>
         )}
-      </a>
-      {editing ? (
-        <span>
-          <Input
+      >
+        <li
+          ref={rowRef}
+          className={
+            kind === "photo"
+              ? "inspection-material-row inspection-material-row--photo"
+              : "inspection-material-row"
+          }
+          tabIndex={0}
+          onKeyDown={handleRowKeyDown}
+          onClick={kind === "photo" ? () => onView(record) : undefined}
+        >
+          {kind === "photo" ? (
+            <span className="inspection-material-row__thumb" aria-hidden="true">
+              {record.presence === "normal" ? (
+                <img src={thumbnailUrl} alt="" draggable={false} />
+              ) : (
+                <PictureOutlined />
+              )}
+            </span>
+          ) : (
+            <span className="inspection-material-row__icon" aria-hidden="true">
+              <FileTextOutlined />
+            </span>
+          )}
+          <div className="inspection-material-row__body">
+            <div className="inspection-material-row__heading">
+              <strong className="inspection-material-row__name" title={record.display_name}>
+                {record.display_name}
+              </strong>
+              {record.presence !== "normal" && (
+                <Tag color={record.presence === "missing" ? "warning" : "default"}>
+                  {t(
+                    record.presence === "missing"
+                      ? "inspectionWork.materials.presenceMissing"
+                      : "inspectionWork.materials.presenceMissingConfirmed",
+                  )}
+                </Tag>
+              )}
+            </div>
+            <MaterialFacts
+              variant="row"
+              record={record}
+              used={kind === "photo" ? record.used : undefined}
+            />
+          </div>
+          <div className="inspection-material-row__footer">
+            {kind === "photo" && (
+              <span
+                className="inspection-material-drag"
+                draggable
+                aria-label={t("inspectionWork.materials.dragToFigure")}
+                title={t("inspectionWork.materials.dragToFigure")}
+                onDragStart={(event) => {
+                  event.dataTransfer.setData(FIGURE_MATERIAL_MIME, record.material_id);
+                  event.dataTransfer.effectAllowed = "copy";
+                }}
+              />
+            )}
+            {confirmFailure !== null && (
+              <Alert
+                type="error"
+                message={t("inspectionWork.materials.confirmMissingFailed")}
+                description={confirmFailure}
+                showIcon
+              />
+            )}
+            {deleteFailure !== null && (
+              <Alert
+                type="error"
+                message={t("inspectionWork.materials.deleteFailed")}
+                description={
+                  <>
+                    <span>{translateApiError(t, deleteFailure)}</span>
+                    {translateApiIssues(t, deleteFailure).map((line) => (
+                      <span key={line}>{line}</span>
+                    ))}
+                  </>
+                }
+                showIcon
+              />
+            )}
+          </div>
+        </li>
+      </Dropdown>
+      {editing && (
+        <Modal
+          open
+          title={t("inspectionWork.materials.editDescription")}
+          okText={t("inspectionWork.materials.saveDescription")}
+          cancelText={t("inspectionWork.materials.cancelEdit")}
+          okButtonProps={{ autoInsertSpace: false }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          confirmLoading={saving}
+          onOk={() => void saveDescription()}
+          onCancel={() => {
+            setEditing(false);
+            setFailure(null);
+          }}
+        >
+          <Input.TextArea
             value={draft}
+            rows={3}
             aria-label={t("inspectionWork.materials.descriptionLabel")}
             placeholder={t("inspectionWork.materials.descriptionPlaceholder")}
             onChange={(event) => setDraft(event.target.value)}
           />
-          <Button loading={saving} onClick={() => void saveDescription()}>
-            {t("inspectionWork.materials.saveDescription")}
-          </Button>
-          <Button
-            onClick={() => {
-              setEditing(false);
-              setFailure(null);
-            }}
-          >
-            {t("inspectionWork.materials.cancelEdit")}
-          </Button>
           {failure !== null && (
             <Alert
               type="error"
@@ -270,51 +523,7 @@ function MaterialRow({
               showIcon
             />
           )}
-        </span>
-      ) : (
-        <Button
-          onClick={() => {
-            setDraft(record.description);
-            setEditing(true);
-            setFailure(null);
-          }}
-        >
-          {t("inspectionWork.materials.editDescription")}
-        </Button>
-      )}
-      {record.presence === "missing" && (
-        <span>
-          <Button loading={confirming} onClick={() => void confirmMissing()}>
-            {t("inspectionWork.materials.confirmMissing")}
-          </Button>
-          {confirmFailure !== null && (
-            <Alert
-              type="error"
-              message={t("inspectionWork.materials.confirmMissingFailed")}
-              description={confirmFailure}
-              showIcon
-            />
-          )}
-        </span>
-      )}
-      <Button loading={deleting} onClick={() => void moveToTrash()}>
-        {t("inspectionWork.materials.moveToTrash")}
-      </Button>
-      <Button onClick={openCopy}>{t("inspectionWork.materials.copy")}</Button>
-      {deleteFailure !== null && (
-        <Alert
-          type="error"
-          message={t("inspectionWork.materials.deleteFailed")}
-          description={
-            <>
-              <span>{translateApiError(t, deleteFailure)}</span>
-              {translateApiIssues(t, deleteFailure).map((line) => (
-                <span key={line}>{line}</span>
-              ))}
-            </>
-          }
-          showIcon
-        />
+        </Modal>
       )}
       {copyOpen && (
         <Modal
@@ -355,28 +564,27 @@ function MaterialRow({
           )}
         </Modal>
       )}
-    </li>
+    </>
   );
 }
 
 type TrashGroup = {
   date: string;
-  photos: MaterialTrashRecord[];
-  files: MaterialTrashRecord[];
+  items: MaterialTrashRecord[];
 };
 
-/** Newest deletion dates first, each date split into photo and file class. */
+/** Newest deletion dates first; rows keep the order the trash list returns. */
 function groupTrashItems(items: MaterialTrashRecord[]): TrashGroup[] {
   const dates: string[] = [];
   const byDate = new Map<string, TrashGroup>();
   for (const item of items) {
     let group = byDate.get(item.deleted_date);
     if (group === undefined) {
-      group = { date: item.deleted_date, photos: [], files: [] };
+      group = { date: item.deleted_date, items: [] };
       byDate.set(item.deleted_date, group);
       dates.push(item.deleted_date);
     }
-    (item.kind === "photo" ? group.photos : group.files).push(item);
+    group.items.push(item);
   }
   return dates
     .sort()
@@ -388,6 +596,7 @@ function TrashRow({
   projectPath,
   testItemId,
   target,
+  locked = false,
   record,
   onRestored,
   onPurged,
@@ -404,7 +613,7 @@ function TrashRow({
   const [purgeFailure, setPurgeFailure] = useState<unknown>(null);
 
   async function restore(): Promise<void> {
-    if (restoring) return;
+    if (locked || restoring) return;
     setRestoring(true);
     setRestoreFailure(null);
     try {
@@ -423,7 +632,7 @@ function TrashRow({
   }
 
   async function purge(): Promise<void> {
-    if (purging) return;
+    if (locked || purging) return;
     setPurging(true);
     setPurgeFailure(null);
     try {
@@ -444,56 +653,75 @@ function TrashRow({
   }
 
   return (
-    <li>
-      <span>{record.display_name}</span>
-      <span>{t("inspectionWork.materials.originalName", { value: record.original_filename })}</span>
-      <span>{formatSize(t, record.size_bytes)}</span>
-      <span>{t("inspectionWork.materials.deletedAt", { value: record.deleted_at })}</span>
-      <Button loading={restoring} onClick={() => void restore()}>
-        {t("inspectionWork.materials.restore")}
-      </Button>
-      <Button
-        onClick={() => {
-          setPurgeOpen(true);
-          setPurgeFailure(null);
-        }}
-      >
-        {t("inspectionWork.materials.purge")}
-      </Button>
-      {restoreFailure !== null && (
-        <Alert
-          type="error"
-          message={t("inspectionWork.materials.restoreFailed")}
-          description={translateApiError(t, restoreFailure)}
-          showIcon
+    <li className="inspection-material-row inspection-material-row--trash">
+      <span className="inspection-material-row__icon" aria-hidden="true">
+        {record.kind === "photo" ? <PictureOutlined /> : <FileTextOutlined />}
+      </span>
+      <div className="inspection-material-row__body">
+        <div className="inspection-material-row__heading">
+          <strong className="inspection-material-row__name" title={record.display_name}>
+            {record.display_name}
+          </strong>
+        </div>
+        <MaterialFacts
+          variant="row"
+          record={record}
+          showDescription={false}
+          extra={
+            <span>{t("inspectionWork.materials.deletedAt", { value: record.deleted_at })}</span>
+          }
         />
-      )}
-      {purgeOpen && (
-        <Modal
-          open
-          title={t("inspectionWork.materials.purgeTitle")}
-          okText={t("inspectionWork.materials.purgeConfirm")}
-          cancelText={t("inspectionWork.materials.purgeCancel")}
-          okButtonProps={{ danger: true, autoInsertSpace: false }}
-          cancelButtonProps={{ autoInsertSpace: false }}
-          confirmLoading={purging}
-          onOk={() => void purge()}
-          onCancel={() => {
-            setPurgeOpen(false);
-            setPurgeFailure(null);
-          }}
-        >
-          <p>{t("inspectionWork.materials.purgeMessage", { name: record.display_name })}</p>
-          {purgeFailure !== null && (
-            <Alert
-              type="error"
-              message={t("inspectionWork.materials.purgeFailed")}
-              description={translateApiError(t, purgeFailure)}
-              showIcon
-            />
-          )}
-        </Modal>
-      )}
+      </div>
+      <div className="inspection-material-row__footer">
+        <div className="inspection-material-row__actions">
+          <Button disabled={locked} loading={restoring} onClick={() => void restore()}>
+            {t("inspectionWork.materials.restore")}
+          </Button>
+          <Button
+            disabled={locked}
+            onClick={() => {
+              setPurgeOpen(true);
+              setPurgeFailure(null);
+            }}
+          >
+            {t("inspectionWork.materials.purge")}
+          </Button>
+        </div>
+        {restoreFailure !== null && (
+          <Alert
+            type="error"
+            message={t("inspectionWork.materials.restoreFailed")}
+            description={translateApiError(t, restoreFailure)}
+            showIcon
+          />
+        )}
+        {purgeOpen && (
+          <Modal
+            open
+            title={t("inspectionWork.materials.purgeTitle")}
+            okText={t("inspectionWork.materials.purgeConfirm")}
+            cancelText={t("inspectionWork.materials.purgeCancel")}
+            okButtonProps={{ danger: true, autoInsertSpace: false }}
+            cancelButtonProps={{ autoInsertSpace: false }}
+            confirmLoading={purging}
+            onOk={() => void purge()}
+            onCancel={() => {
+              setPurgeOpen(false);
+              setPurgeFailure(null);
+            }}
+          >
+            <p>{t("inspectionWork.materials.purgeMessage", { name: record.display_name })}</p>
+            {purgeFailure !== null && (
+              <Alert
+                type="error"
+                message={t("inspectionWork.materials.purgeFailed")}
+                description={translateApiError(t, purgeFailure)}
+                showIcon
+              />
+            )}
+          </Modal>
+        )}
+      </div>
     </li>
   );
 }
@@ -503,6 +731,7 @@ export function ProjectInspectionWorkMaterials({
   testItemId,
   target,
   copyTargets = [],
+  locked = false,
 }: MaterialsProps & { copyTargets?: InspectionWorkTarget[] }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -512,13 +741,15 @@ export function ProjectInspectionWorkMaterials({
   const [scanError, setScanError] = useState<unknown>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [presenceFilter, setPresenceFilter] = useState<PresenceFilter>("general");
-  const [view, setView] = useState<"list" | "trash">("list");
-  const [trashSearch, setTrashSearch] = useState("");
+  const [materialFilter, setMaterialFilter] = useState<MaterialFilter>("all");
+  const [category, setCategory] = useState<Category>("photos");
+  const [viewedMaterialId, setViewedMaterialId] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
   const abortRef = useRef<AbortController>(new AbortController());
   const startedRef = useRef<Set<string>>(new Set());
   const counterRef = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
 
   const materialsQuery = useQuery({
     queryKey,
@@ -532,7 +763,7 @@ export function ProjectInspectionWorkMaterials({
     queryKey: trashQueryKey,
     queryFn: () => fetchInspectionMaterialTrash(projectPath, testItemId, target),
     retry: false,
-    enabled: view === "trash" && scanned === destination,
+    enabled: scanned === destination,
   });
 
   // Adjust queue and scan leftovers as soon as the destination changes.
@@ -542,7 +773,10 @@ export function ProjectInspectionWorkMaterials({
     setQueue([]);
     setScanError(null);
     setRefreshing(false);
-    setTrashSearch("");
+    setMaterialFilter("all");
+    setViewedMaterialId(null);
+    setDragActive(false);
+    dragDepthRef.current = 0;
   }
 
   /** One scan per opened material area; the plain list read follows it. */
@@ -630,7 +864,11 @@ export function ProjectInspectionWorkMaterials({
   function handleFileChange(event: ChangeEvent<HTMLInputElement>): void {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (files.length === 0) return;
+    enqueueFiles(files);
+  }
+
+  function enqueueFiles(files: File[]): void {
+    if (locked || files.length === 0) return;
     const items = files.map<QueueItem>((file) => ({
       key: `upload-${counterRef.current++}`,
       file,
@@ -639,6 +877,43 @@ export function ProjectInspectionWorkMaterials({
       error: null,
     }));
     setQueue((current) => [...current, ...items]);
+  }
+
+  /** Only operating-system file drags are uploads; internal photo drags carry
+   * the figure-group MIME type and must keep their own drop behaviour. */
+  function isFileDrag(event: ReactDragEvent<HTMLElement>): boolean {
+    return Array.from(event.dataTransfer.types).includes("Files");
+  }
+
+  function handleDragEnter(event: ReactDragEvent<HTMLElement>): void {
+    if (locked || !isFileDrag(event)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  }
+
+  function handleDragOver(event: ReactDragEvent<HTMLElement>): void {
+    if (locked || !isFileDrag(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+
+  function handleDragLeave(): void {
+    // Some browsers clear the transfer types before dragleave, so release the
+    // hint whenever a tracked drag leaves a child instead of re-checking files.
+    if (dragDepthRef.current === 0) return;
+    dragDepthRef.current -= 1;
+    if (dragDepthRef.current === 0) {
+      setDragActive(false);
+    }
+  }
+
+  function handleDrop(event: ReactDragEvent<HTMLElement>): void {
+    if (locked || !isFileDrag(event)) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDragActive(false);
+    enqueueFiles(Array.from(event.dataTransfer.files));
   }
 
   function retryItem(key: string): void {
@@ -654,6 +929,7 @@ export function ProjectInspectionWorkMaterials({
 
   function handleRemoved(): void {
     void queryClient.invalidateQueries({ queryKey });
+    void queryClient.invalidateQueries({ queryKey: trashQueryKey });
   }
 
   function handleCopied(): void {
@@ -665,236 +941,272 @@ export function ProjectInspectionWorkMaterials({
     void queryClient.invalidateQueries({ queryKey });
   }
 
+  /** Walk the viewer through the filtered photo list without wrapping. */
+  function stepViewed(delta: -1 | 1): void {
+    if (viewedIndex < 0) return;
+    const next = photos[viewedIndex + delta];
+    if (next !== undefined) {
+      setViewedMaterialId(next.material_id);
+    }
+  }
+
   const allPhotos = materialsQuery.data?.photos ?? [];
   const allFiles = materialsQuery.data?.files ?? [];
-  const matchesFilter = (record: InspectionMaterialRecord): boolean =>
-    presenceFilter === "confirmed"
-      ? record.presence === "missing_confirmed"
-      : record.presence !== "missing_confirmed";
-  const photos = allPhotos.filter(matchesFilter);
-  const files = allFiles.filter(matchesFilter);
+  // Photos only: usage filters follow the row badge, and 缺檔 covers both
+  // unconfirmed and confirmed loss, told apart by the row tags.
+  const photos = allPhotos.filter((record) => {
+    if (materialFilter === "used") return record.used;
+    if (materialFilter === "unused") return !record.used;
+    if (materialFilter === "missing") return record.presence !== "normal";
+    return true;
+  });
+  const viewedIndex =
+    viewedMaterialId === null
+      ? -1
+      : photos.findIndex((record) => record.material_id === viewedMaterialId);
+  const viewedRecord = viewedIndex >= 0 ? (photos[viewedIndex] ?? null) : null;
   const photosEmptyKey =
-    presenceFilter === "confirmed"
-      ? "inspectionWork.materials.confirmedMissingEmpty"
-      : "inspectionWork.materials.photosEmpty";
-  const filesEmptyKey =
-    presenceFilter === "confirmed"
-      ? "inspectionWork.materials.confirmedMissingEmpty"
-      : "inspectionWork.materials.filesEmpty";
+    allPhotos.length === 0
+      ? "inspectionWork.materials.photosEmpty"
+      : "inspectionWork.materials.photosFilterEmpty";
+  const filesEmptyKey = "inspectionWork.materials.filesEmpty";
 
   const trashItems = trashQuery.data?.items ?? [];
-  const search = trashSearch.trim().toLowerCase();
-  const matchedTrash =
-    search === ""
-      ? trashItems
-      : trashItems.filter(
-          (item) =>
-            item.original_filename.toLowerCase().includes(search) ||
-            item.display_name.toLowerCase().includes(search),
-        );
-  const trashGroups = groupTrashItems(matchedTrash);
+  const trashGroups = groupTrashItems(trashItems);
+
+  const listViews = {
+    photos: {
+      records: photos,
+      emptyKey: photosEmptyKey,
+      listLabel: "inspectionWork.materials.photosTitle",
+    },
+    files: {
+      records: allFiles,
+      emptyKey: filesEmptyKey,
+      listLabel: "inspectionWork.materials.filesTitle",
+    },
+  } as const;
+  const visible = listViews[category === "photos" ? "photos" : "files"];
+  const visibleRecords = visible.records;
+  const visibleEmptyKey = visible.emptyKey;
+  const visibleListLabel = visible.listLabel;
+  const categories = [
+    {
+      value: "photos" as const,
+      labelKey: "inspectionWork.materials.categoryPhotos",
+      count: allPhotos.length,
+    },
+    {
+      value: "files" as const,
+      labelKey: "inspectionWork.materials.categoryFiles",
+      count: allFiles.length,
+    },
+    {
+      value: "trash" as const,
+      labelKey: "inspectionWork.materials.categoryTrash",
+      count: trashItems.length,
+    },
+  ];
 
   return (
-    <section aria-label={t("inspectionWork.materials.sectionLabel")}>
+    <section
+      aria-label={t("inspectionWork.materials.sectionLabel")}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <h4>{t("inspectionWork.materials.title")}</h4>
-      <Radio.Group
-        value={view}
-        onChange={(event) => setView(event.target.value as "list" | "trash")}
-        optionType="button"
-        aria-label={t("inspectionWork.materials.viewToggle")}
-        options={[
-          { value: "list", label: t("inspectionWork.materials.viewList") },
-          { value: "trash", label: t("inspectionWork.materials.viewTrash") },
-        ]}
-      />
-      <div>
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          hidden
-          onChange={(event) => handleFileChange(event)}
-        />
-        <Button onClick={() => inputRef.current?.click()}>
-          {t("inspectionWork.materials.upload")}
-        </Button>
-        <span>{t("inspectionWork.materials.uploadHint")}</span>
-        <Button loading={refreshing} onClick={() => void refresh()}>
-          {t("inspectionWork.materials.refresh")}
-        </Button>
-      </div>
-      {scanError !== null && (
-        <Alert
-          type="error"
-          message={t("inspectionWork.materials.syncFailed")}
-          description={translateApiError(t, scanError)}
-          showIcon
-        />
-      )}
-      {queue.length > 0 && (
-        <ul aria-label={t("inspectionWork.materials.queueLabel")}>
-          {queue.map((item) => (
-            <li key={item.key}>
-              <span>{item.file.name}</span>
-              {item.phase === "waiting" && (
-                <span>{t("inspectionWork.materials.queueWaiting")}</span>
-              )}
-              {item.phase === "uploading" && (
-                <span>
-                  {t("inspectionWork.materials.uploading", { value: item.percent })}
-                  <Progress
-                    percent={item.percent}
-                    aria-label={t("inspectionWork.materials.uploading", {
-                      value: item.percent,
-                    })}
-                  />
-                </span>
-              )}
-              {item.phase === "success" && (
-                <span>{t("inspectionWork.materials.queueSuccess")}</span>
-              )}
-              {item.phase === "failed" && (
-                <span>
-                  <Alert
-                    type="error"
-                    message={t("inspectionWork.materials.uploadFailed")}
-                    description={translateApiError(t, item.error)}
-                    showIcon
-                  />
-                  <Button onClick={() => retryItem(item.key)}>
-                    {t("inspectionWork.materials.retryUpload")}
-                  </Button>
-                </span>
-              )}
-            </li>
+      {locked && <p>{t("inspectionWork.materials.locked")}</p>}
+      <div className="inspection-materials">
+        <nav
+          className="inspection-materials__rail"
+          aria-label={t("inspectionWork.materials.categoriesLabel")}
+        >
+          {categories.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={category === option.value}
+              onClick={() => setCategory(option.value)}
+            >
+              <span>{t(option.labelKey)}</span>
+              <span className="inspection-materials__rail-count">{option.count}</span>
+            </button>
           ))}
-        </ul>
-      )}
-      {materialsQuery.isError && (
-        <Alert
-          type="error"
-          message={t("inspectionWork.materials.loadFailed")}
-          description={translateApiError(t, materialsQuery.error)}
-          showIcon
-        />
-      )}
-      {view === "list" && materialsQuery.isSuccess && (
-        <div>
-          <Radio.Group
-            value={presenceFilter}
-            onChange={(event) => setPresenceFilter(event.target.value as PresenceFilter)}
-            optionType="button"
-            aria-label={t("inspectionWork.materials.showFilter")}
-            options={[
-              { value: "general", label: t("inspectionWork.materials.filterGeneral") },
-              {
-                value: "confirmed",
-                label: t("inspectionWork.materials.presenceMissingConfirmed"),
-              },
-            ]}
-          />
-          <h5>{t("inspectionWork.materials.photosTitle")}</h5>
-          {photos.length === 0 && <p>{t(photosEmptyKey)}</p>}
-          <ul>
-            {photos.map((record) => (
-              <MaterialRow
-                key={record.material_id}
-                projectPath={projectPath}
-                testItemId={testItemId}
-                target={target}
-                record={record}
-                onUpdated={handleUpdated}
-                onRemoved={handleRemoved}
-                copyTargets={copyTargets}
-                onCopied={handleCopied}
-              />
-            ))}
-          </ul>
-          <h5>{t("inspectionWork.materials.filesTitle")}</h5>
-          {files.length === 0 && <p>{t(filesEmptyKey)}</p>}
-          <ul>
-            {files.map((record) => (
-              <MaterialRow
-                key={record.material_id}
-                projectPath={projectPath}
-                testItemId={testItemId}
-                target={target}
-                record={record}
-                onUpdated={handleUpdated}
-                onRemoved={handleRemoved}
-                copyTargets={copyTargets}
-                onCopied={handleCopied}
-              />
-            ))}
-          </ul>
-        </div>
-      )}
-      {view === "trash" && (
-        <div>
-          <Input
-            value={trashSearch}
-            aria-label={t("inspectionWork.materials.trashSearchLabel")}
-            placeholder={t("inspectionWork.materials.trashSearchPlaceholder")}
-            onChange={(event) => setTrashSearch(event.target.value)}
-          />
-          {trashQuery.isError && (
+        </nav>
+        <div className="inspection-materials__main">
+          <div className="inspection-materials__toolbar">
+            <input
+              ref={inputRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(event) => handleFileChange(event)}
+            />
+            <Button disabled={locked} onClick={() => inputRef.current?.click()}>
+              {t("inspectionWork.materials.upload")}
+            </Button>
+            <span>{t("inspectionWork.materials.uploadHint")}</span>
+            {category !== "trash" && (
+              <Button loading={refreshing} onClick={() => void refresh()}>
+                {t("inspectionWork.materials.refresh")}
+              </Button>
+            )}
+          </div>
+          {scanError !== null && (
             <Alert
               type="error"
-              message={t("inspectionWork.materials.loadTrashFailed")}
-              description={translateApiError(t, trashQuery.error)}
+              message={t("inspectionWork.materials.scanFailed")}
+              description={translateApiError(t, scanError)}
               showIcon
             />
           )}
-          {trashQuery.isSuccess && (
-            <div>
-              {trashItems.length === 0 && <p>{t("inspectionWork.materials.trashEmpty")}</p>}
-              {trashItems.length > 0 && trashGroups.length === 0 && (
-                <p>{t("inspectionWork.materials.trashSearchEmpty")}</p>
-              )}
-              {trashGroups.map((group) => (
-                <div key={group.date}>
-                  <h5>{group.date}</h5>
-                  {group.photos.length > 0 && (
-                    <div>
-                      <h6>{t("inspectionWork.materials.trashKindPhoto")}</h6>
-                      <ul>
-                        {group.photos.map((record) => (
-                          <TrashRow
-                            key={record.material_id}
-                            projectPath={projectPath}
-                            testItemId={testItemId}
-                            target={target}
-                            record={record}
-                            onRestored={refreshTrash}
-                            onPurged={refreshTrash}
-                          />
-                        ))}
-                      </ul>
-                    </div>
+          {queue.length > 0 && (
+            <ul aria-label={t("inspectionWork.materials.queueLabel")}>
+              {queue.map((item) => (
+                <li key={item.key}>
+                  <span>{item.file.name}</span>
+                  {item.phase === "waiting" && (
+                    <span>{t("inspectionWork.materials.queueWaiting")}</span>
                   )}
-                  {group.files.length > 0 && (
-                    <div>
-                      <h6>{t("inspectionWork.materials.trashKindFile")}</h6>
-                      <ul>
-                        {group.files.map((record) => (
-                          <TrashRow
-                            key={record.material_id}
-                            projectPath={projectPath}
-                            testItemId={testItemId}
-                            target={target}
-                            record={record}
-                            onRestored={refreshTrash}
-                            onPurged={refreshTrash}
-                          />
-                        ))}
-                      </ul>
-                    </div>
+                  {item.phase === "uploading" && (
+                    <span>
+                      {t("inspectionWork.materials.uploading", { value: item.percent })}
+                      <Progress
+                        percent={item.percent}
+                        aria-label={t("inspectionWork.materials.uploading", {
+                          value: item.percent,
+                        })}
+                      />
+                    </span>
                   )}
-                </div>
+                  {item.phase === "success" && (
+                    <span>{t("inspectionWork.materials.queueSuccess")}</span>
+                  )}
+                  {item.phase === "failed" && (
+                    <span>
+                      <Alert
+                        type="error"
+                        message={t("inspectionWork.materials.uploadFailed")}
+                        description={translateApiError(t, item.error)}
+                        showIcon
+                      />
+                      <Button onClick={() => retryItem(item.key)}>
+                        {t("inspectionWork.materials.retryUpload")}
+                      </Button>
+                    </span>
+                  )}
+                </li>
               ))}
+            </ul>
+          )}
+          {materialsQuery.isError && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.loadFailed")}
+              description={translateApiError(t, materialsQuery.error)}
+              showIcon
+            />
+          )}
+          {category !== "trash" && materialsQuery.isSuccess && (
+            <>
+              {category === "photos" && (
+                <Radio.Group
+                  value={materialFilter}
+                  onChange={(event) => setMaterialFilter(event.target.value as MaterialFilter)}
+                  optionType="button"
+                  aria-label={t("inspectionWork.materials.filterLabel")}
+                  options={[
+                    { value: "all", label: t("inspectionWork.materials.filterAll") },
+                    { value: "used", label: t("inspectionWork.materials.filterUsed") },
+                    { value: "unused", label: t("inspectionWork.materials.filterUnused") },
+                    { value: "missing", label: t("inspectionWork.materials.filterMissing") },
+                  ]}
+                />
+              )}
+              {visibleRecords.length === 0 && <p>{t(visibleEmptyKey)}</p>}
+              <ul className="inspection-material-list" aria-label={t(visibleListLabel)}>
+                {visibleRecords.map((record) => (
+                  <MaterialRow
+                    key={record.material_id}
+                    projectPath={projectPath}
+                    testItemId={testItemId}
+                    target={target}
+                    locked={locked}
+                    record={record}
+                    onUpdated={handleUpdated}
+                    onRemoved={handleRemoved}
+                    onView={(viewed) => setViewedMaterialId(viewed.material_id)}
+                    copyTargets={copyTargets}
+                    onCopied={handleCopied}
+                  />
+                ))}
+              </ul>
+            </>
+          )}
+          {category === "trash" && (
+            <div>
+              {trashQuery.isError && (
+                <Alert
+                  type="error"
+                  message={t("inspectionWork.materials.loadTrashFailed")}
+                  description={translateApiError(t, trashQuery.error)}
+                  showIcon
+                />
+              )}
+              {trashQuery.isSuccess && (
+                <div>
+                  {trashItems.length === 0 && <p>{t("inspectionWork.materials.trashEmpty")}</p>}
+                  {trashGroups.map((group) => (
+                    <div key={group.date}>
+                      <h5>{group.date}</h5>
+                      <ul
+                        className="inspection-material-list"
+                        aria-label={t("inspectionWork.materials.trashDateListLabel", {
+                          value: group.date,
+                        })}
+                      >
+                        {group.items.map((record) => (
+                          <TrashRow
+                            key={record.material_id}
+                            projectPath={projectPath}
+                            testItemId={testItemId}
+                            target={target}
+                            locked={locked}
+                            record={record}
+                            onRestored={refreshTrash}
+                            onPurged={refreshTrash}
+                          />
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
+        {dragActive && (
+          <div className="inspection-materials__drop-hint" role="status">
+            <p>{t("inspectionWork.materials.dropHint")}</p>
+            <span>{t("inspectionWork.materials.dropHintDetail")}</span>
+          </div>
+        )}
+      </div>
+      {viewedRecord !== null && (
+        <InspectionMaterialViewer
+          key={viewedRecord.material_id}
+          projectPath={projectPath}
+          testItemId={testItemId}
+          target={target}
+          record={viewedRecord}
+          position={viewedIndex + 1}
+          total={photos.length}
+          onPrevious={() => stepViewed(-1)}
+          onNext={() => stepViewed(1)}
+          onClose={() => setViewedMaterialId(null)}
+        />
       )}
     </section>
   );

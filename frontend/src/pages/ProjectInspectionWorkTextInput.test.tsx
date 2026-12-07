@@ -220,6 +220,8 @@ function renderTab() {
 async function openWork(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
   await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
+  // 備註、判定與期間收在右欄的其他頁籤。
+  await user.click(await screen.findByRole("tab", { name: "其他" }));
 }
 
 /** Let queued timers and microtasks run so "nothing happened" is meaningful. */

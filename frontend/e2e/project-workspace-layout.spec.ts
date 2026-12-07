@@ -4,7 +4,16 @@ import path from "node:path";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
 import { COMPACT_LAYOUT_PX, WIDE_LAYOUT_PX } from "../src/layoutBreakpoints";
+import {
+  MATERIAL_PANEL_WIDTH_DEFAULT,
+  MATERIAL_PANEL_WIDTH_MAX,
+} from "../src/pages/materialPanelWidth";
 import { canvasViewportTransform, toolbarRowCount } from "./workspace-helpers";
+
+const PNG_BYTES = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from("e2e-workspace-layout-png-body"),
+]);
 
 /**
  * 票 35 佈局驗收：正式專案工作區在 1600×900、1200×800、940×800 與 800×700
@@ -680,6 +689,77 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
 
     expectNoDocumentScroll(await documentScroll(page), viewport);
   }
+});
+
+test("素材面板拉寬後工具列不被遮住，素材列跟著撐開", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await seedCatalog(request);
+  const standardVersionId = await seedActiveStandard(request);
+  const projectPath = await createProject(request, standardVersionId, "面板寬度驗收專案");
+
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
+  await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
+  await switchSection(page, "檢測作業");
+  const itemNavigation = page.getByRole("navigation", { name: "章節與測項導覽" });
+  await expect(itemNavigation).toBeVisible();
+  await itemNavigation.getByRole("button", { name: "6 無人機系統" }).click();
+  await itemNavigation.getByRole("button", { name: /機體盤查/ }).click();
+  await expect(page.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" })).toBeVisible();
+
+  // 上傳一張照片，讓素材列有實際內容可以量測寬度。
+  const materials = page.getByRole("region", { name: "素材區" });
+  const uploadResponse = page.waitForResponse(
+    (response) => response.url().includes("/api/inspection-work/materials/upload"),
+    { timeout: 20_000 },
+  );
+  await materials.locator('input[type="file"]').first().setInputFiles({
+    name: "面板寬度照片.png",
+    mimeType: "image/png",
+    buffer: PNG_BYTES,
+  });
+  expect((await uploadResponse).ok()).toBeTruthy();
+  await expect(materials.getByText("照片_001", { exact: true })).toBeVisible();
+  const row = materials.locator(".inspection-material-row").first();
+  await expect(row).toBeVisible();
+
+  const narrowRow = await row.boundingBox();
+  expect(narrowRow, "預設寬度的素材列").not.toBeNull();
+
+  // 拖到超出上限，確認寬度停在 560（最寬允許值）。
+  const handle = page.getByRole("separator", { name: "調整素材面板寬度" });
+  const handleBox = await handle.boundingBox();
+  expect(handleBox, "面板寬度把手").not.toBeNull();
+  const handleY = (handleBox?.y ?? 0) + (handleBox?.height ?? 0) / 2;
+  const handleX = (handleBox?.x ?? 0) + (handleBox?.width ?? 0) / 2;
+  await page.mouse.move(handleX, handleY);
+  await page.mouse.down();
+  await page.mouse.move(400, handleY, { steps: 8 });
+  await page.mouse.up();
+
+  const panel = page.locator(".material-panel");
+  await expect
+    .poll(async () => (await panel.boundingBox())?.width ?? 0)
+    .toBe(MATERIAL_PANEL_WIDTH_MAX);
+
+  const panelBox = await panel.boundingBox();
+  const toolbarBox = await page.locator(".inspection-canvas-toolbar").boundingBox();
+  expect(panelBox, "最寬素材面板").not.toBeNull();
+  expect(toolbarBox, "畫布工具列").not.toBeNull();
+  expect(
+    (toolbarBox?.x ?? 0) + (toolbarBox?.width ?? 0),
+    `工具列不得與最寬面板重疊（面板左緣 ${panelBox?.x}）`,
+  ).toBeLessThanOrEqual((panelBox?.x ?? 0) + 1);
+  await expect(
+    page.getByRole("toolbar", { name: "畫布工具列" }).getByRole("button", { name: "顯示全部" }),
+  ).toBeVisible();
+
+  // 面板變寬時清單列跟著撐開，不是固定窄欄。
+  const wideRow = await row.boundingBox();
+  expect(wideRow, "最寬面板的素材列").not.toBeNull();
+  expect((wideRow?.width ?? 0) - (narrowRow?.width ?? 0)).toBeGreaterThan(
+    MATERIAL_PANEL_WIDTH_MAX - MATERIAL_PANEL_WIDTH_DEFAULT - 4,
+  );
 });
 
 test("跨 viewport 切換布局模式後畫布中心點與縮放比例保持不變", async ({ page, request }) => {
