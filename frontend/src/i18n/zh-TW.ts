@@ -1454,6 +1454,8 @@ export const zhTW = {
         dragToFigure: "拖曳加入圖組",
         upload: "上傳素材",
         uploadHint: "系統依檔案內容自動分辨照片或檔案，分別保存到照片區與檔案室。",
+        dropHint: "放開即可上傳檔案到素材區",
+        dropHintDetail: "系統會依檔案內容自動分辨照片或檔案",
         uploading: "上傳中 {{value}}%",
         uploadFailed: "素材上傳失敗",
         loadFailed: "無法載入素材清單",

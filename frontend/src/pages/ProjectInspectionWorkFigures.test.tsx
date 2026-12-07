@@ -591,7 +591,9 @@ describe("報告圖組", () => {
     expect(within(nodeOf("step-1")).getByText("圖 6.1.1-1")).toBeInTheDocument();
     // A group with a picture still lacks its shared caption.
     expect(within(nodeOf("step-1")).getByText("有照片的圖組必須填寫圖說")).toBeInTheDocument();
-    expect(await screen.findByText("已使用")).toBeInTheDocument();
+    // The photo list owns the badge; the filter above it uses the same wording.
+    const photoList = await screen.findByRole("list", { name: "照片區" });
+    expect(await within(photoList).findByText("已使用")).toBeInTheDocument();
   });
 
   it("排序圖片與排序圖組都會立即保存", async () => {

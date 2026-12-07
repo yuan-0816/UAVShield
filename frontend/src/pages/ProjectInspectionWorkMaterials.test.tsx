@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../i18n";
 import type { InspectionWorkTarget } from "../api/inspectionWork";
+import { FIGURE_MATERIAL_MIME } from "./inspectionFigureNumbers";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
 
 function jsonResponse(body: unknown): Response {
@@ -1632,5 +1633,212 @@ describe("檢測對象素材區", () => {
 
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("檔案拖到素材區上方時顯示放置提示，離開後提示消失", async () => {
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([], [])) });
+    renderMaterials();
+
+    const section = await screen.findByRole("region", { name: "素材區" });
+    expect(screen.queryByText("放開即可上傳檔案到素材區")).toBeNull();
+
+    fireEvent.dragEnter(section, { dataTransfer: { types: ["Files"] } });
+    expect(await screen.findByText("放開即可上傳檔案到素材區")).toBeInTheDocument();
+    expect(screen.getByText("系統會依檔案內容自動分辨照片或檔案")).toBeInTheDocument();
+
+    fireEvent.dragLeave(section, { dataTransfer: { types: ["Files"] } });
+    await waitFor(() => expect(screen.queryByText("放開即可上傳檔案到素材區")).toBeNull());
+  });
+
+  it("放開拖入的檔案後排入上傳佇列並顯示進度", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeUploadRequest);
+    const uploaded = photoRecord({ material_id: "c".repeat(32), display_name: "照片_002" });
+    let listCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        listCalls += 1;
+        return listCalls === 1
+          ? jsonResponse(listBody([], []))
+          : jsonResponse(listBody([uploaded], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    const section = await screen.findByRole("region", { name: "素材區" });
+    await screen.findByText("尚無照片");
+    fireEvent.dragEnter(section, { dataTransfer: { types: ["Files"] } });
+    fireEvent.drop(section, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["png"], "拖入照片.png", { type: "image/png" })],
+      },
+    });
+
+    await waitFor(() => expect(screen.queryByText("放開即可上傳檔案到素材區")).toBeNull());
+    await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(1));
+    const request = uploadRequestAt(0);
+    expect(request.url).toBe("/api/inspection-work/materials/upload");
+    expect((request.body as FormData).get("file")).toBeInstanceOf(File);
+    expect(screen.getByText("拖入照片.png")).toBeInTheDocument();
+
+    request.progress(40, 100);
+    expect(await screen.findByText("上傳中 40%")).toBeInTheDocument();
+
+    request.respond(201, uploaded);
+    expect(await screen.findByText("照片_002")).toBeInTheDocument();
+    expect(screen.queryByText("上傳中 40%")).toBeNull();
+  });
+
+  it("拖曳既有照片到圖組時不顯示放置提示也不上傳", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeUploadRequest);
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([photoRecord()], [])) });
+    renderMaterials();
+
+    const section = await screen.findByRole("region", { name: "素材區" });
+    const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    const handle = within(row).getByLabelText("拖曳加入圖組");
+    const dataTransfer = {
+      types: [FIGURE_MATERIAL_MIME],
+      setData: vi.fn(),
+      effectAllowed: "",
+    };
+    fireEvent.dragStart(handle, { dataTransfer });
+
+    fireEvent.dragEnter(section, { dataTransfer });
+    fireEvent.dragOver(section, { dataTransfer });
+    expect(screen.queryByText("放開即可上傳檔案到素材區")).toBeNull();
+
+    fireEvent.drop(section, { dataTransfer: { ...dataTransfer, files: [] } });
+    expect(screen.queryByText("放開即可上傳檔案到素材區")).toBeNull();
+    expect(screen.queryByLabelText("上傳佇列")).toBeNull();
+    expect(FakeUploadRequest.all).toHaveLength(0);
+    expect(dataTransfer.setData).toHaveBeenCalledWith(FIGURE_MATERIAL_MIME, "a".repeat(32));
+  });
+
+  it("上傳按鈕仍可開啟檔案選擇", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([], [])) });
+    const { container } = renderMaterials();
+    await screen.findByText("尚無照片");
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const clickSpy = vi.spyOn(input, "click").mockImplementation(() => {});
+    await user.click(screen.getByRole("button", { name: "上傳素材" }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("拖入的檔案上傳失敗時顯示原因且可重試成功", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeUploadRequest);
+    const user = userEvent.setup();
+    const uploaded = photoRecord({ material_id: "c".repeat(32), display_name: "照片_拖入" });
+    let listCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        listCalls += 1;
+        return listCalls === 1
+          ? jsonResponse(listBody([], []))
+          : jsonResponse(listBody([uploaded], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    const section = await screen.findByRole("region", { name: "素材區" });
+    await screen.findByText("尚無照片");
+    fireEvent.drop(section, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["broken"], "拖入破圖.jpg", { type: "image/jpeg" })],
+      },
+    });
+
+    await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(1));
+    uploadRequestAt(0).respond(422, {
+      code: "material_image_content_invalid",
+      message_key: "errors.inspectionWork.imageContentInvalid",
+      field_path: "file",
+      params: {},
+      issues: [],
+    });
+
+    expect(await screen.findByText("素材上傳失敗")).toBeInTheDocument();
+    expect(
+      screen.getByText("檔案內容不是支援的圖片格式（JPEG、PNG、WebP、HEIC、HEIF），未存入照片區"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "重新上傳" }));
+    await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(2));
+    expect((uploadRequestAt(1).body as FormData).get("file")).toBeInstanceOf(File);
+
+    uploadRequestAt(1).respond(201, uploaded);
+    expect(await screen.findByText("上傳成功")).toBeInTheDocument();
+    expect(await screen.findByText("照片_拖入")).toBeInTheDocument();
+  });
+
+  it("拖入完成後照片進入照片區，其他檔案進入檔案室", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeUploadRequest);
+    const user = userEvent.setup();
+    const droppedPhoto = photoRecord({ material_id: "c".repeat(32), display_name: "拖入照片" });
+    const droppedFile = fileRecord({
+      material_id: "d".repeat(32),
+      display_name: "拖入檔案",
+    });
+    let listCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        listCalls += 1;
+        return listCalls === 1
+          ? jsonResponse(listBody([], []))
+          : jsonResponse(listBody([droppedPhoto], [droppedFile]));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    const section = await screen.findByRole("region", { name: "素材區" });
+    await screen.findByText("尚無照片");
+    fireEvent.drop(section, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [
+          new File(["png"], "拖入照片.png", { type: "image/png" }),
+          new File(["pcap"], "拖入檔案.pcap", { type: "application/octet-stream" }),
+        ],
+      },
+    });
+
+    await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(2));
+    uploadRequestAt(0).respond(201, droppedPhoto);
+    uploadRequestAt(1).respond(201, droppedFile);
+    await waitFor(() => expect(screen.getAllByText("上傳成功")).toHaveLength(2));
+
+    expect(await screen.findByText("拖入照片")).toBeInTheDocument();
+    expect(screen.queryByText("拖入檔案")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^檔案室/ }));
+    expect(await screen.findByText("拖入檔案")).toBeInTheDocument();
+    expect(screen.queryByText("拖入照片")).toBeNull();
   });
 });
