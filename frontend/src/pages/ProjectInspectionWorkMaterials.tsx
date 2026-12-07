@@ -52,7 +52,7 @@ type Kind = "photo" | "file";
 
 type Category = "photos" | "files" | "trash";
 
-type PresenceFilter = "general" | "confirmed";
+type MaterialFilter = "all" | "used" | "unused" | "missing";
 
 /** Controlled low concurrency: a large selection never floods the browser. */
 const UPLOAD_CONCURRENCY = 2;
@@ -675,7 +675,7 @@ export function ProjectInspectionWorkMaterials({
   const [scanError, setScanError] = useState<unknown>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [presenceFilter, setPresenceFilter] = useState<PresenceFilter>("general");
+  const [materialFilter, setMaterialFilter] = useState<MaterialFilter>("all");
   const [category, setCategory] = useState<Category>("photos");
   const [trashSearch, setTrashSearch] = useState("");
   const abortRef = useRef<AbortController>(new AbortController());
@@ -705,6 +705,7 @@ export function ProjectInspectionWorkMaterials({
     setQueue([]);
     setScanError(null);
     setRefreshing(false);
+    setMaterialFilter("all");
     setTrashSearch("");
   }
 
@@ -831,20 +832,20 @@ export function ProjectInspectionWorkMaterials({
 
   const allPhotos = materialsQuery.data?.photos ?? [];
   const allFiles = materialsQuery.data?.files ?? [];
-  const matchesFilter = (record: InspectionMaterialRecord): boolean =>
-    presenceFilter === "confirmed"
-      ? record.presence === "missing_confirmed"
-      : record.presence !== "missing_confirmed";
-  const photos = allPhotos.filter(matchesFilter);
-  const files = allFiles.filter(matchesFilter);
+  // Photos only: usage filters follow the row badge, and 缺檔 covers both
+  // unconfirmed and confirmed loss, told apart by the row tags.
+  const photos = allPhotos.filter((record) => {
+    if (materialFilter === "used") return record.used;
+    if (materialFilter === "unused") return !record.used;
+    if (materialFilter === "missing") return record.presence !== "normal";
+    return true;
+  });
+  const files = allFiles;
   const photosEmptyKey =
-    presenceFilter === "confirmed"
-      ? "inspectionWork.materials.confirmedMissingEmpty"
-      : "inspectionWork.materials.photosEmpty";
-  const filesEmptyKey =
-    presenceFilter === "confirmed"
-      ? "inspectionWork.materials.confirmedMissingEmpty"
-      : "inspectionWork.materials.filesEmpty";
+    allPhotos.length === 0
+      ? "inspectionWork.materials.photosEmpty"
+      : "inspectionWork.materials.photosFilterEmpty";
+  const filesEmptyKey = "inspectionWork.materials.filesEmpty";
 
   const trashItems = trashQuery.data?.items ?? [];
   const search = trashSearch.trim().toLowerCase();
@@ -915,14 +916,16 @@ export function ProjectInspectionWorkMaterials({
               {t("inspectionWork.materials.upload")}
             </Button>
             <span>{t("inspectionWork.materials.uploadHint")}</span>
-            <Button loading={refreshing} onClick={() => void refresh()}>
-              {t("inspectionWork.materials.refresh")}
-            </Button>
+            {category !== "trash" && (
+              <Button loading={refreshing} onClick={() => void refresh()}>
+                {t("inspectionWork.materials.refresh")}
+              </Button>
+            )}
           </div>
           {scanError !== null && (
             <Alert
               type="error"
-              message={t("inspectionWork.materials.syncFailed")}
+              message={t("inspectionWork.materials.scanFailed")}
               description={translateApiError(t, scanError)}
               showIcon
             />
@@ -976,19 +979,20 @@ export function ProjectInspectionWorkMaterials({
           )}
           {category !== "trash" && materialsQuery.isSuccess && (
             <>
-              <Radio.Group
-                value={presenceFilter}
-                onChange={(event) => setPresenceFilter(event.target.value as PresenceFilter)}
-                optionType="button"
-                aria-label={t("inspectionWork.materials.showFilter")}
-                options={[
-                  { value: "general", label: t("inspectionWork.materials.filterGeneral") },
-                  {
-                    value: "confirmed",
-                    label: t("inspectionWork.materials.presenceMissingConfirmed"),
-                  },
-                ]}
-              />
+              {category === "photos" && (
+                <Radio.Group
+                  value={materialFilter}
+                  onChange={(event) => setMaterialFilter(event.target.value as MaterialFilter)}
+                  optionType="button"
+                  aria-label={t("inspectionWork.materials.filterLabel")}
+                  options={[
+                    { value: "all", label: t("inspectionWork.materials.filterAll") },
+                    { value: "used", label: t("inspectionWork.materials.filterUsed") },
+                    { value: "unused", label: t("inspectionWork.materials.filterUnused") },
+                    { value: "missing", label: t("inspectionWork.materials.filterMissing") },
+                  ]}
+                />
+              )}
               {visibleRecords.length === 0 && <p>{t(visibleEmptyKey)}</p>}
               <ul className="inspection-material-list" aria-label={t(visibleListLabel)}>
                 {visibleRecords.map((record) => (

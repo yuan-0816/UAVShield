@@ -430,10 +430,128 @@ describe("檢測對象素材區", () => {
     await user.click(await screen.findByRole("button", { name: /^檔案室/ }));
     const missingFileRow = (await screen.findByText("檔案_001")).closest("li") as HTMLElement;
     expect(within(missingFileRow).getByText("檔案遺失")).toBeInTheDocument();
-    expect(screen.queryByText("檔案_002")).toBeNull();
-
-    await user.click(screen.getByText("已確認遺失"));
     const confirmedRow = (await screen.findByText("檔案_002")).closest("li") as HTMLElement;
+    expect(within(confirmedRow).getByText("已確認遺失")).toBeInTheDocument();
+  });
+
+  it("照片清單以全部、已使用、未使用與缺檔四段篩選", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({
+      list: () =>
+        jsonResponse(
+          listBody(
+            [
+              photoRecord({ used: true, display_name: "照片_已使用" }),
+              photoRecord({
+                material_id: "c".repeat(32),
+                serial: 2,
+                display_name: "照片_未使用",
+              }),
+              photoRecord({
+                material_id: "d".repeat(32),
+                serial: 3,
+                display_name: "照片_遺失",
+                presence: "missing",
+              }),
+              photoRecord({
+                material_id: "e".repeat(32),
+                serial: 4,
+                display_name: "照片_已確認",
+                presence: "missing_confirmed",
+              }),
+            ],
+            [],
+          ),
+        ),
+    });
+    renderMaterials();
+
+    const clickRadio = async (name: RegExp): Promise<void> => {
+      const radio = screen.getByRole("radio", { name });
+      await user.click(radio.closest("label") ?? radio);
+    };
+
+    const all = await screen.findByRole("radio", { name: /^全\s*部$/ });
+    expect(all).toBeChecked();
+    expect(screen.queryByText("一般清單")).toBeNull();
+
+    expect(await screen.findByText("照片_已使用")).toBeInTheDocument();
+    expect(screen.getByText("照片_未使用")).toBeInTheDocument();
+    expect(screen.getByText("照片_遺失")).toBeInTheDocument();
+    expect(screen.getByText("照片_已確認")).toBeInTheDocument();
+
+    await clickRadio(/^已\s*使用$/);
+    expect(screen.getByText("照片_已使用")).toBeInTheDocument();
+    expect(screen.queryByText("照片_未使用")).toBeNull();
+    expect(screen.queryByText("照片_遺失")).toBeNull();
+    expect(screen.queryByText("照片_已確認")).toBeNull();
+
+    await clickRadio(/^未\s*使用$/);
+    expect(screen.queryByText("照片_已使用")).toBeNull();
+    const unusedRow = screen.getByText("照片_未使用").closest("li") as HTMLElement;
+    expect(within(unusedRow).queryByText("已使用")).toBeNull();
+    expect(screen.getByText("照片_遺失")).toBeInTheDocument();
+    expect(screen.getByText("照片_已確認")).toBeInTheDocument();
+
+    await clickRadio(/^缺\s*檔$/);
+    expect(screen.queryByText("照片_已使用")).toBeNull();
+    expect(screen.queryByText("照片_未使用")).toBeNull();
+    const missingRow = screen.getByText("照片_遺失").closest("li") as HTMLElement;
+    expect(within(missingRow).getByText("檔案遺失")).toBeInTheDocument();
+    const confirmedRow = screen.getByText("照片_已確認").closest("li") as HTMLElement;
+    expect(within(confirmedRow).getByText("已確認遺失")).toBeInTheDocument();
+
+    await clickRadio(/^全\s*部$/);
+    expect(screen.getByText("照片_已使用")).toBeInTheDocument();
+    expect(screen.getByText("照片_未使用")).toBeInTheDocument();
+  });
+
+  it("篩選沒有結果時顯示篩選空狀態而非沒有照片", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({
+      list: () => jsonResponse(listBody([photoRecord({ display_name: "照片_未使用" })], [])),
+    });
+    renderMaterials();
+
+    expect(await screen.findByText("照片_未使用")).toBeInTheDocument();
+    const usedRadio = screen.getByRole("radio", { name: /^已\s*使用$/ });
+    await user.click(usedRadio.closest("label") ?? usedRadio);
+
+    expect(screen.getByText("沒有符合篩選條件的照片")).toBeInTheDocument();
+    expect(screen.queryByText("尚無照片")).toBeNull();
+    expect(screen.queryByText("照片_未使用")).toBeNull();
+  });
+
+  it("檔案室不套用照片篩選，缺檔檔案以列上標籤分辨", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({
+      list: () =>
+        jsonResponse(
+          listBody(
+            [],
+            [
+              fileRecord({ presence: "missing" }),
+              fileRecord({
+                material_id: "d".repeat(32),
+                serial: 2,
+                display_name: "檔案_002",
+                presence: "missing_confirmed",
+              }),
+            ],
+          ),
+        ),
+    });
+    renderMaterials();
+
+    await user.click(await screen.findByRole("button", { name: /^檔案室/ }));
+    expect(await screen.findByText("檔案_001")).toBeInTheDocument();
+    expect(screen.getByText("檔案_002")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "照片篩選" })).toBeNull();
+    expect(screen.queryByText("一般清單")).toBeNull();
+
+    const missingFileRow = screen.getByText("檔案_001").closest("li") as HTMLElement;
+    expect(within(missingFileRow).getByText("檔案遺失")).toBeInTheDocument();
+    const confirmedRow = screen.getByText("檔案_002").closest("li") as HTMLElement;
     expect(within(confirmedRow).getByText("已確認遺失")).toBeInTheDocument();
   });
 
@@ -734,7 +852,92 @@ describe("檢測對象素材區", () => {
     await waitFor(() => expect(scans).toHaveLength(2));
   });
 
-  it("檔案遺失標示、確認隱藏並可由已確認遺失篩選查看", async () => {
+  it("重新整理重新掃描並以掃描結果更新照片與檔案清單", async () => {
+    const user = userEvent.setup();
+    let scanCalls = 0;
+    const initial = listBody([photoRecord()], [fileRecord()]);
+    const rescanned = listBody(
+      [
+        photoRecord(),
+        photoRecord({ material_id: "c".repeat(32), serial: 2, display_name: "照片_002" }),
+      ],
+      [
+        fileRecord(),
+        fileRecord({ material_id: "d".repeat(32), serial: 2, display_name: "檔案_002" }),
+      ],
+    );
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([trashItem({ display_name: "回收照片_009" })]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        scanCalls += 1;
+        return jsonResponse(scanCalls === 1 ? initial : rescanned);
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        return jsonResponse(initial);
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    expect(await screen.findByText("照片_001")).toBeInTheDocument();
+    expect(screen.queryByText("照片_002")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "重新整理" }));
+    expect(await screen.findByText("照片_002")).toBeInTheDocument();
+    expect(scanCalls).toBe(2);
+
+    await user.click(screen.getByRole("button", { name: /^檔案室/ }));
+    expect(await screen.findByText("檔案_002")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /重新整理/ }));
+    await waitFor(() => expect(scanCalls).toBe(3));
+
+    await user.click(screen.getByRole("button", { name: /^回收區/ }));
+    expect(await screen.findByText("回收照片_009")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /重新整理/ })).toBeNull();
+  });
+
+  it("掃描失敗時在素材區顯示錯誤且保留已載入清單", async () => {
+    const user = userEvent.setup();
+    let scanCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        scanCalls += 1;
+        return scanCalls === 1
+          ? jsonResponse(listBody([photoRecord()], []))
+          : errorResponse(500, {
+              code: "material_write_failed",
+              message_key: "errors.inspectionWork.materialWriteFailed",
+              field_path: null,
+              params: {},
+              issues: [],
+            });
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        return jsonResponse(listBody([photoRecord()], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    const section = await screen.findByRole("region", { name: "素材區" });
+    expect(await within(section).findByText("照片_001")).toBeInTheDocument();
+
+    await user.click(within(section).getByRole("button", { name: "重新整理" }));
+
+    expect(await within(section).findByText("重新掃描素材失敗")).toBeInTheDocument();
+    expect(within(section).getByText("素材寫入失敗，請確認磁碟狀態後重試")).toBeInTheDocument();
+    expect(scanCalls).toBe(2);
+    expect(within(section).getByText("照片_001")).toBeInTheDocument();
+    expect(within(section).queryByText("尚無照片")).toBeNull();
+  });
+
+  it("缺檔檔案確認遺失後留在清單並改顯示已確認遺失", async () => {
     const user = userEvent.setup();
     const normal = photoRecord();
     const missing = fileRecord({
@@ -742,14 +945,9 @@ describe("檢測對象素材區", () => {
       display_name: "檔案_002",
       presence: "missing",
     });
-    const confirmed = fileRecord({
-      material_id: "d".repeat(32),
-      display_name: "檔案_003",
-      presence: "missing_confirmed",
-    });
     const confirmBodies: string[] = [];
     const state = mockMaterialsFetch({
-      list: () => jsonResponse(listBody([normal], [missing, confirmed])),
+      list: () => jsonResponse(listBody([normal], [missing])),
       confirm: () => jsonResponse({ ...missing, presence: "missing_confirmed" }),
       onConfirm: (call) => confirmBodies.push(call.body),
     });
@@ -757,7 +955,6 @@ describe("檢測對象素材區", () => {
 
     expect(await screen.findByText("照片_001")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^檔案室/ }));
-    expect(screen.queryByText("檔案_003")).toBeNull();
     expect(await screen.findByText("檔案_002")).toBeInTheDocument();
     expect(screen.getByText("檔案遺失")).toBeInTheDocument();
 
@@ -769,16 +966,11 @@ describe("檢測對象素材區", () => {
     await waitFor(() => expect(state.confirm).toBe(1));
     expect(confirmBodies[0]).toContain("c".repeat(32));
     expect(confirmBodies[0]).toContain("6.1.1");
-    expect(screen.queryByText("檔案_002")).toBeNull();
 
-    await user.click(screen.getByText("已確認遺失"));
-    expect(await screen.findByText("檔案_003")).toBeInTheDocument();
-    expect(screen.queryByText("照片_001")).toBeNull();
-    const confirmedItem = screen.getByText("檔案_003").closest("li");
-    expect(confirmedItem).not.toBeNull();
-    expect(within(confirmedItem as HTMLElement).getByText("已確認遺失")).toBeInTheDocument();
+    expect(await screen.findByText("檔案_002")).toBeInTheDocument();
     const confirmedMissingItem = screen.getByText("檔案_002").closest("li") as HTMLElement;
     expect(within(confirmedMissingItem).getByText("已確認遺失")).toBeInTheDocument();
+    expect(within(confirmedMissingItem).queryByText("檔案遺失")).toBeNull();
   });
 
   it("離開素材區時中斷傳輸中的上傳", async () => {
