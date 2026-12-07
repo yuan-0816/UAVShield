@@ -1095,7 +1095,7 @@ describe("檢測對象素材區", () => {
     expect(listCalls).toBeGreaterThanOrEqual(2);
   });
 
-  it("回收區依刪除日期與照片檔案分類顯示並可按原始檔名或顯示名稱查找", async () => {
+  it("回收區依刪除日期分組，最新日期在前，照片與檔案共用同一份清單", async () => {
     const user = userEvent.setup();
     const trashCalls: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -1114,6 +1114,7 @@ describe("檢測對象素材區", () => {
               stored_filename: "封包.pcap",
               relative_path: "inspection-materials/6.1.1/UAV/trash/2026-11-18/files/封包.pcap",
               content_type: "application/octet-stream",
+              size_bytes: 2048,
               deleted_at: "2026-11-18T11:30:00",
             }),
             trashItem({
@@ -1145,27 +1146,104 @@ describe("檢測對象素材區", () => {
     expect(await screen.findByText("原始檔名 截圖.png")).toBeInTheDocument();
     expect(trashCalls[0]).toContain("test_item_id=6.1.1");
     expect(trashCalls[0]).toContain("target=UAV");
-    expect(screen.getAllByRole("heading", { name: "2026-11-18" })).toHaveLength(1);
-    expect(screen.getAllByRole("heading", { name: "2026-11-17" })).toHaveLength(1);
-    expect(screen.getAllByRole("heading", { name: "照片" })).toHaveLength(2);
-    expect(screen.getByText("檔案")).toBeInTheDocument();
-    expect(screen.getByText("檔案_002")).toBeInTheDocument();
-    expect(screen.getByText("刪除於 2026-11-18T11:30:00")).toBeInTheDocument();
+
+    const newest = screen.getByRole("heading", { name: "2026-11-18" });
+    const older = screen.getByRole("heading", { name: "2026-11-17" });
+    expect(newest.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const newestList = screen.getByRole("list", { name: "2026-11-18 刪除的素材" });
+    expect(within(newestList).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(newestList).getByText("照片_001")).toBeInTheDocument();
+    expect(within(newestList).getByText("原始檔名 截圖.png")).toBeInTheDocument();
+    expect(within(newestList).getByText("500 位元組")).toBeInTheDocument();
+    expect(within(newestList).getByText("檔案_002")).toBeInTheDocument();
+    expect(within(newestList).getByText("原始檔名 封包.pcap")).toBeInTheDocument();
+    expect(within(newestList).getByText("2.0 KB")).toBeInTheDocument();
+    expect(within(newestList).getByText("刪除於 2026-11-18T11:30:00")).toBeInTheDocument();
+
+    const olderList = screen.getByRole("list", { name: "2026-11-17 刪除的素材" });
+    expect(within(olderList).getByText("照片_003")).toBeInTheDocument();
+    expect(within(olderList).getByText("刪除於 2026-11-17T09:00:00")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "照片" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "檔案" })).toBeNull();
     expect(screen.queryByText("照片區")).toBeNull();
+  });
 
-    const search = screen.getByRole("textbox", { name: "回收素材搜尋" });
-    await user.type(search, "封包");
-    expect(await screen.findByText("原始檔名 封包.pcap")).toBeInTheDocument();
-    expect(screen.queryByText("原始檔名 截圖.png")).toBeNull();
-    expect(screen.queryByText("原始檔名 全景.jpg")).toBeNull();
+  it("回收區沒有搜尋框，列上以可見按鈕還原與永久刪除且不開右鍵選單", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([trashItem()]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        return jsonResponse(listBody([], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
 
-    await user.clear(search);
-    await user.type(search, "照片_003");
-    expect(await screen.findByText("原始檔名 全景.jpg")).toBeInTheDocument();
-    expect(screen.queryByText("原始檔名 封包.pcap")).toBeNull();
+    await user.click(await screen.findByRole("button", { name: /^回收區/ }));
 
-    await user.clear(search);
-    expect(await screen.findByText("原始檔名 截圖.png")).toBeInTheDocument();
+    expect(screen.queryAllByRole("textbox")).toHaveLength(0);
+    const item = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    expect(within(item).getByRole("button", { name: /還\s*原/ })).toBeInTheDocument();
+    expect(within(item).getByRole("button", { name: "永久刪除" })).toBeInTheDocument();
+
+    fireEvent.contextMenu(item);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "還原" })).toBeNull();
+  });
+
+  it("還原後素材回到照片區並更新照片與回收區數量", async () => {
+    const user = userEvent.setup();
+    const restoreBodies: string[] = [];
+    let trashCalls = 0;
+    let listCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/restore")) {
+        restoreBodies.push(String(init?.body ?? ""));
+        return jsonResponse(photoRecord());
+      }
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        trashCalls += 1;
+        return trashCalls <= 1
+          ? jsonResponse(trashBody([trashItem()]))
+          : jsonResponse(trashBody([]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        listCalls += 1;
+        return jsonResponse(listCalls <= 1 ? listBody([], []) : listBody([photoRecord()], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    const photosButton = await screen.findByRole("button", { name: /^照片/ });
+    const trashButton = screen.getByRole("button", { name: /^回收區/ });
+    await user.click(trashButton);
+    await waitFor(() => expect(within(trashButton).getByText("1")).toBeInTheDocument());
+
+    const item = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    await user.click(within(item).getByRole("button", { name: /還\s*原/ }));
+
+    await waitFor(() => expect(restoreBodies).toHaveLength(1));
+    expect(restoreBodies[0]).toContain("a".repeat(32));
+    expect(restoreBodies[0]).toContain("6.1.1");
+    expect(restoreBodies[0]).toContain("UAV");
+    expect(await screen.findByText("回收區目前沒有素材")).toBeInTheDocument();
+    await waitFor(() => expect(within(trashButton).getByText("0")).toBeInTheDocument());
+    await waitFor(() => expect(within(photosButton).getByText("1")).toBeInTheDocument());
+
+    await user.click(photosButton);
+    expect(await screen.findByText("照片_001")).toBeInTheDocument();
   });
 
   it("還原回收素材送出還原命令並從回收區移除", async () => {
@@ -1259,6 +1337,57 @@ describe("檢測對象素材區", () => {
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /取\s*消/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByText("照片_001")).toBeInTheDocument();
+  });
+
+  it("永久刪除取消時保留素材，確認後移除並更新回收區數量", async () => {
+    const user = userEvent.setup();
+    const purgeBodies: string[] = [];
+    let trashCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/purge")) {
+        purgeBodies.push(String(init?.body ?? ""));
+        return jsonResponse(trashItem());
+      }
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        trashCalls += 1;
+        return trashCalls <= 1
+          ? jsonResponse(trashBody([trashItem()]))
+          : jsonResponse(trashBody([]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        return jsonResponse(listBody([], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    const trashButton = await screen.findByRole("button", { name: /^回收區/ });
+    await user.click(trashButton);
+    await waitFor(() => expect(within(trashButton).getByText("1")).toBeInTheDocument());
+    const item = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+
+    await user.click(within(item).getByRole("button", { name: "永久刪除" }));
+    let dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /取\s*消/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    expect(purgeBodies).toHaveLength(0);
+    expect(screen.getByText("照片_001")).toBeInTheDocument();
+    expect(within(trashButton).getByText("1")).toBeInTheDocument();
+
+    await user.click(within(item).getByRole("button", { name: "永久刪除" }));
+    dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "永久刪除" }));
+
+    await waitFor(() => expect(purgeBodies).toHaveLength(1));
+    expect(purgeBodies[0]).toContain("a".repeat(32));
+    expect(await screen.findByText("回收區目前沒有素材")).toBeInTheDocument();
+    expect(screen.queryByText("照片_001")).toBeNull();
+    await waitFor(() => expect(within(trashButton).getByText("0")).toBeInTheDocument());
   });
 
   it("跨檢測對象複製送出明確複製命令並建立目標素材", async () => {
