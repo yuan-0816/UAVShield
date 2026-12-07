@@ -1331,12 +1331,6 @@ body {
   background: rgb(14 117 109 / 45%);
 }
 
-@media (max-width: 1320px) {
-  .material-panel-resize {
-    display: none;
-  }
-}
-
 .material-panel h3 {
   margin: 0 0 8px;
   color: var(--navy);

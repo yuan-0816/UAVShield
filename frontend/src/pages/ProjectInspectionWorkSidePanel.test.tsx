@@ -204,6 +204,8 @@ function renderTab() {
   );
 }
 
+const originalInnerWidth = window.innerWidth;
+
 /** 讓 useMediaQuery 依指定的視窗寬度回報，幾何測試才不會永遠落在一般版。 */
 function useViewportWidth(width: number) {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
@@ -236,6 +238,10 @@ function follows(later: Node, earlier: Node): boolean {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    value: originalInnerWidth,
+  });
 });
 
 describe("右側素材與作業面板", () => {
@@ -298,6 +304,25 @@ describe("右側素材與作業面板", () => {
     expect(within(aside).queryByRole("separator", { name: "調整素材面板寬度" })).toBeNull();
   });
 
+  it("精簡版沒有把手，覆蓋面板仍可切換分類使用素材", async () => {
+    useViewportWidth(800);
+    mockSidePanelApi();
+    const user = userEvent.setup();
+    renderTab();
+    // 精簡版測項導覽預設收起，先以畫布左上角切換鈕展開。
+    await user.click(await screen.findByRole("button", { name: "測項導覽" }));
+    await openWork(user);
+
+    const aside = await screen.findByRole("complementary", { name: "素材與作業面板" });
+    expect(within(aside).queryByRole("separator", { name: "調整素材面板寬度" })).toBeNull();
+    expect(await within(aside).findByRole("region", { name: "素材區" })).toBeInTheDocument();
+
+    await user.click(within(aside).getByRole("button", { name: /^檔案室/ }));
+    expect(await within(aside).findByText("尚無檔案")).toBeInTheDocument();
+    await user.click(within(aside).getByRole("button", { name: /^照片/ }));
+    expect(await within(aside).findByText("照片_UAV")).toBeInTheDocument();
+  });
+
   it("寬版可拖曳面板寬度並記住，雙擊把手回復預設", async () => {
     useViewportWidth(1440);
     window.localStorage.clear();
@@ -309,6 +334,18 @@ describe("右側素材與作業面板", () => {
     const aside = await screen.findByRole("complementary", { name: "素材與作業面板" });
     const handle = within(aside).getByRole("separator", { name: "調整素材面板寬度" });
     const layout = aside.parentElement as HTMLElement;
+    // The resize uses the layout's right edge instead of window.innerWidth.
+    vi.spyOn(layout, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1440,
+      bottom: 900,
+      width: 1440,
+      height: 900,
+      toJSON: () => ({}),
+    } as DOMRect);
     expect(layout.style.getPropertyValue("--material-panel-width").trim()).toBe("360px");
 
     fireEvent.pointerDown(handle, { clientX: 1200 });

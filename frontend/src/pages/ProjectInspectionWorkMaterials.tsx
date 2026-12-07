@@ -4,6 +4,7 @@ import { Alert, Button, Dropdown, Input, Modal, Progress, Radio, Tag } from "ant
 import type { MenuProps } from "antd";
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -31,13 +32,15 @@ import {
 } from "../api/inspectionWork";
 import { translateApiError, translateApiIssues } from "../api/messages";
 import { InspectionMaterialViewer } from "./InspectionMaterialViewer";
+import { MaterialFacts } from "./MaterialFacts";
 import { FIGURE_MATERIAL_MIME } from "./inspectionFigureNumbers";
-import { formatMaterialSize } from "./inspectionMaterialFormat";
 
 type MaterialsProps = {
   projectPath: string;
   testItemId: string;
   target: InspectionWorkTarget;
+  /** A completed work is read-only: every material write stays client-gated. */
+  locked?: boolean;
 };
 
 type QueuePhase = "waiting" | "uploading" | "success" | "failed";
@@ -80,6 +83,7 @@ function MaterialRow({
   projectPath,
   testItemId,
   target,
+  locked = false,
   record,
   onUpdated,
   onRemoved,
@@ -108,6 +112,10 @@ function MaterialRow({
   const [copyFailure, setCopyFailure] = useState<unknown>(null);
   const [copyDestination, setCopyDestination] = useState<InspectionWorkTarget | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const rowRef = useRef<HTMLLIElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  // Only a keyboard-opened menu moves focus into itself and returns it to the row.
+  const keyboardMenuRef = useRef(false);
 
   const kind: Kind = record.kind;
   const downloadUrl = inspectionMaterialContentUrl(
@@ -128,7 +136,7 @@ function MaterialRow({
   );
 
   async function saveDescription(): Promise<void> {
-    if (saving) return;
+    if (locked || saving) return;
     setSaving(true);
     setFailure(null);
     try {
@@ -149,7 +157,7 @@ function MaterialRow({
   }
 
   async function confirmMissing(): Promise<void> {
-    if (confirming) return;
+    if (locked || confirming) return;
     setConfirming(true);
     setConfirmFailure(null);
     try {
@@ -168,7 +176,7 @@ function MaterialRow({
   }
 
   async function moveToTrash(): Promise<void> {
-    if (deleting) return;
+    if (locked || deleting) return;
     setDeleting(true);
     setDeleteFailure(null);
     try {
@@ -193,7 +201,7 @@ function MaterialRow({
   }
 
   async function copyToTarget(): Promise<void> {
-    if (copying || copyDestination === null) return;
+    if (locked || copying || copyDestination === null) return;
     setCopying(true);
     setCopyFailure(null);
     try {
@@ -231,30 +239,98 @@ function MaterialRow({
   function handleRowKeyDown(event: ReactKeyboardEvent<HTMLLIElement>): void {
     if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
     event.preventDefault();
-    // Reuse the same context-menu event path as the mouse so the menu opens at the row.
-    const rect = event.currentTarget.getBoundingClientRect();
-    event.currentTarget.dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        clientX: rect.left + rect.width / 2,
-        clientY: rect.top + rect.height / 2,
-      }),
-    );
+    keyboardMenuRef.current = true;
+    setMenuOpen(true);
   }
+
+  function handleMenuOpenChange(open: boolean): void {
+    setMenuOpen(open);
+    if (open) return;
+    const returnFocus = keyboardMenuRef.current;
+    keyboardMenuRef.current = false;
+    if (returnFocus) {
+      rowRef.current?.focus();
+    }
+  }
+
+  /** Keep arrow navigation working in the same menu regardless of layout metrics. */
+  function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
+    if (event.key === "Enter") {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active.getAttribute("role") === "menuitem" &&
+        menuRef.current?.contains(active) === true
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        active.click();
+      }
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>(
+        '[role="menuitem"]:not([aria-disabled="true"])',
+      ) ?? [],
+    );
+    if (items.length === 0) return;
+    const current = items.findIndex((item) => item === document.activeElement);
+    let next: number;
+    if (event.key === "Home") {
+      next = 0;
+    } else if (event.key === "End") {
+      next = items.length - 1;
+    } else if (event.key === "ArrowDown") {
+      next = current < 0 ? 0 : (current + 1) % items.length;
+    } else {
+      next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    items[next]?.focus();
+  }
+
+  // Keyboard-opened menus take focus on their first item so arrows and Enter work.
+  // The popup mounts in a portal on a later frame, so retry briefly until it exists.
+  useLayoutEffect(() => {
+    if (!menuOpen || !keyboardMenuRef.current) return undefined;
+    let frame = 0;
+    let attempts = 0;
+    let cancelled = false;
+    const focusFirst = () => {
+      if (cancelled) return;
+      const first = menuRef.current?.querySelector<HTMLElement>(
+        '[role="menuitem"]:not([aria-disabled="true"])',
+      );
+      if (first !== undefined && first !== null) {
+        first.focus();
+        return;
+      }
+      attempts += 1;
+      if (attempts < 30) {
+        frame = window.requestAnimationFrame(focusFirst);
+      }
+    };
+    frame = window.requestAnimationFrame(focusFirst);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!menuOpen) return undefined;
     function closeOnEscape(event: KeyboardEvent): void {
       if (event.key === "Escape") {
-        setMenuOpen(false);
+        handleMenuOpenChange(false);
       }
     }
     document.addEventListener("keydown", closeOnEscape);
     return () => document.removeEventListener("keydown", closeOnEscape);
   }, [menuOpen]);
 
-  const menuItems: MenuProps["items"] = [
+  const readOnlyItem =
     kind === "photo"
       ? {
           key: "view",
@@ -271,47 +347,53 @@ function MaterialRow({
             setMenuOpen(false);
             downloadContent();
           },
-        },
-    {
-      key: "edit",
-      label: t("inspectionWork.materials.editDescription"),
-      onClick: () => {
-        setMenuOpen(false);
-        startEditing();
-      },
-    },
-    {
-      key: "copy",
-      label: t("inspectionWork.materials.copyToTarget"),
-      onClick: () => {
-        setMenuOpen(false);
-        openCopy();
-      },
-    },
-    ...(record.presence === "missing"
-      ? [
+        };
+  const menuItems: MenuProps["items"] = [
+    readOnlyItem,
+    ...(locked
+      ? []
+      : [
           {
-            key: "confirm",
-            label: t("inspectionWork.materials.confirmMissing"),
-            disabled: confirming,
+            key: "edit",
+            label: t("inspectionWork.materials.editDescription"),
             onClick: () => {
               setMenuOpen(false);
-              void confirmMissing();
+              startEditing();
             },
           },
-        ]
-      : []),
-    { type: "divider" as const },
-    {
-      key: "trash",
-      label: t("inspectionWork.materials.moveToTrash"),
-      danger: true,
-      disabled: deleting,
-      onClick: () => {
-        setMenuOpen(false);
-        void moveToTrash();
-      },
-    },
+          {
+            key: "copy",
+            label: t("inspectionWork.materials.copyToTarget"),
+            onClick: () => {
+              setMenuOpen(false);
+              openCopy();
+            },
+          },
+          ...(record.presence === "missing"
+            ? [
+                {
+                  key: "confirm",
+                  label: t("inspectionWork.materials.confirmMissing"),
+                  disabled: confirming,
+                  onClick: () => {
+                    setMenuOpen(false);
+                    void confirmMissing();
+                  },
+                },
+              ]
+            : []),
+          { type: "divider" as const },
+          {
+            key: "trash",
+            label: t("inspectionWork.materials.moveToTrash"),
+            danger: true,
+            disabled: deleting,
+            onClick: () => {
+              setMenuOpen(false);
+              void moveToTrash();
+            },
+          },
+        ]),
   ];
 
   return (
@@ -320,9 +402,15 @@ function MaterialRow({
         menu={{ items: menuItems }}
         trigger={["contextMenu"]}
         open={menuOpen}
-        onOpenChange={setMenuOpen}
+        onOpenChange={handleMenuOpenChange}
+        popupRender={(node) => (
+          <div ref={menuRef} onKeyDownCapture={handleMenuKeyDown}>
+            {node}
+          </div>
+        )}
       >
         <li
+          ref={rowRef}
           className={
             kind === "photo"
               ? "inspection-material-row inspection-material-row--photo"
@@ -350,9 +438,6 @@ function MaterialRow({
               <strong className="inspection-material-row__name" title={record.display_name}>
                 {record.display_name}
               </strong>
-              {kind === "photo" && record.used && (
-                <Tag color="success">{t("inspectionWork.materials.used")}</Tag>
-              )}
               {record.presence !== "normal" && (
                 <Tag color={record.presence === "missing" ? "warning" : "default"}>
                   {t(
@@ -363,23 +448,11 @@ function MaterialRow({
                 </Tag>
               )}
             </div>
-            <div className="inspection-material-row__meta">
-              <span>
-                {t("inspectionWork.materials.originalName", { value: record.original_filename })}
-              </span>
-              <span>{formatMaterialSize(t, record.size_bytes)}</span>
-            </div>
-            <span
-              className={
-                record.description === ""
-                  ? "inspection-material-row__description inspection-material-row__description--empty"
-                  : "inspection-material-row__description"
-              }
-            >
-              {record.description === ""
-                ? t("inspectionWork.materials.descriptionEmpty")
-                : record.description}
-            </span>
+            <MaterialFacts
+              variant="row"
+              record={record}
+              used={kind === "photo" ? record.used : undefined}
+            />
           </div>
           <div className="inspection-material-row__footer">
             {kind === "photo" && (
@@ -523,6 +596,7 @@ function TrashRow({
   projectPath,
   testItemId,
   target,
+  locked = false,
   record,
   onRestored,
   onPurged,
@@ -539,7 +613,7 @@ function TrashRow({
   const [purgeFailure, setPurgeFailure] = useState<unknown>(null);
 
   async function restore(): Promise<void> {
-    if (restoring) return;
+    if (locked || restoring) return;
     setRestoring(true);
     setRestoreFailure(null);
     try {
@@ -558,7 +632,7 @@ function TrashRow({
   }
 
   async function purge(): Promise<void> {
-    if (purging) return;
+    if (locked || purging) return;
     setPurging(true);
     setPurgeFailure(null);
     try {
@@ -589,20 +663,22 @@ function TrashRow({
             {record.display_name}
           </strong>
         </div>
-        <div className="inspection-material-row__meta">
-          <span>
-            {t("inspectionWork.materials.originalName", { value: record.original_filename })}
-          </span>
-          <span>{formatMaterialSize(t, record.size_bytes)}</span>
-          <span>{t("inspectionWork.materials.deletedAt", { value: record.deleted_at })}</span>
-        </div>
+        <MaterialFacts
+          variant="row"
+          record={record}
+          showDescription={false}
+          extra={
+            <span>{t("inspectionWork.materials.deletedAt", { value: record.deleted_at })}</span>
+          }
+        />
       </div>
       <div className="inspection-material-row__footer">
         <div className="inspection-material-row__actions">
-          <Button loading={restoring} onClick={() => void restore()}>
+          <Button disabled={locked} loading={restoring} onClick={() => void restore()}>
             {t("inspectionWork.materials.restore")}
           </Button>
           <Button
+            disabled={locked}
             onClick={() => {
               setPurgeOpen(true);
               setPurgeFailure(null);
@@ -655,6 +731,7 @@ export function ProjectInspectionWorkMaterials({
   testItemId,
   target,
   copyTargets = [],
+  locked = false,
 }: MaterialsProps & { copyTargets?: InspectionWorkTarget[] }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -791,7 +868,7 @@ export function ProjectInspectionWorkMaterials({
   }
 
   function enqueueFiles(files: File[]): void {
-    if (files.length === 0) return;
+    if (locked || files.length === 0) return;
     const items = files.map<QueueItem>((file) => ({
       key: `upload-${counterRef.current++}`,
       file,
@@ -809,14 +886,14 @@ export function ProjectInspectionWorkMaterials({
   }
 
   function handleDragEnter(event: ReactDragEvent<HTMLElement>): void {
-    if (!isFileDrag(event)) return;
+    if (locked || !isFileDrag(event)) return;
     event.preventDefault();
     dragDepthRef.current += 1;
     setDragActive(true);
   }
 
   function handleDragOver(event: ReactDragEvent<HTMLElement>): void {
-    if (!isFileDrag(event)) return;
+    if (locked || !isFileDrag(event)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
   }
@@ -832,7 +909,7 @@ export function ProjectInspectionWorkMaterials({
   }
 
   function handleDrop(event: ReactDragEvent<HTMLElement>): void {
-    if (!isFileDrag(event)) return;
+    if (locked || !isFileDrag(event)) return;
     event.preventDefault();
     dragDepthRef.current = 0;
     setDragActive(false);
@@ -883,7 +960,6 @@ export function ProjectInspectionWorkMaterials({
     if (materialFilter === "missing") return record.presence !== "normal";
     return true;
   });
-  const files = allFiles;
   const viewedIndex =
     viewedMaterialId === null
       ? -1
@@ -898,12 +974,22 @@ export function ProjectInspectionWorkMaterials({
   const trashItems = trashQuery.data?.items ?? [];
   const trashGroups = groupTrashItems(trashItems);
 
-  const visibleRecords = category === "photos" ? photos : files;
-  const visibleEmptyKey = category === "photos" ? photosEmptyKey : filesEmptyKey;
-  const visibleListLabel =
-    category === "photos"
-      ? "inspectionWork.materials.photosTitle"
-      : "inspectionWork.materials.filesTitle";
+  const listViews = {
+    photos: {
+      records: photos,
+      emptyKey: photosEmptyKey,
+      listLabel: "inspectionWork.materials.photosTitle",
+    },
+    files: {
+      records: allFiles,
+      emptyKey: filesEmptyKey,
+      listLabel: "inspectionWork.materials.filesTitle",
+    },
+  } as const;
+  const visible = listViews[category === "photos" ? "photos" : "files"];
+  const visibleRecords = visible.records;
+  const visibleEmptyKey = visible.emptyKey;
+  const visibleListLabel = visible.listLabel;
   const categories = [
     {
       value: "photos" as const,
@@ -931,6 +1017,7 @@ export function ProjectInspectionWorkMaterials({
       onDrop={handleDrop}
     >
       <h4>{t("inspectionWork.materials.title")}</h4>
+      {locked && <p>{t("inspectionWork.materials.locked")}</p>}
       <div className="inspection-materials">
         <nav
           className="inspection-materials__rail"
@@ -957,7 +1044,7 @@ export function ProjectInspectionWorkMaterials({
               hidden
               onChange={(event) => handleFileChange(event)}
             />
-            <Button onClick={() => inputRef.current?.click()}>
+            <Button disabled={locked} onClick={() => inputRef.current?.click()}>
               {t("inspectionWork.materials.upload")}
             </Button>
             <span>{t("inspectionWork.materials.uploadHint")}</span>
@@ -1046,6 +1133,7 @@ export function ProjectInspectionWorkMaterials({
                     projectPath={projectPath}
                     testItemId={testItemId}
                     target={target}
+                    locked={locked}
                     record={record}
                     onUpdated={handleUpdated}
                     onRemoved={handleRemoved}
@@ -1085,6 +1173,7 @@ export function ProjectInspectionWorkMaterials({
                             projectPath={projectPath}
                             testItemId={testItemId}
                             target={target}
+                            locked={locked}
                             record={record}
                             onRestored={refreshTrash}
                             onPurged={refreshTrash}

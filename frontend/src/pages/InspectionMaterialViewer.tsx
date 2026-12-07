@@ -1,4 +1,4 @@
-import { Modal, Tag } from "antd";
+import { Modal } from "antd";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -16,7 +16,7 @@ import {
   type EditPoint,
   type EditState,
 } from "./imageEditState";
-import { formatMaterialSize } from "./inspectionMaterialFormat";
+import { MaterialFacts } from "./MaterialFacts";
 
 type InspectionMaterialViewerProps = {
   projectPath: string;
@@ -286,9 +286,6 @@ export function InspectionMaterialViewer({
         </div>
         <div className="inspection-material-viewer__meta">
           <div className="inspection-material-viewer__summary">
-            <Tag color={record.used ? "success" : "default"}>
-              {t(record.used ? "inspectionWork.materials.used" : "inspectionWork.materials.unused")}
-            </Tag>
             <span className="inspection-material-viewer__position">
               {t("inspectionWork.materials.viewerPosition", { current: position, total })}
             </span>
@@ -296,23 +293,7 @@ export function InspectionMaterialViewer({
               {t("inspectionWork.materials.viewerHint")}
             </span>
           </div>
-          <div className="inspection-material-viewer__meta-line">
-            <span>
-              {t("inspectionWork.materials.originalName", { value: record.original_filename })}
-            </span>
-            <span>{formatMaterialSize(t, record.size_bytes)}</span>
-          </div>
-          <p
-            className={
-              record.description === ""
-                ? "inspection-material-viewer__description inspection-material-viewer__description--empty"
-                : "inspection-material-viewer__description"
-            }
-          >
-            {record.description === ""
-              ? t("inspectionWork.materials.descriptionEmpty")
-              : record.description}
-          </p>
+          <MaterialFacts variant="viewer" record={record} used={record.used} />
         </div>
       </div>
     </Modal>

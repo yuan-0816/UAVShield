@@ -133,7 +133,11 @@ import type { FigureActions, FigureTarget } from "./inspectionFigureNumbers";
 import { InspectionImageEditor } from "./InspectionImageEditor";
 import type { EditState } from "./imageEditState";
 import { useWorkspacePanelsState } from "./workspacePanels";
-import { useMaterialPanelWidth } from "./materialPanelWidth";
+import {
+  MATERIAL_PANEL_WIDTH_MAX,
+  MATERIAL_PANEL_WIDTH_MIN,
+  useMaterialPanelWidth,
+} from "./materialPanelWidth";
 
 /** 規範資料的測項名稱自帶編號（例如「6.2.1 身分鑑別」），而測項列另有編號 span。
   顯示名稱去掉前導編號，同一個編號不會在列上出現兩次；章節標題不受影響。 */
@@ -609,10 +613,22 @@ export function ProjectInspectionWorkTab({
                 role="separator"
                 aria-orientation="vertical"
                 aria-label={t("inspectionWork.sidePanelResize")}
+                aria-valuemin={MATERIAL_PANEL_WIDTH_MIN}
+                aria-valuemax={MATERIAL_PANEL_WIDTH_MAX}
+                aria-valuenow={materialPanelWidth.width}
                 data-active={materialPanelWidth.resizing}
                 onPointerDown={(event) => {
                   event.preventDefault();
-                  materialPanelWidth.startResize();
+                  materialPanelWidth.startResize(
+                    event.currentTarget.closest<HTMLElement>(".workbench-layout-a"),
+                  );
+                  // Keep receiving moves while the pointer leaves the window.
+                  try {
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                  } catch {
+                    // Pointer capture is an enhancement; window listeners still
+                    // track the drag while the pointer stays in the window.
+                  }
                 }}
                 onDoubleClick={materialPanelWidth.resetWidth}
               />
@@ -3094,6 +3110,7 @@ function WorkEditor({
               </button>
             </div>
             <div
+              className="material-panel-tabpanel"
               role="tabpanel"
               aria-label={t("inspectionWork.sidePanelTabOther")}
               hidden={sideTab !== "other"}
@@ -3276,6 +3293,7 @@ function WorkEditor({
               </div>
             </div>
             <div
+              className="material-panel-tabpanel"
               role="tabpanel"
               aria-label={t("inspectionWork.sidePanelTabMaterials")}
               hidden={sideTab !== "materials"}
@@ -3285,6 +3303,7 @@ function WorkEditor({
                 testItemId={work.test_item_id}
                 target={work.target}
                 copyTargets={copyTargets}
+                locked={locked}
               />
             </div>
           </>,
