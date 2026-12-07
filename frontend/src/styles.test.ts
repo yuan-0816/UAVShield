@@ -273,6 +273,30 @@ describe("測項列三態狀態標籤樣式（票 34）", () => {
   });
 });
 
+describe("素材清單列樣式（票 02）", () => {
+  it("清單列吃滿面板寬度，名稱與描述區塊可延伸不被操作區擠壓", () => {
+    const row = ruleBody(".inspection-material-row");
+    expect(row).toContain("width: 100%");
+    expect(row).toContain("min-width: 0");
+    expect(row).toContain("grid-template-columns: 44px minmax(0, 1fr)");
+    expect(ruleBody(".inspection-material-row__body")).toContain("min-width: 0");
+    expect(ruleBody(".inspection-material-row__footer")).toContain("grid-column: 2");
+  });
+
+  it("描述最多顯示兩行並截斷", () => {
+    const description = ruleBody(".inspection-material-row__description");
+    expect(description).toContain("display: -webkit-box");
+    expect(description).toContain("-webkit-line-clamp: 2");
+    expect(description).toContain("overflow: hidden");
+  });
+
+  it("分類欄固定在左側，清單欄使用剩餘寬度", () => {
+    const layout = ruleBody(".inspection-materials");
+    expect(layout).toContain("grid-template-columns:");
+    expect(layout).toContain("minmax(0, 1fr)");
+  });
+});
+
 describe("工作區寬度樣式（驗收回饋：左右大片空白擠壓編輯區）", () => {
   it("含工作區頁面解除 .app-content 的 880px 窄欄置中", () => {
     const body = ruleBody(".app-content:has(.workspace)");

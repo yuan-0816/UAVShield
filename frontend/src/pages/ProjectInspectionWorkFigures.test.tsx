@@ -699,8 +699,8 @@ describe("報告圖組", () => {
     });
     expect(removeRequest?.body["usage_id"]).toBe("usage-2");
     // The original photo stays in the photo area and only its link is dropped.
-    expect(await screen.findByText("照片_002")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText("未使用")).toBeInTheDocument());
+    const remainingPhoto = (await screen.findByText("照片_002")).closest("li") as HTMLElement;
+    expect(within(remainingPhoto).queryByText("已使用")).toBeNull();
   });
 
   it("貼上截圖先以 PNG 保存素材再建立使用關聯，失敗時不留下引用", async () => {

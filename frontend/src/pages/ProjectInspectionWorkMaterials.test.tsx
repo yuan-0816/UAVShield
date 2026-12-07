@@ -191,6 +191,9 @@ function mockMaterialsFetch(options: {
   const state = { list: 0, scan: 0, confirm: 0 };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
+    if (url.includes("/api/inspection-work/materials/trash")) {
+      return jsonResponse(trashBody([]));
+    }
     if (url.includes("/api/inspection-work/materials/confirm-missing")) {
       state.confirm += 1;
       options.onConfirm?.({ body: String(init?.body ?? "") });
@@ -211,31 +214,175 @@ function mockMaterialsFetch(options: {
 }
 
 describe("檢測對象素材區", () => {
-  it("照片區與檔案室分開顯示且只有照片標示使用狀態", async () => {
-    mockMaterialsFetch({ list: () => jsonResponse(listBody([photoRecord()], [fileRecord()])) });
+  it("照片與檔案以分類切換，照片標示使用狀態並各自保留檢視與下載", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({
+      list: () => jsonResponse(listBody([photoRecord({ used: true })], [fileRecord()])),
+    });
     renderMaterials();
 
     const section = await screen.findByRole("region", { name: "素材區" });
-    expect(await within(section).findByRole("heading", { name: "照片區" })).toBeInTheDocument();
-    expect(await within(section).findByRole("heading", { name: "檔案室" })).toBeInTheDocument();
-
-    const photoItem = (await screen.findByText("照片_001")).closest("li");
+    const photoItem = (await within(section).findByText("照片_001")).closest("li");
     expect(photoItem).not.toBeNull();
-    expect(within(photoItem as HTMLElement).getByText("未使用")).toBeInTheDocument();
+    expect(within(photoItem as HTMLElement).getByText("已使用")).toBeInTheDocument();
     expect(within(photoItem as HTMLElement).getByText("原始檔名 截圖.png")).toBeInTheDocument();
     expect(within(photoItem as HTMLElement).getByText("500 位元組")).toBeInTheDocument();
+    expect(screen.queryByText("檔案_001")).toBeNull();
 
-    const fileItem = (await screen.findByText("檔案_001")).closest("li");
+    const view = within(photoItem as HTMLElement).getByRole("link", { name: "檢視" });
+    expect(view.getAttribute("href")).toContain(`material_id=${"a".repeat(32)}`);
+
+    await user.click(within(section).getByRole("button", { name: /^檔案室/ }));
+    const fileItem = (await within(section).findByText("檔案_001")).closest("li");
     expect(fileItem).not.toBeNull();
     expect(within(fileItem as HTMLElement).queryByText("未使用")).toBeNull();
     expect(within(fileItem as HTMLElement).queryByText("已使用")).toBeNull();
     expect(within(fileItem as HTMLElement).getByText("2.0 KB")).toBeInTheDocument();
+    expect(screen.queryByText("照片_001")).toBeNull();
 
-    const view = within(photoItem as HTMLElement).getByRole("link", { name: "檢視" });
-    expect(view.getAttribute("href")).toContain(`material_id=${"a".repeat(32)}`);
     const download = within(fileItem as HTMLElement).getByRole("link", { name: "下載" });
     expect(download.getAttribute("href")).toContain(`material_id=${"b".repeat(32)}`);
     expect(download.getAttribute("download")).toBe("封包.pcap");
+  });
+
+  it("左側分類欄顯示照片、檔案室與回收區數量並切換右側內容", async () => {
+    const user = userEvent.setup();
+    const body = listBody(
+      [
+        photoRecord(),
+        photoRecord({ material_id: "c".repeat(32), serial: 2, display_name: "照片_002" }),
+      ],
+      [fileRecord()],
+    );
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(
+          trashBody([trashItem({ display_name: "回收照片_009", original_filename: "回收.png" })]),
+        );
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(body);
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        return jsonResponse(body);
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    const photosButton = await screen.findByRole("button", { name: /^照片/ });
+    const filesButton = screen.getByRole("button", { name: /^檔案室/ });
+    const trashButton = screen.getByRole("button", { name: /^回收區/ });
+    await waitFor(() => expect(within(photosButton).getByText("2")).toBeInTheDocument());
+    expect(within(filesButton).getByText("1")).toBeInTheDocument();
+    await waitFor(() => expect(within(trashButton).getByText("1")).toBeInTheDocument());
+
+    expect(photosButton).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByText("照片_001")).toBeInTheDocument();
+    expect(screen.queryByText("檔案_001")).toBeNull();
+
+    await user.click(filesButton);
+    expect(await screen.findByText("檔案_001")).toBeInTheDocument();
+    expect(screen.queryByText("照片_001")).toBeNull();
+    expect(filesButton).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(trashButton);
+    expect(await screen.findByText("回收照片_009")).toBeInTheDocument();
+    expect(screen.queryByText("照片_001")).toBeNull();
+    expect(screen.queryByText("檔案_001")).toBeNull();
+    expect(trashButton).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("照片列顯示縮圖、顯示名稱、原始檔名、大小與描述空白提示", async () => {
+    const body = listBody(
+      [
+        photoRecord(),
+        photoRecord({
+          material_id: "c".repeat(32),
+          serial: 2,
+          display_name: "照片_002",
+          description: "異常畫面",
+        }),
+      ],
+      [],
+    );
+    mockMaterialsFetch({ list: () => jsonResponse(body) });
+    renderMaterials();
+
+    const emptyRow = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    expect(emptyRow).not.toBeNull();
+    const thumbnail = emptyRow.querySelector("img");
+    expect(thumbnail?.getAttribute("src")).toContain("variant=thumb");
+    expect(thumbnail?.getAttribute("src")).toContain(`material_id=${"a".repeat(32)}`);
+    expect(within(emptyRow).getByText("原始檔名 截圖.png")).toBeInTheDocument();
+    expect(within(emptyRow).getByText("500 位元組")).toBeInTheDocument();
+    expect(within(emptyRow).getByText("尚未填寫描述")).toBeInTheDocument();
+
+    const describedRow = (await screen.findByText("照片_002")).closest("li") as HTMLElement;
+    expect(within(describedRow).getByText("異常畫面")).toBeInTheDocument();
+    expect(within(describedRow).queryByText("尚未填寫描述")).toBeNull();
+  });
+
+  it("已使用照片有徽章，缺檔素材有對應狀態標籤", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({
+      list: () =>
+        jsonResponse(
+          listBody(
+            [
+              photoRecord({ used: true }),
+              photoRecord({
+                material_id: "c".repeat(32),
+                serial: 2,
+                display_name: "照片_002",
+                presence: "missing",
+              }),
+            ],
+            [
+              fileRecord({ presence: "missing" }),
+              fileRecord({
+                material_id: "d".repeat(32),
+                serial: 2,
+                display_name: "檔案_002",
+                presence: "missing_confirmed",
+              }),
+            ],
+          ),
+        ),
+    });
+    renderMaterials();
+
+    const usedRow = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    expect(within(usedRow).getByText("已使用")).toBeInTheDocument();
+    const missingPhotoRow = (await screen.findByText("照片_002")).closest("li") as HTMLElement;
+    expect(within(missingPhotoRow).getByText("檔案遺失")).toBeInTheDocument();
+    expect(within(missingPhotoRow).queryByText("已使用")).toBeNull();
+
+    await user.click(await screen.findByRole("button", { name: /^檔案室/ }));
+    const missingFileRow = (await screen.findByText("檔案_001")).closest("li") as HTMLElement;
+    expect(within(missingFileRow).getByText("檔案遺失")).toBeInTheDocument();
+    expect(screen.queryByText("檔案_002")).toBeNull();
+
+    await user.click(screen.getByText("已確認遺失"));
+    const confirmedRow = (await screen.findByText("檔案_002")).closest("li") as HTMLElement;
+    expect(within(confirmedRow).getByText("已確認遺失")).toBeInTheDocument();
+  });
+
+  it("檔案列顯示檔型圖示、顯示名稱、原始檔名、大小與狀態", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({
+      list: () =>
+        jsonResponse(listBody([], [fileRecord({ presence: "missing", size_bytes: 2048 })])),
+    });
+    renderMaterials();
+
+    await user.click(await screen.findByRole("button", { name: /^檔案室/ }));
+    const fileRow = (await screen.findByText("檔案_001")).closest("li") as HTMLElement;
+    expect(fileRow.querySelector(".anticon-file-text")).not.toBeNull();
+    expect(within(fileRow).getByText("原始檔名 封包.pcap")).toBeInTheDocument();
+    expect(within(fileRow).getByText("2.0 KB")).toBeInTheDocument();
+    expect(within(fileRow).getByText("檔案遺失")).toBeInTheDocument();
   });
 
   it("上傳素材顯示進度並在完成後重新查詢清單", async () => {
@@ -244,6 +391,9 @@ describe("檢測對象素材區", () => {
     let listCalls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
+      }
       if (url.includes("/api/inspection-work/materials/scan")) {
         return jsonResponse(listBody([], []));
       }
@@ -288,6 +438,9 @@ describe("檢測對象素材區", () => {
     let listCalls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
+      }
       if (url.includes("/api/inspection-work/materials/scan")) {
         return jsonResponse(listBody([], []));
       }
@@ -335,6 +488,9 @@ describe("檢測對象素材區", () => {
         patchBodies.push(body);
         return jsonResponse(patched);
       }
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
+      }
       if (url.includes("/api/inspection-work/materials/scan")) {
         return jsonResponse(listBody([photoRecord()], []));
       }
@@ -352,6 +508,7 @@ describe("檢測對象素材區", () => {
     await user.click(screen.getByRole("button", { name: "儲存描述" }));
 
     expect(await screen.findByText("照片_001_異常畫面")).toBeInTheDocument();
+    expect(screen.getByText("異常畫面")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "素材描述" })).toBeNull();
     await waitFor(() => expect(patchBodies).toHaveLength(1));
     expect(patchBodies[0]).toMatchObject({
@@ -367,6 +524,9 @@ describe("檢測對象素材區", () => {
   it("清單載入失敗時在素材區顯示可理解原因", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
+      }
       if (url.includes("/api/inspection-work/materials/scan")) {
         return jsonResponse(listBody([], []));
       }
@@ -456,6 +616,7 @@ describe("檢測對象素材區", () => {
     });
     renderMaterials();
 
+    await user.click(await screen.findByRole("button", { name: /^檔案室/ }));
     expect(await screen.findByText("檔案_001")).toBeInTheDocument();
     await waitFor(() => expect(scans).toHaveLength(1));
     expect(scans[0]).toContain("6.1.1");
@@ -489,15 +650,15 @@ describe("檢測對象素材區", () => {
     renderMaterials();
 
     expect(await screen.findByText("照片_001")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^檔案室/ }));
     expect(screen.queryByText("檔案_003")).toBeNull();
-    expect(screen.getByText("檔案_002")).toBeInTheDocument();
+    expect(await screen.findByText("檔案_002")).toBeInTheDocument();
     expect(screen.getByText("檔案遺失")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "確認遺失" }));
     await waitFor(() => expect(state.confirm).toBe(1));
     expect(confirmBodies[0]).toContain("c".repeat(32));
     expect(confirmBodies[0]).toContain("6.1.1");
-    expect(await screen.findByText("照片_001")).toBeInTheDocument();
     expect(screen.queryByText("檔案_002")).toBeNull();
 
     await user.click(screen.getByText("已確認遺失"));
@@ -551,6 +712,9 @@ describe("檢測對象素材區", () => {
           ],
         });
       }
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
+      }
       if (url.includes("/api/inspection-work/materials/scan")) {
         return jsonResponse(listBody([photoRecord()], []));
       }
@@ -600,6 +764,9 @@ describe("檢測對象素材區", () => {
       if (url.includes("/api/inspection-work/materials/delete")) {
         expect(String(init?.body ?? "")).toContain("a".repeat(32));
         return jsonResponse(trashed);
+      }
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
       }
       if (url.includes("/api/inspection-work/materials/scan")) {
         return jsonResponse(listBody([photoRecord()], []));
@@ -667,14 +834,14 @@ describe("檢測對象素材區", () => {
     });
     renderMaterials();
 
-    await user.click(await screen.findByText("回收區"));
+    await user.click(await screen.findByRole("button", { name: /^回收區/ }));
 
     expect(await screen.findByText("原始檔名 截圖.png")).toBeInTheDocument();
     expect(trashCalls[0]).toContain("test_item_id=6.1.1");
     expect(trashCalls[0]).toContain("target=UAV");
     expect(screen.getAllByRole("heading", { name: "2026-11-18" })).toHaveLength(1);
     expect(screen.getAllByRole("heading", { name: "2026-11-17" })).toHaveLength(1);
-    expect(screen.getAllByText("照片")).toHaveLength(2);
+    expect(screen.getAllByRole("heading", { name: "照片" })).toHaveLength(2);
     expect(screen.getByText("檔案")).toBeInTheDocument();
     expect(screen.getByText("檔案_002")).toBeInTheDocument();
     expect(screen.getByText("刪除於 2026-11-18T11:30:00")).toBeInTheDocument();
@@ -721,7 +888,7 @@ describe("檢測對象素材區", () => {
     });
     renderMaterials();
 
-    await user.click(await screen.findByText("回收區"));
+    await user.click(await screen.findByRole("button", { name: /^回收區/ }));
     const item = (await screen.findByText("照片_001")).closest("li");
     expect(item).not.toBeNull();
     await user.click(within(item as HTMLElement).getByRole("button", { name: /還\s*原/ }));
@@ -763,7 +930,7 @@ describe("檢測對象素材區", () => {
     });
     renderMaterials();
 
-    await user.click(await screen.findByText("回收區"));
+    await user.click(await screen.findByRole("button", { name: /^回收區/ }));
     const item = (await screen.findByText("照片_001")).closest("li");
     await user.click(within(item as HTMLElement).getByRole("button", { name: "永久刪除" }));
 
@@ -797,6 +964,9 @@ describe("檢測對象素材區", () => {
       if (url.includes("/api/inspection-work/materials/copy")) {
         copyBodies.push(String(init?.body ?? ""));
         return jsonResponse(photoRecord({ material_id: "e".repeat(32) }));
+      }
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
       }
       if (url.includes("/api/inspection-work/materials/scan")) {
         return jsonResponse(listBody([photoRecord()], []));
@@ -852,6 +1022,9 @@ describe("檢測對象素材區", () => {
           params: {},
           issues: [],
         });
+      }
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
       }
       if (url.includes("/api/inspection-work/materials/scan")) {
         return jsonResponse(listBody([photoRecord()], []));
