@@ -135,6 +135,8 @@ Status: ready-for-agent
 - 原型檢視時發現：描述存檔後畫面上看不到，因此本規格把「描述顯示在清單與檢視器」列為
   明確需求。
 - 原型是在窄的外殼裡示範，正式工作台是寬版；實作與驗收都要以寬版三欄版面為準。
+- 已鎖定作業的素材寫入在後端也擋下了（ticket 08）：素材服務的寫入方法共用 `require_editable`，
+  回傳既有的 `inspection_work_completed`；讀取、掃描與檢視不受影響。
 - 素材寫入目前只在用戶端依作業的 `locked` 狀態阻擋；後端尚未有對應的 `require_editable` 檢查，需另開票補上。
 
 ## Review follow-up

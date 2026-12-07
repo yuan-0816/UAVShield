@@ -3127,7 +3127,8 @@ class InspectionWorkService:
                     self._persist(resolved, document)
             except InspectionWorkWriteError as error:
                 raise MaterialWriteError from error
-            self._locate(document, standard, test_item_id, target)
+            _, work = self._locate(document, standard, test_item_id, target)
+            require_editable(work)
 
             storage = MaterialStorage(resolved)
             staged = storage.stage(test_item_id, target)
@@ -3191,7 +3192,8 @@ class InspectionWorkService:
             document, prepared = self._ensure_works(document, standard)
             if prepared:
                 self._persist(resolved, document)
-            self._locate(document, standard, request.test_item_id, request.target)
+            _, work = self._locate(document, standard, request.test_item_id, request.target)
+            require_editable(work)
 
             description = normalize_single_line(request.description)
             if len(description) > MAX_MATERIAL_DESCRIPTION_LENGTH:
@@ -3238,7 +3240,8 @@ class InspectionWorkService:
             document, prepared = self._ensure_works(document, standard)
             if prepared:
                 self._persist(resolved, document)
-            self._locate(document, standard, request.test_item_id, request.target)
+            _, work = self._locate(document, standard, request.test_item_id, request.target)
+            require_editable(work)
             materials = self._target_materials(document, request.test_item_id, request.target)
             photos = dict(materials.photos)
             files = dict(materials.files)
@@ -3283,6 +3286,7 @@ class InspectionWorkService:
             if prepared:
                 self._persist(resolved, document)
             _, work = self._locate(document, standard, request.test_item_id, request.target)
+            require_editable(work)
             materials = self._target_materials(document, request.test_item_id, request.target)
             photos = dict(materials.photos)
             files = dict(materials.files)
@@ -3368,7 +3372,8 @@ class InspectionWorkService:
             document, prepared = self._ensure_works(document, standard)
             if prepared:
                 self._persist(resolved, document)
-            self._locate(document, standard, request.test_item_id, request.target)
+            _, work = self._locate(document, standard, request.test_item_id, request.target)
+            require_editable(work)
             materials = self._target_materials(document, request.test_item_id, request.target)
             trash_bucket = dict(materials.trash)
             entry = trash_bucket.get(request.material_id)
@@ -3453,8 +3458,14 @@ class InspectionWorkService:
             document, prepared = self._ensure_works(document, standard)
             if prepared:
                 self._persist(resolved, document)
-            self._locate(document, standard, request.test_item_id, request.source_target)
-            self._locate(document, standard, request.test_item_id, request.destination_target)
+            _, source_work = self._locate(
+                document, standard, request.test_item_id, request.source_target
+            )
+            require_editable(source_work)
+            _, destination_work = self._locate(
+                document, standard, request.test_item_id, request.destination_target
+            )
+            require_editable(destination_work)
 
             source_materials = self._target_materials(
                 document, request.test_item_id, request.source_target
@@ -3538,7 +3549,8 @@ class InspectionWorkService:
             document, prepared = self._ensure_works(document, standard)
             if prepared:
                 self._persist(resolved, document)
-            self._locate(document, standard, request.test_item_id, request.target)
+            _, work = self._locate(document, standard, request.test_item_id, request.target)
+            require_editable(work)
             materials = self._target_materials(document, request.test_item_id, request.target)
             trash_bucket = dict(materials.trash)
             entry = trash_bucket.get(request.material_id)

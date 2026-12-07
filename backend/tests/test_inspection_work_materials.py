@@ -506,3 +506,121 @@ def test_upload_rejects_unknown_or_inactive_destination(tmp_path: Path) -> None:
     assert not (project / "inspection-materials" / "9.9.9").exists()
     assert not (project / "inspection-materials" / "6.1.1" / "GCS").exists()
     assert not (project / "inspection-materials" / "6.1.2" / "UAV").exists()
+
+
+def lock_work(project: Path) -> None:
+    """Mark the UAV work completed the way the completion command would."""
+    import json
+
+    path = project / "project.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["inspection_work"]["test_items"]["6.1.1"]["works"]["UAV"]["status"] = "completed"
+    path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def test_material_mutations_are_blocked_once_the_work_is_completed(tmp_path: Path) -> None:
+    client, project = prepare_project(tmp_path)
+    trashed = client.post(
+        "/api/inspection-work/materials/delete",
+        json={
+            "path": str(project),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "material_id": upload(client, project, "a.png", PNG_BYTES, "image/png").json()[
+                "material_id"
+            ],
+        },
+    )
+    assert trashed.status_code == 200, trashed.text
+    trashed_id = trashed.json()["material_id"]
+    live = upload(client, project, "b.png", PNG_BYTES, "image/png").json()["material_id"]
+    lock_work(project)
+
+    def address(**extra: Any) -> dict[str, Any]:
+        return {
+            "path": str(project),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            **extra,
+        }
+
+    mutations = {
+        "upload": lambda: upload(client, project, "c.png", PNG_BYTES, "image/png"),
+        "description": lambda: client.patch(
+            "/api/inspection-work/materials/description",
+            json=address(material_id=live, description="完成後不得改"),
+        ),
+        "confirm-missing": lambda: client.post(
+            "/api/inspection-work/materials/confirm-missing",
+            json=address(material_id=live),
+        ),
+        "delete": lambda: client.post(
+            "/api/inspection-work/materials/delete",
+            json=address(material_id=live),
+        ),
+        "copy": lambda: client.post(
+            "/api/inspection-work/materials/copy",
+            json={
+                "path": str(project),
+                "test_item_id": "6.1.1",
+                "source_target": "UAV",
+                "destination_target": "GCS",
+                "material_id": live,
+            },
+        ),
+        "restore": lambda: client.post(
+            "/api/inspection-work/materials/restore",
+            json=address(material_id=trashed_id),
+        ),
+        "purge": lambda: client.post(
+            "/api/inspection-work/materials/purge",
+            json=address(material_id=trashed_id, confirm=True),
+        ),
+    }
+
+    for name, call in mutations.items():
+        response = call()
+        assert response.status_code == 409, (name, response.text)
+        assert response.json()["code"] == "inspection_work_completed", name
+
+    assert material_list(client, project).status_code == 200
+    scan = client.post(
+        "/api/inspection-work/materials/scan",
+        json={"path": str(project), "test_item_id": "6.1.1", "target": "UAV"},
+    )
+    assert scan.status_code == 200
+
+
+def test_material_mutations_resume_after_the_work_reopens(tmp_path: Path) -> None:
+    client, project = prepare_project(tmp_path)
+    material_id = upload(client, project, "a.png", PNG_BYTES, "image/png").json()["material_id"]
+    lock_work(project)
+
+    blocked = client.post(
+        "/api/inspection-work/materials/delete",
+        json={
+            "path": str(project),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "material_id": material_id,
+        },
+    )
+    assert blocked.status_code == 409
+
+    import json
+
+    path = project / "project.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["inspection_work"]["test_items"]["6.1.1"]["works"]["UAV"]["status"] = "in_progress"
+    path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    allowed = client.post(
+        "/api/inspection-work/materials/delete",
+        json={
+            "path": str(project),
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "material_id": material_id,
+        },
+    )
+    assert allowed.status_code == 200, allowed.text
