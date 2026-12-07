@@ -89,7 +89,7 @@ function trashBody(items: Record<string, unknown>[]) {
   };
 }
 
-function renderMaterials(copyTargets: InspectionWorkTarget[] = []) {
+function renderMaterials(copyTargets: InspectionWorkTarget[] = [], locked = false) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -98,6 +98,7 @@ function renderMaterials(copyTargets: InspectionWorkTarget[] = []) {
         testItemId="6.1.1"
         target="UAV"
         copyTargets={copyTargets}
+        locked={locked}
       />
     </QueryClientProvider>,
   );
@@ -184,6 +185,7 @@ type ScanCall = { body: string };
 
 function mockMaterialsFetch(options: {
   list: () => Response;
+  trash?: () => Response;
   scan?: () => Response;
   confirm?: () => Response;
   onScan?: (call: ScanCall) => void;
@@ -193,7 +195,7 @@ function mockMaterialsFetch(options: {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
     if (url.includes("/api/inspection-work/materials/trash")) {
-      return jsonResponse(trashBody([]));
+      return options.trash?.() ?? jsonResponse(trashBody([]));
     }
     if (url.includes("/api/inspection-work/materials/confirm-missing")) {
       state.confirm += 1;
@@ -288,7 +290,7 @@ describe("檢測對象素材區", () => {
     ).toEqual(["檢視", "編輯描述", "複製到其他檢測對象作業", "確認遺失", "移入回收區"]);
   });
 
-  it("素材列可用鍵盤聚焦並以 Shift+F10 開啟右鍵選單", async () => {
+  it("素材列可用鍵盤聚焦並以 Shift+F10 開啟右鍵選單，焦點進入選單且 Enter 執行", async () => {
     const user = userEvent.setup();
     mockMaterialsFetch({ list: () => jsonResponse(listBody([photoRecord()], [])) });
     renderMaterials();
@@ -300,7 +302,28 @@ describe("檢測對象素材區", () => {
 
     await user.keyboard("{Shift>}{F10}{/Shift}");
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getByRole("menuitem", { name: "檢視" })).toBeInTheDocument();
+    const viewItem = within(menu).getByRole("menuitem", { name: "檢視" });
+    await waitFor(() => expect(viewItem).toHaveFocus());
+
+    // Arrow keys move between the same items the mouse menu offers.
+    await user.keyboard("{ArrowDown}");
+    expect(within(menu).getByRole("menuitem", { name: "編輯描述" })).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(viewItem).toHaveFocus();
+
+    // Enter runs the focused item.
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: "照片_001" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Closing the menu without choosing returns focus to the row.
+    row.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    const reopened = await screen.findByRole("menu");
+    await waitFor(() => expect(reopened.contains(document.activeElement)).toBe(true));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(row).toHaveFocus());
   });
 
   it("素材列以選單鍵開啟同一份右鍵選單", async () => {
@@ -313,6 +336,78 @@ describe("檢測對象素材區", () => {
     await user.keyboard("{ContextMenu}");
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByRole("menuitem", { name: "檢視" })).toBeInTheDocument();
+  });
+
+  it("已鎖定作業只能瀏覽素材，所有寫入操作都不作用", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({
+      list: () =>
+        jsonResponse(
+          listBody(
+            [
+              photoRecord({ used: true }),
+              photoRecord({
+                material_id: "c".repeat(32),
+                serial: 2,
+                display_name: "照片_002",
+                presence: "missing",
+              }),
+            ],
+            [fileRecord()],
+          ),
+        ),
+      trash: () => jsonResponse(trashBody([trashItem()])),
+    });
+    renderMaterials([], true);
+
+    const section = await screen.findByRole("region", { name: "素材區" });
+    expect(
+      await within(section).findByText("已完成作業的素材已鎖定，請先重新開啟作業後再修改素材。"),
+    ).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "上傳素材" })).toBeDisabled();
+
+    // Read-only browsing still works: filters, the viewer and categories.
+    const usedRadio = within(section).getByRole("radio", { name: /^已\s*使用$/ });
+    await user.click(usedRadio.closest("label") ?? usedRadio);
+    expect(within(section).queryByText("照片_002")).toBeNull();
+    expect(within(section).getByText("照片_001")).toBeInTheDocument();
+    const allRadio = within(section).getByRole("radio", { name: /^全\s*部$/ });
+    await user.click(allRadio.closest("label") ?? allRadio);
+    expect(within(section).getByText("照片_002")).toBeInTheDocument();
+
+    const row = within(section).getByText("照片_001").closest("li") as HTMLElement;
+    await user.click(row);
+    const viewer = await screen.findByRole("dialog", { name: "照片_001" });
+    expect(within(viewer).getByText("已使用")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // The context menu keeps only the read-only item.
+    fireEvent.contextMenu(row);
+    const menu = await screen.findByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["檢視"]);
+    await user.keyboard("{Escape}");
+
+    // Dropping files never enqueues an upload.
+    fireEvent.dragEnter(section, { dataTransfer: { types: ["Files"] } });
+    expect(screen.queryByText("放開即可上傳檔案到素材區")).toBeNull();
+    fireEvent.drop(section, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["png"], "鎖定拖入.png", { type: "image/png" })],
+      },
+    });
+    expect(screen.queryByLabelText("上傳佇列")).toBeNull();
+
+    // Trash rows keep restore and purge disabled.
+    await user.click(within(section).getByRole("button", { name: /^回收區/ }));
+    const trashRow = (await within(section).findByText("照片_001")).closest("li") as HTMLElement;
+    expect(within(trashRow).getByRole("button", { name: /還\s*原/ })).toBeDisabled();
+    expect(within(trashRow).getByRole("button", { name: "永久刪除" })).toBeDisabled();
   });
 
   it("左側分類欄顯示照片、檔案室與回收區數量並切換右側內容", async () => {

@@ -27,12 +27,15 @@ function persistMaterialPanelWidth(value: number): void {
 export function useMaterialPanelWidth(): {
   width: number;
   resizing: boolean;
-  startResize: () => void;
+  /** `layout` is the grid that owns the panel column; its right edge stays correct
+     even when the pointer is captured outside the window. */
+  startResize: (layout: HTMLElement | null) => void;
   resetWidth: () => void;
 } {
   const [width, setWidth] = useState(readMaterialPanelWidth);
   const [resizing, setResizing] = useState(false);
   const widthRef = useRef(width);
+  const layoutRightRef = useRef(0);
 
   useEffect(() => {
     widthRef.current = width;
@@ -41,7 +44,7 @@ export function useMaterialPanelWidth(): {
   useEffect(() => {
     if (!resizing) return;
     function onPointerMove(event: PointerEvent) {
-      setWidth(clampMaterialPanelWidth(window.innerWidth - event.clientX));
+      setWidth(clampMaterialPanelWidth(layoutRightRef.current - event.clientX));
     }
     function onPointerUp() {
       setResizing(false);
@@ -55,7 +58,11 @@ export function useMaterialPanelWidth(): {
     };
   }, [resizing]);
 
-  const startResize = useCallback(() => setResizing(true), []);
+  const startResize = useCallback((layout: HTMLElement | null) => {
+    if (layout === null) return;
+    layoutRightRef.current = layout.getBoundingClientRect().right;
+    setResizing(true);
+  }, []);
 
   const resetWidth = useCallback(() => {
     setWidth(MATERIAL_PANEL_WIDTH_DEFAULT);
