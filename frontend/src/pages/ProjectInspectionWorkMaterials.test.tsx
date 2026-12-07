@@ -214,8 +214,9 @@ function mockMaterialsFetch(options: {
 }
 
 describe("檢測對象素材區", () => {
-  it("照片與檔案以分類切換，照片標示使用狀態並各自保留檢視與下載", async () => {
+  it("照片與檔案以分類切換，列上沒有按鈕並由右鍵選單檢視或下載", async () => {
     const user = userEvent.setup();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     mockMaterialsFetch({
       list: () => jsonResponse(listBody([photoRecord({ used: true })], [fileRecord()])),
     });
@@ -224,25 +225,92 @@ describe("檢測對象素材區", () => {
     const section = await screen.findByRole("region", { name: "素材區" });
     const photoItem = (await within(section).findByText("照片_001")).closest("li");
     expect(photoItem).not.toBeNull();
-    expect(within(photoItem as HTMLElement).getByText("已使用")).toBeInTheDocument();
-    expect(within(photoItem as HTMLElement).getByText("原始檔名 截圖.png")).toBeInTheDocument();
-    expect(within(photoItem as HTMLElement).getByText("500 位元組")).toBeInTheDocument();
+    const photoRow = photoItem as HTMLElement;
+    expect(within(photoRow).getByText("已使用")).toBeInTheDocument();
+    expect(within(photoRow).getByText("原始檔名 截圖.png")).toBeInTheDocument();
+    expect(within(photoRow).getByText("500 位元組")).toBeInTheDocument();
     expect(screen.queryByText("檔案_001")).toBeNull();
+    expect(within(photoRow).queryByRole("button")).toBeNull();
+    expect(within(photoRow).queryByRole("link")).toBeNull();
 
-    const view = within(photoItem as HTMLElement).getByRole("link", { name: "檢視" });
-    expect(view.getAttribute("href")).toContain(`material_id=${"a".repeat(32)}`);
+    fireEvent.contextMenu(photoRow);
+    const photoMenu = await screen.findByRole("menu");
+    expect(
+      within(photoMenu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["檢視", "編輯描述", "複製到其他檢測對象作業", "移入回收區"]);
+    await user.click(within(photoMenu).getByRole("menuitem", { name: "檢視" }));
+    expect(openSpy).toHaveBeenCalledWith(
+      expect.stringContaining(`material_id=${"a".repeat(32)}`),
+      "_blank",
+      "noopener,noreferrer",
+    );
 
     await user.click(within(section).getByRole("button", { name: /^檔案室/ }));
     const fileItem = (await within(section).findByText("檔案_001")).closest("li");
     expect(fileItem).not.toBeNull();
-    expect(within(fileItem as HTMLElement).queryByText("未使用")).toBeNull();
-    expect(within(fileItem as HTMLElement).queryByText("已使用")).toBeNull();
-    expect(within(fileItem as HTMLElement).getByText("2.0 KB")).toBeInTheDocument();
+    const fileRow = fileItem as HTMLElement;
+    expect(within(fileRow).queryByText("未使用")).toBeNull();
+    expect(within(fileRow).queryByText("已使用")).toBeNull();
+    expect(within(fileRow).getByText("2.0 KB")).toBeInTheDocument();
     expect(screen.queryByText("照片_001")).toBeNull();
+    expect(within(fileRow).queryByRole("button")).toBeNull();
+    expect(within(fileRow).queryByRole("link")).toBeNull();
 
-    const download = within(fileItem as HTMLElement).getByRole("link", { name: "下載" });
-    expect(download.getAttribute("href")).toContain(`material_id=${"b".repeat(32)}`);
-    expect(download.getAttribute("download")).toBe("封包.pcap");
+    fireEvent.contextMenu(fileRow);
+    const fileMenu = await screen.findByRole("menu");
+    expect(
+      within(fileMenu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["下載", "編輯描述", "複製到其他檢測對象作業", "移入回收區"]);
+  });
+
+  it("缺檔照片的右鍵選單多出確認遺失", async () => {
+    mockMaterialsFetch({
+      list: () =>
+        jsonResponse(
+          listBody([photoRecord({ display_name: "照片_002", presence: "missing" })], []),
+        ),
+    });
+    renderMaterials();
+
+    const row = (await screen.findByText("照片_002")).closest("li") as HTMLElement;
+    fireEvent.contextMenu(row);
+    const menu = await screen.findByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["檢視", "編輯描述", "複製到其他檢測對象作業", "確認遺失", "移入回收區"]);
+  });
+
+  it("素材列可用鍵盤聚焦並以 Shift+F10 開啟右鍵選單", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([photoRecord()], [])) });
+    renderMaterials();
+
+    const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    expect(row).toHaveAttribute("tabindex", "0");
+    row.focus();
+    expect(row).toHaveFocus();
+
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "檢視" })).toBeInTheDocument();
+  });
+
+  it("素材列以選單鍵開啟同一份右鍵選單", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([photoRecord()], [])) });
+    renderMaterials();
+
+    const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    row.focus();
+    await user.keyboard("{ContextMenu}");
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "檢視" })).toBeInTheDocument();
   });
 
   it("左側分類欄顯示照片、檔案室與回收區數量並切換右側內容", async () => {
@@ -502,10 +570,13 @@ describe("檢測對象素材區", () => {
     const user = userEvent.setup();
     renderMaterials();
 
-    await user.click(await screen.findByRole("button", { name: "編輯描述" }));
-    const input = await screen.findByRole("textbox", { name: "素材描述" });
+    const photoRow = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    fireEvent.contextMenu(photoRow);
+    await user.click(await screen.findByRole("menuitem", { name: "編輯描述" }));
+    const dialog = await screen.findByRole("dialog");
+    const input = within(dialog).getByRole("textbox", { name: "素材描述" });
     await user.type(input, "異常畫面");
-    await user.click(screen.getByRole("button", { name: "儲存描述" }));
+    await user.click(within(dialog).getByRole("button", { name: "儲存描述" }));
 
     expect(await screen.findByText("照片_001_異常畫面")).toBeInTheDocument();
     expect(screen.getByText("異常畫面")).toBeInTheDocument();
@@ -519,6 +590,41 @@ describe("檢測對象素材區", () => {
       description: "異常畫面",
     });
     expect(screen.getByText("原始檔名 截圖.png")).toBeInTheDocument();
+  });
+
+  it("取消編輯描述不會送出變更且列上描述不變", async () => {
+    const user = userEvent.setup();
+    const descriptionBodies: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/description")) {
+        descriptionBodies.push(String(init?.body ?? ""));
+        return jsonResponse(photoRecord({ description: "不該被儲存" }));
+      }
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([photoRecord()], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        return jsonResponse(listBody([photoRecord()], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials();
+
+    const photoRow = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    fireEvent.contextMenu(photoRow);
+    await user.click(await screen.findByRole("menuitem", { name: "編輯描述" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox", { name: "素材描述" }), "不該被儲存");
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(descriptionBodies).toHaveLength(0);
+    expect(screen.getByText("尚未填寫描述")).toBeInTheDocument();
+    expect(screen.queryByText("不該被儲存")).toBeNull();
   });
 
   it("清單載入失敗時在素材區顯示可理解原因", async () => {
@@ -655,7 +761,11 @@ describe("檢測對象素材區", () => {
     expect(await screen.findByText("檔案_002")).toBeInTheDocument();
     expect(screen.getByText("檔案遺失")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "確認遺失" }));
+    const missingRow = screen.getByText("檔案_002").closest("li") as HTMLElement;
+    fireEvent.contextMenu(missingRow);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "確認遺失" })).toBeInTheDocument();
+    await user.click(within(menu).getByRole("menuitem", { name: "確認遺失" }));
     await waitFor(() => expect(state.confirm).toBe(1));
     expect(confirmBodies[0]).toContain("c".repeat(32));
     expect(confirmBodies[0]).toContain("6.1.1");
@@ -667,6 +777,8 @@ describe("檢測對象素材區", () => {
     const confirmedItem = screen.getByText("檔案_003").closest("li");
     expect(confirmedItem).not.toBeNull();
     expect(within(confirmedItem as HTMLElement).getByText("已確認遺失")).toBeInTheDocument();
+    const confirmedMissingItem = screen.getByText("檔案_002").closest("li") as HTMLElement;
+    expect(within(confirmedMissingItem).getByText("已確認遺失")).toBeInTheDocument();
   });
 
   it("離開素材區時中斷傳輸中的上傳", async () => {
@@ -727,7 +839,8 @@ describe("檢測對象素材區", () => {
 
     const photoItem = (await screen.findByText("照片_001")).closest("li");
     expect(photoItem).not.toBeNull();
-    await user.click(within(photoItem as HTMLElement).getByRole("button", { name: "移入回收區" }));
+    fireEvent.contextMenu(photoItem as HTMLElement);
+    await user.click(await screen.findByRole("menuitem", { name: "移入回收區" }));
 
     expect(
       await screen.findByText("此素材仍被引用，無法移入回收區；仍使用此素材的位置如下"),
@@ -782,7 +895,8 @@ describe("檢測對象素材區", () => {
     renderMaterials();
 
     const photoItem = (await screen.findByText("照片_001")).closest("li");
-    await user.click(within(photoItem as HTMLElement).getByRole("button", { name: "移入回收區" }));
+    fireEvent.contextMenu(photoItem as HTMLElement);
+    await user.click(await screen.findByRole("menuitem", { name: "移入回收區" }));
 
     expect(await screen.findByText("尚無照片")).toBeInTheDocument();
     expect(screen.queryByText("照片_001")).toBeNull();
@@ -990,7 +1104,8 @@ describe("檢測對象素材區", () => {
     renderMaterials(["GCS", "UAV_GCS"]);
 
     const photoItem = (await screen.findByText("照片_001")).closest("li");
-    await user.click(within(photoItem as HTMLElement).getByRole("button", { name: /複\s*製/ }));
+    fireEvent.contextMenu(photoItem as HTMLElement);
+    await user.click(await screen.findByRole("menuitem", { name: "複製到其他檢測對象作業" }));
 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/系統會在目標檢測對象建立獨立複本/)).toBeInTheDocument();
@@ -1037,7 +1152,8 @@ describe("檢測對象素材區", () => {
     renderMaterials(["GCS"]);
 
     const photoItem = (await screen.findByText("照片_001")).closest("li");
-    await user.click(within(photoItem as HTMLElement).getByRole("button", { name: /複\s*製/ }));
+    fireEvent.contextMenu(photoItem as HTMLElement);
+    await user.click(await screen.findByRole("menuitem", { name: "複製到其他檢測對象作業" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "建立複本" }));
 

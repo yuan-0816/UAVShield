@@ -2299,6 +2299,12 @@ body {
   border: 1px solid #e2e8eb;
   border-radius: 6px;
   background: #ffffff;
+  cursor: context-menu;
+}
+
+.inspection-material-row:focus-visible {
+  outline: 2px solid var(--canvas-selection);
+  outline-offset: 2px;
 }
 
 .inspection-material-row__thumb,
@@ -2383,23 +2389,6 @@ body {
   flex-direction: column;
   grid-column: 2;
   gap: 4px;
-  min-width: 0;
-}
-
-.inspection-material-row__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  min-width: 0;
-}
-
-.inspection-material-row__actions .ant-btn {
-  font-size: 12px;
-}
-
-.inspection-material-row__actions .ant-input {
-  flex: 1 1 160px;
   min-width: 0;
 }
 

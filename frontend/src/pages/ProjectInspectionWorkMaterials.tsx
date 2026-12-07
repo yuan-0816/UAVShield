@@ -1,8 +1,15 @@
 import { FileTextOutlined, PictureOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Modal, Progress, Radio, Tag } from "antd";
+import { Alert, Button, Dropdown, Input, Modal, Progress, Radio, Tag } from "antd";
+import type { MenuProps } from "antd";
 import type { TFunction } from "i18next";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -108,6 +115,7 @@ function MaterialRow({
   const [copying, setCopying] = useState(false);
   const [copyFailure, setCopyFailure] = useState<unknown>(null);
   const [copyDestination, setCopyDestination] = useState<InspectionWorkTarget | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const kind: Kind = record.kind;
   const contentUrl = inspectionMaterialContentUrl(
@@ -117,6 +125,14 @@ function MaterialRow({
     record.material_id,
     record.content_version ?? null,
     "display",
+  );
+  const downloadUrl = inspectionMaterialContentUrl(
+    projectPath,
+    testItemId,
+    target,
+    record.material_id,
+    record.content_version ?? null,
+    "original",
   );
   const thumbnailUrl = inspectionMaterialContentUrl(
     projectPath,
@@ -213,59 +229,170 @@ function MaterialRow({
     }
   }
 
+  function startEditing(): void {
+    setDraft(record.description);
+    setFailure(null);
+    setEditing(true);
+  }
+
+  /** Ticket 06 replaces this with the in-app viewer; keep the browser tab until then. */
+  function viewContent(): void {
+    window.open(contentUrl, "_blank", "noopener,noreferrer");
+  }
+
+  function downloadContent(): void {
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = record.original_filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+
+  function handleRowKeyDown(event: ReactKeyboardEvent<HTMLLIElement>): void {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    event.preventDefault();
+    // Reuse the same context-menu event path as the mouse so the menu opens at the row.
+    const rect = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2,
+      }),
+    );
+  }
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    function closeOnEscape(event: KeyboardEvent): void {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    }
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [menuOpen]);
+
+  const menuItems: MenuProps["items"] = [
+    kind === "photo"
+      ? {
+          key: "view",
+          label: t("inspectionWork.materials.view"),
+          onClick: () => {
+            setMenuOpen(false);
+            viewContent();
+          },
+        }
+      : {
+          key: "download",
+          label: t("inspectionWork.materials.download"),
+          onClick: () => {
+            setMenuOpen(false);
+            downloadContent();
+          },
+        },
+    {
+      key: "edit",
+      label: t("inspectionWork.materials.editDescription"),
+      onClick: () => {
+        setMenuOpen(false);
+        startEditing();
+      },
+    },
+    {
+      key: "copy",
+      label: t("inspectionWork.materials.copyToTarget"),
+      onClick: () => {
+        setMenuOpen(false);
+        openCopy();
+      },
+    },
+    ...(record.presence === "missing"
+      ? [
+          {
+            key: "confirm",
+            label: t("inspectionWork.materials.confirmMissing"),
+            disabled: confirming,
+            onClick: () => {
+              setMenuOpen(false);
+              void confirmMissing();
+            },
+          },
+        ]
+      : []),
+    { type: "divider" as const },
+    {
+      key: "trash",
+      label: t("inspectionWork.materials.moveToTrash"),
+      danger: true,
+      disabled: deleting,
+      onClick: () => {
+        setMenuOpen(false);
+        void moveToTrash();
+      },
+    },
+  ];
+
   return (
-    <li className="inspection-material-row">
-      {kind === "photo" ? (
-        <span className="inspection-material-row__thumb" aria-hidden="true">
-          {record.presence === "normal" ? (
-            <img src={thumbnailUrl} alt="" draggable={false} />
-          ) : (
-            <PictureOutlined />
-          )}
-        </span>
-      ) : (
-        <span className="inspection-material-row__icon" aria-hidden="true">
-          <FileTextOutlined />
-        </span>
-      )}
-      <div className="inspection-material-row__body">
-        <div className="inspection-material-row__heading">
-          <strong className="inspection-material-row__name" title={record.display_name}>
-            {record.display_name}
-          </strong>
-          {kind === "photo" && record.used && (
-            <Tag color="success">{t("inspectionWork.materials.used")}</Tag>
-          )}
-          {record.presence !== "normal" && (
-            <Tag color={record.presence === "missing" ? "warning" : "default"}>
-              {t(
-                record.presence === "missing"
-                  ? "inspectionWork.materials.presenceMissing"
-                  : "inspectionWork.materials.presenceMissingConfirmed",
-              )}
-            </Tag>
-          )}
-        </div>
-        <div className="inspection-material-row__meta">
-          <span>
-            {t("inspectionWork.materials.originalName", { value: record.original_filename })}
+    <Dropdown
+      menu={{ items: menuItems }}
+      trigger={["contextMenu"]}
+      open={menuOpen}
+      onOpenChange={setMenuOpen}
+    >
+      <li className="inspection-material-row" tabIndex={0} onKeyDown={handleRowKeyDown}>
+        {kind === "photo" ? (
+          <span className="inspection-material-row__thumb" aria-hidden="true">
+            {record.presence === "normal" ? (
+              <img src={thumbnailUrl} alt="" draggable={false} />
+            ) : (
+              <PictureOutlined />
+            )}
           </span>
-          <span>{formatSize(t, record.size_bytes)}</span>
+        ) : (
+          <span className="inspection-material-row__icon" aria-hidden="true">
+            <FileTextOutlined />
+          </span>
+        )}
+        <div className="inspection-material-row__body">
+          <div className="inspection-material-row__heading">
+            <strong className="inspection-material-row__name" title={record.display_name}>
+              {record.display_name}
+            </strong>
+            {kind === "photo" && record.used && (
+              <Tag color="success">{t("inspectionWork.materials.used")}</Tag>
+            )}
+            {record.presence !== "normal" && (
+              <Tag color={record.presence === "missing" ? "warning" : "default"}>
+                {t(
+                  record.presence === "missing"
+                    ? "inspectionWork.materials.presenceMissing"
+                    : "inspectionWork.materials.presenceMissingConfirmed",
+                )}
+              </Tag>
+            )}
+          </div>
+          <div className="inspection-material-row__meta">
+            <span>
+              {t("inspectionWork.materials.originalName", { value: record.original_filename })}
+            </span>
+            <span>{formatSize(t, record.size_bytes)}</span>
+          </div>
+          <span
+            className={
+              record.description === ""
+                ? "inspection-material-row__description inspection-material-row__description--empty"
+                : "inspection-material-row__description"
+            }
+          >
+            {record.description === ""
+              ? t("inspectionWork.materials.descriptionEmpty")
+              : record.description}
+          </span>
         </div>
-        <span
-          className={
-            record.description === ""
-              ? "inspection-material-row__description inspection-material-row__description--empty"
-              : "inspection-material-row__description"
-          }
-        >
-          {record.description === ""
-            ? t("inspectionWork.materials.descriptionEmpty")
-            : record.description}
-        </span>
-      </div>
-      <div className="inspection-material-row__footer">
-        <div className="inspection-material-row__actions">
+        <div className="inspection-material-row__footer">
           {kind === "photo" && (
             <span
               className="inspection-material-drag"
@@ -278,91 +405,61 @@ function MaterialRow({
               }}
             />
           )}
-          <a
-            href={contentUrl}
-            target="_blank"
-            rel="noreferrer"
-            download={kind === "file" ? record.original_filename : undefined}
-          >
-            {t(
-              kind === "photo"
-                ? "inspectionWork.materials.view"
-                : "inspectionWork.materials.download",
-            )}
-          </a>
-          {editing ? (
-            <>
-              <Input
-                value={draft}
-                aria-label={t("inspectionWork.materials.descriptionLabel")}
-                placeholder={t("inspectionWork.materials.descriptionPlaceholder")}
-                onChange={(event) => setDraft(event.target.value)}
-              />
-              <Button loading={saving} onClick={() => void saveDescription()}>
-                {t("inspectionWork.materials.saveDescription")}
-              </Button>
-              <Button
-                onClick={() => {
-                  setEditing(false);
-                  setFailure(null);
-                }}
-              >
-                {t("inspectionWork.materials.cancelEdit")}
-              </Button>
-              {failure !== null && (
-                <Alert
-                  type="error"
-                  message={t("inspectionWork.materials.descriptionSaveFailed")}
-                  description={failure}
-                  showIcon
-                />
-              )}
-            </>
-          ) : (
-            <Button
-              onClick={() => {
-                setDraft(record.description);
-                setEditing(true);
-                setFailure(null);
-              }}
-            >
-              {t("inspectionWork.materials.editDescription")}
-            </Button>
+          {confirmFailure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.confirmMissingFailed")}
+              description={confirmFailure}
+              showIcon
+            />
           )}
-          {record.presence === "missing" && (
-            <>
-              <Button loading={confirming} onClick={() => void confirmMissing()}>
-                {t("inspectionWork.materials.confirmMissing")}
-              </Button>
-              {confirmFailure !== null && (
-                <Alert
-                  type="error"
-                  message={t("inspectionWork.materials.confirmMissingFailed")}
-                  description={confirmFailure}
-                  showIcon
-                />
-              )}
-            </>
+          {deleteFailure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.deleteFailed")}
+              description={
+                <>
+                  <span>{translateApiError(t, deleteFailure)}</span>
+                  {translateApiIssues(t, deleteFailure).map((line) => (
+                    <span key={line}>{line}</span>
+                  ))}
+                </>
+              }
+              showIcon
+            />
           )}
-          <Button loading={deleting} onClick={() => void moveToTrash()}>
-            {t("inspectionWork.materials.moveToTrash")}
-          </Button>
-          <Button onClick={openCopy}>{t("inspectionWork.materials.copy")}</Button>
         </div>
-        {deleteFailure !== null && (
-          <Alert
-            type="error"
-            message={t("inspectionWork.materials.deleteFailed")}
-            description={
-              <>
-                <span>{translateApiError(t, deleteFailure)}</span>
-                {translateApiIssues(t, deleteFailure).map((line) => (
-                  <span key={line}>{line}</span>
-                ))}
-              </>
-            }
-            showIcon
-          />
+        {editing && (
+          <Modal
+            open
+            title={t("inspectionWork.materials.editDescription")}
+            okText={t("inspectionWork.materials.saveDescription")}
+            cancelText={t("inspectionWork.materials.cancelEdit")}
+            okButtonProps={{ autoInsertSpace: false }}
+            cancelButtonProps={{ autoInsertSpace: false }}
+            confirmLoading={saving}
+            onOk={() => void saveDescription()}
+            onCancel={() => {
+              setEditing(false);
+              setFailure(null);
+            }}
+          >
+            <Input.TextArea
+              value={draft}
+              rows={3}
+              aria-label={t("inspectionWork.materials.descriptionLabel")}
+              placeholder={t("inspectionWork.materials.descriptionPlaceholder")}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            {failure !== null && (
+              <Alert
+                type="error"
+                message={t("inspectionWork.materials.descriptionSaveFailed")}
+                description={failure}
+                showIcon
+              />
+            )}
+          </Modal>
         )}
         {copyOpen && (
           <Modal
@@ -403,8 +500,8 @@ function MaterialRow({
             )}
           </Modal>
         )}
-      </div>
-    </li>
+      </li>
+    </Dropdown>
   );
 }
 
