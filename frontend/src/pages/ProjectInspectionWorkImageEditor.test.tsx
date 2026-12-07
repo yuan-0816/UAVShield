@@ -182,6 +182,7 @@ function mockInspectionApi(
   const hold = options.holdWorkSaves === true;
   let heldSaves = 0;
   let holdResolve: (() => void) | null = null;
+  let workspaceGets = 0;
 
   function responseWork(): unknown {
     return options.backendOrderedResponses === true ? backendOrder(server) : { ...server };
@@ -208,6 +209,7 @@ function mockInspectionApi(
         ? {}
         : (JSON.parse(String(init.body)) as Record<string, unknown>);
     if (url.includes("/api/inspection-work/workspace")) {
+      workspaceGets += 1;
       return jsonResponse(workspaceBody);
     }
     if (url.includes("/api/inspection-work/materials") && !url.includes("upload")) {
@@ -279,6 +281,7 @@ function mockInspectionApi(
     putBodies,
     requests,
     heldSaves: () => heldSaves,
+    workspaceGets: () => workspaceGets,
     releaseHold: () => {
       const resolve = holdResolve;
       holdResolve = null;
@@ -920,5 +923,138 @@ describe("非破壞式圖片編輯器", () => {
     expect(within(reopened).getByRole("button", { name: "復原" })).toBeDisabled();
     expect(within(reopened).getByRole("button", { name: "重做" })).toBeDisabled();
     expect(api.putBodies).toHaveLength(4);
+  });
+
+  it("編輯期間畫布維持凍結，關閉後才套用一次最新結果", async () => {
+    const api = mockInspectionApi({
+      groups: [
+        {
+          group_id: "group-a",
+          layout: "single",
+          caption: "圖組一",
+          usages: [{ usage_id: "usage-1", material_id: "photo-1" }],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const beforeHtml = thumbs()[0]!.innerHTML;
+    const beforeSrc = within(thumbs()[0]!)
+      .getByRole("img", { name: "第 1 張圖片" })
+      .getAttribute("src");
+    const workspaceGetsBefore = api.workspaceGets();
+
+    const dialog = await openEditorAt(user, 0);
+    loadSourceImage();
+    await enterCrop(user, dialog);
+    await user.click(within(dialog).getByRole("button", { name: "右轉 90 度" }));
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    await waitFor(() => expect(within(dialog).getByText("已儲存")).toBeInTheDocument());
+
+    // 存檔成功但畫布尚未套用：同一個縮圖節點與網址，沒有換成 SVG 投影，
+    // 工作區查詢也沒有因為這次存檔失效。
+    expect(thumbs()[0]!.innerHTML).toBe(beforeHtml);
+    const during = within(thumbs()[0]!).getByRole("img", { name: "第 1 張圖片" });
+    expect(during.tagName.toLowerCase()).toBe("img");
+    expect(during.getAttribute("src")).toBe(beforeSrc);
+    expect(api.workspaceGets()).toBe(workspaceGetsBefore);
+
+    await user.click(within(dialog).getByRole("button", { name: "關閉" }));
+    await waitFor(() => expect(editorOpen()).toBe(false));
+    // 關閉後套用一次：縮圖改成帶旋轉的 SVG 投影，工作區查詢只更新一次。
+    await waitFor(() => {
+      const after = within(thumbs()[0]!).getByRole("img", { name: "第 1 張圖片" });
+      expect(after.tagName.toLowerCase()).toBe("svg");
+      expect(after.querySelector("image")?.getAttribute("transform")).toContain("rotate(90)");
+    });
+    await waitFor(() => expect(api.workspaceGets()).toBe(workspaceGetsBefore + 1));
+  });
+
+  it("存檔失敗時畫布不套用排隊結果，重試成功並關閉後才套用", async () => {
+    const api = mockInspectionApi({
+      failWorkSaves: 1,
+      groups: [
+        {
+          group_id: "group-a",
+          layout: "single",
+          caption: "圖組一",
+          usages: [{ usage_id: "usage-1", material_id: "photo-1" }],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const beforeHtml = thumbs()[0]!.innerHTML;
+    const beforeSrc = within(thumbs()[0]!)
+      .getByRole("img", { name: "第 1 張圖片" })
+      .getAttribute("src");
+    const workspaceGetsBefore = api.workspaceGets();
+
+    const dialog = await openEditorAt(user, 0);
+    loadSourceImage();
+    await enterCrop(user, dialog);
+    await user.click(within(dialog).getByRole("button", { name: "右轉 90 度" }));
+    await within(dialog).findByText("儲存失敗，圖片編輯狀態仍保留在本機");
+    expect(editorOpen()).toBe(true);
+    const failed = within(thumbs()[0]!).getByRole("img", { name: "第 1 張圖片" });
+    expect(failed.tagName.toLowerCase()).toBe("img");
+    expect(failed.getAttribute("src")).toBe(beforeSrc);
+    expect(api.workspaceGets()).toBe(workspaceGetsBefore);
+
+    // 失敗時關閉被擋下，本機狀態與重試按鈕都保留。
+    await user.click(within(dialog).getByRole("button", { name: "關閉" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(editorOpen()).toBe(true);
+
+    await user.click(within(dialog).getByRole("button", { name: "重新儲存" }));
+    await waitFor(() => expect(within(dialog).getByText("已儲存")).toBeInTheDocument());
+    expect(api.putBodies).toHaveLength(1);
+    // 重試成功仍在編輯期間，畫布維持凍結。
+    expect(thumbs()[0]!.innerHTML).toBe(beforeHtml);
+    expect(api.workspaceGets()).toBe(workspaceGetsBefore);
+
+    await user.click(within(dialog).getByRole("button", { name: "關閉" }));
+    await waitFor(() => expect(editorOpen()).toBe(false));
+    await waitFor(() => {
+      const after = within(thumbs()[0]!).getByRole("img", { name: "第 1 張圖片" });
+      expect(after.tagName.toLowerCase()).toBe("svg");
+      expect(after.querySelector("image")?.getAttribute("transform")).toContain("rotate(90)");
+    });
+    await waitFor(() => expect(api.workspaceGets()).toBe(workspaceGetsBefore + 1));
+  });
+
+  it("未開啟編輯器時一般自動儲存仍會立即刷新工作區快取", async () => {
+    const api = mockInspectionApi({
+      groups: [
+        {
+          group_id: "group-a",
+          layout: "single",
+          caption: "圖組一",
+          usages: [{ usage_id: "usage-1", material_id: "photo-1" }],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const captionInput = within(nodeOf("step-1")).getByLabelText("圖說");
+    const workspaceGetsBefore = api.workspaceGets();
+    fireEvent.change(captionInput, { target: { value: "外觀照片" } });
+    fireEvent.blur(captionInput);
+    await waitFor(() => expect(api.putBodies).toHaveLength(1));
+    await waitFor(() =>
+      expect(
+        (api.putBodies[0]!["common_steps"] as InspectionCanvasNode[])[0]?.figure_groups?.[0]
+          ?.caption,
+      ).toBe("外觀照片"),
+    );
+    // 沒有編輯器時，存檔成功照舊通知工作區快取，不會被凍結邏輯跳過。
+    await waitFor(() => expect(api.workspaceGets()).toBe(workspaceGetsBefore + 1));
+    expect(within(nodeOf("step-1")).getByLabelText("圖說")).toHaveValue("外觀照片");
   });
 });
