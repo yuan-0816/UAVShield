@@ -568,7 +568,7 @@ describe("報告圖組", () => {
     await user.click(await within(nodeOf("step-1")).findByRole("button", { name: "新增圖組" }));
     await waitFor(() => expect(api.server.common_steps[0]?.figure_groups).toHaveLength(1));
 
-    const grip = await screen.findByLabelText("拖曳加入圖組");
+    const grip = await screen.findByTitle("拖曳加入圖組");
     const dropZone = within(nodeOf("step-1")).getByLabelText("拖入照片或貼上截圖");
     const dataTransfer = dataTransferStub("photo-1");
     fireEvent.dragStart(grip, { dataTransfer });

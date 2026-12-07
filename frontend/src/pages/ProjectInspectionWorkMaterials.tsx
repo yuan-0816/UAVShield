@@ -1,4 +1,11 @@
-import { FileTextOutlined, PictureOutlined } from "@ant-design/icons";
+import {
+  DeleteOutlined,
+  FileTextOutlined,
+  PictureOutlined,
+  ReloadOutlined,
+  UndoOutlined,
+  UploadOutlined,
+} from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Dropdown, Input, Modal, Progress, Radio, Tag } from "antd";
 import type { MenuProps } from "antd";
@@ -417,8 +424,18 @@ function MaterialRow({
               : "inspection-material-row"
           }
           tabIndex={0}
+          draggable={kind === "photo"}
+          onDragStart={
+            kind === "photo"
+              ? (event) => {
+                  event.dataTransfer.setData(FIGURE_MATERIAL_MIME, record.material_id);
+                  event.dataTransfer.effectAllowed = "copy";
+                }
+              : undefined
+          }
           onKeyDown={handleRowKeyDown}
           onClick={kind === "photo" ? () => onView(record) : undefined}
+          title={kind === "photo" ? t("inspectionWork.materials.dragToFigure") : undefined}
         >
           {kind === "photo" ? (
             <span className="inspection-material-row__thumb" aria-hidden="true">
@@ -452,21 +469,10 @@ function MaterialRow({
               variant="row"
               record={record}
               used={kind === "photo" ? record.used : undefined}
+              showOriginal={kind !== "photo"}
             />
           </div>
           <div className="inspection-material-row__footer">
-            {kind === "photo" && (
-              <span
-                className="inspection-material-drag"
-                draggable
-                aria-label={t("inspectionWork.materials.dragToFigure")}
-                title={t("inspectionWork.materials.dragToFigure")}
-                onDragStart={(event) => {
-                  event.dataTransfer.setData(FIGURE_MATERIAL_MIME, record.material_id);
-                  event.dataTransfer.effectAllowed = "copy";
-                }}
-              />
-            )}
             {confirmFailure !== null && (
               <Alert
                 type="error"
@@ -672,21 +678,30 @@ function TrashRow({
           }
         />
       </div>
+      <div className="inspection-material-row__actions">
+        <Button
+          type="text"
+          disabled={locked}
+          loading={restoring}
+          icon={<UndoOutlined />}
+          aria-label={t("inspectionWork.materials.restore")}
+          title={t("inspectionWork.materials.restore")}
+          onClick={() => void restore()}
+        />
+        <Button
+          type="text"
+          danger
+          disabled={locked}
+          icon={<DeleteOutlined />}
+          aria-label={t("inspectionWork.materials.purge")}
+          title={t("inspectionWork.materials.purge")}
+          onClick={() => {
+            setPurgeOpen(true);
+            setPurgeFailure(null);
+          }}
+        />
+      </div>
       <div className="inspection-material-row__footer">
-        <div className="inspection-material-row__actions">
-          <Button disabled={locked} loading={restoring} onClick={() => void restore()}>
-            {t("inspectionWork.materials.restore")}
-          </Button>
-          <Button
-            disabled={locked}
-            onClick={() => {
-              setPurgeOpen(true);
-              setPurgeFailure(null);
-            }}
-          >
-            {t("inspectionWork.materials.purge")}
-          </Button>
-        </div>
         {restoreFailure !== null && (
           <Alert
             type="error"
@@ -1044,14 +1059,38 @@ export function ProjectInspectionWorkMaterials({
               hidden
               onChange={(event) => handleFileChange(event)}
             />
-            <Button disabled={locked} onClick={() => inputRef.current?.click()}>
+            <Button
+              disabled={locked}
+              icon={<UploadOutlined />}
+              aria-label={t("inspectionWork.materials.upload")}
+              title={t("inspectionWork.materials.upload")}
+              onClick={() => inputRef.current?.click()}
+            >
               {t("inspectionWork.materials.upload")}
             </Button>
-            <span>{t("inspectionWork.materials.uploadHint")}</span>
+            {category === "photos" && materialsQuery.isSuccess && (
+              <Radio.Group
+                value={materialFilter}
+                onChange={(event) => setMaterialFilter(event.target.value as MaterialFilter)}
+                optionType="button"
+                aria-label={t("inspectionWork.materials.filterLabel")}
+                options={[
+                  { value: "all", label: t("inspectionWork.materials.filterAll") },
+                  { value: "used", label: t("inspectionWork.materials.filterUsed") },
+                  { value: "unused", label: t("inspectionWork.materials.filterUnused") },
+                  { value: "missing", label: t("inspectionWork.materials.filterMissing") },
+                ]}
+              />
+            )}
             {category !== "trash" && (
-              <Button loading={refreshing} onClick={() => void refresh()}>
-                {t("inspectionWork.materials.refresh")}
-              </Button>
+              <Button
+                type="text"
+                loading={refreshing}
+                icon={<ReloadOutlined />}
+                aria-label={t("inspectionWork.materials.refresh")}
+                title={t("inspectionWork.materials.refresh")}
+                onClick={() => void refresh()}
+              />
             )}
           </div>
           {scanError !== null && (
@@ -1111,20 +1150,6 @@ export function ProjectInspectionWorkMaterials({
           )}
           {category !== "trash" && materialsQuery.isSuccess && (
             <>
-              {category === "photos" && (
-                <Radio.Group
-                  value={materialFilter}
-                  onChange={(event) => setMaterialFilter(event.target.value as MaterialFilter)}
-                  optionType="button"
-                  aria-label={t("inspectionWork.materials.filterLabel")}
-                  options={[
-                    { value: "all", label: t("inspectionWork.materials.filterAll") },
-                    { value: "used", label: t("inspectionWork.materials.filterUsed") },
-                    { value: "unused", label: t("inspectionWork.materials.filterUnused") },
-                    { value: "missing", label: t("inspectionWork.materials.filterMissing") },
-                  ]}
-                />
-              )}
               {visibleRecords.length === 0 && <p>{t(visibleEmptyKey)}</p>}
               <ul className="inspection-material-list" aria-label={t(visibleListLabel)}>
                 {visibleRecords.map((record) => (

@@ -2296,11 +2296,9 @@ body {
   gap: 4px 8px;
 }
 
-.inspection-materials__toolbar > span {
-  flex: 1 1 160px;
+.inspection-materials__toolbar .ant-radio-group {
+  flex: 1 1 auto;
   min-width: 0;
-  color: var(--muted);
-  font-size: 12px;
 }
 
 .inspection-material-list {
@@ -2327,7 +2325,11 @@ body {
 }
 
 .inspection-material-row--photo {
-  cursor: pointer;
+  cursor: grab;
+}
+
+.inspection-material-row--photo:active {
+  cursor: grabbing;
 }
 
 .inspection-material-row:focus-visible {
@@ -2420,17 +2422,19 @@ body {
   min-width: 0;
 }
 
-/* Photo row grip: dragging starts a link into a report figure group. */
-.inspection-material-drag {
-  display: inline-block;
-  width: 12px;
-  height: 16px;
-  margin-right: 4px;
-  cursor: grab;
-  border-radius: 4px;
-  background-image: radial-gradient(#afb8c1 1.2px, transparent 1.2px);
-  background-size: 7px 7px;
-  background-position: center;
+/* Trash rows keep their actions on the right, never on extra lines. */
+.inspection-material-row--trash {
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.inspection-material-row--trash .inspection-material-row__actions {
+  display: flex;
+  gap: 2px;
+}
+
+.inspection-material-row--trash .inspection-material-row__footer {
+  grid-column: 1 / -1;
 }
 
 /* In-app photo viewer (ticket 06). The stage reuses the editor's pan/zoom
@@ -2441,31 +2445,44 @@ body {
   background: #0f141b;
 }
 
-.inspection-material-viewer__source {
-  display: none;
-}
-
 .inspection-material-viewer__stage-wrap {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   height: min(64vh, 640px);
   overflow: hidden;
   background: #0f141b;
-}
-
-.inspection-material-viewer__stage {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
   cursor: grab;
   touch-action: none;
-  user-select: none;
 }
 
-.inspection-material-viewer__stage--dragging {
+.inspection-material-viewer__stage-wrap[data-dragging="true"] {
   cursor: grabbing;
+}
+
+.inspection-material-viewer__image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform-origin: center;
+  user-select: none;
+  pointer-events: none;
+}
+
+.inspection-material-viewer__nav {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  transform: translateY(-50%);
+}
+
+.inspection-material-viewer__nav--prev {
+  left: 10px;
+}
+
+.inspection-material-viewer__nav--next {
+  right: 10px;
 }
 
 .inspection-material-viewer__loading {

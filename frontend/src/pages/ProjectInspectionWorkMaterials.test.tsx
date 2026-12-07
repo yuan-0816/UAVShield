@@ -230,7 +230,8 @@ describe("檢測對象素材區", () => {
     expect(photoItem).not.toBeNull();
     const photoRow = photoItem as HTMLElement;
     expect(within(photoRow).getByText("已使用")).toBeInTheDocument();
-    expect(within(photoRow).getByText("原始檔名 截圖.png")).toBeInTheDocument();
+    // 照片列不顯示原始檔名，開啟檢視器才看得到。
+    expect(within(photoRow).queryByText(/原始檔名/)).toBeNull();
     expect(within(photoRow).getByText("500 位元組")).toBeInTheDocument();
     expect(screen.queryByText("檔案_001")).toBeNull();
     expect(within(photoRow).queryByRole("button")).toBeNull();
@@ -491,6 +492,15 @@ describe("檢測對象素材區", () => {
     expect(within(dialog).queryByRole("button", { name: /標註/ })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: /旋轉/ })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: /匯出/ })).toBeNull();
+
+    // 上下張按鈕就在畫面上，不必記鍵盤。
+    const next = within(dialog).getByRole("button", { name: "下一張" });
+    expect(within(dialog).getByRole("button", { name: "上一張" })).toBeInTheDocument();
+    await user.click(next);
+    const second = await screen.findByRole("dialog", { name: "照片_002" });
+    expect(within(second).getByText("第 2 張，共 2 張")).toBeInTheDocument();
+    await user.click(within(second).getByRole("button", { name: "上一張" }));
+    expect(await screen.findByRole("dialog", { name: "照片_001" })).toBeInTheDocument();
   });
 
   it("檢視器以左右方向鍵在目前篩選後的照片清單換張，Esc 關閉", async () => {
@@ -604,7 +614,7 @@ describe("檢測對象素材區", () => {
     }
   });
 
-  it("照片列顯示縮圖、顯示名稱、原始檔名、大小與描述空白提示", async () => {
+  it("照片列顯示縮圖、顯示名稱、大小與描述空白提示，不顯示原始檔名", async () => {
     const body = listBody(
       [
         photoRecord(),
@@ -625,7 +635,7 @@ describe("檢測對象素材區", () => {
     const thumbnail = emptyRow.querySelector("img");
     expect(thumbnail?.getAttribute("src")).toContain("variant=thumb");
     expect(thumbnail?.getAttribute("src")).toContain(`material_id=${"a".repeat(32)}`);
-    expect(within(emptyRow).getByText("原始檔名 截圖.png")).toBeInTheDocument();
+    expect(within(emptyRow).queryByText(/原始檔名/)).toBeNull();
     expect(within(emptyRow).getByText("500 位元組")).toBeInTheDocument();
     expect(within(emptyRow).getByText("尚未填寫描述")).toBeInTheDocument();
 
@@ -949,7 +959,6 @@ describe("檢測對象素材區", () => {
       material_id: "a".repeat(32),
       description: "異常畫面",
     });
-    expect(screen.getByText("原始檔名 截圖.png")).toBeInTheDocument();
   });
 
   it("取消編輯描述不會送出變更且列上描述不變", async () => {
@@ -1799,13 +1808,15 @@ describe("檢測對象素材區", () => {
 
     const section = await screen.findByRole("region", { name: "素材區" });
     const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
-    const handle = within(row).getByLabelText("拖曳加入圖組");
+    // 整列都可拖曳，不再有獨立的拖曳把手。
+    expect(row).toHaveAttribute("draggable", "true");
+    expect(within(row).queryByLabelText("拖曳加入圖組")).toBeNull();
     const dataTransfer = {
       types: [FIGURE_MATERIAL_MIME],
       setData: vi.fn(),
       effectAllowed: "",
     };
-    fireEvent.dragStart(handle, { dataTransfer });
+    fireEvent.dragStart(row, { dataTransfer });
 
     fireEvent.dragEnter(section, { dataTransfer });
     fireEvent.dragOver(section, { dataTransfer });

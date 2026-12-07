@@ -16,12 +16,15 @@ export function MaterialFacts({
   record,
   used,
   showDescription = true,
+  showOriginal = true,
   extra,
 }: {
   variant: "row" | "viewer";
   record: MaterialFactsRecord;
   used?: boolean;
   showDescription?: boolean;
+  /** 照片列不佔空間顯示原始檔名，檢視器再顯示。 */
+  showOriginal?: boolean;
   extra?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -39,9 +42,11 @@ export function MaterialFacts({
             {t(used ? "inspectionWork.materials.used" : "inspectionWork.materials.unused")}
           </Tag>
         )}
-        <span>
-          {t("inspectionWork.materials.originalName", { value: record.original_filename })}
-        </span>
+        {showOriginal && (
+          <span>
+            {t("inspectionWork.materials.originalName", { value: record.original_filename })}
+          </span>
+        )}
         <span>{formatMaterialSize(t, record.size_bytes)}</span>
         {extra}
       </div>
