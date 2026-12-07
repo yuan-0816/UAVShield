@@ -31,7 +31,7 @@
 2026-12-07 驗證補記（整合分支 b749fdd 重跑）：
 
 - 紅燈證據：先在未套用修正的 `ProjectInspectionWorkTab.tsx` 上執行新增的「編輯期間畫布維持凍結，關閉後才套用一次最新結果」與「存檔失敗時畫布不套用排隊結果，重試成功並關閉後才套用」；兩者都在編輯器仍開啟時，節點縮圖已由 `<img>` 被替換成 SVG 投影而失敗。套用修正後，`ProjectInspectionWorkImageEditor.test.tsx` 13 passed。
-- 前端完整序列 Vitest：1 failed | 765 passed（70 files）。唯一失敗是與本票無關的 `InspectionToolsPage.test.tsx` 逾時（Test timed out in 5000ms）；單獨重跑該檔為 6 passed（1 file）。其他既有前端測試皆通過。
+- 前端完整序列 Vitest：最終驗收為 766 passed（70 files）。過程中另一次執行曾出現與本票無關的 `InspectionToolsPage.test.tsx` 5 秒逾時，單獨重跑該檔為 6 passed（1 file）。
 - E2E：29 passed。`formal-inspection-tracer.spec.ts` 15 passed（埠 8273）、`image-editor-bugfixes.spec.ts` 8 passed（埠 8272）、`image-editor-viewport.spec.ts` 6 passed（埠 8271）；viewport 的畫布案例會斷言編輯期間縮圖節點與網址不變、工作區查詢不失效，關閉後縮圖才換成 SVG 且查詢只刷新一次。
 - `npx tsc --noEmit`、`pnpm api:types:check`、`pnpm build`、`pnpm lint` 皆通過。
 - 限制：關閉編輯器時仍可能整批重繪一次畫布；單一節點更新留給節點 identity 工作。
