@@ -430,6 +430,18 @@ test("畫布圖組縮圖開啟編輯器、標註、關閉後縮圖更新且重�
   await expect(operation.locator(".inspection-figure__image")).toHaveCount(1);
   await fitCanvas(page);
 
+  // 編輯前的畫布縮圖是一個 <img>，並記下節點本身；編輯期間它必須留在畫面上。
+  const canvasThumbnail = await operation
+    .locator(".inspection-figure__thumb .inspection-figure__image")
+    .elementHandle();
+  expect(canvasThumbnail).not.toBeNull();
+  expect(await canvasThumbnail!.evaluate((element) => element.tagName.toLowerCase())).toBe("img");
+  const canvasThumbnailSrc = await canvasThumbnail!.getAttribute("src");
+  let workspaceRefreshes = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/api/inspection-work/workspace")) workspaceRefreshes += 1;
+  });
+
   await operation.getByRole("button", { name: "編輯圖片" }).click();
   await waitForEditor(page);
   await expect(
@@ -451,6 +463,18 @@ test("畫布圖組縮圖開啟編輯器、標註、關閉後縮圖更新且重�
   // header saved, not just the autosave coordinator.
   await expect(page.locator(".image-editor-save")).toContainText("已儲存", { timeout: 10_000 });
 
+  // 存檔成功但編輯器仍開著：畫布縮圖維持原本的 <img> 節點與網址，
+  // 沒有被替換成 SVG 投影，工作區查詢也沒有因為這次存檔失效。
+  expect(
+    await canvasThumbnail!.evaluate((element) => ({
+      tag: element.tagName.toLowerCase(),
+      connected: element.isConnected,
+    })),
+  ).toEqual({ tag: "img", connected: true });
+  expect(await canvasThumbnail!.getAttribute("src")).toBe(canvasThumbnailSrc);
+  await expect(operation.locator(".inspection-figure svg rect[data-annotation-id]")).toHaveCount(0);
+  expect(workspaceRefreshes, "編輯期間不應讓工作區查詢失效").toBe(0);
+
   // Crop on the canvas path too: shrink the frame and apply it before closing.
   await page.locator(".image-editor-toolbar").getByRole("button", { name: "裁切" }).click();
   await expect(page.locator(".image-editor-cropbar")).toBeVisible();
@@ -466,6 +490,9 @@ test("畫布圖組縮圖開啟編輯器、標註、關閉後縮圖更新且重�
   const croppedView = ((await thumbnail.getAttribute("viewBox")) ?? "").split(/\s+/).map(Number);
   expect(croppedView[2], "關閉後縮圖應反映裁切後的寬度").toBeLessThan(640);
   expect(croppedView[3], "關閉後縮圖應反映裁切後的高度").toBeLessThan(480);
+  // 關閉時才把排隊的結果套回畫布，工作區查詢只刷新一次。
+  expect(await canvasThumbnail!.evaluate((element) => element.isConnected)).toBe(false);
+  await expect.poll(() => workspaceRefreshes, { message: "關閉後工作區查詢更新一次" }).toBe(1);
 
   await page.reload();
   await expect(page.getByRole("navigation", { name: "專案主導覽" })).toBeVisible();

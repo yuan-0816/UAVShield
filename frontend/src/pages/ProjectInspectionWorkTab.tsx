@@ -1045,6 +1045,16 @@ function WorkEditor({
   const [, setHistoryTick] = useState(0);
   // A typing burst becomes one history entry at its commit boundary.
   const pendingTextEditRef = useRef<WorkStructure | null>(null);
+  // 圖片編輯器開啟期間畫布凍結（票 12）：編輯器改寫自己的工作副本，存檔成功
+  // 先把結果排隊，關閉時才套回畫布；沒有開啟編輯器時仍照舊立即套用。
+  const imageEditorOpenRef = useRef(false);
+  const imageEditorStructureRef = useRef<WorkStructure | null>(null);
+  const queuedSavedWorkRef = useRef<{
+    revision: number;
+    work: InspectionWorkResponse;
+    structure: WorkStructure;
+    commonFieldValues: Record<string, string>;
+  } | null>(null);
 
   useEffect(() => {
     structureRef.current = structure;
@@ -1113,6 +1123,17 @@ function WorkEditor({
     },
     onSaved: (updated) => {
       revisionRef.current = updated.revision;
+      // 圖片編輯器開啟期間凍結畫布：存檔成功只留下最新成功快照，不套用
+      // 後端正規化後的結構，也不讓工作區查詢失效；關閉時套用一次。
+      if (imageEditorOpenRef.current) {
+        queuedSavedWorkRef.current = {
+          revision: updated.revision,
+          work: updated,
+          structure: normalizeWorkStructure(updated),
+          commonFieldValues: updated.common_field_values ?? {},
+        };
+        return updated.revision;
+      }
       notifySaved(updated);
       const sent = lastSentRef.current;
       // Compare the structure only with the structure part of the snapshot:
@@ -2254,28 +2275,49 @@ function WorkEditor({
   }
 
   /** Rewrite one node's figure groups in place and return the new structure. */
-  function updateFigureGroups(
+  function updateFigureGroupsIn(
+    base: WorkStructure,
     target: FigureTarget,
     update: (groups: InspectionFigureGroup[]) => InspectionFigureGroup[],
   ): WorkStructure {
-    const current = structureRef.current;
     const rewriteNode = (node: InspectionCanvasNode): InspectionCanvasNode =>
       node.node_id === target.nodeId
         ? { ...node, figure_groups: update(node.figure_groups ?? []) }
         : node;
     const next: WorkStructure = {
       common_steps:
-        target.scenarioId === null ? current.common_steps.map(rewriteNode) : current.common_steps,
+        target.scenarioId === null ? base.common_steps.map(rewriteNode) : base.common_steps,
       scenarios:
         target.scenarioId === null
-          ? current.scenarios
-          : current.scenarios.map((scenario) =>
+          ? base.scenarios
+          : base.scenarios.map((scenario) =>
               scenario.scenario_id === target.scenarioId
                 ? { ...scenario, nodes: scenario.nodes.map(rewriteNode) }
                 : scenario,
             ),
     };
-    return updateStructure(next);
+    return next;
+  }
+
+  function updateFigureGroups(
+    target: FigureTarget,
+    update: (groups: InspectionFigureGroup[]) => InspectionFigureGroup[],
+  ): WorkStructure {
+    return updateStructure(updateFigureGroupsIn(structureRef.current, target, update));
+  }
+
+  /** 圖片編輯器的工作副本：只改寫編輯器自己的結構，不動畫布狀態。 */
+  function updateEditorFigureGroups(
+    target: FigureTarget,
+    update: (groups: InspectionFigureGroup[]) => InspectionFigureGroup[],
+  ): WorkStructure {
+    const next = updateFigureGroupsIn(
+      imageEditorStructureRef.current ?? structureRef.current,
+      target,
+      update,
+    );
+    imageEditorStructureRef.current = next;
+    return next;
   }
 
   function scheduleFigureSnapshot(next: WorkStructure): void {
@@ -2564,6 +2606,10 @@ function WorkEditor({
     groupId: string,
     usage: InspectionFigureUsage,
   ): void {
+    // 凍結期間的編輯只改寫這份工作副本，畫布結構保持開啟時的內容。
+    imageEditorOpenRef.current = true;
+    imageEditorStructureRef.current = structureRef.current;
+    queuedSavedWorkRef.current = null;
     setImageEdit({ target, groupId, usage });
   }
 
@@ -2573,7 +2619,7 @@ function WorkEditor({
       return;
     }
     const { target, groupId, usage } = imageEdit;
-    const next = updateFigureGroups(target, (groups) =>
+    const next = updateEditorFigureGroups(target, (groups) =>
       groups.map((group) =>
         group.group_id === groupId
           ? {
@@ -2590,7 +2636,8 @@ function WorkEditor({
 
   /** Closing waits for the last scheduled save; a failure keeps the editor
     open with its local state and the retry affordance instead of dropping
-    the unsaved edit. */
+    the unsaved edit. On success the frozen canvas takes the latest saved
+    result once, then the outer cache is notified once. */
   async function closeImageEditor(): Promise<boolean> {
     if (autosave.state.phase === "failed") {
       return false;
@@ -2600,7 +2647,21 @@ function WorkEditor({
     } catch {
       return false;
     }
+    const queued = queuedSavedWorkRef.current;
+    // 只套用最後一次成功存檔；較舊的回應已被後續存檔覆蓋，版本若被其他
+    // 指令推進也不套用。
+    const applicable = queued !== null && queued.revision === revisionRef.current ? queued : null;
+    if (applicable !== null) {
+      updateStructure(applicable.structure);
+      applyCommonFieldValues(applicable.commonFieldValues);
+    }
+    imageEditorOpenRef.current = false;
+    imageEditorStructureRef.current = null;
+    queuedSavedWorkRef.current = null;
     setImageEdit(null);
+    if (applicable !== null) {
+      notifySaved(applicable.work);
+    }
     return true;
   }
 
