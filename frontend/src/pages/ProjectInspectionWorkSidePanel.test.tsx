@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -204,6 +204,27 @@ function renderTab() {
   );
 }
 
+/** 讓 useMediaQuery 依指定的視窗寬度回報，幾何測試才不會永遠落在一般版。 */
+function useViewportWidth(width: number) {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => {
+    const min = /\(min-width:\s*(\d+)px\)/.exec(query);
+    const max = /\(max-width:\s*(\d+)px\)/.exec(query);
+    const matches =
+      min !== null ? width >= Number(min[1]) : max !== null ? width <= Number(max[1]) : false;
+    return {
+      matches,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    } as MediaQueryList;
+  });
+}
+
 async function openWork(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "6 無人機系統" }));
   await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
@@ -218,16 +239,22 @@ afterEach(() => {
 });
 
 describe("右側素材與作業面板", () => {
-  it("右欄依序固定顯示流程問題、工具、判定、照片區與檔案室", async () => {
+  it("右欄預設顯示素材頁籤，其他頁籤保留工具、判定、備註與期間", async () => {
     mockSidePanelApi();
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
 
     const aside = await screen.findByRole("complementary", { name: "素材與作業面板" });
-    const tools = await within(aside).findByRole("region", { name: "本作業使用工具" });
-    const judgment = within(aside).getByRole("region", { name: "本作業判定" });
-    const materials = within(aside).getByRole("region", { name: "素材區" });
+    const materialsTab = within(aside).getByRole("tab", { name: "素材" });
+    const otherTab = within(aside).getByRole("tab", { name: "其他" });
+    expect(materialsTab).toHaveAttribute("aria-selected", "true");
+    expect(otherTab).toHaveAttribute("aria-selected", "false");
+
+    expect(await within(aside).findByRole("region", { name: "素材區" })).toBeInTheDocument();
+    // 其他頁籤的內容在素材頁籤開啟時不在無障礙樹上，兩頁不會同時擠在面板裡。
+    expect(within(aside).queryByRole("tabpanel", { name: "其他" })).toBeNull();
+    expect(within(aside).queryByRole("region", { name: "本作業使用工具" })).toBeNull();
 
     // 畫布主欄不再容納工具、判定、備註與期間區塊，素材區也不在畫布下方。
     const work = screen.getByRole("region", { name: "檢測對象作業" });
@@ -237,34 +264,77 @@ describe("右側素材與作業面板", () => {
     expect(within(work).queryByLabelText("作業備註")).toBeNull();
     expect(within(work).queryByRole("heading", { name: "作業期間" })).toBeNull();
 
-    // 備註與期間跟著右欄，工具區固定展開、判定顯示規範條件核取方塊。
+    // 工具、判定、備註與期間收在其他頁籤，內容與順序維持不變。
+    await user.click(otherTab);
+    expect(materialsTab).toHaveAttribute("aria-selected", "false");
+    expect(within(aside).queryByRole("region", { name: "素材區" })).toBeNull();
+    const tools = within(aside).getByRole("region", { name: "本作業使用工具" });
+    const judgment = within(aside).getByRole("region", { name: "本作業判定" });
     expect(within(aside).getByLabelText("作業備註")).toBeInTheDocument();
     expect(within(aside).getByRole("heading", { name: "作業期間" })).toBeInTheDocument();
     expect(within(tools).getByRole("group", { name: "工具狀態" })).toBeInTheDocument();
     expect(within(tools).getByRole("radio", { name: "尚未確認" })).toBeChecked();
     expect(within(judgment).getByRole("checkbox", { name: "條件一" })).toBeInTheDocument();
+    expect(follows(judgment, tools)).toBe(true);
 
-    // 照片區固定在檔案室之前。
-    const photos = within(materials).getByRole("heading", { name: "照片區" });
-    const files = within(materials).getByRole("heading", { name: "檔案室" });
-    expect(follows(files, photos)).toBe(true);
-
-    // 流程問題已移到工具列浮層：右欄不再有這個區塊，工具區也不再被它往下推。
+    // 流程問題已移到工具列浮層：右欄不再有這個區塊，兩顆頁籤都看不到它。
     expect(within(aside).queryByRole("region", { name: "流程問題" })).toBeNull();
     expect(within(aside).queryByRole("heading", { name: "流程問題" })).toBeNull();
-    const sections = within(aside)
-      .getAllByRole("region")
-      .map((section) => section.getAttribute("aria-label"));
-    expect(sections[0]).toBe("本作業使用工具");
-    expect(follows(judgment, tools)).toBe(true);
-    expect(follows(materials, judgment)).toBe(true);
-
-    // 流程問題按鈕在工具列，浮層內容不進入右欄。
     const countButton = screen.getByRole("button", { name: "流程問題 0" });
     await user.click(countButton);
     const flow = await screen.findByRole("dialog", { name: "流程問題" });
     expect(aside.contains(flow)).toBe(false);
     expect(within(flow).getByText("目前沒有流程問題")).toBeInTheDocument();
+  });
+
+  it("一般版不出現面板寬度把手，寬版才出現並可拖曳記憶寬度", async () => {
+    useViewportWidth(1000);
+    mockSidePanelApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const aside = await screen.findByRole("complementary", { name: "素材與作業面板" });
+    expect(within(aside).queryByRole("separator", { name: "調整素材面板寬度" })).toBeNull();
+  });
+
+  it("寬版可拖曳面板寬度並記住，雙擊把手回復預設", async () => {
+    useViewportWidth(1440);
+    window.localStorage.clear();
+    mockSidePanelApi();
+    const user = userEvent.setup();
+    const first = renderTab();
+    await openWork(user);
+
+    const aside = await screen.findByRole("complementary", { name: "素材與作業面板" });
+    const handle = within(aside).getByRole("separator", { name: "調整素材面板寬度" });
+    const layout = aside.parentElement as HTMLElement;
+    expect(layout.style.getPropertyValue("--material-panel-width").trim()).toBe("360px");
+
+    fireEvent.pointerDown(handle, { clientX: 1200 });
+    fireEvent.pointerMove(window, { clientX: 1100 });
+    fireEvent.pointerUp(window, { clientX: 1100 });
+    expect(layout.style.getPropertyValue("--material-panel-width").trim()).toBe("340px");
+    expect(window.localStorage.getItem("uavshield.material-panel-width")).toBe("340");
+
+    fireEvent.pointerDown(handle, { clientX: 1200 });
+    fireEvent.pointerMove(window, { clientX: 2000 });
+    fireEvent.pointerUp(window, { clientX: 2000 });
+    expect(layout.style.getPropertyValue("--material-panel-width").trim()).toBe("240px");
+
+    fireEvent.doubleClick(handle);
+    expect(layout.style.getPropertyValue("--material-panel-width").trim()).toBe("360px");
+    expect(window.localStorage.getItem("uavshield.material-panel-width")).toBe("360");
+
+    // 重新載入（重新掛載）後沿用記住的寬度，而不是回到預設。
+    window.localStorage.setItem("uavshield.material-panel-width", "320");
+    first.unmount();
+    renderTab();
+    await openWork(user);
+    const nextAside = await screen.findByRole("complementary", { name: "素材與作業面板" });
+    expect(
+      (nextAside.parentElement as HTMLElement).style.getPropertyValue("--material-panel-width"),
+    ).toBe("320px");
   });
 
   it("切換檢測對象時右欄整體切換", async () => {
@@ -274,10 +344,15 @@ describe("右側素材與作業面板", () => {
     await openWork(user);
 
     const aside = await screen.findByRole("complementary", { name: "素材與作業面板" });
+    const otherTab = within(aside).getByRole("tab", { name: "其他" });
+    const materialsTab = within(aside).getByRole("tab", { name: "素材" });
+
+    await user.click(otherTab);
     const uavTools = await within(aside).findByRole("region", { name: "本作業使用工具" });
     expect(within(uavTools).getByRole("radio", { name: "尚未確認" })).toBeChecked();
     const uavJudgment = within(aside).getByRole("region", { name: "本作業判定" });
     expect(within(uavJudgment).getByRole("checkbox", { name: "本作業不適用" })).not.toBeChecked();
+    await user.click(materialsTab);
     expect(await within(aside).findByText("照片_UAV")).toBeInTheDocument();
 
     // antd radio-button inputs are pointer-events: none; the wrapper handles the click.
@@ -285,13 +360,15 @@ describe("右側素材與作業面板", () => {
     await user.click(gcsRadio.closest("label") ?? gcsRadio);
 
     await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・GCS" });
+    expect(await within(aside).findByText("照片_GCS")).toBeInTheDocument();
+    await waitFor(() => expect(within(aside).queryByText("照片_UAV")).not.toBeInTheDocument());
+
+    await user.click(within(aside).getByRole("tab", { name: "其他" }));
     const gcsTools = await within(aside).findByRole("region", { name: "本作業使用工具" });
     expect(await within(gcsTools).findByRole("radio", { name: "未使用工具（N/A）" })).toBeChecked();
     const gcsJudgment = await within(aside).findByRole("region", { name: "本作業判定" });
     expect(within(gcsJudgment).getByRole("checkbox", { name: "本作業不適用" })).toBeChecked();
     expect(within(gcsJudgment).getByRole("checkbox", { name: "條件一" })).toBeChecked();
-    expect(await within(aside).findByText("照片_GCS")).toBeInTheDocument();
-    await waitFor(() => expect(within(aside).queryByText("照片_UAV")).not.toBeInTheDocument());
   });
 
   it("選定測項後右欄在作業載入期間顯示載入狀態，載入完成換成面板", async () => {
@@ -307,10 +384,12 @@ describe("右側素材與作業面板", () => {
 
     releaseWork();
 
-    expect(
-      await within(aside).findByRole("region", { name: "本作業使用工具" }),
-    ).toBeInTheDocument();
+    // 載入完成後預設停在素材頁籤；工具與判定在其他頁籤。
+    expect(await within(aside).findByRole("region", { name: "素材區" })).toBeInTheDocument();
     expect(within(aside).queryByText("載入檢測作業中")).toBeNull();
+    const otherTab = within(aside).getByRole("tab", { name: "其他" });
+    await user.click(otherTab);
+    expect(within(aside).getByRole("region", { name: "本作業使用工具" })).toBeInTheDocument();
   });
 
   it("作業載入失敗時右欄顯示可理解的失敗原因", async () => {

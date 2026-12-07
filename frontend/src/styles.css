@@ -1064,18 +1064,23 @@ body {
   font-size: 12px;
 }
 
-/* 三欄格線：測項導覽、畫布、素材與工具；窄寬度改為畫布內覆蓋面板。 */
+/* 三欄格線：測項導覽、畫布、素材與工具；窄寬度改為畫布內覆蓋面板。
+   面板寬度由 --material-panel-width 供應（使用者可拖曳），工具列預留空間共用同一個值。 */
 .workbench-layout-a {
+  --material-panel-width: clamp(310px, 22vw, 360px);
+
   position: relative;
   display: grid;
-  grid-template-columns: clamp(210px, 15vw, 250px) minmax(0, 1fr) clamp(310px, 22vw, 360px);
+  grid-template-columns:
+    clamp(210px, 15vw, 250px) minmax(0, 1fr)
+    var(--material-panel-width);
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
 }
 
 .workbench-layout-a.is-item-navigation-closed {
-  grid-template-columns: minmax(0, 1fr) clamp(310px, 22vw, 360px);
+  grid-template-columns: minmax(0, 1fr) var(--material-panel-width);
 }
 
 .workbench-layout-a.is-material-panel-closed {
@@ -1261,14 +1266,75 @@ body {
   color: #0d6c5d;
 }
 
-/* 右側素材與工具：常駐欄與畫布內覆蓋面板共用同一份樣式，內容與順序不變。 */
+/* 右欄素材與工具：常駐欄與畫布內覆蓋面板共用同一份樣式，內容與順序不變。
+   面板兩顆頁籤固定在上緣；內容只在目前頁籤的區塊裡捲動。 */
 .material-panel {
+  position: relative;
   min-width: 0;
   padding: 12px;
   border-left: 1px solid var(--line);
   background: #ffffff;
   overflow: auto;
   overscroll-behavior: contain;
+}
+
+.material-panel-tabs {
+  position: sticky;
+  top: -12px;
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+  margin: -12px -12px 12px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--line);
+  background: #ffffff;
+}
+
+.material-panel-tabs button {
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.material-panel-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--teal);
+  color: var(--navy);
+  font-weight: 700;
+}
+
+.material-panel-tabpanel[hidden] {
+  display: none;
+}
+
+.material-panel-tabpanel {
+  display: block;
+}
+
+/* 面板寬度把手：只在寬版常駐欄出現（覆蓋面板的模式由元件不渲染）。 */
+.material-panel-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  z-index: 3;
+  width: 7px;
+  cursor: col-resize;
+}
+
+.material-panel-resize:hover,
+.material-panel-resize[data-active="true"] {
+  background: rgb(14 117 109 / 45%);
+}
+
+@media (max-width: 1320px) {
+  .material-panel-resize {
+    display: none;
+  }
 }
 
 .material-panel h3 {
@@ -2731,7 +2797,7 @@ body {
     right: 8px;
     bottom: 8px;
     z-index: 30;
-    width: min(360px, calc(100% - 16px));
+    width: min(var(--material-panel-width), calc(100% - 16px));
     border: 1px solid #c8d2d7;
     border-radius: 8px;
     box-shadow: 0 18px 44px rgb(17 47 64 / 24%);
@@ -2741,8 +2807,8 @@ body {
   .workbench-layout-a:not(.is-material-panel-closed)
     > .inspection-canvas-shell
     .inspection-canvas-toolbar {
-    left: calc(50% - 180px);
-    max-width: calc(100% - 384px);
+    left: calc(50% - var(--material-panel-width) / 2);
+    max-width: calc(100% - var(--material-panel-width) - 24px);
   }
 
   /* 可用寬被面板壓縮時工具列群組換成兩列；不隱藏命令、不顯示「更多」，
@@ -2768,8 +2834,8 @@ body {
   .workbench-layout-a:not(.is-material-panel-closed)
     > .inspection-canvas-shell
     .inspection-canvas-toolbar {
-    left: calc(50% - 185px);
-    max-width: calc(100% - 370px);
+    left: calc(50% - var(--material-panel-width) / 2 - 5px);
+    max-width: calc(100% - var(--material-panel-width) - 10px);
   }
 }
 
@@ -2819,7 +2885,7 @@ body {
   }
 
   .workbench-layout-a > .material-panel {
-    width: min(360px, calc(100% - 16px));
+    width: min(var(--material-panel-width), calc(100% - 16px));
   }
 
   /* 測項導覽覆蓋面板打開時，工具列往右讓開（票 35 驗收 7：不被面板遮蔽）。

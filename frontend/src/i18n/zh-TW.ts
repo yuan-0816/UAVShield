@@ -1129,6 +1129,10 @@ export const zhTW = {
       sidePanelLabel: "素材與作業面板",
       sidePanelHint:
         "此區將顯示目前檢測對象的流程問題、本作業使用工具、本作業判定、照片區與檔案室。",
+      sidePanelTabs: "面板頁籤",
+      sidePanelTabMaterials: "素材",
+      sidePanelTabOther: "其他",
+      sidePanelResize: "調整素材面板寬度",
       workLabel: "檢測對象作業",
       loading: "載入檢測作業中",
       loadFailed: "無法載入檢測作業",
