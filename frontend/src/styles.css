@@ -2302,6 +2302,10 @@ body {
   cursor: context-menu;
 }
 
+.inspection-material-row--photo {
+  cursor: pointer;
+}
+
 .inspection-material-row:focus-visible {
   outline: 2px solid var(--canvas-selection);
   outline-offset: 2px;
@@ -2403,6 +2407,95 @@ body {
   background-image: radial-gradient(#afb8c1 1.2px, transparent 1.2px);
   background-size: 7px 7px;
   background-position: center;
+}
+
+/* In-app photo viewer (ticket 06). The stage reuses the editor's pan/zoom
+   geometry; only the photo and its metadata are shown. */
+.inspection-material-viewer {
+  display: flex;
+  flex-direction: column;
+  background: #0f141b;
+}
+
+.inspection-material-viewer__source {
+  display: none;
+}
+
+.inspection-material-viewer__stage-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: min(64vh, 640px);
+  overflow: hidden;
+  background: #0f141b;
+}
+
+.inspection-material-viewer__stage {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.inspection-material-viewer__stage--dragging {
+  cursor: grabbing;
+}
+
+.inspection-material-viewer__loading {
+  margin: 0;
+  color: #c8d2de;
+  font-size: 13px;
+}
+
+.inspection-material-viewer__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px 16px;
+  background: #ffffff;
+}
+
+.inspection-material-viewer__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.inspection-material-viewer__position {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inspection-material-viewer__hint {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.inspection-material-viewer__meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: #39454c;
+  font-size: 12px;
+}
+
+.inspection-material-viewer__description {
+  margin: 0;
+  color: #172033;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.inspection-material-viewer__description--empty {
+  color: var(--muted);
+  font-style: italic;
 }
 
 /* Field management side panel: fixed on the right, above the workspace. */

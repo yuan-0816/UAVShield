@@ -241,11 +241,12 @@ describe("檢測對象素材區", () => {
         .map((item) => item.textContent),
     ).toEqual(["檢視", "編輯描述", "複製到其他檢測對象作業", "移入回收區"]);
     await user.click(within(photoMenu).getByRole("menuitem", { name: "檢視" }));
-    expect(openSpy).toHaveBeenCalledWith(
-      expect.stringContaining(`material_id=${"a".repeat(32)}`),
-      "_blank",
-      "noopener,noreferrer",
-    );
+    const viewer = await screen.findByRole("dialog", { name: "照片_001" });
+    expect(within(viewer).getByText("原始檔名 截圖.png")).toBeInTheDocument();
+    expect(openSpy).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     await user.click(within(section).getByRole("button", { name: /^檔案室/ }));
     const fileItem = (await within(section).findByText("檔案_001")).closest("li");
@@ -360,6 +361,151 @@ describe("檢測對象素材區", () => {
     expect(screen.queryByText("照片_001")).toBeNull();
     expect(screen.queryByText("檔案_001")).toBeNull();
     expect(trashButton).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("點照片列開啟應用內檢視器並顯示狀態、原始檔名、大小與描述", async () => {
+    const user = userEvent.setup();
+    const openSpy = vi.spyOn(window, "open");
+    mockMaterialsFetch({
+      list: () =>
+        jsonResponse(
+          listBody(
+            [
+              photoRecord({ used: true, description: "異常畫面" }),
+              photoRecord({ material_id: "c".repeat(32), serial: 2, display_name: "照片_002" }),
+            ],
+            [],
+          ),
+        ),
+    });
+    renderMaterials();
+
+    const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    await user.click(row);
+
+    const dialog = await screen.findByRole("dialog", { name: "照片_001" });
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(within(dialog).getByText("已使用")).toBeInTheDocument();
+    expect(within(dialog).getByText("原始檔名 截圖.png")).toBeInTheDocument();
+    expect(within(dialog).getByText("500 位元組")).toBeInTheDocument();
+    expect(within(dialog).getByText("異常畫面")).toBeInTheDocument();
+    expect(within(dialog).getByText("第 1 張，共 2 張")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /裁切/ })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /標註/ })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /旋轉/ })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /匯出/ })).toBeNull();
+  });
+
+  it("檢視器以左右方向鍵在目前篩選後的照片清單換張，Esc 關閉", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({
+      list: () =>
+        jsonResponse(
+          listBody(
+            [
+              photoRecord({
+                used: true,
+                display_name: "照片_已用一",
+                original_filename: "一.png",
+              }),
+              photoRecord({
+                material_id: "c".repeat(32),
+                serial: 2,
+                display_name: "照片_未用",
+                original_filename: "未.png",
+              }),
+              photoRecord({
+                material_id: "d".repeat(32),
+                serial: 3,
+                used: true,
+                display_name: "照片_已用二",
+                original_filename: "二.png",
+              }),
+            ],
+            [],
+          ),
+        ),
+    });
+    renderMaterials();
+
+    const usedRadio = await screen.findByRole("radio", { name: /^已\s*使用$/ });
+    await user.click(usedRadio.closest("label") ?? usedRadio);
+    const firstRow = (await screen.findByText("照片_已用一")).closest("li") as HTMLElement;
+    await user.click(firstRow);
+
+    let dialog = await screen.findByRole("dialog", { name: "照片_已用一" });
+    expect(within(dialog).getByText("第 1 張，共 2 張")).toBeInTheDocument();
+    expect(within(dialog).getByText("原始檔名 一.png")).toBeInTheDocument();
+
+    await user.keyboard("{ArrowRight}");
+    dialog = await screen.findByRole("dialog", { name: "照片_已用二" });
+    expect(within(dialog).getByText("第 2 張，共 2 張")).toBeInTheDocument();
+    expect(within(dialog).getByText("原始檔名 二.png")).toBeInTheDocument();
+    expect(screen.queryByText("照片_未用")).toBeNull();
+
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("dialog", { name: "照片_已用二" })).toBeInTheDocument();
+    expect(within(dialog).getByText("第 2 張，共 2 張")).toBeInTheDocument();
+
+    await user.keyboard("{ArrowLeft}");
+    dialog = await screen.findByRole("dialog", { name: "照片_已用一" });
+    expect(within(dialog).getByText("第 1 張，共 2 張")).toBeInTheDocument();
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("dialog", { name: "照片_已用一" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("照片_已用一")).toBeInTheDocument();
+  });
+
+  it("檢視未使用且沒有描述的照片顯示未使用與空白提示", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([photoRecord()], [])) });
+    renderMaterials();
+
+    const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    await user.click(row);
+
+    const dialog = await screen.findByRole("dialog", { name: "照片_001" });
+    expect(within(dialog).getByText("未使用")).toBeInTheDocument();
+    expect(within(dialog).getByText("尚未填寫描述")).toBeInTheDocument();
+  });
+
+  it("檢視器開啟時，文字輸入聚焦不會被左右鍵換張", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({
+      list: () =>
+        jsonResponse(
+          listBody(
+            [
+              photoRecord(),
+              photoRecord({ material_id: "c".repeat(32), serial: 2, display_name: "照片_002" }),
+            ],
+            [],
+          ),
+        ),
+    });
+    renderMaterials();
+
+    const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    await user.click(row);
+    const dialog = await screen.findByRole("dialog", { name: "照片_001" });
+
+    const input = document.createElement("input");
+    document.body.append(input);
+    Object.defineProperty(document, "activeElement", {
+      configurable: true,
+      get: () => input,
+    });
+    try {
+      fireEvent.keyDown(document, { key: "ArrowRight" });
+      expect(screen.getByRole("dialog", { name: "照片_001" })).toBeInTheDocument();
+      expect(within(dialog).getByText("第 1 張，共 2 張")).toBeInTheDocument();
+    } finally {
+      Reflect.deleteProperty(document, "activeElement");
+      input.remove();
+    }
   });
 
   it("照片列顯示縮圖、顯示名稱、原始檔名、大小與描述空白提示", async () => {
