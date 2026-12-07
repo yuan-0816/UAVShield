@@ -1505,7 +1505,7 @@ export const zhTW = {
         purgeConfirm: "永久刪除",
         purgeCancel: "取消",
         purgeFailed: "永久刪除失敗",
-        copy: "複製",
+        copyToTarget: "複製到其他檢測對象作業",
         copyTitle: "跨檢測對象複製素材",
         copyHint:
           "系統會在目標檢測對象建立獨立複本，之後兩份素材的使用狀態與刪除生命週期彼此獨立。",
