@@ -1270,11 +1270,13 @@ body {
    面板兩顆頁籤固定在上緣；內容只在目前頁籤的區塊裡捲動。 */
 .material-panel {
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   padding: 12px;
   border-left: 1px solid var(--line);
   background: #ffffff;
-  overflow: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
 }
 
@@ -1313,6 +1315,23 @@ body {
 
 .material-panel-tabpanel {
   display: block;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 素材頁自己管捲動：工具列與左側分類固定，只有清單捲動。 */
+.material-panel-tabpanel--fill {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.material-panel-tabpanel--fill > section {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
 }
 
 /* 面板寬度把手：只在寬版常駐欄出現（覆蓋面板的模式由元件不渲染）。 */
@@ -2205,9 +2224,11 @@ body {
 .inspection-materials {
   position: relative;
   display: grid;
+  flex: 1 1 auto;
   grid-template-columns: minmax(84px, 112px) minmax(0, 1fr);
   gap: 10px;
-  align-items: start;
+  align-items: stretch;
+  min-height: 0;
 }
 
 .inspection-materials__drop-hint {
@@ -2326,11 +2347,32 @@ body {
   color: #b42318;
 }
 
+.inspection-materials__queue-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inspection-materials__queue-progress .ant-progress {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
 .inspection-materials__main {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  min-height: 0;
+}
+
+/* 工具列固定在頂端；清單與回收區各自捲動。 */
+.inspection-materials__main > .inspection-material-list,
+.inspection-materials__trash {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
 }
 
 .inspection-materials__toolbar {

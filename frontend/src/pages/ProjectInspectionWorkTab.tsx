@@ -3309,7 +3309,7 @@ function WorkEditor({
               </div>
             </div>
             <div
-              className="material-panel-tabpanel"
+              className="material-panel-tabpanel material-panel-tabpanel--fill"
               role="tabpanel"
               aria-label={t("inspectionWork.sidePanelTabMaterials")}
               hidden={sideTab !== "materials"}

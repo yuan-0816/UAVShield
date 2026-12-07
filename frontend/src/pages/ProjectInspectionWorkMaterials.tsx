@@ -480,6 +480,8 @@ function MaterialRow({
                 message={t("inspectionWork.materials.confirmMissingFailed")}
                 description={confirmFailure}
                 showIcon
+                closable
+                onClose={() => setConfirmFailure(null)}
               />
             )}
             {deleteFailure !== null && (
@@ -495,6 +497,8 @@ function MaterialRow({
                   </>
                 }
                 showIcon
+                closable
+                onClose={() => setDeleteFailure(null)}
               />
             )}
           </div>
@@ -1039,7 +1043,6 @@ export function ProjectInspectionWorkMaterials({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      <h4>{t("inspectionWork.materials.title")}</h4>
       {locked && <p>{t("inspectionWork.materials.locked")}</p>}
       <div className="inspection-materials">
         <nav
@@ -1068,14 +1071,13 @@ export function ProjectInspectionWorkMaterials({
               onChange={(event) => handleFileChange(event)}
             />
             <Button
+              type="text"
               disabled={locked}
               icon={<UploadOutlined />}
               aria-label={t("inspectionWork.materials.upload")}
               title={t("inspectionWork.materials.upload")}
               onClick={() => inputRef.current?.click()}
-            >
-              {t("inspectionWork.materials.upload")}
-            </Button>
+            />
             {category === "photos" && materialsQuery.isSuccess && (
               <Radio.Group
                 value={materialFilter}
@@ -1121,15 +1123,18 @@ export function ProjectInspectionWorkMaterials({
                     <span>{t("inspectionWork.materials.queueWaiting")}</span>
                   )}
                   {item.phase === "uploading" && (
-                    <span>
-                      {t("inspectionWork.materials.uploading", { value: item.percent })}
+                    <span className="inspection-materials__queue-progress">
                       <Progress
                         percent={item.percent}
                         size="small"
+                        showInfo={false}
                         aria-label={t("inspectionWork.materials.uploading", {
                           value: item.percent,
                         })}
                       />
+                      <span>
+                        {t("inspectionWork.materials.uploading", { value: item.percent })}
+                      </span>
                     </span>
                   )}
                   {item.phase === "failed" && (
@@ -1183,7 +1188,7 @@ export function ProjectInspectionWorkMaterials({
             </>
           )}
           {category === "trash" && (
-            <div>
+            <div className="inspection-materials__trash">
               {trashQuery.isError && (
                 <Alert
                   type="error"

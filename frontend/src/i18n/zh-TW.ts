@@ -1445,7 +1445,6 @@ export const zhTW = {
       },
       materials: {
         sectionLabel: "素材區",
-        title: "照片區與檔案室",
         locked: "已完成作業的素材已鎖定，請先重新開啟作業後再修改素材。",
         categoriesLabel: "素材分類",
         categoryPhotos: "照片",
