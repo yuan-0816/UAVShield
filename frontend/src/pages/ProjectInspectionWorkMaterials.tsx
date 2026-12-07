@@ -507,22 +507,21 @@ function MaterialRow({
 
 type TrashGroup = {
   date: string;
-  photos: MaterialTrashRecord[];
-  files: MaterialTrashRecord[];
+  items: MaterialTrashRecord[];
 };
 
-/** Newest deletion dates first, each date split into photo and file class. */
+/** Newest deletion dates first; rows keep the order the trash list returns. */
 function groupTrashItems(items: MaterialTrashRecord[]): TrashGroup[] {
   const dates: string[] = [];
   const byDate = new Map<string, TrashGroup>();
   for (const item of items) {
     let group = byDate.get(item.deleted_date);
     if (group === undefined) {
-      group = { date: item.deleted_date, photos: [], files: [] };
+      group = { date: item.deleted_date, items: [] };
       byDate.set(item.deleted_date, group);
       dates.push(item.deleted_date);
     }
-    (item.kind === "photo" ? group.photos : group.files).push(item);
+    group.items.push(item);
   }
   return dates
     .sort()
@@ -677,7 +676,6 @@ export function ProjectInspectionWorkMaterials({
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [materialFilter, setMaterialFilter] = useState<MaterialFilter>("all");
   const [category, setCategory] = useState<Category>("photos");
-  const [trashSearch, setTrashSearch] = useState("");
   const abortRef = useRef<AbortController>(new AbortController());
   const startedRef = useRef<Set<string>>(new Set());
   const counterRef = useRef(0);
@@ -706,7 +704,6 @@ export function ProjectInspectionWorkMaterials({
     setScanError(null);
     setRefreshing(false);
     setMaterialFilter("all");
-    setTrashSearch("");
   }
 
   /** One scan per opened material area; the plain list read follows it. */
@@ -848,16 +845,7 @@ export function ProjectInspectionWorkMaterials({
   const filesEmptyKey = "inspectionWork.materials.filesEmpty";
 
   const trashItems = trashQuery.data?.items ?? [];
-  const search = trashSearch.trim().toLowerCase();
-  const matchedTrash =
-    search === ""
-      ? trashItems
-      : trashItems.filter(
-          (item) =>
-            item.original_filename.toLowerCase().includes(search) ||
-            item.display_name.toLowerCase().includes(search),
-        );
-  const trashGroups = groupTrashItems(matchedTrash);
+  const trashGroups = groupTrashItems(trashItems);
 
   const visibleRecords = category === "photos" ? photos : files;
   const visibleEmptyKey = category === "photos" ? photosEmptyKey : filesEmptyKey;
@@ -1013,12 +1001,6 @@ export function ProjectInspectionWorkMaterials({
           )}
           {category === "trash" && (
             <div>
-              <Input
-                value={trashSearch}
-                aria-label={t("inspectionWork.materials.trashSearchLabel")}
-                placeholder={t("inspectionWork.materials.trashSearchPlaceholder")}
-                onChange={(event) => setTrashSearch(event.target.value)}
-              />
               {trashQuery.isError && (
                 <Alert
                   type="error"
@@ -1030,48 +1012,27 @@ export function ProjectInspectionWorkMaterials({
               {trashQuery.isSuccess && (
                 <div>
                   {trashItems.length === 0 && <p>{t("inspectionWork.materials.trashEmpty")}</p>}
-                  {trashItems.length > 0 && trashGroups.length === 0 && (
-                    <p>{t("inspectionWork.materials.trashSearchEmpty")}</p>
-                  )}
                   {trashGroups.map((group) => (
                     <div key={group.date}>
                       <h5>{group.date}</h5>
-                      {group.photos.length > 0 && (
-                        <div>
-                          <h6>{t("inspectionWork.materials.trashKindPhoto")}</h6>
-                          <ul className="inspection-material-list">
-                            {group.photos.map((record) => (
-                              <TrashRow
-                                key={record.material_id}
-                                projectPath={projectPath}
-                                testItemId={testItemId}
-                                target={target}
-                                record={record}
-                                onRestored={refreshTrash}
-                                onPurged={refreshTrash}
-                              />
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      {group.files.length > 0 && (
-                        <div>
-                          <h6>{t("inspectionWork.materials.trashKindFile")}</h6>
-                          <ul className="inspection-material-list">
-                            {group.files.map((record) => (
-                              <TrashRow
-                                key={record.material_id}
-                                projectPath={projectPath}
-                                testItemId={testItemId}
-                                target={target}
-                                record={record}
-                                onRestored={refreshTrash}
-                                onPurged={refreshTrash}
-                              />
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                      <ul
+                        className="inspection-material-list"
+                        aria-label={t("inspectionWork.materials.trashDateListLabel", {
+                          value: group.date,
+                        })}
+                      >
+                        {group.items.map((record) => (
+                          <TrashRow
+                            key={record.material_id}
+                            projectPath={projectPath}
+                            testItemId={testItemId}
+                            target={target}
+                            record={record}
+                            onRestored={refreshTrash}
+                            onPurged={refreshTrash}
+                          />
+                        ))}
+                      </ul>
                     </div>
                   ))}
                 </div>
