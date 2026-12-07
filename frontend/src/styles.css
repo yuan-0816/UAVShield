@@ -2209,10 +2209,40 @@ body {
 /* 素材頁：左側分類欄、右側清單列（票 02）。清單列吃滿面板剩餘寬度，
    操作區放在名稱與描述下方，避免面板變寬時文字仍被按鈕牆擠成窄欄。 */
 .inspection-materials {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(84px, 112px) minmax(0, 1fr);
   gap: 10px;
   align-items: start;
+}
+
+.inspection-materials__drop-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 16px;
+  border: 2px dashed var(--teal);
+  border-radius: 8px;
+  background: rgba(229, 242, 239, 0.94);
+  color: #0b5e56;
+  text-align: center;
+  pointer-events: none;
+}
+
+.inspection-materials__drop-hint p {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.inspection-materials__drop-hint span {
+  color: #33544f;
+  font-size: 12px;
 }
 
 .inspection-materials__rail {

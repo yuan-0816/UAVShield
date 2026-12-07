@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -666,10 +667,12 @@ export function ProjectInspectionWorkMaterials({
   const [materialFilter, setMaterialFilter] = useState<MaterialFilter>("all");
   const [category, setCategory] = useState<Category>("photos");
   const [viewedMaterialId, setViewedMaterialId] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
   const abortRef = useRef<AbortController>(new AbortController());
   const startedRef = useRef<Set<string>>(new Set());
   const counterRef = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
 
   const materialsQuery = useQuery({
     queryKey,
@@ -695,6 +698,8 @@ export function ProjectInspectionWorkMaterials({
     setRefreshing(false);
     setMaterialFilter("all");
     setViewedMaterialId(null);
+    setDragActive(false);
+    dragDepthRef.current = 0;
   }
 
   /** One scan per opened material area; the plain list read follows it. */
@@ -782,6 +787,10 @@ export function ProjectInspectionWorkMaterials({
   function handleFileChange(event: ChangeEvent<HTMLInputElement>): void {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
+    enqueueFiles(files);
+  }
+
+  function enqueueFiles(files: File[]): void {
     if (files.length === 0) return;
     const items = files.map<QueueItem>((file) => ({
       key: `upload-${counterRef.current++}`,
@@ -791,6 +800,43 @@ export function ProjectInspectionWorkMaterials({
       error: null,
     }));
     setQueue((current) => [...current, ...items]);
+  }
+
+  /** Only operating-system file drags are uploads; internal photo drags carry
+   * the figure-group MIME type and must keep their own drop behaviour. */
+  function isFileDrag(event: ReactDragEvent<HTMLElement>): boolean {
+    return Array.from(event.dataTransfer.types).includes("Files");
+  }
+
+  function handleDragEnter(event: ReactDragEvent<HTMLElement>): void {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  }
+
+  function handleDragOver(event: ReactDragEvent<HTMLElement>): void {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+
+  function handleDragLeave(): void {
+    // Some browsers clear the transfer types before dragleave, so release the
+    // hint whenever a tracked drag leaves a child instead of re-checking files.
+    if (dragDepthRef.current === 0) return;
+    dragDepthRef.current -= 1;
+    if (dragDepthRef.current === 0) {
+      setDragActive(false);
+    }
+  }
+
+  function handleDrop(event: ReactDragEvent<HTMLElement>): void {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDragActive(false);
+    enqueueFiles(Array.from(event.dataTransfer.files));
   }
 
   function retryItem(key: string): void {
@@ -877,7 +923,13 @@ export function ProjectInspectionWorkMaterials({
   ];
 
   return (
-    <section aria-label={t("inspectionWork.materials.sectionLabel")}>
+    <section
+      aria-label={t("inspectionWork.materials.sectionLabel")}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <h4>{t("inspectionWork.materials.title")}</h4>
       <div className="inspection-materials">
         <nav
@@ -1046,6 +1098,12 @@ export function ProjectInspectionWorkMaterials({
             </div>
           )}
         </div>
+        {dragActive && (
+          <div className="inspection-materials__drop-hint" role="status">
+            <p>{t("inspectionWork.materials.dropHint")}</p>
+            <span>{t("inspectionWork.materials.dropHintDetail")}</span>
+          </div>
+        )}
       </div>
       {viewedRecord !== null && (
         <InspectionMaterialViewer
