@@ -2282,6 +2282,50 @@ body {
   opacity: 0.75;
 }
 
+/* 上傳佇列貼在素材區左下角，不擋清單；成功即消失，失敗可關掉。 */
+.inspection-materials__queue {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(300px, calc(100% - 20px));
+  max-height: 40%;
+  margin: 0;
+  padding: 8px 10px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: 0 6px 18px rgb(23 58 79 / 18%);
+  font-size: 11px;
+  list-style: none;
+}
+
+.inspection-materials__queue li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.inspection-materials__queue-name {
+  overflow: hidden;
+  color: var(--navy);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspection-materials__queue-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  color: #b42318;
+}
+
 .inspection-materials__main {
   display: flex;
   flex-direction: column;

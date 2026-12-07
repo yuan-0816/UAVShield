@@ -1486,7 +1486,7 @@ export const zhTW = {
         scanFailed: "重新掃描素材失敗",
         queueLabel: "上傳佇列",
         queueWaiting: "等待中",
-        queueSuccess: "上傳成功",
+        dismissUpload: "關閉上傳項目",
         retryUpload: "重新上傳",
         presenceMissing: "檔案遺失",
         presenceMissingConfirmed: "已確認遺失",

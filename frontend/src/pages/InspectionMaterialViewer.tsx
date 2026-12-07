@@ -66,13 +66,13 @@ export function InspectionMaterialViewer({
     record.content_version ?? null,
     "display",
   );
-  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
   const [view, setView] = useState<View>(VIEW_RESET);
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{ pointerX: number; pointerY: number; x: number; y: number } | null>(null);
 
   useEffect(() => {
-    const element = stageRef.current;
+    const element = stageEl;
     if (element === null) {
       return undefined;
     }
@@ -82,10 +82,13 @@ export function InspectionMaterialViewer({
       if (rect === undefined || rect.width <= 0 || rect.height <= 0) {
         return;
       }
+      // 滑鼠滾輪可能以「行」或「頁」回報，直接拿 deltaY 當像素會幾乎沒反應。
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
+      const delta = event.deltaY * unit;
       const offsetX = event.clientX - rect.left - rect.width / 2;
       const offsetY = event.clientY - rect.top - rect.height / 2;
       setView((current) => {
-        const scale = clampScale(current.scale * Math.exp(-event.deltaY * 0.0016));
+        const scale = clampScale(current.scale * Math.exp(-delta * 0.0016));
         const ratio = 1 - scale / current.scale;
         return {
           scale,
@@ -96,7 +99,7 @@ export function InspectionMaterialViewer({
     }
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
-  }, []);
+  }, [stageEl]);
 
   // Viewer shortcuts run in the capture phase so the canvas behind the modal
   // never sees the same key. A focused text field keeps its arrow keys.
@@ -141,11 +144,13 @@ export function InspectionMaterialViewer({
     >
       <div className="inspection-material-viewer">
         <div
-          ref={stageRef}
+          ref={setStageEl}
           className="inspection-material-viewer__stage-wrap"
           data-dragging={dragging}
           onPointerDown={(event) => {
             if (event.button !== 0 || record.presence !== "normal") return;
+            // 按鈕（上下張）要能收到自己的點擊，不能被舞台的拖曳接管。
+            if (event.target instanceof Element && event.target.closest("button") !== null) return;
             // jsdom 沒有 pointer capture；實機才有，缺了也不影響拖曳。
             try {
               event.currentTarget.setPointerCapture(event.pointerId);
@@ -177,7 +182,10 @@ export function InspectionMaterialViewer({
             dragRef.current = null;
             setDragging(false);
           }}
-          onDoubleClick={() => setView(VIEW_RESET)}
+          onDoubleClick={(event) => {
+            if (event.target instanceof Element && event.target.closest("button") !== null) return;
+            setView(VIEW_RESET);
+          }}
         >
           {record.presence !== "normal" ? (
             <p className="inspection-material-viewer__loading">

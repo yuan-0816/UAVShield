@@ -496,6 +496,24 @@ describe("檢測對象素材區", () => {
     // 上下張按鈕就在畫面上，不必記鍵盤。
     const next = within(dialog).getByRole("button", { name: "下一張" });
     expect(within(dialog).getByRole("button", { name: "上一張" })).toBeInTheDocument();
+
+    // 滾輪以游標為中心縮放。
+    const stage = dialog.querySelector(".inspection-material-viewer__stage-wrap") as HTMLElement;
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 800,
+      bottom: 600,
+      width: 800,
+      height: 600,
+      toJSON: () => ({}),
+    } as DOMRect);
+    fireEvent.wheel(stage, { deltaY: -240, clientX: 400, clientY: 300 });
+    const image = stage.querySelector("img") as HTMLImageElement;
+    await waitFor(() => expect(image.style.transform).toMatch(/scale\((?!1\))/));
+
     await user.click(next);
     const second = await screen.findByRole("dialog", { name: "照片_002" });
     expect(within(second).getByText("第 2 張，共 2 張")).toBeInTheDocument();
@@ -908,7 +926,6 @@ describe("檢測對象素材區", () => {
         "檔案內容不是支援的圖片格式（JPEG、PNG、WebP、HEIC、HEIF），未存入照片區",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText("素材上傳失敗")).toBeInTheDocument();
     expect(screen.queryByText("照片_001")).toBeNull();
     expect(listCalls).toBe(1);
   });
@@ -1050,7 +1067,7 @@ describe("檢測對象素材區", () => {
     expect(await screen.findByText("上傳中 50%")).toBeInTheDocument();
 
     uploadRequestAt(0).respond(201, photoRecord({ material_id: "d".repeat(32) }));
-    expect(await screen.findByText("上傳成功")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("照片一.png")).toBeNull());
     await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(3));
 
     uploadRequestAt(1).respond(422, {
@@ -1060,18 +1077,21 @@ describe("檢測對象素材區", () => {
       params: {},
       issues: [],
     });
-    expect(await screen.findByText("素材上傳失敗")).toBeInTheDocument();
+    expect(await screen.findByText("照片二.png")).toBeInTheDocument();
     expect(
       await screen.findByText(
         "檔案內容不是支援的圖片格式（JPEG、PNG、WebP、HEIC、HEIF），未存入照片區",
       ),
     ).toBeInTheDocument();
     await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(4));
-    expect(screen.getAllByText("上傳成功")).toHaveLength(1);
+    // 成功的項目已經離開佇列，只剩失敗的那一筆。
+    expect(screen.getAllByRole("listitem")).not.toHaveLength(0);
+    expect(screen.queryByText("照片一.png")).toBeNull();
 
     uploadRequestAt(2).respond(201, photoRecord({ material_id: "f".repeat(32), serial: 2 }));
     uploadRequestAt(3).respond(201, photoRecord({ material_id: "g".repeat(32), serial: 3 }));
-    await waitFor(() => expect(screen.getAllByText("上傳成功")).toHaveLength(3));
+    await waitFor(() => expect(screen.queryByText("照片三.png")).toBeNull());
+    expect(screen.queryByText("照片四.png")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "重新上傳" }));
     await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(5));
@@ -1079,7 +1099,7 @@ describe("檢測對象素材區", () => {
     expect((retried.body as FormData).get("file")).toBeInstanceOf(File);
 
     retried.respond(201, photoRecord({ material_id: "e".repeat(32), serial: 4 }));
-    await waitFor(() => expect(screen.getAllByText("上傳成功")).toHaveLength(4));
+    await waitFor(() => expect(screen.queryByLabelText("上傳佇列")).toBeNull());
   });
 
   it("開啟素材區自動掃描一次並可手動重新整理", async () => {
@@ -1882,7 +1902,7 @@ describe("檢測對象素材區", () => {
       issues: [],
     });
 
-    expect(await screen.findByText("素材上傳失敗")).toBeInTheDocument();
+    expect(await screen.findByText("拖入破圖.jpg")).toBeInTheDocument();
     expect(
       screen.getByText("檔案內容不是支援的圖片格式（JPEG、PNG、WebP、HEIC、HEIF），未存入照片區"),
     ).toBeInTheDocument();
@@ -1892,8 +1912,37 @@ describe("檢測對象素材區", () => {
     expect((uploadRequestAt(1).body as FormData).get("file")).toBeInstanceOf(File);
 
     uploadRequestAt(1).respond(201, uploaded);
-    expect(await screen.findByText("上傳成功")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByLabelText("上傳佇列")).toBeNull());
     expect(await screen.findByText("照片_拖入")).toBeInTheDocument();
+  });
+
+  it("上傳失敗的項目可以關掉，不必留在畫面上", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeUploadRequest);
+    const user = userEvent.setup();
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([], [])) });
+    renderMaterials();
+
+    const section = await screen.findByRole("region", { name: "素材區" });
+    fireEvent.drop(section, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["broken"], "壞檔.jpg", { type: "image/jpeg" })],
+      },
+    });
+
+    await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(1));
+    uploadRequestAt(0).respond(500, {
+      code: "inspection_work_write_failed",
+      message_key: "errors.unexpected",
+      field_path: null,
+      params: {},
+      issues: [],
+    });
+
+    const queue = await screen.findByLabelText("上傳佇列");
+    expect(within(queue).getByText("壞檔.jpg")).toBeInTheDocument();
+    await user.click(within(queue).getByRole("button", { name: "關閉上傳項目" }));
+    await waitFor(() => expect(screen.queryByLabelText("上傳佇列")).toBeNull());
   });
 
   it("拖入完成後照片進入照片區，其他檔案進入檔案室", async () => {
@@ -1938,7 +1987,7 @@ describe("檢測對象素材區", () => {
     await waitFor(() => expect(FakeUploadRequest.all).toHaveLength(2));
     uploadRequestAt(0).respond(201, droppedPhoto);
     uploadRequestAt(1).respond(201, droppedFile);
-    await waitFor(() => expect(screen.getAllByText("上傳成功")).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByLabelText("上傳佇列")).toBeNull());
 
     expect(await screen.findByText("拖入照片")).toBeInTheDocument();
     expect(screen.queryByText("拖入檔案")).toBeNull();

@@ -1,4 +1,5 @@
 import {
+  CloseOutlined,
   DeleteOutlined,
   FileTextOutlined,
   PictureOutlined,
@@ -854,7 +855,8 @@ export function ProjectInspectionWorkMaterials({
         signal: controller.signal,
         onProgress: (percent) => updateItem(item.key, { percent }),
       });
-      updateItem(item.key, { phase: "success", percent: 100, error: null });
+      // 成功的項目直接從佇列消失，不留在畫面上佔位置。
+      setQueue((current) => current.filter((entry) => entry.key !== item.key));
       await queryClient.invalidateQueries({ queryKey });
     } catch (error) {
       updateItem(item.key, { phase: "failed", error });
@@ -934,6 +936,12 @@ export function ProjectInspectionWorkMaterials({
   function retryItem(key: string): void {
     startedRef.current.delete(key);
     updateItem(key, { phase: "waiting", percent: 0, error: null });
+  }
+
+  /** 失敗的項目可以關掉，不必重試也不能一直擋在角落。 */
+  function dismissItem(key: string): void {
+    startedRef.current.delete(key);
+    setQueue((current) => current.filter((item) => item.key !== key));
   }
 
   function handleUpdated(updated: InspectionMaterialRecord): void {
@@ -1102,10 +1110,13 @@ export function ProjectInspectionWorkMaterials({
             />
           )}
           {queue.length > 0 && (
-            <ul aria-label={t("inspectionWork.materials.queueLabel")}>
+            <ul
+              className="inspection-materials__queue"
+              aria-label={t("inspectionWork.materials.queueLabel")}
+            >
               {queue.map((item) => (
                 <li key={item.key}>
-                  <span>{item.file.name}</span>
+                  <span className="inspection-materials__queue-name">{item.file.name}</span>
                   {item.phase === "waiting" && (
                     <span>{t("inspectionWork.materials.queueWaiting")}</span>
                   )}
@@ -1114,26 +1125,27 @@ export function ProjectInspectionWorkMaterials({
                       {t("inspectionWork.materials.uploading", { value: item.percent })}
                       <Progress
                         percent={item.percent}
+                        size="small"
                         aria-label={t("inspectionWork.materials.uploading", {
                           value: item.percent,
                         })}
                       />
                     </span>
                   )}
-                  {item.phase === "success" && (
-                    <span>{t("inspectionWork.materials.queueSuccess")}</span>
-                  )}
                   {item.phase === "failed" && (
-                    <span>
-                      <Alert
-                        type="error"
-                        message={t("inspectionWork.materials.uploadFailed")}
-                        description={translateApiError(t, item.error)}
-                        showIcon
-                      />
-                      <Button onClick={() => retryItem(item.key)}>
+                    <span className="inspection-materials__queue-failed">
+                      <span>{translateApiError(t, item.error)}</span>
+                      <Button size="small" onClick={() => retryItem(item.key)}>
                         {t("inspectionWork.materials.retryUpload")}
                       </Button>
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<CloseOutlined />}
+                        aria-label={t("inspectionWork.materials.dismissUpload")}
+                        title={t("inspectionWork.materials.dismissUpload")}
+                        onClick={() => dismissItem(item.key)}
+                      />
                     </span>
                   )}
                 </li>
