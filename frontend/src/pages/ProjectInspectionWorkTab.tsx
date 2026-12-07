@@ -150,6 +150,9 @@ function stripLeadingTestId(testItemId: string, name: string): string {
 
 type Selection = { testItemId: string; target: InspectionWorkTarget };
 
+/** 右欄頁籤：素材或工具／判定／備註／期間。 */
+type SideTab = "materials" | "other";
+
 type PeriodMode = "inherit" | "custom";
 
 function byNameThenVersion(a: ProjectTool, b: ProjectTool): number {
@@ -359,6 +362,9 @@ export function ProjectInspectionWorkTab({
   const [expandedChapters, setExpandedChapters] = useState<ReadonlySet<string>>(new Set());
   const [blocked, setBlocked] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<Selection | null>(null);
+  // 右欄的兩顆頁籤：素材吃滿面板高度，工具／判定／備註／期間收在其他。
+  // 狀態放在工作台層，切換檢測對象時不會被重置回素材。
+  const [sideTab, setSideTab] = useState<SideTab>("materials");
   // 右欄容器由工作台層渲染，作業編輯器把面板內容 portal 進去，
   // 讓流程問題、工具、判定、備註、期間與素材固定在畫布右側。
   const [sideHost, setSideHost] = useState<HTMLElement | null>(null);
@@ -597,6 +603,8 @@ export function ProjectInspectionWorkTab({
                     requestSelection({ testItemId: selectedItem.test_item_id, target })
                   }
                   onBlockedChange={setBlocked}
+                  sideTab={sideTab}
+                  onSideTabChange={setSideTab}
                 />
               )}
             </div>
@@ -670,6 +678,8 @@ function WorkPane({
   toolsLoadFailed,
   onTargetChange,
   onBlockedChange,
+  sideTab,
+  onSideTabChange,
 }: {
   projectPath: string;
   item: InspectionTestItemNav;
@@ -678,6 +688,8 @@ function WorkPane({
   toolsLoadFailed: boolean;
   onTargetChange: (target: InspectionWorkTarget) => void;
   onBlockedChange: (blocked: boolean) => void;
+  sideTab: SideTab;
+  onSideTabChange: (tab: SideTab) => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -793,6 +805,8 @@ function WorkPane({
             setEditorBlocked(blocked);
             onBlockedChange(blocked);
           }}
+          sideTab={sideTab}
+          onSideTabChange={onSideTabChange}
         />
       )}
     </section>
@@ -1022,6 +1036,8 @@ function WorkEditor({
   copyTargets,
   onSaved,
   onBlockedChange,
+  sideTab,
+  onSideTabChange,
 }: {
   projectPath: string;
   work: InspectionWorkResponse;
@@ -1032,6 +1048,8 @@ function WorkEditor({
   copyTargets: InspectionWorkTarget[];
   onSaved: (work: InspectionWorkResponse) => void;
   onBlockedChange: (blocked: boolean) => void;
+  sideTab: SideTab;
+  onSideTabChange: (tab: SideTab) => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -1113,8 +1131,6 @@ function WorkEditor({
     retry: false,
   });
   const [fieldPanelOpen, setFieldPanelOpen] = useState(false);
-  // 右欄的兩顆頁籤：素材吃滿面板高度，工具／判定／備註／期間收在其他。
-  const [sideTab, setSideTab] = useState<"materials" | "other">("materials");
   const panelTriggerRef = useRef<HTMLElement | null>(null);
 
   // Reference status must reflect the latest saved text when the panel opens.
@@ -3096,7 +3112,7 @@ function WorkEditor({
                 type="button"
                 role="tab"
                 aria-selected={sideTab === "materials"}
-                onClick={() => setSideTab("materials")}
+                onClick={() => onSideTabChange("materials")}
               >
                 {t("inspectionWork.sidePanelTabMaterials")}
               </button>
@@ -3104,7 +3120,7 @@ function WorkEditor({
                 type="button"
                 role="tab"
                 aria-selected={sideTab === "other"}
-                onClick={() => setSideTab("other")}
+                onClick={() => onSideTabChange("other")}
               >
                 {t("inspectionWork.sidePanelTabOther")}
               </button>

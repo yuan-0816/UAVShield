@@ -20,3 +20,7 @@ localStorage，版面以 `--material-panel-width` 同時驅動面板欄寬與畫
 驗證：`ProjectInspectionWorkSidePanel.test.tsx`（頁籤切換、寬度拖曳、記憶、雙擊回復、覆蓋
 模式無把手）與 `ProjectInspectionWorkTab.test.tsx`（工具、判定、備註、期間改到其他頁籤後
 仍可操作）全數通過。工具列不重疊一項留給版面 e2e。
+
+後續：`ProjectInspectionWorkCompletion.test.tsx` 的開啟流程也要先切到其他頁籤才看得到判定
+條件，已在該檔的 `openWork` 補上。頁籤狀態改放在工作台層（`WorkEditor` 會依 work_id 重
+掛），切換檢測對象時停在原本的頁籤，不會跳回素材。
