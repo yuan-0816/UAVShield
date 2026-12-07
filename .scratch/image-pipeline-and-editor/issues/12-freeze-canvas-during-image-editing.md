@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] 編輯器開啟期間，每次放手仍會自動儲存編輯狀態，儲存狀態正常顯示。
 - [ ] 存檔成功後不把後端正規化後的整份流程結構套回畫布，編輯期間畫布維持凍結。
@@ -25,3 +25,5 @@
 2026-12-07：完成編輯期間凍結。編輯器開啟時存檔成功只排隊，不套用結構、不刷新工作區查詢；關閉時等待最後一次存檔，套用一次並通知外層快取一次。存檔失敗保持開啟與重試。
 
 驗證：完整序列 Vitest 766 passed（70 files）；E2E 29 passed（正式 tracer 15、bugfixes 8、viewport 6）；typecheck、build、lint 通過。已知限制：關閉時仍可能重繪一次整個畫布，單一節點更新留給 identity 工作。
+
+2026-12-07：合併並驗證（整合分支 3eb10e0；完整序列 766 passed、E2E 29 passed、typecheck/build/lint 通過）。標為 resolved。
