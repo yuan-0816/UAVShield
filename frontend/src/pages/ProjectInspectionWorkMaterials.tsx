@@ -2,7 +2,6 @@ import { FileTextOutlined, PictureOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Dropdown, Input, Modal, Progress, Radio, Tag } from "antd";
 import type { MenuProps } from "antd";
-import type { TFunction } from "i18next";
 import {
   useEffect,
   useRef,
@@ -30,7 +29,9 @@ import {
   type MaterialTrashRecord,
 } from "../api/inspectionWork";
 import { translateApiError, translateApiIssues } from "../api/messages";
+import { InspectionMaterialViewer } from "./InspectionMaterialViewer";
 import { FIGURE_MATERIAL_MIME } from "./inspectionFigureNumbers";
+import { formatMaterialSize } from "./inspectionMaterialFormat";
 
 type MaterialsProps = {
   projectPath: string;
@@ -57,18 +58,6 @@ type MaterialFilter = "all" | "used" | "unused" | "missing";
 /** Controlled low concurrency: a large selection never floods the browser. */
 const UPLOAD_CONCURRENCY = 2;
 
-function formatSize(t: TFunction, bytes: number): string {
-  if (bytes >= 1024 * 1024) {
-    return t("inspectionWork.materials.sizeMegabytes", {
-      value: (bytes / (1024 * 1024)).toFixed(1),
-    });
-  }
-  if (bytes >= 1024) {
-    return t("inspectionWork.materials.sizeKilobytes", { value: (bytes / 1024).toFixed(1) });
-  }
-  return t("inspectionWork.materials.sizeBytes", { value: bytes });
-}
-
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
@@ -93,12 +82,14 @@ function MaterialRow({
   record,
   onUpdated,
   onRemoved,
+  onView,
   copyTargets,
   onCopied,
 }: MaterialsProps & {
   record: InspectionMaterialRecord;
   onUpdated: (r: InspectionMaterialRecord) => void;
   onRemoved: () => void;
+  onView: (record: InspectionMaterialRecord) => void;
   copyTargets: InspectionWorkTarget[];
   onCopied: () => void;
 }) {
@@ -118,14 +109,6 @@ function MaterialRow({
   const [menuOpen, setMenuOpen] = useState(false);
 
   const kind: Kind = record.kind;
-  const contentUrl = inspectionMaterialContentUrl(
-    projectPath,
-    testItemId,
-    target,
-    record.material_id,
-    record.content_version ?? null,
-    "display",
-  );
   const downloadUrl = inspectionMaterialContentUrl(
     projectPath,
     testItemId,
@@ -235,11 +218,6 @@ function MaterialRow({
     setEditing(true);
   }
 
-  /** Ticket 06 replaces this with the in-app viewer; keep the browser tab until then. */
-  function viewContent(): void {
-    window.open(contentUrl, "_blank", "noopener,noreferrer");
-  }
-
   function downloadContent(): void {
     const link = document.createElement("a");
     link.href = downloadUrl;
@@ -282,7 +260,7 @@ function MaterialRow({
           label: t("inspectionWork.materials.view"),
           onClick: () => {
             setMenuOpen(false);
-            viewContent();
+            onView(record);
           },
         }
       : {
@@ -336,172 +314,183 @@ function MaterialRow({
   ];
 
   return (
-    <Dropdown
-      menu={{ items: menuItems }}
-      trigger={["contextMenu"]}
-      open={menuOpen}
-      onOpenChange={setMenuOpen}
-    >
-      <li className="inspection-material-row" tabIndex={0} onKeyDown={handleRowKeyDown}>
-        {kind === "photo" ? (
-          <span className="inspection-material-row__thumb" aria-hidden="true">
-            {record.presence === "normal" ? (
-              <img src={thumbnailUrl} alt="" draggable={false} />
-            ) : (
-              <PictureOutlined />
-            )}
-          </span>
-        ) : (
-          <span className="inspection-material-row__icon" aria-hidden="true">
-            <FileTextOutlined />
-          </span>
-        )}
-        <div className="inspection-material-row__body">
-          <div className="inspection-material-row__heading">
-            <strong className="inspection-material-row__name" title={record.display_name}>
-              {record.display_name}
-            </strong>
-            {kind === "photo" && record.used && (
-              <Tag color="success">{t("inspectionWork.materials.used")}</Tag>
-            )}
-            {record.presence !== "normal" && (
-              <Tag color={record.presence === "missing" ? "warning" : "default"}>
-                {t(
-                  record.presence === "missing"
-                    ? "inspectionWork.materials.presenceMissing"
-                    : "inspectionWork.materials.presenceMissingConfirmed",
-                )}
-              </Tag>
-            )}
-          </div>
-          <div className="inspection-material-row__meta">
-            <span>
-              {t("inspectionWork.materials.originalName", { value: record.original_filename })}
+    <>
+      <Dropdown
+        menu={{ items: menuItems }}
+        trigger={["contextMenu"]}
+        open={menuOpen}
+        onOpenChange={setMenuOpen}
+      >
+        <li
+          className={
+            kind === "photo"
+              ? "inspection-material-row inspection-material-row--photo"
+              : "inspection-material-row"
+          }
+          tabIndex={0}
+          onKeyDown={handleRowKeyDown}
+          onClick={kind === "photo" ? () => onView(record) : undefined}
+        >
+          {kind === "photo" ? (
+            <span className="inspection-material-row__thumb" aria-hidden="true">
+              {record.presence === "normal" ? (
+                <img src={thumbnailUrl} alt="" draggable={false} />
+              ) : (
+                <PictureOutlined />
+              )}
             </span>
-            <span>{formatSize(t, record.size_bytes)}</span>
-          </div>
-          <span
-            className={
-              record.description === ""
-                ? "inspection-material-row__description inspection-material-row__description--empty"
-                : "inspection-material-row__description"
-            }
-          >
-            {record.description === ""
-              ? t("inspectionWork.materials.descriptionEmpty")
-              : record.description}
-          </span>
-        </div>
-        <div className="inspection-material-row__footer">
-          {kind === "photo" && (
+          ) : (
+            <span className="inspection-material-row__icon" aria-hidden="true">
+              <FileTextOutlined />
+            </span>
+          )}
+          <div className="inspection-material-row__body">
+            <div className="inspection-material-row__heading">
+              <strong className="inspection-material-row__name" title={record.display_name}>
+                {record.display_name}
+              </strong>
+              {kind === "photo" && record.used && (
+                <Tag color="success">{t("inspectionWork.materials.used")}</Tag>
+              )}
+              {record.presence !== "normal" && (
+                <Tag color={record.presence === "missing" ? "warning" : "default"}>
+                  {t(
+                    record.presence === "missing"
+                      ? "inspectionWork.materials.presenceMissing"
+                      : "inspectionWork.materials.presenceMissingConfirmed",
+                  )}
+                </Tag>
+              )}
+            </div>
+            <div className="inspection-material-row__meta">
+              <span>
+                {t("inspectionWork.materials.originalName", { value: record.original_filename })}
+              </span>
+              <span>{formatMaterialSize(t, record.size_bytes)}</span>
+            </div>
             <span
-              className="inspection-material-drag"
-              draggable
-              aria-label={t("inspectionWork.materials.dragToFigure")}
-              title={t("inspectionWork.materials.dragToFigure")}
-              onDragStart={(event) => {
-                event.dataTransfer.setData(FIGURE_MATERIAL_MIME, record.material_id);
-                event.dataTransfer.effectAllowed = "copy";
-              }}
-            />
-          )}
-          {confirmFailure !== null && (
-            <Alert
-              type="error"
-              message={t("inspectionWork.materials.confirmMissingFailed")}
-              description={confirmFailure}
-              showIcon
-            />
-          )}
-          {deleteFailure !== null && (
-            <Alert
-              type="error"
-              message={t("inspectionWork.materials.deleteFailed")}
-              description={
-                <>
-                  <span>{translateApiError(t, deleteFailure)}</span>
-                  {translateApiIssues(t, deleteFailure).map((line) => (
-                    <span key={line}>{line}</span>
-                  ))}
-                </>
+              className={
+                record.description === ""
+                  ? "inspection-material-row__description inspection-material-row__description--empty"
+                  : "inspection-material-row__description"
               }
+            >
+              {record.description === ""
+                ? t("inspectionWork.materials.descriptionEmpty")
+                : record.description}
+            </span>
+          </div>
+          <div className="inspection-material-row__footer">
+            {kind === "photo" && (
+              <span
+                className="inspection-material-drag"
+                draggable
+                aria-label={t("inspectionWork.materials.dragToFigure")}
+                title={t("inspectionWork.materials.dragToFigure")}
+                onDragStart={(event) => {
+                  event.dataTransfer.setData(FIGURE_MATERIAL_MIME, record.material_id);
+                  event.dataTransfer.effectAllowed = "copy";
+                }}
+              />
+            )}
+            {confirmFailure !== null && (
+              <Alert
+                type="error"
+                message={t("inspectionWork.materials.confirmMissingFailed")}
+                description={confirmFailure}
+                showIcon
+              />
+            )}
+            {deleteFailure !== null && (
+              <Alert
+                type="error"
+                message={t("inspectionWork.materials.deleteFailed")}
+                description={
+                  <>
+                    <span>{translateApiError(t, deleteFailure)}</span>
+                    {translateApiIssues(t, deleteFailure).map((line) => (
+                      <span key={line}>{line}</span>
+                    ))}
+                  </>
+                }
+                showIcon
+              />
+            )}
+          </div>
+        </li>
+      </Dropdown>
+      {editing && (
+        <Modal
+          open
+          title={t("inspectionWork.materials.editDescription")}
+          okText={t("inspectionWork.materials.saveDescription")}
+          cancelText={t("inspectionWork.materials.cancelEdit")}
+          okButtonProps={{ autoInsertSpace: false }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          confirmLoading={saving}
+          onOk={() => void saveDescription()}
+          onCancel={() => {
+            setEditing(false);
+            setFailure(null);
+          }}
+        >
+          <Input.TextArea
+            value={draft}
+            rows={3}
+            aria-label={t("inspectionWork.materials.descriptionLabel")}
+            placeholder={t("inspectionWork.materials.descriptionPlaceholder")}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          {failure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.descriptionSaveFailed")}
+              description={failure}
               showIcon
             />
           )}
-        </div>
-        {editing && (
-          <Modal
-            open
-            title={t("inspectionWork.materials.editDescription")}
-            okText={t("inspectionWork.materials.saveDescription")}
-            cancelText={t("inspectionWork.materials.cancelEdit")}
-            okButtonProps={{ autoInsertSpace: false }}
-            cancelButtonProps={{ autoInsertSpace: false }}
-            confirmLoading={saving}
-            onOk={() => void saveDescription()}
-            onCancel={() => {
-              setEditing(false);
-              setFailure(null);
-            }}
-          >
-            <Input.TextArea
-              value={draft}
-              rows={3}
-              aria-label={t("inspectionWork.materials.descriptionLabel")}
-              placeholder={t("inspectionWork.materials.descriptionPlaceholder")}
-              onChange={(event) => setDraft(event.target.value)}
+        </Modal>
+      )}
+      {copyOpen && (
+        <Modal
+          open
+          title={t("inspectionWork.materials.copyTitle")}
+          okText={t("inspectionWork.materials.copyConfirm")}
+          cancelText={t("inspectionWork.materials.copyCancel")}
+          okButtonProps={{ autoInsertSpace: false, disabled: copyDestination === null }}
+          cancelButtonProps={{ autoInsertSpace: false }}
+          confirmLoading={copying}
+          onOk={() => void copyToTarget()}
+          onCancel={() => {
+            setCopyOpen(false);
+            setCopyFailure(null);
+          }}
+        >
+          <p>{t("inspectionWork.materials.copyHint")}</p>
+          {copyTargets.length === 0 ? (
+            <p>{t("inspectionWork.materials.copyNoTargets")}</p>
+          ) : (
+            <Radio.Group
+              value={copyDestination}
+              onChange={(event) => setCopyDestination(event.target.value as InspectionWorkTarget)}
+              options={copyTargets.map((item) => ({
+                value: item,
+                label: t(`inspectionWork.targets.${item}`),
+              }))}
+              aria-label={t("inspectionWork.materials.copyTargetLabel")}
             />
-            {failure !== null && (
-              <Alert
-                type="error"
-                message={t("inspectionWork.materials.descriptionSaveFailed")}
-                description={failure}
-                showIcon
-              />
-            )}
-          </Modal>
-        )}
-        {copyOpen && (
-          <Modal
-            open
-            title={t("inspectionWork.materials.copyTitle")}
-            okText={t("inspectionWork.materials.copyConfirm")}
-            cancelText={t("inspectionWork.materials.copyCancel")}
-            okButtonProps={{ autoInsertSpace: false, disabled: copyDestination === null }}
-            cancelButtonProps={{ autoInsertSpace: false }}
-            confirmLoading={copying}
-            onOk={() => void copyToTarget()}
-            onCancel={() => {
-              setCopyOpen(false);
-              setCopyFailure(null);
-            }}
-          >
-            <p>{t("inspectionWork.materials.copyHint")}</p>
-            {copyTargets.length === 0 ? (
-              <p>{t("inspectionWork.materials.copyNoTargets")}</p>
-            ) : (
-              <Radio.Group
-                value={copyDestination}
-                onChange={(event) => setCopyDestination(event.target.value as InspectionWorkTarget)}
-                options={copyTargets.map((item) => ({
-                  value: item,
-                  label: t(`inspectionWork.targets.${item}`),
-                }))}
-                aria-label={t("inspectionWork.materials.copyTargetLabel")}
-              />
-            )}
-            {copyFailure !== null && (
-              <Alert
-                type="error"
-                message={t("inspectionWork.materials.copyFailed")}
-                description={translateApiError(t, copyFailure)}
-                showIcon
-              />
-            )}
-          </Modal>
-        )}
-      </li>
-    </Dropdown>
+          )}
+          {copyFailure !== null && (
+            <Alert
+              type="error"
+              message={t("inspectionWork.materials.copyFailed")}
+              description={translateApiError(t, copyFailure)}
+              showIcon
+            />
+          )}
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -603,7 +592,7 @@ function TrashRow({
           <span>
             {t("inspectionWork.materials.originalName", { value: record.original_filename })}
           </span>
-          <span>{formatSize(t, record.size_bytes)}</span>
+          <span>{formatMaterialSize(t, record.size_bytes)}</span>
           <span>{t("inspectionWork.materials.deletedAt", { value: record.deleted_at })}</span>
         </div>
       </div>
@@ -676,6 +665,7 @@ export function ProjectInspectionWorkMaterials({
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [materialFilter, setMaterialFilter] = useState<MaterialFilter>("all");
   const [category, setCategory] = useState<Category>("photos");
+  const [viewedMaterialId, setViewedMaterialId] = useState<string | null>(null);
   const abortRef = useRef<AbortController>(new AbortController());
   const startedRef = useRef<Set<string>>(new Set());
   const counterRef = useRef(0);
@@ -704,6 +694,7 @@ export function ProjectInspectionWorkMaterials({
     setScanError(null);
     setRefreshing(false);
     setMaterialFilter("all");
+    setViewedMaterialId(null);
   }
 
   /** One scan per opened material area; the plain list read follows it. */
@@ -827,6 +818,15 @@ export function ProjectInspectionWorkMaterials({
     void queryClient.invalidateQueries({ queryKey });
   }
 
+  /** Walk the viewer through the filtered photo list without wrapping. */
+  function stepViewed(delta: -1 | 1): void {
+    if (viewedIndex < 0) return;
+    const next = photos[viewedIndex + delta];
+    if (next !== undefined) {
+      setViewedMaterialId(next.material_id);
+    }
+  }
+
   const allPhotos = materialsQuery.data?.photos ?? [];
   const allFiles = materialsQuery.data?.files ?? [];
   // Photos only: usage filters follow the row badge, and 缺檔 covers both
@@ -838,6 +838,11 @@ export function ProjectInspectionWorkMaterials({
     return true;
   });
   const files = allFiles;
+  const viewedIndex =
+    viewedMaterialId === null
+      ? -1
+      : photos.findIndex((record) => record.material_id === viewedMaterialId);
+  const viewedRecord = viewedIndex >= 0 ? (photos[viewedIndex] ?? null) : null;
   const photosEmptyKey =
     allPhotos.length === 0
       ? "inspectionWork.materials.photosEmpty"
@@ -992,6 +997,7 @@ export function ProjectInspectionWorkMaterials({
                     record={record}
                     onUpdated={handleUpdated}
                     onRemoved={handleRemoved}
+                    onView={(viewed) => setViewedMaterialId(viewed.material_id)}
                     copyTargets={copyTargets}
                     onCopied={handleCopied}
                   />
@@ -1041,6 +1047,20 @@ export function ProjectInspectionWorkMaterials({
           )}
         </div>
       </div>
+      {viewedRecord !== null && (
+        <InspectionMaterialViewer
+          key={viewedRecord.material_id}
+          projectPath={projectPath}
+          testItemId={testItemId}
+          target={target}
+          record={viewedRecord}
+          position={viewedIndex + 1}
+          total={photos.length}
+          onPrevious={() => stepViewed(-1)}
+          onNext={() => stepViewed(1)}
+          onClose={() => setViewedMaterialId(null)}
+        />
+      )}
     </section>
   );
 }
