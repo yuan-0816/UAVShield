@@ -264,6 +264,7 @@ test("寬版三欄拖曳期間面板逐幀跟隨指標，放開後保存寬度�
 
   const layout = page.locator(".workbench-layout-a");
   await expect(layout).toHaveCSS("--material-panel-width", "360px");
+  const canvasBeforeDrag = await page.locator(".inspection-canvas-shell").boundingBox();
 
   const measurement = await dragPanelAndMeasure(page);
   expect(measurement.p95Gap, "拖曳期間面板左緣相對指標的 p95 落差").toBeLessThanOrEqual(16);
@@ -273,6 +274,11 @@ test("寬版三欄拖曳期間面板逐幀跟隨指標，放開後保存寬度�
   const committed = await panelBox(page);
   expect(committed?.width ?? 0).toBeGreaterThanOrEqual(538);
   expect(committed?.width ?? 0).toBeLessThanOrEqual(542);
+  // 寬版三欄：面板變寬時中央畫布欄同步縮窄。
+  const canvasAfterDrag = await page.locator(".inspection-canvas-shell").boundingBox();
+  const canvasShrink = (canvasBeforeDrag?.width ?? 0) - (canvasAfterDrag?.width ?? 0);
+  expect(canvasShrink, "寬版中央畫布隨面板變寬而縮窄").toBeGreaterThanOrEqual(176);
+  expect(canvasShrink, "寬版中央畫布隨面板變寬而縮窄").toBeLessThanOrEqual(184);
   await expect(layout).toHaveCSS(
     "--material-panel-width",
     `${Math.round(committed?.width ?? 0)}px`,
