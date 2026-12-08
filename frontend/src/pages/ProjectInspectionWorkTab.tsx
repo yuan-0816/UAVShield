@@ -126,8 +126,12 @@ import {
 import { collectFlowProblems } from "./inspectionFlowProblems";
 import {
   composeInspectionWorkProblems,
+  fieldNavigationScope,
   hasCanvasTarget,
+  workProblemTarget,
+  type FieldNavigationScope,
   type InspectionWorkProblem,
+  type WorkProblemTarget,
 } from "./inspectionWorkProblems";
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
@@ -1045,6 +1049,75 @@ function NoteInput({
   );
 }
 
+/** One pending problem navigation; `token` retriggers an equal request. */
+type WorkProblemNavigationRequest = {
+  target: WorkProblemTarget;
+  token: number;
+};
+
+/** The field value input carrying this exact definition scope (ticket 03).
+
+  The same field id may exist as a common and a scenario definition, so the
+  scope marker decides which row is the fix target. The lookup never reads the
+  visible label.
+*/
+function findFieldValueInput(
+  fieldId: string,
+  scope: Exclude<FieldNavigationScope, null>,
+): HTMLElement | null {
+  const inputs = document.querySelectorAll<HTMLElement>("input[data-field-id]");
+  for (const input of inputs) {
+    if (input.dataset.fieldId !== fieldId) {
+      continue;
+    }
+    if (scope.kind === "common") {
+      if (input.dataset.fieldScope === "common") {
+        return input;
+      }
+      continue;
+    }
+    if (input.dataset.fieldScope === "scenario" && input.dataset.scenarioId === scope.scenarioId) {
+      return input;
+    }
+  }
+  return null;
+}
+
+/** The editable control inside the stable section marker (ticket 03).
+
+  Tools focus their state radio, judgment the first enabled criterion (or the
+  not-applicable choice when there is none), and period either the visible
+  start date of an invalid custom period or the custom-period checkbox.
+*/
+function sectionFocusControl(
+  section: HTMLElement,
+  target: Extract<WorkProblemTarget, { kind: "section" }>,
+): HTMLElement | null {
+  if (target.section === "tools") {
+    const group = section.querySelector<HTMLElement>('[data-section-control="tools"]');
+    return group?.querySelector<HTMLElement>('input[type="radio"]:not([disabled])') ?? null;
+  }
+  if (target.section === "judgment") {
+    const group = section.querySelector<HTMLElement>('[data-section-control="judgment"]');
+    const criterion = group?.querySelector<HTMLElement>('input[type="checkbox"]:not([disabled])');
+    if (criterion !== null && criterion !== undefined) {
+      return criterion;
+    }
+    return section.querySelector<HTMLElement>(
+      '[data-section-control="judgment-na"] input, input[data-section-control="judgment-na"]',
+    );
+  }
+  if (target.problemType === "period_invalid") {
+    const start = section.querySelector<HTMLElement>('[data-field-path="period.start"] input');
+    if (start !== null) {
+      return start;
+    }
+  }
+  return section.querySelector<HTMLElement>(
+    '[data-section-control="period-custom"] input, input[data-section-control="period-custom"]',
+  );
+}
+
 function WorkEditor({
   projectPath,
   work,
@@ -1097,10 +1170,14 @@ function WorkEditor({
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
   const [workProblemsExpanded, setWorkProblemsExpanded] = useState(false);
   const [locateRequest, setLocateRequest] = useState<WorkProblemLocateRequest | null>(null);
+  const [problemNavigation, setProblemNavigation] = useState<WorkProblemNavigationRequest | null>(
+    null,
+  );
   /** Every gap the last completion attempt reported (ticket 22). */
   const [completionProblems, setCompletionProblems] = useState<CompletionProblem[]>([]);
   const [completionBusy, setCompletionBusy] = useState(false);
   const locateTokenRef = useRef(0);
+  const problemNavigationTokenRef = useRef(0);
   const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
@@ -1159,6 +1236,48 @@ function WorkEditor({
       queryKey: ["inspection-fields", projectPath, work.test_item_id, work.target],
     });
   }, [sideTab, projectPath, work.test_item_id, work.target, queryClient]);
+
+  // 問題導向（票 03）在頁籤狀態提交、目標面板可見且欄位資料就緒後才捲動與
+  // 聚焦；在 hidden tabpanel 內聚焦會靜默失敗。Ant Design Popover 關閉時會
+  // 把焦點還給觸發按鈕，因此在關閉動畫後再套用一次焦點，確保修正位置留著
+  // 焦點。同一個問題重複點擊時 token 讓請求再次成立。
+  useEffect(() => {
+    if (problemNavigation === null) {
+      return;
+    }
+    const { target } = problemNavigation;
+    function revealTarget(): void {
+      if (target.kind === "field") {
+        if (sideTab !== "fields") {
+          return;
+        }
+        const scope = fieldNavigationScope(fieldsQuery.data, target.fieldId, target.scenarioId);
+        if (scope === null) {
+          return;
+        }
+        const control = findFieldValueInput(target.fieldId, scope);
+        if (control === null) {
+          return;
+        }
+        control.scrollIntoView?.({ block: "center" });
+        control.focus();
+        return;
+      }
+      if (target.kind !== "section" || sideTab !== "other") {
+        return;
+      }
+      const section = document.querySelector<HTMLElement>(`[data-section="${target.section}"]`);
+      if (section === null) {
+        return;
+      }
+      section.scrollIntoView?.({ block: "center" });
+      sectionFocusControl(section, target)?.focus();
+    }
+    revealTarget();
+    // The popover's leave motion and focus restore can land after this commit.
+    const timer = window.setTimeout(revealTarget, 250);
+    return () => window.clearTimeout(timer);
+  }, [problemNavigation, sideTab, fieldsQuery.data]);
 
   const workStructure = normalizeWorkStructure(work);
   // Live flow problems drive the canvas marks and are recomputed from the
@@ -1700,13 +1819,28 @@ function WorkEditor({
     }
   }
 
-  /** Pan, zoom and select the canvas elements of one clicked problem. */
+  /** Pan, zoom and select the canvas elements of one clicked problem.
+
+    Canvas, figure and scenario problems keep the existing canvas locate path.
+    Fields switch to the fields tab and tools/judgment/period to their section
+    in the other tab; the focus effect runs after that tab state commits.
+  */
   function locateWorkProblem(entry: InspectionWorkProblem): void {
-    if (!hasCanvasTarget(structureRef.current, entry.problem)) {
+    const target = workProblemTarget(entry.problem);
+    if (target.kind === "canvas") {
+      if (!hasCanvasTarget(structureRef.current, entry.problem)) {
+        return;
+      }
+      locateTokenRef.current += 1;
+      setLocateRequest({ problem: entry.problem, token: locateTokenRef.current });
       return;
     }
-    locateTokenRef.current += 1;
-    setLocateRequest({ problem: entry.problem, token: locateTokenRef.current });
+    if (target.kind === "none") {
+      return;
+    }
+    problemNavigationTokenRef.current += 1;
+    setProblemNavigation({ target, token: problemNavigationTokenRef.current });
+    onSideTabChange(target.kind === "field" ? "fields" : "other");
   }
 
   function lifecycleCommand(
@@ -3160,9 +3294,18 @@ function WorkEditor({
               aria-labelledby={sideTabId("other")}
               hidden={sideTab !== "other"}
             >
-              <section aria-label={t("inspectionWork.tools.areaLabel")}>
+              <section
+                id="inspection-work-tools"
+                data-section="tools"
+                aria-label={t("inspectionWork.tools.areaLabel")}
+              >
                 <h4>{t("inspectionWork.tools.title")}</h4>
-                <div role="group" aria-label={t("inspectionWork.tools.stateLabel")}>
+                <div
+                  id="inspection-work-tools-control"
+                  data-section-control="tools"
+                  role="group"
+                  aria-label={t("inspectionWork.tools.stateLabel")}
+                >
                   <Radio.Group
                     name="work-tools-state"
                     value={toolsState}
@@ -3203,18 +3346,27 @@ function WorkEditor({
                 {toolsState === "na" && <p>{t("inspectionWork.tools.naHint")}</p>}
                 {toolsState === "unconfirmed" && <p>{t("inspectionWork.tools.unconfirmedHint")}</p>}
               </section>
-              <section aria-label={t("inspectionWork.judgment.areaLabel")}>
+              <section
+                id="inspection-work-judgment"
+                data-section="judgment"
+                aria-label={t("inspectionWork.judgment.areaLabel")}
+              >
                 <h4>{t("inspectionWork.judgment.title")}</h4>
                 <div>
                   <Checkbox
                     checked={judgment.notApplicable}
                     disabled={locked}
+                    data-section-control="judgment-na"
                     onChange={(event) => handleNotApplicableToggle(event.target.checked)}
                   >
                     {t("inspectionWork.judgment.notApplicable")}
                   </Checkbox>
                 </div>
-                <div role="group" aria-label={t("inspectionWork.judgment.conditionsLabel")}>
+                <div
+                  data-section-control="judgment"
+                  role="group"
+                  aria-label={t("inspectionWork.judgment.conditionsLabel")}
+                >
                   {criteria.length === 0 ? (
                     <p>{t("inspectionWork.judgment.noCriteria")}</p>
                   ) : (
@@ -3264,10 +3416,11 @@ function WorkEditor({
                   />
                 </label>
               </div>
-              <div data-field-path="period">
+              <div id="inspection-work-period" data-section="period" data-field-path="period">
                 <h4>{t("inspectionPeriod.workTitle")}</h4>
                 <Checkbox
                   checked={mode === "custom"}
+                  data-section-control="period-custom"
                   onChange={(event) =>
                     applyPeriod({
                       mode: event.target.checked ? "custom" : "inherit",

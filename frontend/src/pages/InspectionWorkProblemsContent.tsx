@@ -2,15 +2,16 @@ import { useTranslation } from "react-i18next";
 
 import type { WorkStructure } from "./inspectionCanvasLayout";
 import type { InspectionWorkProblem } from "./inspectionWorkProblems";
-import { hasCanvasTarget } from "./inspectionWorkProblems";
+import { hasWorkProblemTarget } from "./inspectionWorkProblems";
 
 /** Every 檢測作業問題 shown inside the toolbar popover (tickets 02, 03).
 
   The list mixes live flow problems with the gaps of the last completion
   attempt; each identity appears once. Every item keeps its readable reason
-  plus scenario context. An item whose canvas element exists locates it and the
-  toolbar closes the popover afterwards; work-level and unresolved items stay
-  readable until the other-tab navigation of ticket 03 gives them a target.
+  plus scenario context. Canvas problems locate their element, field problems
+  move to the fields tab and tools/judgment/period gaps to their section in
+  the other tab; the toolbar closes the popover after any successful
+  navigation. Problems without a fix location stay readable but static.
   `listMaxHeight` clamps long lists to a share of the canvas height so the
   popover never runs into the header.
 */
@@ -61,7 +62,7 @@ export function InspectionWorkProblemsContent({
               const where = contextLabel(entry);
               return (
                 <li key={entry.id}>
-                  {hasCanvasTarget(structure, entry.problem) ? (
+                  {hasWorkProblemTarget(structure, entry.problem) ? (
                     <button
                       type="button"
                       className="inspection-flow-problems__item"
