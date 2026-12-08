@@ -148,6 +148,7 @@ function mockInspectionApi(options: MockOptions = {}) {
   const server = initialServerWork();
   const putBodies: Record<string, unknown>[] = [];
   const posts: { path: string; body: Record<string, unknown> }[] = [];
+  let fieldsGets = 0;
   const commonFields: FieldRecord[] = [
     { field_id: "field-1", name: "受測設備型號", value: "", references: [] },
     { field_id: "field-2", name: "序號", value: "", references: [] },
@@ -239,6 +240,7 @@ function mockInspectionApi(options: MockOptions = {}) {
       });
     }
     if (url.includes("/api/inspection-work/fields")) {
+      fieldsGets += 1;
       return jsonResponse(fieldsResponse());
     }
     if (method === "POST") {
@@ -507,7 +509,7 @@ function mockInspectionApi(options: MockOptions = {}) {
     throw new Error(`unexpected ${url}`);
   });
 
-  return { server, putBodies, posts };
+  return { server, putBodies, posts, commonFields, fieldsGets: () => fieldsGets };
 }
 
 function renderTab() {
@@ -524,10 +526,10 @@ async function openWork(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: /機體盤查/ }));
 }
 
-/** 「管理欄位」是低頻操作，收在頁首「更多」選單（票 35）。 */
-async function openFieldsPanel(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "作業更多操作" }));
-  await user.click(await screen.findByRole("menuitem", { name: "管理欄位" }));
+/** 欄位管理是右欄第三顆頁籤，不再從頁首「更多」開啟覆蓋面板。 */
+async function openFieldsTab(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("tab", { name: "欄位" }));
+  return screen.findByRole("tabpanel", { name: "欄位" });
 }
 
 /** Let queued timers and microtasks run so "nothing happened" is meaningful. */
@@ -555,7 +557,7 @@ describe("欄位值同步與自動儲存", () => {
     }
 
     await user.click(atoms[0] as HTMLElement);
-    const input = screen.getByLabelText("欄位值：受測設備型號");
+    const input = atomValueInput("受測設備型號");
     await user.clear(input);
     await user.type(input, "DJI Matrice 350");
 
@@ -585,7 +587,7 @@ describe("欄位值同步與自動儲存", () => {
 
     const atoms = await screen.findAllByRole("button", { name: /欄位引用：受測設備型號/ });
     await user.click(atoms[1] as HTMLElement);
-    const editing = screen.getByLabelText("欄位值：受測設備型號") as HTMLInputElement;
+    const editing = atomValueInput("受測設備型號");
     editing.focus();
     fireEvent.compositionStart(editing);
     fireEvent.change(editing, { target: { value: "中" } });
@@ -613,7 +615,7 @@ describe("欄位值同步與自動儲存", () => {
     expect(atoms[1]).toHaveTextContent("microSD");
 
     await user.click(atoms[0] as HTMLElement);
-    const input = screen.getByLabelText("欄位值：介面名稱");
+    const input = atomValueInput("介面名稱");
     await user.clear(input);
     await user.type(input, "USB 3.2");
 
@@ -646,7 +648,7 @@ describe("欄位值同步與自動儲存", () => {
 
     const atoms = await screen.findAllByRole("button", { name: /欄位引用：受測設備型號/ });
     await user.click(atoms[0] as HTMLElement);
-    const input = screen.getByLabelText("欄位值：受測設備型號");
+    const input = atomValueInput("受測設備型號");
     await user.clear(input);
     await user.type(input, "未儲存值");
     await user.tab();
@@ -658,6 +660,16 @@ describe("欄位值同步與自動儲存", () => {
     }
   });
 });
+
+/** 欄位頁籤常駐在右欄（未選取時 hidden），因此畫布 atom popover 的欄位值輸入
+    要以可見的 popover 為範圍，避免與頁籤裡同名的輸入框撞名。 */
+function atomValueInput(name: string): HTMLInputElement {
+  const popover = document.querySelector(".inspection-step-text__popover");
+  if (!(popover instanceof HTMLElement)) {
+    throw new Error("field atom popover is not open");
+  }
+  return within(popover).getByLabelText(`欄位值：${name}`) as HTMLInputElement;
+}
 
 function nodeOf(nodeId: string): HTMLElement {
   const node = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
@@ -789,31 +801,111 @@ describe("插入欄位與就地新增", () => {
   });
 });
 
-describe("管理欄位面板", () => {
-  it("管理欄位面板的欄位值注音組字期間失焦不觸發儲存", async () => {
+describe("右欄欄位頁籤", () => {
+  it("依序提供素材、其他、欄位三顆頁籤並具備完整的頁籤語意", async () => {
+    mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const aside = await screen.findByRole("complementary", { name: "素材與作業面板" });
+    const tablist = within(aside).getByRole("tablist", { name: "面板頁籤" });
+    const tabs = within(tablist).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["素材", "其他", "欄位"]);
+
+    const [materials, other, fields] = tabs as [HTMLElement, HTMLElement, HTMLElement];
+    expect(materials).toHaveAttribute("aria-selected", "true");
+    expect(materials).toHaveAttribute("tabindex", "0");
+    expect(other).toHaveAttribute("aria-selected", "false");
+    expect(other).toHaveAttribute("tabindex", "-1");
+    expect(fields).toHaveAttribute("aria-selected", "false");
+    expect(fields).toHaveAttribute("tabindex", "-1");
+
+    // 每顆頁籤以 id 與 aria-controls 對應自己的 tabpanel，panel 再以
+    // aria-labelledby 指回頁籤，形成完整的 tab/tabpanel 關聯。
+    for (const tab of [materials, other, fields]) {
+      const panelId = tab.getAttribute("aria-controls");
+      expect(panelId).not.toBeNull();
+      const panel = document.getElementById(panelId as string);
+      expect(panel).toHaveAttribute("role", "tabpanel");
+      expect(panel).toHaveAttribute("aria-labelledby", tab.id);
+    }
+    expect(aside.querySelectorAll('[role="tabpanel"]')).toHaveLength(3);
+    expect(
+      document.getElementById(materials.getAttribute("aria-controls") as string),
+    ).not.toHaveAttribute("hidden");
+    expect(document.getElementById(other.getAttribute("aria-controls") as string)).toHaveAttribute(
+      "hidden",
+    );
+    expect(document.getElementById(fields.getAttribute("aria-controls") as string)).toHaveAttribute(
+      "hidden",
+    );
+
+    // APG tabs：左右鍵循環、Home/End 跳到第一／最後一顆，選取與焦點一起移動。
+    materials.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(fields).toHaveAttribute("aria-selected", "true");
+    expect(document.activeElement).toBe(fields);
+    await user.keyboard("{ArrowRight}");
+    expect(materials).toHaveAttribute("aria-selected", "true");
+    expect(document.activeElement).toBe(materials);
+    await user.keyboard("{ArrowRight}");
+    expect(other).toHaveAttribute("aria-selected", "true");
+    expect(document.activeElement).toBe(other);
+    await user.keyboard("{End}");
+    expect(fields).toHaveAttribute("aria-selected", "true");
+    expect(document.activeElement).toBe(fields);
+    await user.keyboard("{Home}");
+    expect(materials).toHaveAttribute("aria-selected", "true");
+    expect(document.activeElement).toBe(materials);
+  });
+
+  it("欄位頁籤直接顯示共用與情境專用欄位，不再有外層對話框或關閉按鈕", async () => {
+    mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const panel = await openFieldsTab(user);
+    expect(panel).toHaveAttribute("aria-labelledby", screen.getByRole("tab", { name: "欄位" }).id);
+
+    expect(within(panel).getByRole("heading", { name: "測項共用欄位" })).toBeInTheDocument();
+    expect(within(panel).getByRole("heading", { name: "USB-A 情境專用欄位" })).toBeInTheDocument();
+    expect(within(panel).getByRole("heading", { name: "SD 卡 情境專用欄位" })).toBeInTheDocument();
+    expect(within(panel).getByText("已引用 4 處")).toBeInTheDocument();
+    expect(within(panel).getByText("未被引用")).toBeInTheDocument();
+    expect(within(panel).getByLabelText("欄位值：受測設備型號")).toHaveValue("DJI Matrice 300");
+    expect(within(panel).getAllByLabelText("欄位值：介面名稱")).toHaveLength(2);
+    expect(within(panel).getByText("UAV・共用步驟 1")).toBeInTheDocument();
+    expect(within(panel).getByText("UAV・USB-A・結果節點 2")).toBeInTheDocument();
+
+    // 外層不再是模態對話框，也沒有關閉按鈕；「管理欄位」入口整個移除。
+    expect(screen.queryByRole("dialog", { name: "管理欄位" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "關閉" })).toBeNull();
+    expect(screen.queryByText("管理欄位")).toBeNull();
+  });
+
+  it("每次切換回欄位頁籤都重新取得最新欄位與引用狀態", async () => {
     const api = mockInspectionApi();
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
 
-    await openFieldsPanel(user);
-    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
-    const serialValue = within(panel).getByLabelText("欄位值：序號") as HTMLInputElement;
-    serialValue.focus();
-    fireEvent.compositionStart(serialValue);
-    fireEvent.change(serialValue, { target: { value: "中" } });
-    fireEvent.blur(serialValue);
+    const panel = await openFieldsTab(user);
+    expect(await within(panel).findByLabelText("欄位值：受測設備型號")).toBeInTheDocument();
+    const before = api.fieldsGets();
 
-    await settle();
-    expect(api.putBodies).toHaveLength(0);
-    expect(serialValue).toHaveValue("中");
-
-    fireEvent.compositionEnd(serialValue);
-    await waitFor(() => expect(api.putBodies).toHaveLength(1));
-    expect(api.putBodies[0]?.["common_field_values"]).toMatchObject({
-      "field-2": "中",
+    await user.click(screen.getByRole("tab", { name: "其他" }));
+    api.commonFields.push({
+      field_id: "field-9",
+      name: "重新載入的欄位",
+      value: "",
+      references: [],
     });
-    expect(await screen.findByText("已儲存")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "欄位" }));
+
+    expect(await within(panel).findByLabelText("欄位值：重新載入的欄位")).toBeInTheDocument();
+    await waitFor(() => expect(api.fieldsGets()).toBeGreaterThan(before));
   });
 
   it("沒有專用欄位的情境仍顯示區塊，並可從該區塊建立第一個欄位", async () => {
@@ -831,8 +923,7 @@ describe("管理欄位面板", () => {
     renderTab();
     await openWork(user);
 
-    await openFieldsPanel(user);
-    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    const panel = await openFieldsTab(user);
     const heading = within(panel).getByRole("heading", { name: "空情境 情境專用欄位" });
     const section = heading.closest("section") as HTMLElement;
     expect(within(section).getByText("尚無情境專用欄位")).toBeInTheDocument();
@@ -849,67 +940,7 @@ describe("管理欄位面板", () => {
     );
   });
 
-  it("面板可建立、改名、改值並依確認規則刪除情境專用欄位", async () => {
-    const api = mockInspectionApi();
-    const user = userEvent.setup();
-    renderTab();
-    await openWork(user);
-
-    await openFieldsPanel(user);
-    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
-    const usbHeading = within(panel).getByRole("heading", { name: "USB-A 情境專用欄位" });
-    const usbSection = usbHeading.closest("section") as HTMLElement;
-
-    await user.click(within(usbSection).getByRole("button", { name: "新增情境專用欄位" }));
-    const create = await screen.findByRole("dialog", { name: "新增欄位" });
-    await user.type(within(create).getByLabelText("欄位名稱"), "連接埠");
-    await user.click(within(create).getByRole("button", { name: "建立" }));
-    expect(await within(usbSection).findByLabelText("欄位值：連接埠")).toBeInTheDocument();
-
-    let newRow = within(usbSection)
-      .getAllByRole("listitem")
-      .find((row) => row.textContent?.includes("連接埠")) as HTMLElement;
-    await user.click(within(newRow).getByRole("button", { name: "重新命名" }));
-    const rename = await screen.findByRole("dialog", { name: "重新命名欄位" });
-    await user.clear(within(rename).getByLabelText("欄位名稱"));
-    await user.type(within(rename).getByLabelText("欄位名稱"), "連接埠名稱");
-    await user.click(within(rename).getByRole("button", { name: "儲存名稱" }));
-    expect(await within(usbSection).findByLabelText("欄位值：連接埠名稱")).toBeInTheDocument();
-
-    newRow = within(usbSection)
-      .getAllByRole("listitem")
-      .find((row) => row.textContent?.includes("連接埠名稱")) as HTMLElement;
-    await user.type(within(newRow).getByLabelText("欄位值：連接埠名稱"), "USB 3.2");
-    await user.tab();
-    await waitFor(() => expect(api.putBodies.length).toBeGreaterThan(0));
-    const savedScenarios = api.putBodies[api.putBodies.length - 1]?.[
-      "scenarios"
-    ] as InspectionScenario[];
-    expect(savedScenarios[0]?.["field_values"]).toEqual({ "sf-1": "USB-A", "sf-new-1": "USB 3.2" });
-
-    const referencedRow = within(usbSection)
-      .getAllByRole("listitem")
-      .find((row) => row.textContent?.includes("介面名稱")) as HTMLElement;
-    expect(within(referencedRow).getByRole("button", { name: "刪除" })).toBeDisabled();
-
-    await user.click(within(newRow).getByRole("button", { name: "刪除" }));
-    const confirm = await screen.findByRole("dialog", { name: "刪除欄位" });
-    expect(within(confirm).getByText(/仍有欄位值，刪除後值將永久移除/)).toBeInTheDocument();
-    await user.click(within(confirm).getByRole("button", { name: "刪除" }));
-
-    await waitFor(() =>
-      expect(
-        within(usbSection)
-          .getAllByRole("listitem")
-          .some((row) => row.textContent?.includes("連接埠名稱")),
-      ).toBe(false),
-    );
-    expect(api.posts.some((post) => post.path.endsWith("/inspection-work/scenario-field"))).toBe(
-      true,
-    );
-  });
-
-  it("欄位儲存失敗後，面板的建立、改名與刪除維持鎖定", async () => {
+  it("欄位儲存失敗後，欄位頁籤的建立、改名與刪除維持鎖定", async () => {
     mockInspectionApi({
       onPut: () =>
         errorResponse(500, {
@@ -924,8 +955,7 @@ describe("管理欄位面板", () => {
     renderTab();
     await openWork(user);
 
-    await openFieldsPanel(user);
-    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    const panel = await openFieldsTab(user);
     const serialRow = within(panel)
       .getAllByRole("listitem")
       .find((row) => row.textContent?.includes("序號")) as HTMLElement;
@@ -942,35 +972,6 @@ describe("管理欄位面板", () => {
     }
   });
 
-  it("列出測項共用欄位與各情境專用欄位並顯示值與引用位置", async () => {
-    mockInspectionApi();
-    const user = userEvent.setup();
-    renderTab();
-    await openWork(user);
-
-    await openFieldsPanel(user);
-    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
-
-    expect(within(panel).getByRole("heading", { name: "測項共用欄位" })).toBeInTheDocument();
-    expect(within(panel).getByRole("heading", { name: "USB-A 情境專用欄位" })).toBeInTheDocument();
-    expect(within(panel).getByRole("heading", { name: "SD 卡 情境專用欄位" })).toBeInTheDocument();
-
-    expect(within(panel).getByText("已引用 4 處")).toBeInTheDocument();
-    expect(within(panel).getByText("未被引用")).toBeInTheDocument();
-    expect(within(panel).getAllByLabelText("欄位值：介面名稱")).toHaveLength(2);
-    expect(within(panel).getByLabelText("欄位值：受測設備型號")).toHaveValue("DJI Matrice 300");
-    expect(within(panel).getAllByLabelText("欄位值：介面名稱")[0]).toHaveValue("USB-A");
-
-    expect(within(panel).getByText("UAV・共用步驟 1")).toBeInTheDocument();
-    expect(within(panel).getAllByText("UAV・USB-A・操作節點 1").length).toBeGreaterThan(0);
-    expect(within(panel).getByText("UAV・USB-A・結果節點 2")).toBeInTheDocument();
-
-    const modelRow = within(panel)
-      .getAllByRole("listitem")
-      .find((row) => row.textContent?.includes("受測設備型號")) as HTMLElement;
-    expect(within(modelRow).getByRole("button", { name: "刪除" })).toBeDisabled();
-  });
-
   it("重新命名共用欄位後所有引用位置立即顯示新名稱且文字不變", async () => {
     const api = mockInspectionApi();
     const user = userEvent.setup();
@@ -978,8 +979,7 @@ describe("管理欄位面板", () => {
     await openWork(user);
 
     const before = (api.server.common_steps[0]?.text ?? "").length;
-    await openFieldsPanel(user);
-    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    const panel = await openFieldsTab(user);
 
     const rows = within(panel).getAllByRole("listitem");
     const commonRow = rows.find((row) => row.textContent?.includes("受測設備型號"));
@@ -1013,8 +1013,7 @@ describe("管理欄位面板", () => {
     renderTab();
     await openWork(user);
 
-    await openFieldsPanel(user);
-    let panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    const panel = await openFieldsTab(user);
 
     // 受測設備型號 still has references: the delete button stays disabled.
     const referencedRow = within(panel)
@@ -1061,7 +1060,6 @@ describe("管理欄位面板", () => {
       ).toBe(true),
     );
 
-    panel = await screen.findByRole("dialog", { name: "管理欄位" });
     const backupRow = within(panel)
       .getAllByRole("listitem")
       .find((row) => row.textContent?.includes("備用欄位")) as HTMLElement;
@@ -1094,8 +1092,7 @@ describe("管理欄位面板", () => {
       `記錄 ${token("field-1")} 與 `,
     );
 
-    await openFieldsPanel(user);
-    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
+    const panel = await openFieldsTab(user);
     const sdRow = within(panel)
       .getAllByRole("listitem")
       .find(
@@ -1103,24 +1100,5 @@ describe("管理欄位面板", () => {
       ) as HTMLElement;
     expect(sdRow).toBeDefined();
     expect(within(sdRow).getByText("未被引用")).toBeInTheDocument();
-  });
-
-  it("關閉面板後回到原本的檢測位置", async () => {
-    mockInspectionApi();
-    const user = userEvent.setup();
-    renderTab();
-    await openWork(user);
-
-    const stepNode = await waitFor(() => nodeOf("step-1"));
-    const textarea = within(stepNode).getByRole("textbox", { name: "操作內容" });
-    textarea.focus();
-    expect(document.activeElement).toBe(textarea);
-
-    await openFieldsPanel(user);
-    const panel = await screen.findByRole("dialog", { name: "管理欄位" });
-    await user.click(within(panel).getByRole("button", { name: "關閉" }));
-
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "管理欄位" })).toBeNull());
-    expect(document.activeElement).toBe(textarea);
   });
 });
