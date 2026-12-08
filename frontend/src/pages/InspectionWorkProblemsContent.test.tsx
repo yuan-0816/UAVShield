@@ -17,8 +17,6 @@ function problem(
 ): InspectionWorkProblem {
   return {
     id: `${problemType}:${elementIds.join(",")}`,
-    origin: "completion",
-    context: "canvas",
     problem: {
       problem_type: problemType,
       message_key: messageKey,
@@ -142,6 +140,38 @@ describe("檢測作業問題清單的導向按鈕", () => {
     expect(within(dialog).getByText("完成檢測需要至少一個目前參與情境")).toBeInTheDocument();
     expect(
       within(dialog).queryByRole("button", { name: /完成檢測需要至少一個目前參與情境/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("欄位定義已不存在時該列保持可讀但不再假裝能導向", () => {
+    const field = problem(
+      "field_value_missing",
+      "errors.inspectionWork.completionFieldValueMissing",
+      "field",
+      ["field-9"],
+    );
+    field.problem.params = { name: "已刪除欄位" };
+
+    render(
+      <InspectionWorkProblemsContent
+        structure={structure}
+        fields={{
+          project_id: "project-1",
+          test_item_id: "6.1.1",
+          target: "UAV",
+          revision: 1,
+          common_fields: [{ field_id: "field-1", name: "現存欄位", value: "", references: [] }],
+          scenario_fields: [],
+        }}
+        problems={[field]}
+        onLocate={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "檢測作業問題" });
+    expect(dialog).toHaveTextContent("欄位「已刪除欄位」的值尚未填寫");
+    expect(
+      within(dialog).queryByRole("button", { name: /欄位「已刪除欄位」的值尚未填寫/ }),
     ).not.toBeInTheDocument();
   });
 });

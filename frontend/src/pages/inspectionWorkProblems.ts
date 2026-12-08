@@ -1,6 +1,4 @@
-import type { CompletionProblem } from "../api/inspectionWork";
-import type { CompletionContext } from "./inspectionCompletion";
-import { completionContext } from "./inspectionCompletion";
+import type { CompletionProblem, InspectionFieldsResponse } from "../api/inspectionWork";
 import type { WorkStructure } from "./inspectionCanvasLayout";
 import { locateTargets, type ProblemLike } from "./inspectionFlowProblems";
 /** One unified 檢測作業問題 (tickets 02, 03).
@@ -20,11 +18,7 @@ export type WorkProblemLike = ProblemLike & {
 export type InspectionWorkProblem = {
   /** Stable identity: problem type, scenario, element kind and element set. */
   id: string;
-  /** Where the problem was reported; a live duplicate wins over its gap. */
-  origin: "flow" | "completion";
   problem: WorkProblemLike;
-  /** Where the inspector fixes it: flow problems always belong to the canvas. */
-  context: CompletionContext;
 };
 
 /** Stable identity of one problem.
@@ -58,39 +52,35 @@ export function composeInspectionWorkProblems(
   const problems: InspectionWorkProblem[] = [];
   const seen = new Set<string>();
 
-  function add(origin: InspectionWorkProblem["origin"], problem: WorkProblemLike): void {
+  function add(problem: WorkProblemLike): void {
     const id = inspectionWorkProblemId(problem);
     if (seen.has(id)) {
       return;
     }
     seen.add(id);
-    problems.push({
-      id,
-      origin,
-      problem,
-      context: origin === "flow" ? "canvas" : completionContext(problem as CompletionProblem),
-    });
+    problems.push({ id, problem });
   }
 
   for (const problem of flowProblems) {
-    add("flow", problem);
+    add(problem);
   }
   for (const problem of completionProblems) {
-    add("completion", problem);
+    add(problem);
   }
   return problems;
 }
 
+const CANVAS_ELEMENT_KINDS = ["scenario", "node", "connection", "figure_group"];
+
 /** True when the canvas can select an element of this problem today.
 
-  Node, connection, scenario-frame, field-reference and figure-group elements
-  have a canvas reference. Work-level gaps have no canvas node, so they
-  resolve to no target; stale references also stay readable instead of
-  pretending to locate something. Ticket 03 routes field and section gaps on
-  their own paths and only canvas targets use this guard.
+  Node, connection, scenario-frame and figure-group elements have a canvas
+  reference. Field problems route to the fields tab (ticket 03) and never use
+  this guard; work-level gaps have no canvas node. Stale references also stay
+  readable instead of pretending to locate something.
 */
 export function hasCanvasTarget(structure: WorkStructure, problem: WorkProblemLike): boolean {
-  if (!["scenario", "node", "connection", "field", "figure_group"].includes(problem.element_kind)) {
+  if (!CANVAS_ELEMENT_KINDS.includes(problem.element_kind)) {
     return false;
   }
   const targets = locateTargets(structure, problem);
@@ -115,8 +105,6 @@ export type WorkProblemTarget =
     }
   | { kind: "none" };
 
-const CANVAS_ELEMENT_KINDS = ["scenario", "node", "connection", "figure_group"];
-
 /** The destination of one problem, independent of the current data. */
 export function workProblemTarget(problem: WorkProblemLike): WorkProblemTarget {
   if (problem.problem_type.startsWith("judgment_")) {
@@ -128,7 +116,7 @@ export function workProblemTarget(problem: WorkProblemLike): WorkProblemTarget {
   if (problem.problem_type === "period_missing" || problem.problem_type === "period_invalid") {
     return { kind: "section", section: "period", problemType: problem.problem_type };
   }
-  if (problem.problem_type === "field_value_missing") {
+  if (problem.element_kind === "field") {
     const fieldId = problem.element_ids?.[0];
     if (fieldId === undefined || fieldId === "") {
       return { kind: "none" };
@@ -143,17 +131,29 @@ export function workProblemTarget(problem: WorkProblemLike): WorkProblemTarget {
 
 /** Whether this problem has a place the inspector can actually fix it now.
 
-  A canvas target still needs a real node or edge. Field, tools, judgment and
-  period targets are navigable by identity; a stale reference resolves to no
-  marker and only leaves the destination tab open. Everything else (work-level
-  gaps such as `scenario_missing`) stays readable but not clickable.
+  A canvas target still needs a real node or edge. A field target stays
+  actionable while the field definitions are loading; once they are known the
+  field must still exist in the resolved scope, otherwise the row goes static
+  instead of promising a navigation that can find nothing. Tools, judgment and
+  period sections are navigable by identity. Everything else (work-level gaps
+  such as `scenario_missing`) stays readable but not clickable.
 */
-export function hasWorkProblemTarget(structure: WorkStructure, problem: WorkProblemLike): boolean {
+export function hasWorkProblemTarget(
+  structure: WorkStructure,
+  problem: WorkProblemLike,
+  fields?: InspectionFieldsResponse,
+): boolean {
   const target = workProblemTarget(problem);
   if (target.kind === "canvas") {
     return hasCanvasTarget(structure, problem);
   }
-  return target.kind !== "none";
+  if (target.kind === "field") {
+    return (
+      fields === undefined ||
+      fieldNavigationScope(fields, target.fieldId, target.scenarioId) !== null
+    );
+  }
+  return target.kind === "section";
 }
 
 /** The field scope a field problem must focus.

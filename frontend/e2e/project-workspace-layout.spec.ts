@@ -555,13 +555,13 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
 
     // 作業問題改為工具列圖示按鈕加 popover：預設收起，展開後空狀態在浮層內，
     // 右側面板不再有作業問題區塊，浮層不蓋住工具列、頁首或左右面板。
-    const flowButton = toolbar.getByRole("button", { name: "作業問題 0" });
-    await expect(flowButton, `作業問題按鈕 @${viewport.width}px`).toBeVisible();
-    await expect(flowButton).toHaveAttribute("aria-expanded", "false");
-    await expect(flowButton).toHaveAttribute("aria-haspopup", "dialog");
+    const workProblemsButton = toolbar.getByRole("button", { name: "作業問題 0" });
+    await expect(workProblemsButton, `作業問題按鈕 @${viewport.width}px`).toBeVisible();
+    await expect(workProblemsButton).toHaveAttribute("aria-expanded", "false");
+    await expect(workProblemsButton).toHaveAttribute("aria-haspopup", "dialog");
     await expect(page.getByRole("dialog", { name: "檢測作業問題" })).toHaveCount(0);
-    await flowButton.click();
-    await expect(flowButton).toHaveAttribute("aria-expanded", "true");
+    await workProblemsButton.click();
+    await expect(workProblemsButton).toHaveAttribute("aria-expanded", "true");
     const flowPopup = page.getByRole("dialog", { name: "檢測作業問題" });
     await expect(flowPopup).toBeVisible();
     await expect(flowPopup.getByText("目前沒有檢測作業問題")).toBeVisible();
@@ -584,33 +584,33 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
       ).toBe(false);
     }
     if (flowPopupBox !== null && materialPositionNow === "absolute") {
-      const panelBoxForFlow = await page.locator(".material-panel").boundingBox();
-      if (panelBoxForFlow !== null) {
+      const panelBoxForWorkProblems = await page.locator(".material-panel").boundingBox();
+      if (panelBoxForWorkProblems !== null) {
         expect(
-          overlaps(flowPopupBox, panelBoxForFlow),
+          overlaps(flowPopupBox, panelBoxForWorkProblems),
           `作業問題被素材覆蓋面板蓋住 @${viewport.width}px`,
         ).toBe(false);
       }
     }
-    const navBoxForFlow = await page.locator(".item-navigation").boundingBox();
-    if (flowPopupBox !== null && navBoxForFlow !== null) {
+    const navBoxForWorkProblems = await page.locator(".item-navigation").boundingBox();
+    if (flowPopupBox !== null && navBoxForWorkProblems !== null) {
       expect(
-        overlaps(flowPopupBox, navBoxForFlow),
+        overlaps(flowPopupBox, navBoxForWorkProblems),
         `作業問題被測項導覽蓋住 @${viewport.width}px`,
       ).toBe(false);
     }
-    await flowButton.click();
-    await expect(flowButton).toHaveAttribute("aria-expanded", "false");
+    await workProblemsButton.click();
+    await expect(workProblemsButton).toHaveAttribute("aria-expanded", "false");
     await expect(page.getByRole("dialog", { name: "檢測作業問題" })).toHaveCount(0);
 
     // 鍵盤聚焦後以 Enter 開啟、Esc 收起。
     if (viewport.width === 1600) {
-      await flowButton.focus();
+      await workProblemsButton.focus();
       await page.keyboard.press("Enter");
-      await expect(flowButton).toHaveAttribute("aria-expanded", "true");
+      await expect(workProblemsButton).toHaveAttribute("aria-expanded", "true");
       await expect(page.getByRole("dialog", { name: "檢測作業問題" })).toBeVisible();
       await page.keyboard.press("Escape");
-      await expect(flowButton).toHaveAttribute("aria-expanded", "false");
+      await expect(workProblemsButton).toHaveAttribute("aria-expanded", "false");
       await expect(page.getByRole("dialog", { name: "檢測作業問題" })).toHaveCount(0);
     }
 

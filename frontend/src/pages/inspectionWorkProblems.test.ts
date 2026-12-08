@@ -8,6 +8,7 @@ import {
   composeInspectionWorkProblems,
   fieldNavigationScope,
   hasCanvasTarget,
+  hasWorkProblemTarget,
   inspectionWorkProblemId,
   workProblemTarget,
 } from "./inspectionWorkProblems";
@@ -98,11 +99,11 @@ describe("統一檢測作業問題清單", () => {
       "tools_unconfirmed",
       "period_missing",
     ]);
-    expect(problems.map((entry) => entry.origin)).toEqual([
-      "flow",
-      "flow",
-      "completion",
-      "completion",
+    expect(problems.map((entry) => entry.problem.message_key)).toEqual([
+      "inspectionWork.flow.operation_blank",
+      "inspectionWork.flow.result_missing",
+      "errors.inspectionWork.tools_unconfirmed",
+      "errors.inspectionWork.period_missing",
     ]);
   });
 
@@ -116,7 +117,6 @@ describe("統一檢測作業問題清單", () => {
     );
 
     expect(problems).toHaveLength(2);
-    expect(problems[0]?.origin).toBe("flow");
     expect(problems[0]?.problem.message_key).toBe("inspectionWork.flow.operation_blank");
     expect(problems[1]?.problem.problem_type).toBe("period_missing");
   });
@@ -136,24 +136,6 @@ describe("統一檢測作業問題清單", () => {
     expect(problems.map((entry) => entry.problem.problem_type)).toEqual([
       "operation_blank",
       "period_missing",
-    ]);
-  });
-
-  it("流程問題一律歸在畫布脈絡，完成缺漏保留原本的修正位置", () => {
-    const problems = composeInspectionWorkProblems(
-      [flow("operation_blank", "scenario-1", "node", ["node-1"])],
-      [
-        gap("field_value_missing", "scenario-1", "field", ["field-1"]),
-        gap("judgment_single_mismatch", "scenario-1", "scenario", ["scenario-1"]),
-        gap("period_missing", null, "work", ["work-1"]),
-      ],
-    );
-
-    expect(problems.map((entry) => entry.context)).toEqual([
-      "canvas",
-      "canvas",
-      "judgment",
-      "period",
     ]);
   });
 });
@@ -193,7 +175,7 @@ describe("可定位到畫布的檢測作業問題", () => {
     ],
   });
 
-  it("節點、連線、欄位引用與圖組問題都能定位", () => {
+  it("節點、連線與圖組問題能定位，欄位問題只走欄位頁籤", () => {
     expect(
       hasCanvasTarget(structure, gap("operation_blank", "scenario-1", "node", ["node-1"])),
     ).toBe(true);
@@ -201,11 +183,11 @@ describe("可定位到畫布的檢測作業問題", () => {
       hasCanvasTarget(structure, gap("connection_cycle", "scenario-1", "connection", ["conn-1"])),
     ).toBe(true);
     expect(
-      hasCanvasTarget(structure, gap("field_value_missing", "scenario-1", "field", ["field-1"])),
-    ).toBe(true);
-    expect(
       hasCanvasTarget(structure, gap("figure_caption_required", null, "figure_group", ["group-1"])),
     ).toBe(true);
+    expect(
+      hasCanvasTarget(structure, gap("field_value_missing", "scenario-1", "field", ["field-1"])),
+    ).toBe(false);
   });
 
   it("沒有畫布元素可選的工作與未引用欄位問題保持唯讀", () => {
@@ -243,6 +225,16 @@ describe("檢測作業問題的導向目標", () => {
   it("缺少元素識別的欄位問題沒有可修正目標", () => {
     expect(workProblemTarget(gap("field_value_missing", null, "field", []))).toEqual({
       kind: "none",
+    });
+  });
+
+  it("任何欄位元素問題只要帶著欄位識別都導向欄位頁籤", () => {
+    const fieldElement = gap("operation_blank", "scenario-1", "field", ["field-2"]);
+
+    expect(workProblemTarget(fieldElement)).toEqual({
+      kind: "field",
+      fieldId: "field-2",
+      scenarioId: "scenario-1",
     });
   });
 
@@ -300,6 +292,77 @@ describe("檢測作業問題的導向目標", () => {
     expect(workProblemTarget(gap("scenario_missing", null, "work", ["work-1"]))).toEqual({
       kind: "none",
     });
+  });
+});
+
+describe("檢測作業問題目前的修正目標", () => {
+  const structure = normalizeWorkStructure({
+    common_steps: [],
+    scenarios: [
+      {
+        scenario_id: "scenario-1",
+        name: "情境",
+        excluded: false,
+        nodes: [
+          { node_id: "node-1", kind: "operation", text: "操作" },
+          { node_id: "node-2", kind: "result", text: "通過", result_type: "pass" },
+        ],
+        connections: [
+          {
+            connection_id: "conn-1",
+            source_node_id: "node-1",
+            target_node_id: "node-2",
+            source_handle: "right",
+            target_handle: "left",
+          },
+        ],
+      },
+    ],
+  });
+
+  const fields = {
+    project_id: "project-1",
+    test_item_id: "6.1.1",
+    target: "UAV" as const,
+    revision: 1,
+    common_fields: [{ field_id: "field-1", name: "欄位一", value: "", references: [] }],
+    scenario_fields: [
+      {
+        scenario_id: "scenario-1",
+        scenario_name: "情境",
+        fields: [{ field_id: "scenario-field-1", name: "情境欄位", value: "", references: [] }],
+      },
+    ],
+  };
+
+  it("欄位資料未載入時仍保留導向按鈕，載入後只保留找得到的欄位", () => {
+    const field = gap("field_value_missing", "scenario-1", "field", ["field-1"]);
+    const disappeared = gap("field_value_missing", "scenario-1", "field", ["field-9"]);
+    const scenarioGone = gap("field_value_missing", "scenario-9", "field", ["scenario-field-1"]);
+
+    expect(hasWorkProblemTarget(structure, field)).toBe(true);
+    expect(hasWorkProblemTarget(structure, field, fields)).toBe(true);
+    expect(hasWorkProblemTarget(structure, disappeared, fields)).toBe(false);
+    expect(hasWorkProblemTarget(structure, scenarioGone, fields)).toBe(false);
+  });
+
+  it("區段目標可直接導向，畫布目標仍需真實元素，沒有目標的項目保持唯讀", () => {
+    expect(
+      hasWorkProblemTarget(structure, gap("tools_unconfirmed", null, "work", ["work-1"])),
+    ).toBe(true);
+    expect(
+      hasWorkProblemTarget(
+        structure,
+        gap("operation_blank", "scenario-1", "node", ["node-1"]),
+        fields,
+      ),
+    ).toBe(true);
+    expect(
+      hasWorkProblemTarget(structure, gap("operation_blank", "scenario-1", "node", []), fields),
+    ).toBe(false);
+    expect(hasWorkProblemTarget(structure, gap("scenario_missing", null, "work", ["work-1"]))).toBe(
+      false,
+    );
   });
 });
 

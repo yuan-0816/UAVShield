@@ -16,6 +16,7 @@ import { Badge, Button, Popover, Select, Tooltip } from "antd";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { InspectionFieldsResponse } from "../api/inspectionWork";
 import { InspectionWorkProblemsContent } from "./InspectionWorkProblemsContent";
 import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
 import type { WorkStructure } from "./inspectionCanvasLayout";
@@ -39,9 +40,12 @@ export type InspectionCanvasToolbarProps = {
   workProblems: InspectionWorkProblem[];
   /** Structure supplies the readable scenario context of each problem. */
   structure: WorkStructure;
+  /** Field definitions decide whether a field problem still has a target. */
+  fields?: InspectionFieldsResponse;
   workProblemsExpanded: boolean;
   onToggleWorkProblems: () => void;
-  onLocateWorkProblem: (problem: InspectionWorkProblem) => void;
+  /** Locate one problem; false means nothing could be found and opened. */
+  onLocateWorkProblem: (problem: InspectionWorkProblem) => boolean;
   onCompleteInspection: () => void;
   /** A failed save, an invalid draft or a busy request blocks the command. */
   completionBlocked: boolean;
@@ -212,7 +216,7 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
         <div
           className="inspection-canvas-toolbar__group flow-issue-tool-group"
           role="group"
-          aria-label={t("inspectionWork.workProblems.listTitle")}
+          aria-label={t("inspectionWork.workProblems.groupLabel")}
         >
           <Popover
             open={legendOpen}
@@ -305,11 +309,13 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
             content={
               <InspectionWorkProblemsContent
                 structure={props.structure}
+                fields={props.fields}
                 problems={props.workProblems}
                 listMaxHeight={flowListMaxHeight}
                 onLocate={(problem) => {
-                  props.onLocateWorkProblem(problem);
-                  props.onToggleWorkProblems();
+                  if (props.onLocateWorkProblem(problem)) {
+                    props.onToggleWorkProblems();
+                  }
                 }}
               />
             }

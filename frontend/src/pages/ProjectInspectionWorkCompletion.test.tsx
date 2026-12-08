@@ -971,4 +971,27 @@ describe("檢測作業問題導向修正位置", () => {
       expect((active as HTMLInputElement).dataset.scenarioId).toBe("scenario-1");
     });
   });
+
+  it("欄位定義已被刪除時保持可讀、不切換頁籤也不關閉清單", async () => {
+    stubScroll();
+    mockCompletionApi({
+      scenarios: validScenario(),
+      fields: { common_fields: [], scenario_fields: [] },
+      completeProblems: [fieldGap("field-deleted", null)],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await user.click(screen.getByRole("tab", { name: "素材" }));
+    await completeWork(user);
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
+    const text = within(list).getByText("欄位「委託單位」的值尚未填寫", { exact: true });
+
+    expect(
+      within(list).queryByRole("button", { name: /欄位「委託單位」的值尚未填寫/ }),
+    ).not.toBeInTheDocument();
+    await user.click(text);
+    expect(screen.getByRole("tab", { name: "素材" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("dialog", { name: "檢測作業問題" })).toBeInTheDocument();
+  });
 });

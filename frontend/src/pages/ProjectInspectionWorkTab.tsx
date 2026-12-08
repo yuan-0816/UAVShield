@@ -63,6 +63,7 @@ import {
   CompletionBlockedError,
   type CompletionProblem,
   type InspectionCanvasNode,
+  type InspectionFieldsResponse,
   type InspectionFigureGroup,
   type InspectionFigureUsage,
   type InspectionMode,
@@ -1118,6 +1119,55 @@ function sectionFocusControl(
   );
 }
 
+/** The control a problem target would focus right now, or null when stale.
+
+  The fields tab panel stays mounted while hidden, so a field target can be
+  checked before switching; a field definition that disappeared, a scenario
+  that was removed or a section without a focusable control all resolve to
+  null instead of a navigation that lands nowhere.
+*/
+function problemTargetControl(
+  target: WorkProblemTarget,
+  fields: InspectionFieldsResponse | undefined,
+): HTMLElement | null {
+  if (target.kind === "field") {
+    const scope = fieldNavigationScope(fields, target.fieldId, target.scenarioId);
+    if (scope === null) {
+      return null;
+    }
+    return findFieldValueInput(target.fieldId, scope);
+  }
+  if (target.kind !== "section") {
+    return null;
+  }
+  const section = document.querySelector<HTMLElement>(`[data-section="${target.section}"]`);
+  if (section === null) {
+    return null;
+  }
+  return sectionFocusControl(section, target);
+}
+
+/** Scroll and focus an already-validated target once its tab is active. */
+function revealProblemTarget(
+  target: WorkProblemTarget,
+  tab: SideTab,
+  fields: InspectionFieldsResponse | undefined,
+): boolean {
+  if (target.kind === "field" && tab !== "fields") {
+    return false;
+  }
+  if (target.kind === "section" && tab !== "other") {
+    return false;
+  }
+  const control = problemTargetControl(target, fields);
+  if (control === null) {
+    return false;
+  }
+  control.scrollIntoView?.({ block: "center" });
+  control.focus();
+  return true;
+}
+
 function WorkEditor({
   projectPath,
   work,
@@ -1170,9 +1220,8 @@ function WorkEditor({
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
   const [workProblemsExpanded, setWorkProblemsExpanded] = useState(false);
   const [locateRequest, setLocateRequest] = useState<WorkProblemLocateRequest | null>(null);
-  const [problemNavigation, setProblemNavigation] = useState<WorkProblemNavigationRequest | null>(
-    null,
-  );
+  const problemNavigationRef = useRef<WorkProblemNavigationRequest | null>(null);
+  const [problemNavigationTick, setProblemNavigationTick] = useState(0);
   /** Every gap the last completion attempt reported (ticket 22). */
   const [completionProblems, setCompletionProblems] = useState<CompletionProblem[]>([]);
   const [completionBusy, setCompletionBusy] = useState(false);
@@ -1238,46 +1287,20 @@ function WorkEditor({
   }, [sideTab, projectPath, work.test_item_id, work.target, queryClient]);
 
   // 問題導向（票 03）在頁籤狀態提交、目標面板可見且欄位資料就緒後才捲動與
-  // 聚焦；在 hidden tabpanel 內聚焦會靜默失敗。Ant Design Popover 關閉時會
-  // 把焦點還給觸發按鈕，因此在關閉動畫後再套用一次焦點，確保修正位置留著
-  // 焦點。同一個問題重複點擊時 token 讓請求再次成立。
+  // 聚焦；在 hidden tabpanel 內聚焦會靜默失敗。請求暫存在 ref，成功聚焦
+  // 後就清掉，之後的欄位重新取得或手動切換頁籤不會再把焦點搶回舊問題；
+  // tick 只負責在按下問題時觸發這個效果。正式的導向 E2E 證明 Ant Design
+  // Popover 關閉不會把焦點從修正位置搶回觸發按鈕，因此不需要計時器或關閉
+  // 回呼再補一次聚焦。
   useEffect(() => {
-    if (problemNavigation === null) {
+    const request = problemNavigationRef.current;
+    if (request === null) {
       return;
     }
-    const { target } = problemNavigation;
-    function revealTarget(): void {
-      if (target.kind === "field") {
-        if (sideTab !== "fields") {
-          return;
-        }
-        const scope = fieldNavigationScope(fieldsQuery.data, target.fieldId, target.scenarioId);
-        if (scope === null) {
-          return;
-        }
-        const control = findFieldValueInput(target.fieldId, scope);
-        if (control === null) {
-          return;
-        }
-        control.scrollIntoView?.({ block: "center" });
-        control.focus();
-        return;
-      }
-      if (target.kind !== "section" || sideTab !== "other") {
-        return;
-      }
-      const section = document.querySelector<HTMLElement>(`[data-section="${target.section}"]`);
-      if (section === null) {
-        return;
-      }
-      section.scrollIntoView?.({ block: "center" });
-      sectionFocusControl(section, target)?.focus();
+    if (revealProblemTarget(request.target, sideTab, fieldsQuery.data)) {
+      problemNavigationRef.current = null;
     }
-    revealTarget();
-    // The popover's leave motion and focus restore can land after this commit.
-    const timer = window.setTimeout(revealTarget, 250);
-    return () => window.clearTimeout(timer);
-  }, [problemNavigation, sideTab, fieldsQuery.data]);
+  }, [problemNavigationTick, sideTab, fieldsQuery.data]);
 
   const workStructure = normalizeWorkStructure(work);
   // Live flow problems drive the canvas marks and are recomputed from the
@@ -1309,12 +1332,11 @@ function WorkEditor({
     },
     onSaved: (updated) => {
       revisionRef.current = updated.revision;
-      // 任一成功保存都會讓上一次完成檢測的缺漏過期；即時流程問題仍由目前
-      // 結構重新計算。圖片編輯器凍結畫布時也一樣，先整批清除再排隊套用。
-      retireCompletionGaps();
       // 圖片編輯器開啟期間凍結畫布：存檔成功只留下最新成功快照，不套用
       // 後端正規化後的結構，也不讓工作區查詢失效；關閉時套用一次。
+      // 凍結路徑不會經過 notifySaved，所以在這裡清掉上一次完成檢測的缺漏。
       if (imageEditorOpenRef.current) {
+        retireCompletionGaps();
         queuedSavedWorkRef.current = {
           revision: updated.revision,
           work: updated,
@@ -1823,26 +1845,33 @@ function WorkEditor({
 
     Canvas, figure and scenario problems keep the existing canvas locate path.
     Fields switch to the fields tab and tools/judgment/period to their section
-    in the other tab; the focus effect runs after that tab state commits.
+    in the other tab; the focus effect runs after that tab state commits. The
+    return value tells the toolbar whether a real target was found, so a stale
+    field or a missing control neither closes the popover nor switches tabs.
   */
-  function locateWorkProblem(entry: InspectionWorkProblem): void {
+  function locateWorkProblem(entry: InspectionWorkProblem): boolean {
     const target = workProblemTarget(entry.problem);
     if (target.kind === "canvas") {
       if (!hasCanvasTarget(structureRef.current, entry.problem)) {
-        return;
+        return false;
       }
       // A pending side-panel focus must not land after a canvas locate.
-      setProblemNavigation(null);
+      problemNavigationRef.current = null;
       locateTokenRef.current += 1;
       setLocateRequest({ problem: entry.problem, token: locateTokenRef.current });
-      return;
+      return true;
     }
     if (target.kind === "none") {
-      return;
+      return false;
+    }
+    if (problemTargetControl(target, fieldsQuery.data) === null) {
+      return false;
     }
     problemNavigationTokenRef.current += 1;
-    setProblemNavigation({ target, token: problemNavigationTokenRef.current });
+    problemNavigationRef.current = { target, token: problemNavigationTokenRef.current };
+    setProblemNavigationTick((tick) => tick + 1);
     onSideTabChange(target.kind === "field" ? "fields" : "other");
+    return true;
   }
 
   function lifecycleCommand(
@@ -3140,6 +3169,7 @@ function WorkEditor({
         focusScenarioId={focusScenarioId}
         flowProblems={flowProblems}
         workProblems={workProblems}
+        fields={fieldsQuery.data}
         workProblemsExpanded={workProblemsExpanded}
         onToggleWorkProblems={() => setWorkProblemsExpanded((open) => !open)}
         onLocateWorkProblem={locateWorkProblem}

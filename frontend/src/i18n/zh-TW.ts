@@ -1538,6 +1538,7 @@ export const zhTW = {
       workProblems: {
         countButton: "作業問題 {{count}}",
         listTitle: "檢測作業問題",
+        groupLabel: "圖例與檢測作業問題",
         empty: "目前沒有檢測作業問題",
         blockedHint: "仍有檢測作業問題時無法完成檢測，請先修正下列問題。",
       },
