@@ -236,9 +236,7 @@ describe("檢測對象素材區", () => {
     expect(screen.queryByText("檔案_001")).toBeNull();
     // 照片列唯一的按鈕是可存取的縮圖檢視目標。
     expect(within(photoRow).getAllByRole("button")).toHaveLength(1);
-    expect(
-      within(photoRow).getByRole("button", { name: "檢視照片 照片_001" }),
-    ).toBeInTheDocument();
+    expect(within(photoRow).getByRole("button", { name: "檢視照片 照片_001" })).toBeInTheDocument();
     expect(within(photoRow).queryByRole("link")).toBeNull();
 
     fireEvent.contextMenu(photoRow);

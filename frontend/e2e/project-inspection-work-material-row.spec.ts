@@ -41,17 +41,22 @@ async function openInspectionWork(
     photoGroupId: "e2e.materialrow.photos",
     requiredPhotoGroups: 1,
   });
-  const standardVersionId = await seedActiveStandard(request, names.standardId, names.standardName, [
-    {
-      test_item_id: "6.1.1",
-      name: "機體盤查",
-      targets: ["UAV"],
-      purpose: "確認機體外觀與隨附文件",
-      method: "目視檢查與文件核對",
-      criteria: ["外觀無損傷"],
-      criteria_logic: "AND",
-    },
-  ]);
+  const standardVersionId = await seedActiveStandard(
+    request,
+    names.standardId,
+    names.standardName,
+    [
+      {
+        test_item_id: "6.1.1",
+        name: "機體盤查",
+        targets: ["UAV"],
+        purpose: "確認機體外觀與隨附文件",
+        method: "目視檢查與文件核對",
+        criteria: ["外觀無損傷"],
+        criteria_logic: "AND",
+      },
+    ],
+  );
   const projectPath = await createProject(
     request,
     standardVersionId,
