@@ -484,7 +484,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await expect(emptyFieldAtom).toHaveClass(/inspection-step-text__field--empty/);
   await saveAfter(page, async () => {
     await emptyFieldAtom.click();
-    const valueInput = page.getByLabel("欄位值：檢測人員");
+    const valueInput = page.getByPlaceholder("輸入欄位值");
     await valueInput.fill("王小明");
     await valueInput.blur();
   });
@@ -2610,10 +2610,7 @@ test("節點拖曳右下角調整寬度並保存，判定節點也可調寬並�
   expect(closed.ok()).toBeTruthy();
 });
 
-test("管理欄位面板列出情境專用欄位，可改名、改值與刪除且句子引用不變", async ({
-  page,
-  request,
-}) => {
+test("欄位頁籤列出情境專用欄位，可改名、改值與刪除且句子引用不變", async ({ page, request }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1920, height: 1080 });
 
@@ -2684,9 +2681,11 @@ test("管理欄位面板列出情境專用欄位，可改名、改值與刪除�
   await saveAfter(page, () => fieldDialog.getByRole("button", { name: "建立" }).click());
   await expect(operationNode.getByRole("button", { name: /欄位引用：介面名稱/ })).toBeVisible();
 
-  await workHeader(page).getByRole("button", { name: "作業更多操作" }).click();
-  await page.getByRole("menuitem", { name: "管理欄位" }).click();
-  const panel = page.getByRole("dialog", { name: "管理欄位" });
+  // 欄位管理已移到右欄「欄位」頁籤，不再從頁首「更多」開啟外層對話框。
+  await page.getByRole("tab", { name: "欄位" }).click();
+  const panel = page
+    .getByRole("complementary", { name: "素材與作業面板" })
+    .getByRole("tabpanel", { name: "欄位" });
   await expect(panel).toBeVisible();
 
   const section = panel
