@@ -48,6 +48,15 @@ async function seedProject(request: Parameters<typeof seedActiveStandard>[0], su
         criteria: ["欄位可管理"],
         criteria_logic: "AND",
       },
+      {
+        test_item_id: "6.1.2",
+        name: "地面站盤查",
+        targets: ["UAV", "GCS"],
+        purpose: "檢視欄位頁籤切換測項",
+        method: "切換測項",
+        criteria: ["欄位隨作業切換"],
+        criteria_logic: "AND",
+      },
     ],
   );
   return createProject(request, standardVersionId, projectsRoot, `欄位頁籤專案 ${suffix}`);
@@ -69,9 +78,17 @@ function sidePanel(page: Page): Locator {
   return page.getByRole("complementary", { name: "素材與作業面板" });
 }
 
-async function submitCreateField(page: Page, name: string): Promise<void> {
+async function submitCreateField(
+  page: Page,
+  name: string,
+  checkInlineError = false,
+): Promise<void> {
   const dialog = page.getByRole("dialog", { name: "新增欄位" });
   await expect(dialog).toBeVisible();
+  if (checkInlineError) {
+    await dialog.getByRole("button", { name: "建立" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("請填寫欄位名稱");
+  }
   await dialog.getByLabel("欄位名稱").fill(name);
   await dialog.getByRole("button", { name: "建立" }).click();
   await expect(dialog).toHaveCount(0);
@@ -147,7 +164,7 @@ test("欄位頁籤直接管理共用與情境欄位，切換作業保留頁籤�
 
   // 新增測項共用欄位仍使用確認 Modal。
   await panel.getByRole("button", { name: "新增測項共用欄位" }).click();
-  await submitCreateField(page, "受測設備型號");
+  await submitCreateField(page, "受測設備型號", true);
   await expect(panel.getByLabel("欄位值：受測設備型號")).toBeVisible();
   await expect(panel.getByText("未被引用")).toBeVisible();
 
@@ -270,6 +287,15 @@ test("欄位頁籤直接管理共用與情境欄位，切換作業保留頁籤�
   await expect(
     side.getByRole("tabpanel", { name: "欄位" }).getByLabel("欄位值：設備型號"),
   ).toHaveValue("DJI M300");
+
+  // 切換測項也保留欄位頁籤，內容換成新測項自己的欄位（沒有上一個測項的定義）。
+  const inspectionNav = page.getByRole("navigation", { name: "章節與測項導覽" });
+  await inspectionNav.getByRole("button", { name: /地面站盤查/ }).click();
+  await expect(page.getByRole("heading", { name: "測項 6.1.2 地面站盤查・UAV" })).toBeVisible();
+  await expect(fields).toHaveAttribute("aria-selected", "true");
+  const nextPanel = side.getByRole("tabpanel", { name: "欄位" });
+  await expect(nextPanel.getByText("尚無測項共用欄位")).toBeVisible();
+  await expect(nextPanel.getByLabel("欄位值：設備型號")).toHaveCount(0);
 });
 
 test("素材、其他與欄位三顆頁籤共用同一個面板寬度", async ({ page, request }) => {

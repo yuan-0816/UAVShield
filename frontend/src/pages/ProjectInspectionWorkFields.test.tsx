@@ -908,6 +908,24 @@ describe("右欄欄位頁籤", () => {
     await waitFor(() => expect(api.fieldsGets()).toBeGreaterThan(before));
   });
 
+  it("內層 Modal 開啟時切換頁籤，Modal 仍保留在面板之上而不是被靜默丟棄", async () => {
+    mockInspectionApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const panel = await openFieldsTab(user);
+    await user.click(within(panel).getByRole("button", { name: "新增測項共用欄位" }));
+    const dialog = await screen.findByRole("dialog", { name: "新增欄位" });
+
+    await user.click(screen.getByRole("tab", { name: "其他" }));
+    expect(screen.getByRole("dialog", { name: "新增欄位" })).toBe(dialog);
+    expect(dialog).toBeVisible();
+
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog", { name: "新增欄位" })).toBeNull();
+  });
+
   it("沒有專用欄位的情境仍顯示區塊，並可從該區塊建立第一個欄位", async () => {
     const api = mockInspectionApi();
     api.server.scenarios.push({
