@@ -2436,7 +2436,19 @@ body {
   color: #5b6870;
 }
 
+button.inspection-material-row__thumb {
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+
+button.inspection-material-row__thumb:focus-visible {
+  outline: 2px solid var(--canvas-selection);
+  outline-offset: 2px;
+}
+
 .inspection-material-row__thumb img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
