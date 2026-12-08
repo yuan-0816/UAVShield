@@ -1473,6 +1473,7 @@ export const zhTW = {
         cancelEdit: "取消",
         descriptionSaveFailed: "儲存素材描述失敗",
         view: "檢視",
+        viewPhoto: "檢視照片 {{name}}",
         viewerPosition: "第 {{current}} 張，共 {{total}} 張",
         viewerHint: "拖曳平移、滾輪縮放、雙擊復原",
         viewerPrevious: "上一張",

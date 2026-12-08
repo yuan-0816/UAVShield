@@ -435,17 +435,27 @@ function MaterialRow({
               : undefined
           }
           onKeyDown={handleRowKeyDown}
-          onClick={kind === "photo" ? () => onView(record) : undefined}
           title={kind === "photo" ? t("inspectionWork.materials.dragToFigure") : undefined}
         >
           {kind === "photo" ? (
-            <span className="inspection-material-row__thumb" aria-hidden="true">
-              {record.presence === "normal" ? (
+            record.presence === "normal" ? (
+              // 只有成功渲染的縮圖是檢視器入口；列本身不再開啟檢視器。
+              <button
+                type="button"
+                className="inspection-material-row__thumb"
+                draggable={false}
+                aria-label={t("inspectionWork.materials.viewPhoto", {
+                  name: record.display_name,
+                })}
+                onClick={() => onView(record)}
+              >
                 <img src={thumbnailUrl} alt="" draggable={false} />
-              ) : (
+              </button>
+            ) : (
+              <span className="inspection-material-row__thumb" aria-hidden="true">
                 <PictureOutlined />
-              )}
-            </span>
+              </span>
+            )
           ) : (
             <span className="inspection-material-row__icon" aria-hidden="true">
               <FileTextOutlined />
