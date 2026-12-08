@@ -11,7 +11,15 @@ import {
   Tag,
   type MenuProps,
 } from "antd";
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -150,8 +158,8 @@ function stripLeadingTestId(testItemId: string, name: string): string {
 
 type Selection = { testItemId: string; target: InspectionWorkTarget };
 
-/** 右欄頁籤：素材或工具／判定／備註／期間。 */
-type SideTab = "materials" | "other";
+/** 右欄頁籤：素材、工具／判定／備註／期間，以及欄位管理。 */
+type SideTab = "materials" | "other" | "fields";
 
 type PeriodMode = "inherit" | "custom";
 
@@ -179,6 +187,21 @@ const MODE_OPTIONS: { value: InspectionMode; label: string }[] = [
   { value: "separate", label: "inspectionWork.mode.separate" },
   { value: "joint", label: "inspectionWork.mode.joint" },
 ];
+
+/** 右欄頁籤在視覺與鍵盤順序上都固定為素材、其他、欄位。 */
+const SIDE_TABS: { id: SideTab; labelKey: string }[] = [
+  { id: "materials", labelKey: "inspectionWork.sidePanelTabMaterials" },
+  { id: "other", labelKey: "inspectionWork.sidePanelTabOther" },
+  { id: "fields", labelKey: "inspectionWork.sidePanelTabFields" },
+];
+
+function sideTabId(tab: SideTab): string {
+  return `inspection-side-tab-${tab}`;
+}
+
+function sideTabPanelId(tab: SideTab): string {
+  return `inspection-side-panel-${tab}`;
+}
 
 function ModeSwitcher({
   projectPath,
@@ -362,8 +385,8 @@ export function ProjectInspectionWorkTab({
   const [expandedChapters, setExpandedChapters] = useState<ReadonlySet<string>>(new Set());
   const [blocked, setBlocked] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<Selection | null>(null);
-  // 右欄的兩顆頁籤：素材吃滿面板高度，工具／判定／備註／期間收在其他。
-  // 狀態放在工作台層，切換檢測對象時不會被重置回素材。
+  // 右欄的三顆頁籤：素材吃滿面板高度，工具／判定／備註／期間收在其他，
+  // 欄位管理直接放在第三顆頁籤。狀態放在工作台層，切換檢測對象時不會被重置。
   const [sideTab, setSideTab] = useState<SideTab>("materials");
   // 右欄容器由工作台層渲染，作業編輯器把面板內容 portal 進去，
   // 讓流程問題、工具、判定、備註、期間與素材固定在畫布右側。
@@ -1130,18 +1153,17 @@ function WorkEditor({
     queryFn: () => fetchInspectionMaterials(projectPath, work.test_item_id, work.target),
     retry: false,
   });
-  const [fieldPanelOpen, setFieldPanelOpen] = useState(false);
-  const panelTriggerRef = useRef<HTMLElement | null>(null);
-
-  // Reference status must reflect the latest saved text when the panel opens.
+  // 每次切換進「欄位」頁籤都重新取得欄位與引用狀態，保留舊入口開啟時的
+  // 資料新鮮度保證；切換作業時 WorkEditor 會以新的 work_id 重掛，這個效果
+  // 也會再執行一次並只取得目前作業的欄位。
   useEffect(() => {
-    if (!fieldPanelOpen) {
+    if (sideTab !== "fields") {
       return;
     }
     void queryClient.invalidateQueries({
       queryKey: ["inspection-fields", projectPath, work.test_item_id, work.target],
     });
-  }, [fieldPanelOpen, projectPath, work.test_item_id, work.target, queryClient]);
+  }, [sideTab, projectPath, work.test_item_id, work.target, queryClient]);
 
   const workStructure = normalizeWorkStructure(work);
   // Live flow problems drive the canvas marks and the toolbar count; the
@@ -2859,14 +2881,40 @@ function WorkEditor({
     scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, nextJudgment);
   }
 
-  // 儲存狀態與管理欄位入口固定在頁首控制列，畫布上方不再另占一列（票 35）。
-  /** 頁首「更多」：低頻的管理欄位與複製流程都收在這裡（spec 工作區與導覽第 8 條）。 */
-  const headerMenuItems: MenuProps["items"] = [
-    { key: "fields", label: t("inspectionWork.fields.manage") },
-    ...(copyControl === undefined
+  /** APG tabs：左右鍵循環、Home/End 跳到第一／最後一顆，選取與焦點一起移動。 */
+  function handleSideTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number): void {
+    let nextIndex = index;
+    switch (event.key) {
+      case "ArrowLeft":
+        nextIndex = (index - 1 + SIDE_TABS.length) % SIDE_TABS.length;
+        break;
+      case "ArrowRight":
+        nextIndex = (index + 1) % SIDE_TABS.length;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = SIDE_TABS.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const next = SIDE_TABS[nextIndex];
+    if (next === undefined) {
+      return;
+    }
+    onSideTabChange(next.id);
+    document.getElementById(sideTabId(next.id))?.focus();
+  }
+
+  // 儲存狀態與複製流程入口固定在頁首控制列；欄位管理已移到右欄第三顆頁籤。
+  /** 頁首「更多」：只剩低頻的複製流程；沒有複製來源時整個選單不出現。 */
+  const headerMenuItems: MenuProps["items"] =
+    copyControl === undefined
       ? []
-      : [{ key: "copy", label: t("inspectionWork.copy.open"), disabled: copyControl.disabled }]),
-  ];
+      : [{ key: "copy", label: t("inspectionWork.copy.open"), disabled: copyControl.disabled }];
 
   const headerControls = (
     <>
@@ -2876,27 +2924,21 @@ function WorkEditor({
       >
         {t(`inspectionWork.saveState.${displayState}`)}
       </Tag>
-      <Dropdown
-        trigger={["click"]}
-        menu={{
-          items: headerMenuItems,
-          onClick: ({ key }) => {
-            if (key === "fields") setFieldPanelOpen(true);
-            if (key === "copy") copyControl?.open();
-          },
-        }}
-      >
-        <Button
-          aria-label={t("inspectionWork.headerMoreLabel")}
-          onMouseDown={() => {
-            // 在焦點移進按鈕之前先記住原本的焦點：關閉面板後要還回去。
-            panelTriggerRef.current =
-              document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      {headerMenuItems.length > 0 && (
+        <Dropdown
+          trigger={["click"]}
+          menu={{
+            items: headerMenuItems,
+            onClick: ({ key }) => {
+              if (key === "copy") copyControl?.open();
+            },
           }}
         >
-          {t("inspectionWork.headerMore")}
-        </Button>
-      </Dropdown>
+          <Button aria-label={t("inspectionWork.headerMoreLabel")}>
+            {t("inspectionWork.headerMore")}
+          </Button>
+        </Dropdown>
+      )}
     </>
   );
 
@@ -2950,24 +2992,6 @@ function WorkEditor({
           }
         />
       )}
-      <ProjectInspectionWorkFields
-        open={fieldPanelOpen}
-        onClose={() => {
-          setFieldPanelOpen(false);
-          panelTriggerRef.current?.focus();
-        }}
-        fields={fieldsQuery.data}
-        loading={fieldsQuery.isPending}
-        loadFailed={fieldsQuery.isError}
-        blocked={commandsBlocked}
-        commonFieldValues={commonFieldValues}
-        scenarioFieldValues={scenarioFieldValues}
-        onValueInput={fieldValueInput}
-        onValueCommit={commitFieldValues}
-        onCreate={(scope, name) => createField(scope, name).then(() => undefined)}
-        onRename={renameFieldDefinition}
-        onDelete={deleteFieldDefinition}
-      />
       <InspectionWorkCanvas
         structure={structure}
         testItemId={work.test_item_id}
@@ -3108,27 +3132,27 @@ function WorkEditor({
               role="tablist"
               aria-label={t("inspectionWork.sidePanelTabs")}
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sideTab === "materials"}
-                onClick={() => onSideTabChange("materials")}
-              >
-                {t("inspectionWork.sidePanelTabMaterials")}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sideTab === "other"}
-                onClick={() => onSideTabChange("other")}
-              >
-                {t("inspectionWork.sidePanelTabOther")}
-              </button>
+              {SIDE_TABS.map((tab, index) => (
+                <button
+                  key={tab.id}
+                  id={sideTabId(tab.id)}
+                  type="button"
+                  role="tab"
+                  aria-selected={sideTab === tab.id}
+                  aria-controls={sideTabPanelId(tab.id)}
+                  tabIndex={sideTab === tab.id ? 0 : -1}
+                  onClick={() => onSideTabChange(tab.id)}
+                  onKeyDown={(event) => handleSideTabKeyDown(event, index)}
+                >
+                  {t(tab.labelKey)}
+                </button>
+              ))}
             </div>
             <div
               className="material-panel-tabpanel"
               role="tabpanel"
-              aria-label={t("inspectionWork.sidePanelTabOther")}
+              id={sideTabPanelId("other")}
+              aria-labelledby={sideTabId("other")}
               hidden={sideTab !== "other"}
             >
               <section aria-label={t("inspectionWork.tools.areaLabel")}>
@@ -3311,7 +3335,8 @@ function WorkEditor({
             <div
               className="material-panel-tabpanel material-panel-tabpanel--fill"
               role="tabpanel"
-              aria-label={t("inspectionWork.sidePanelTabMaterials")}
+              id={sideTabPanelId("materials")}
+              aria-labelledby={sideTabId("materials")}
               hidden={sideTab !== "materials"}
             >
               <ProjectInspectionWorkMaterials
@@ -3320,6 +3345,27 @@ function WorkEditor({
                 target={work.target}
                 copyTargets={copyTargets}
                 locked={locked}
+              />
+            </div>
+            <div
+              className="material-panel-tabpanel"
+              role="tabpanel"
+              id={sideTabPanelId("fields")}
+              aria-labelledby={sideTabId("fields")}
+              hidden={sideTab !== "fields"}
+            >
+              <ProjectInspectionWorkFields
+                fields={fieldsQuery.data}
+                loading={fieldsQuery.isPending}
+                loadFailed={fieldsQuery.isError}
+                blocked={commandsBlocked}
+                commonFieldValues={commonFieldValues}
+                scenarioFieldValues={scenarioFieldValues}
+                onValueInput={fieldValueInput}
+                onValueCommit={commitFieldValues}
+                onCreate={(scope, name) => createField(scope, name).then(() => undefined)}
+                onRename={renameFieldDefinition}
+                onDelete={deleteFieldDefinition}
               />
             </div>
           </>,

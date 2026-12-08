@@ -2625,35 +2625,14 @@ body {
   font-style: italic;
 }
 
-/* Field management side panel: fixed on the right, above the workspace. */
+/* Field management lives inside the side panel's third tab: a normal flex
+   column, not a fixed overlay. The inner create/rename/delete dialogs keep
+   their own portal and overlay styling below. */
 .inspection-field-panel {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 1000;
-  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  width: 440px;
-  max-width: 100%;
-  padding: 16px;
-  overflow-y: auto;
-  border-left: 1px solid #d0d7de;
-  background: #ffffff;
-  box-shadow: -8px 0 24px rgba(140, 149, 159, 0.25);
-}
-
-.inspection-field-panel__header {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.inspection-field-panel__header h3 {
-  margin: 0;
+  min-width: 0;
 }
 
 .inspection-field-panel__section-header {
