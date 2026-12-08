@@ -6,8 +6,10 @@ import { serializeFieldSegments } from "./inspectionFieldTokens";
 import type { FlowProblem } from "./inspectionFlowProblems";
 import {
   composeInspectionWorkProblems,
+  fieldNavigationScope,
   hasCanvasTarget,
   inspectionWorkProblemId,
+  workProblemTarget,
 } from "./inspectionWorkProblems";
 
 function flow(
@@ -206,7 +208,7 @@ describe("可定位到畫布的檢測作業問題", () => {
     ).toBe(true);
   });
 
-  it("沒有畫布元素可選的工作、情境與未引用欄位問題保持唯讀", () => {
+  it("沒有畫布元素可選的工作與未引用欄位問題保持唯讀", () => {
     expect(hasCanvasTarget(structure, gap("tools_unconfirmed", null, "work", ["work-1"]))).toBe(
       false,
     );
@@ -215,9 +217,118 @@ describe("可定位到畫布的檢測作業問題", () => {
         structure,
         gap("scenario_name_blank", "scenario-1", "scenario", ["scenario-1"]),
       ),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       hasCanvasTarget(structure, gap("field_value_missing", "scenario-1", "field", ["field-9"])),
     ).toBe(false);
+  });
+});
+
+describe("檢測作業問題的導向目標", () => {
+  it("欄位問題導向欄位頁籤，並帶著欄位與情境識別", () => {
+    expect(workProblemTarget(gap("field_value_missing", null, "field", ["field-1"]))).toEqual({
+      kind: "field",
+      fieldId: "field-1",
+      scenarioId: null,
+    });
+    expect(
+      workProblemTarget(gap("field_value_missing", "scenario-1", "field", ["field-1"])),
+    ).toEqual({
+      kind: "field",
+      fieldId: "field-1",
+      scenarioId: "scenario-1",
+    });
+  });
+
+  it("缺少元素識別的欄位問題沒有可修正目標", () => {
+    expect(workProblemTarget(gap("field_value_missing", null, "field", []))).toEqual({
+      kind: "none",
+    });
+  });
+
+  it("工具、期間與判定問題各自導向其他頁籤的區段", () => {
+    expect(workProblemTarget(gap("tools_unconfirmed", null, "work", ["work-1"]))).toEqual({
+      kind: "section",
+      section: "tools",
+      problemType: "tools_unconfirmed",
+    });
+    expect(workProblemTarget(gap("period_missing", null, "work", ["work-1"]))).toEqual({
+      kind: "section",
+      section: "period",
+      problemType: "period_missing",
+    });
+    expect(workProblemTarget(gap("period_invalid", null, "work", ["work-1"]))).toEqual({
+      kind: "section",
+      section: "period",
+      problemType: "period_invalid",
+    });
+  });
+
+  it("工作層級與情境層級判定問題都導向判定區段，即使元素種類是情境也不走畫布", () => {
+    expect(
+      workProblemTarget(gap("judgment_single_mismatch", "scenario-1", "scenario", ["scenario-1"])),
+    ).toEqual({
+      kind: "section",
+      section: "judgment",
+      problemType: "judgment_single_mismatch",
+    });
+    expect(
+      workProblemTarget(gap("judgment_na_result_pass", "scenario-1", "work", ["scenario-1"])),
+    ).toEqual({
+      kind: "section",
+      section: "judgment",
+      problemType: "judgment_na_result_pass",
+    });
+  });
+
+  it("節點、連線、圖組與情境問題仍走既有畫布定位", () => {
+    expect(workProblemTarget(gap("operation_blank", "scenario-1", "node", ["node-1"]))).toEqual({
+      kind: "canvas",
+    });
+    expect(
+      workProblemTarget(gap("connection_cycle", "scenario-1", "connection", ["conn-1"])),
+    ).toEqual({ kind: "canvas" });
+    expect(
+      workProblemTarget(gap("figure_caption_required", null, "figure_group", ["group-1"])),
+    ).toEqual({ kind: "canvas" });
+    expect(
+      workProblemTarget(gap("scenario_name_blank", "scenario-1", "scenario", ["scenario-1"])),
+    ).toEqual({ kind: "canvas" });
+  });
+
+  it("沒有修正位置的工作層級問題保持唯讀", () => {
+    expect(workProblemTarget(gap("scenario_missing", null, "work", ["work-1"]))).toEqual({
+      kind: "none",
+    });
+  });
+});
+
+describe("欄位問題的欄位作用域", () => {
+  const fields = {
+    common_fields: [{ field_id: "shared-1" }],
+    scenario_fields: [
+      {
+        scenario_id: "scenario-1",
+        scenario_name: "情境",
+        fields: [{ field_id: "scenario-1-only" }, { field_id: "shared-1" }],
+      },
+    ],
+  };
+
+  it("共用欄位優先於情境欄位，即使問題帶著情境識別", () => {
+    expect(fieldNavigationScope(fields, "shared-1", "scenario-1")).toEqual({ kind: "common" });
+  });
+
+  it("只存在於情境的欄位解析到該情境", () => {
+    expect(fieldNavigationScope(fields, "scenario-1-only", "scenario-1")).toEqual({
+      kind: "scenario",
+      scenarioId: "scenario-1",
+    });
+  });
+
+  it("找不到定義的欄位或尚未載入欄位資料時不猜測作用域", () => {
+    expect(fieldNavigationScope(fields, "missing", "scenario-1")).toBeNull();
+    expect(fieldNavigationScope(fields, "shared-1", null)).toEqual({ kind: "common" });
+    expect(fieldNavigationScope(undefined, "shared-1", "scenario-1")).toBeNull();
   });
 });

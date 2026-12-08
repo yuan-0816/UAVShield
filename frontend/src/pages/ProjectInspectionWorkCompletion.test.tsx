@@ -10,6 +10,7 @@ import type {
   InspectionScenario,
 } from "../api/inspectionWork";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
+import { serializeFieldSegments } from "./inspectionFieldTokens";
 
 // React Flow rendering makes these interaction tests heavier than average.
 vi.setConfig({ testTimeout: 15000 });
@@ -87,6 +88,7 @@ type ServerWork = {
   status: string;
   revision: number;
   note: string;
+  period?: { start: string | null; end: string | null } | null;
   common_steps: InspectionCanvasNode[];
   scenarios: InspectionScenario[];
 };
@@ -192,6 +194,17 @@ function workGaps(): CompletionProblem[] {
 type MockOptions = {
   scenarios?: InspectionScenario[];
   commonSteps?: InspectionCanvasNode[];
+  /** Work period the fields/other tab shows when it starts. */
+  period?: { start: string | null; end: string | null } | null;
+  /** Field definitions and values the fields tab shows. */
+  fields?: {
+    common_fields?: { field_id: string; name: string; value?: string }[];
+    scenario_fields?: {
+      scenario_id: string;
+      scenario_name: string;
+      fields?: { field_id: string; name: string; value?: string }[];
+    }[];
+  };
   /** Problems the completion command reports; empty means it succeeds. */
   completeProblems?: CompletionProblem[];
   /** Every save request fails while this is set. */
@@ -212,6 +225,7 @@ function mockCompletionApi(options: MockOptions = {}) {
     status: "in_progress",
     revision: 1,
     note: "",
+    period: options.period ?? null,
     common_steps: options.commonSteps ?? [],
     scenarios: options.scenarios ?? [],
   };
@@ -240,6 +254,16 @@ function mockCompletionApi(options: MockOptions = {}) {
         target: "UAV",
         photos: [],
         files: [],
+      });
+    }
+    if (url.includes("/api/inspection-work/fields")) {
+      return jsonResponse({
+        project_id: "project-1",
+        test_item_id: "6.1.1",
+        target: "UAV",
+        revision: server.revision,
+        common_fields: options.fields?.common_fields ?? [],
+        scenario_fields: options.fields?.scenario_fields ?? [],
       });
     }
     if (method === "PUT") {
@@ -699,5 +723,252 @@ describe("完成檢測與重新開啟", () => {
     expect(screen.getByRole("radio", { name: "使用工具" })).toBeEnabled();
     expect(screen.getByRole("checkbox", { name: "本作業不適用" })).toBeEnabled();
     expect(within(toolbarOf()).getByRole("button", { name: "完成檢測" })).toBeInTheDocument();
+  });
+});
+
+describe("檢測作業問題導向修正位置", () => {
+  function stubScroll(): ReturnType<typeof vi.fn> {
+    const scroll = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scroll,
+    });
+    return scroll;
+  }
+
+  function toolsGap(): CompletionProblem {
+    return {
+      problem_type: "tools_unconfirmed",
+      message_key: "errors.inspectionWork.completionToolsUnconfirmed",
+      params: {},
+      scenario_id: null,
+      element_kind: "work",
+      element_ids: ["work-1"],
+    };
+  }
+
+  it("工具問題切換其他頁籤、捲動並聚焦工具控制，重複點擊仍再次聚焦", async () => {
+    const scroll = stubScroll();
+    mockCompletionApi({ scenarios: validScenario(), completeProblems: [toolsGap()] });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    // Start on 素材 so the problem click has to switch the tab.
+    await user.click(screen.getByRole("tab", { name: "素材" }));
+    await completeWork(user);
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
+    await user.click(within(list).getByRole("button", { name: /工具狀態尚未確認/ }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "其他" })).toHaveAttribute("aria-selected", "true"),
+    );
+    const toolsSection = screen.getByRole("region", { name: "本作業使用工具" });
+    const firstRadio = within(toolsSection).getAllByRole("radio")[0];
+    await waitFor(() => expect(firstRadio).toHaveFocus());
+    expect(scroll).toHaveBeenCalledWith({ block: "center" });
+    expect(within(toolbarOf()).getByRole("button", { name: "作業問題 1" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+
+    // Clicking the same problem again re-focuses and re-scrolls it.
+    scroll.mockClear();
+    await user.click(within(toolbarOf()).getByRole("button", { name: "作業問題 1" }));
+    const again = await screen.findByRole("dialog", { name: "檢測作業問題" });
+    await user.click(within(again).getByRole("button", { name: /工具狀態尚未確認/ }));
+    await waitFor(() => expect(firstRadio).toHaveFocus());
+    expect(scroll).toHaveBeenCalledWith({ block: "center" });
+  });
+
+  it("情境層級判定問題導向其他頁籤的判定控制，不走畫布", async () => {
+    const scroll = stubScroll();
+    mockCompletionApi({
+      scenarios: validScenario(),
+      completeProblems: [
+        {
+          problem_type: "judgment_single_mismatch",
+          message_key: "errors.inspectionWork.singleScenarioMismatch",
+          params: {},
+          scenario_id: "scenario-1",
+          element_kind: "scenario",
+          element_ids: ["scenario-1"],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await user.click(screen.getByRole("tab", { name: "素材" }));
+    await completeWork(user);
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
+    await user.click(
+      within(list).getByRole("button", { name: /唯一情境到達的結果與作業判定不一致/ }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "其他" })).toHaveAttribute("aria-selected", "true"),
+    );
+    const judgment = screen.getByRole("region", { name: "本作業判定" });
+    const notApplicable = within(judgment).getByRole("checkbox", { name: "本作業不適用" });
+    await waitFor(() => expect(notApplicable).toHaveFocus());
+    expect(scroll).toHaveBeenCalledWith({ block: "center" });
+    // Never treated as a canvas locate.
+    expect(fitViewSpy).not.toHaveBeenCalled();
+  });
+
+  it("期間問題導向其他頁籤並聚焦自訂期間控制", async () => {
+    stubScroll();
+    mockCompletionApi({
+      scenarios: validScenario(),
+      completeProblems: [
+        {
+          problem_type: "period_missing",
+          message_key: "errors.inspectionWork.completionPeriodMissing",
+          params: {},
+          scenario_id: null,
+          element_kind: "work",
+          element_ids: ["work-1"],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await user.click(screen.getByRole("tab", { name: "素材" }));
+    await completeWork(user);
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
+    await user.click(within(list).getByRole("button", { name: /尚未設定有效的作業期間/ }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "其他" })).toHaveAttribute("aria-selected", "true"),
+    );
+    const custom = screen.getByRole("checkbox", { name: "自訂期間" });
+    await waitFor(() => expect(custom).toHaveFocus());
+  });
+
+  it("期間格式問題聚焦可見的自訂期間日期輸入", async () => {
+    stubScroll();
+    mockCompletionApi({
+      scenarios: validScenario(),
+      period: { start: "2026-01-02T00:00:00+08:00", end: "2026-01-01T00:00:00+08:00" },
+      completeProblems: [
+        {
+          problem_type: "period_invalid",
+          message_key: "errors.inspectionPeriod.endBeforeStart",
+          params: {},
+          scenario_id: null,
+          element_kind: "work",
+          element_ids: ["work-1"],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await user.click(screen.getByRole("tab", { name: "素材" }));
+    await completeWork(user);
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
+    await user.click(within(list).getByRole("button", { name: /結束時間不得早於開始時間/ }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "其他" })).toHaveAttribute("aria-selected", "true"),
+    );
+    const start = document.querySelector('[data-field-path="period.start"] input');
+    expect(start).not.toBeNull();
+    await waitFor(() => expect(start).toHaveFocus());
+  });
+
+  function fieldGap(fieldId: string, scenarioId: string | null): CompletionProblem {
+    return {
+      problem_type: "field_value_missing",
+      message_key: "errors.inspectionWork.completionFieldValueMissing",
+      params: { name: "委託單位" },
+      scenario_id: scenarioId,
+      element_kind: "field",
+      element_ids: [fieldId],
+    };
+  }
+
+  it("共用欄位問題切換欄位頁籤並聚焦共用定義，即使情境有同識別欄位", async () => {
+    stubScroll();
+    mockCompletionApi({
+      scenarios: validScenario(),
+      commonSteps: [
+        {
+          node_id: "step-1",
+          kind: "operation",
+          text: serializeFieldSegments([
+            { type: "text", value: "查驗" },
+            { type: "field", fieldId: "field-1" },
+          ]),
+        },
+      ],
+      fields: {
+        common_fields: [{ field_id: "field-1", name: "共用委託單位" }],
+        scenario_fields: [
+          {
+            scenario_id: "scenario-1",
+            scenario_name: "正常情境",
+            fields: [{ field_id: "field-1", name: "情境同名委託單位" }],
+          },
+        ],
+      },
+      completeProblems: [fieldGap("field-1", "scenario-1")],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await user.click(screen.getByRole("tab", { name: "素材" }));
+    await completeWork(user);
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
+    await user.click(within(list).getByRole("button", { name: /欄位「委託單位」的值尚未填寫/ }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "欄位" })).toHaveAttribute("aria-selected", "true"),
+    );
+    await waitFor(() => {
+      const active = document.activeElement;
+      expect(active).toBeInstanceOf(HTMLInputElement);
+      expect((active as HTMLInputElement).dataset.fieldId).toBe("field-1");
+      expect((active as HTMLInputElement).dataset.fieldScope).toBe("common");
+    });
+    expect(within(toolbarOf()).getByRole("button", { name: "作業問題 1" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  it("情境專用欄位問題聚焦該情境的欄位列", async () => {
+    stubScroll();
+    mockCompletionApi({
+      scenarios: validScenario(),
+      fields: {
+        common_fields: [],
+        scenario_fields: [
+          {
+            scenario_id: "scenario-1",
+            scenario_name: "正常情境",
+            fields: [{ field_id: "field-2", name: "情境委託單位" }],
+          },
+        ],
+      },
+      completeProblems: [fieldGap("field-2", "scenario-1")],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await user.click(screen.getByRole("tab", { name: "素材" }));
+    await completeWork(user);
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
+    await user.click(within(list).getByRole("button", { name: /欄位「委託單位」的值尚未填寫/ }));
+
+    await waitFor(() => {
+      const active = document.activeElement;
+      expect(active).toBeInstanceOf(HTMLInputElement);
+      expect((active as HTMLInputElement).dataset.fieldId).toBe("field-2");
+      expect((active as HTMLInputElement).dataset.fieldScope).toBe("scenario");
+      expect((active as HTMLInputElement).dataset.scenarioId).toBe("scenario-1");
+    });
   });
 });

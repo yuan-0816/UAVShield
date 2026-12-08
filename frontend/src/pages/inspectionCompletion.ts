@@ -4,10 +4,10 @@ import type { CompletionProblem } from "../api/inspectionWork";
 
   The completion command returns every gap of the saved work in one list; the
   client routes each problem type to the place where the inspector fixes it:
-  the canvas (including the figure groups inside its nodes), the tools
-  section, the judgment section or the period section. The unified toolbar
-  list keeps this destination on every completion gap so ticket 03 can
-  navigate to it; today only canvas targets are actionable.
+  the canvas (including the figure groups inside its nodes), the fields tab
+  (ticket 03), the tools section, the judgment section or the period section.
+  The unified toolbar list keeps this destination on every completion gap so
+  ticket 03 can navigate to it.
 */
 
 export type CompletionContext = "canvas" | "figure" | "tools" | "judgment" | "period";

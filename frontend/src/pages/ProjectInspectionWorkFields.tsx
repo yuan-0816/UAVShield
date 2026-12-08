@@ -56,6 +56,7 @@ function referenceLabel(reference: InspectionFieldReference, t: TFunction): stri
 
 function FieldRow({
   view,
+  scope,
   value,
   blocked,
   onValueInput,
@@ -64,6 +65,8 @@ function FieldRow({
   onDelete,
 }: {
   view: InspectionFieldView;
+  /** Where the definition lives; the same id may exist in both scopes. */
+  scope: FieldValueScope;
   value: string;
   blocked: boolean;
   onValueInput: (value: string) => void;
@@ -83,6 +86,9 @@ function FieldRow({
       <Input
         size="small"
         aria-label={t("inspectionWork.fields.valueLabel", { name: view.name })}
+        data-field-id={view.field_id}
+        data-field-scope={scope.kind}
+        data-scenario-id={scope.kind === "scenario" ? scope.scenarioId : undefined}
         {...draftInputProps(draft)}
       />
       <p className="inspection-field-panel__status">
@@ -283,6 +289,7 @@ export function ProjectInspectionWorkFields({
           <FieldRow
             key={view.field_id}
             view={view}
+            scope={scope}
             value={values[view.field_id] ?? ""}
             blocked={blocked}
             onValueInput={(value) => onValueInput(scope, view.field_id, value)}

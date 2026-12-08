@@ -3,7 +3,6 @@ import type { CompletionContext } from "./inspectionCompletion";
 import { completionContext } from "./inspectionCompletion";
 import type { WorkStructure } from "./inspectionCanvasLayout";
 import { locateTargets, type ProblemLike } from "./inspectionFlowProblems";
-
 /** One unified 檢測作業問題 (tickets 02, 03).
 
   The live flow rules and the last completion attempt report the same
@@ -84,15 +83,116 @@ export function composeInspectionWorkProblems(
 
 /** True when the canvas can select an element of this problem today.
 
-  Work-level gaps and scenario-level gaps have no canvas node yet; the field
-  and other-tab deep navigation is ticket 03, so they only become clickable
-  when an existing canvas reference exists. Stale references resolve to no
-  target and stay readable instead of pretending to locate something.
+  Node, connection, scenario-frame, field-reference and figure-group elements
+  have a canvas reference. Work-level gaps have no canvas node, so they
+  resolve to no target; stale references also stay readable instead of
+  pretending to locate something. Ticket 03 routes field and section gaps on
+  their own paths and only canvas targets use this guard.
 */
 export function hasCanvasTarget(structure: WorkStructure, problem: WorkProblemLike): boolean {
-  if (!["node", "connection", "field", "figure_group"].includes(problem.element_kind)) {
+  if (!["scenario", "node", "connection", "field", "figure_group"].includes(problem.element_kind)) {
     return false;
   }
   const targets = locateTargets(structure, problem);
   return targets.nodes.length > 0 || targets.edges.length > 0;
+}
+
+/** Where one click on a problem sends the inspector (ticket 03).
+
+  Canvas, figure and scenario problems keep the existing canvas locate path.
+  Field problems move to the fields tab, and the work-level tools, judgment
+  and period gaps move to their section inside the other tab. Judgment is
+  matched before element kind: a scenario-level judgment gap is not a canvas
+  target even though its element kind is `scenario`.
+*/
+export type WorkProblemTarget =
+  | { kind: "canvas" }
+  | { kind: "field"; fieldId: string; scenarioId: string | null }
+  | {
+      kind: "section";
+      section: "tools" | "judgment" | "period";
+      problemType: WorkProblemLike["problem_type"];
+    }
+  | { kind: "none" };
+
+const CANVAS_ELEMENT_KINDS = ["scenario", "node", "connection", "figure_group"];
+
+/** The destination of one problem, independent of the current data. */
+export function workProblemTarget(problem: WorkProblemLike): WorkProblemTarget {
+  if (problem.problem_type.startsWith("judgment_")) {
+    return { kind: "section", section: "judgment", problemType: problem.problem_type };
+  }
+  if (problem.problem_type === "tools_unconfirmed") {
+    return { kind: "section", section: "tools", problemType: problem.problem_type };
+  }
+  if (problem.problem_type === "period_missing" || problem.problem_type === "period_invalid") {
+    return { kind: "section", section: "period", problemType: problem.problem_type };
+  }
+  if (problem.problem_type === "field_value_missing") {
+    const fieldId = problem.element_ids?.[0];
+    if (fieldId === undefined || fieldId === "") {
+      return { kind: "none" };
+    }
+    return { kind: "field", fieldId, scenarioId: problem.scenario_id ?? null };
+  }
+  if (CANVAS_ELEMENT_KINDS.includes(problem.element_kind)) {
+    return { kind: "canvas" };
+  }
+  return { kind: "none" };
+}
+
+/** Whether this problem has a place the inspector can actually fix it now.
+
+  A canvas target still needs a real node or edge. Field, tools, judgment and
+  period targets are navigable by identity; a stale reference resolves to no
+  marker and only leaves the destination tab open. Everything else (work-level
+  gaps such as `scenario_missing`) stays readable but not clickable.
+*/
+export function hasWorkProblemTarget(structure: WorkStructure, problem: WorkProblemLike): boolean {
+  const target = workProblemTarget(problem);
+  if (target.kind === "canvas") {
+    return hasCanvasTarget(structure, problem);
+  }
+  return target.kind !== "none";
+}
+
+/** The field scope a field problem must focus.
+
+  The backend resolves a referenced field id against the common definitions
+  first and only then against the owning scenario's definitions, so a scenario
+  node referencing a common field is still a common field. Undefined field
+  data (still loading) or a field that no longer exists resolves to no guess.
+*/
+export type FieldNavigationScope =
+  { kind: "common" } | { kind: "scenario"; scenarioId: string } | null;
+
+type FieldDefinitions = {
+  common_fields?: readonly { field_id: string }[];
+  scenario_fields?: readonly {
+    scenario_id: string;
+    fields?: readonly { field_id: string }[];
+  }[];
+};
+
+export function fieldNavigationScope(
+  fields: FieldDefinitions | undefined,
+  fieldId: string,
+  scenarioId: string | null,
+): FieldNavigationScope {
+  if (fields === undefined) {
+    return null;
+  }
+  if ((fields.common_fields ?? []).some((field) => field.field_id === fieldId)) {
+    return { kind: "common" };
+  }
+  if (scenarioId === null) {
+    return null;
+  }
+  const group = (fields.scenario_fields ?? []).find(
+    (scenario) => scenario.scenario_id === scenarioId,
+  );
+  if ((group?.fields ?? []).some((field) => field.field_id === fieldId)) {
+    return { kind: "scenario", scenarioId };
+  }
+  return null;
 }
