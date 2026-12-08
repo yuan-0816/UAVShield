@@ -465,7 +465,7 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
       ).toBeVisible();
     }
     await expect(toolbar.getByRole("combobox", { name: "情境定位" })).toBeVisible();
-    await expect(toolbar.getByRole("button", { name: /流程問題/ })).toBeVisible();
+    await expect(toolbar.getByRole("button", { name: /作業問題/ })).toBeVisible();
     await expect(toolbar.getByRole("button", { name: "畫布更多操作" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "完成檢測" })).toBeVisible();
 
@@ -553,34 +553,34 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
     await expect(legendButton).toHaveAttribute("aria-expanded", "false");
     await expect(page.getByRole("dialog", { name: "路徑圖例" })).toHaveCount(0);
 
-    // 流程問題改為工具列圖示按鈕加 popover：預設收起，展開後空狀態在浮層內，
-    // 右側面板不再有流程問題區塊，浮層不蓋住工具列、頁首或左右面板。
-    const flowButton = toolbar.getByRole("button", { name: "流程問題 0" });
-    await expect(flowButton, `流程問題按鈕 @${viewport.width}px`).toBeVisible();
+    // 作業問題改為工具列圖示按鈕加 popover：預設收起，展開後空狀態在浮層內，
+    // 右側面板不再有作業問題區塊，浮層不蓋住工具列、頁首或左右面板。
+    const flowButton = toolbar.getByRole("button", { name: "作業問題 0" });
+    await expect(flowButton, `作業問題按鈕 @${viewport.width}px`).toBeVisible();
     await expect(flowButton).toHaveAttribute("aria-expanded", "false");
     await expect(flowButton).toHaveAttribute("aria-haspopup", "dialog");
-    await expect(page.getByRole("dialog", { name: "流程問題" })).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "檢測作業問題" })).toHaveCount(0);
     await flowButton.click();
     await expect(flowButton).toHaveAttribute("aria-expanded", "true");
-    const flowPopup = page.getByRole("dialog", { name: "流程問題" });
+    const flowPopup = page.getByRole("dialog", { name: "檢測作業問題" });
     await expect(flowPopup).toBeVisible();
-    await expect(flowPopup.getByText("目前沒有流程問題")).toBeVisible();
+    await expect(flowPopup.getByText("目前沒有檢測作業問題")).toBeVisible();
     await expect(
-      page.locator(".material-panel").getByRole("region", { name: "流程問題" }),
-      `右側面板仍有流程問題區塊 @${viewport.width}px`,
+      page.locator(".material-panel").getByRole("region", { name: "檢測作業問題" }),
+      `右側面板仍有作業問題區塊 @${viewport.width}px`,
     ).toHaveCount(0);
     await page.waitForTimeout(300);
     const flowPopupBox = await flowPopup.boundingBox();
-    expect(flowPopupBox, `流程問題 popover @${viewport.width}px`).not.toBeNull();
+    expect(flowPopupBox, `作業問題 popover @${viewport.width}px`).not.toBeNull();
     if (flowPopupBox !== null && toolBoxNow !== null) {
-      expect(overlaps(flowPopupBox, toolBoxNow), `流程問題與工具列重疊 @${viewport.width}px`).toBe(
+      expect(overlaps(flowPopupBox, toolBoxNow), `作業問題與工具列重疊 @${viewport.width}px`).toBe(
         false,
       );
     }
     if (flowPopupBox !== null && headerBoxForLegend !== null) {
       expect(
         overlaps(flowPopupBox, headerBoxForLegend),
-        `流程問題與頁首重疊 @${viewport.width}px`,
+        `作業問題與頁首重疊 @${viewport.width}px`,
       ).toBe(false);
     }
     if (flowPopupBox !== null && materialPositionNow === "absolute") {
@@ -588,7 +588,7 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
       if (panelBoxForFlow !== null) {
         expect(
           overlaps(flowPopupBox, panelBoxForFlow),
-          `流程問題被素材覆蓋面板蓋住 @${viewport.width}px`,
+          `作業問題被素材覆蓋面板蓋住 @${viewport.width}px`,
         ).toBe(false);
       }
     }
@@ -596,22 +596,22 @@ test("專案工作區在四種 viewport 下符合單列頁首與浮動工作台�
     if (flowPopupBox !== null && navBoxForFlow !== null) {
       expect(
         overlaps(flowPopupBox, navBoxForFlow),
-        `流程問題被測項導覽蓋住 @${viewport.width}px`,
+        `作業問題被測項導覽蓋住 @${viewport.width}px`,
       ).toBe(false);
     }
     await flowButton.click();
     await expect(flowButton).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByRole("dialog", { name: "流程問題" })).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "檢測作業問題" })).toHaveCount(0);
 
     // 鍵盤聚焦後以 Enter 開啟、Esc 收起。
     if (viewport.width === 1600) {
       await flowButton.focus();
       await page.keyboard.press("Enter");
       await expect(flowButton).toHaveAttribute("aria-expanded", "true");
-      await expect(page.getByRole("dialog", { name: "流程問題" })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "檢測作業問題" })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(flowButton).toHaveAttribute("aria-expanded", "false");
-      await expect(page.getByRole("dialog", { name: "流程問題" })).toHaveCount(0);
+      await expect(page.getByRole("dialog", { name: "檢測作業問題" })).toHaveCount(0);
     }
 
     // 鍵盤聚焦圖例按鈕後以 Enter 開啟（只在寬版驗一次）。

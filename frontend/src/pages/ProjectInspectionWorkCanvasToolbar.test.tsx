@@ -428,7 +428,7 @@ describe("畫布工具列", () => {
       "縮放與顯示全部",
       "自動排列",
       "情境定位與管理",
-      "流程問題",
+      "檢測作業問題",
       "完成檢測",
     ]);
 
@@ -463,7 +463,7 @@ describe("畫布工具列", () => {
       expect(within(toolbar).getByRole("button", { name })).toBeInTheDocument();
     }
     expect(within(toolbar).getByRole("combobox", { name: "情境定位" })).toBeInTheDocument();
-    expect(within(toolbar).getByRole("button", { name: /流程問題/ })).toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: /作業問題/ })).toBeInTheDocument();
     expect(within(toolbar).getByRole("button", { name: "完成檢測" })).toBeInTheDocument();
 
     const zoomIn = within(groupOf("縮放與顯示全部")).getByRole("button", { name: "放大" });
@@ -800,7 +800,7 @@ describe("畫布工具列", () => {
     expect(api.putBodies).toHaveLength(0);
   });
 
-  it("完成檢測有流程問題時回傳問題並在工具列浮層自動展開清單", async () => {
+  it("完成檢測有作業問題時回傳問題並在工具列浮層自動展開清單", async () => {
     const api = mockInspectionApi({ scenarios: blankEntryScenario() });
     const user = userEvent.setup();
     renderTab();
@@ -808,41 +808,41 @@ describe("畫布工具列", () => {
 
     const toolbar = toolbarOf();
     const complete = within(toolbar).getByRole("button", { name: "完成檢測" });
-    const countButton = within(toolbar).getByRole("button", { name: /流程問題/ });
+    const countButton = within(toolbar).getByRole("button", { name: /作業問題/ });
     expect(countButton).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("dialog", { name: "流程問題" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "檢測作業問題" })).not.toBeInTheDocument();
     await user.click(complete);
     await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "true"));
-    const list = await screen.findByRole("dialog", { name: "流程問題" });
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
     expect(within(list).getByText("操作內容尚未填寫")).toBeInTheDocument();
     expect(api.server.status).toBe("not_started");
     expect(within(toolbarOf()).queryByRole("button", { name: "重新開啟檢測" })).toBeNull();
   });
 
-  it("沒有流程問題時按鈕顯示 0，展開後顯示空狀態", async () => {
+  it("沒有作業問題時按鈕顯示 0，展開後顯示空狀態", async () => {
     mockInspectionApi({ scenarios: validScenario() });
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
 
-    expect(within(groupOf("流程問題")).getByText("0")).toBeInTheDocument();
-    const countButton = within(toolbarOf()).getByRole("button", { name: "流程問題 0" });
+    expect(within(groupOf("檢測作業問題")).getByText("0")).toBeInTheDocument();
+    const countButton = within(toolbarOf()).getByRole("button", { name: "作業問題 0" });
     await user.click(countButton);
-    const list = await screen.findByRole("dialog", { name: "流程問題" });
-    expect(within(list).getByText("目前沒有流程問題")).toBeInTheDocument();
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
+    expect(within(list).getByText("目前沒有檢測作業問題")).toBeInTheDocument();
     expect(countButton).toHaveAttribute("aria-expanded", "true");
 
     await user.click(countButton);
     await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
   });
 
-  it("流程問題按鈕按 Esc 不會開啟浮層，已開啟時只關閉", async () => {
+  it("作業問題按鈕按 Esc 不會開啟浮層，已開啟時只關閉", async () => {
     mockInspectionApi({ scenarios: validScenario() });
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
 
-    const countButton = within(toolbarOf()).getByRole("button", { name: "流程問題 0" });
+    const countButton = within(toolbarOf()).getByRole("button", { name: "作業問題 0" });
     countButton.focus();
     await user.keyboard("{Escape}");
     expect(countButton).toHaveAttribute("aria-expanded", "false");
@@ -854,21 +854,21 @@ describe("畫布工具列", () => {
     await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
   });
 
-  it("流程問題按鈕在懸浮與鍵盤聚焦時顯示名稱提示", async () => {
+  it("作業問題按鈕在懸浮與鍵盤聚焦時顯示名稱提示", async () => {
     mockInspectionApi({ scenarios: validScenario() });
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
 
-    const countButton = within(toolbarOf()).getByRole("button", { name: "流程問題 0" });
+    const countButton = within(toolbarOf()).getByRole("button", { name: "作業問題 0" });
     await user.hover(countButton);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("流程問題 0");
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("作業問題 0");
     await user.unhover(countButton);
 
     countButton.focus();
     await waitFor(() =>
       expect(
-        screen.getAllByRole("tooltip").some((tooltip) => tooltip.textContent === "流程問題 0"),
+        screen.getAllByRole("tooltip").some((tooltip) => tooltip.textContent === "作業問題 0"),
       ).toBe(true),
     );
   });
@@ -880,7 +880,7 @@ describe("畫布工具列", () => {
     await openWork(user);
 
     const toolbar = toolbarOf();
-    expect(within(groupOf("流程問題")).getByText("0")).toBeInTheDocument();
+    expect(within(groupOf("檢測作業問題")).getByText("0")).toBeInTheDocument();
     await user.click(within(toolbar).getByRole("button", { name: "完成檢測" }));
 
     expect(await screen.findByText("完成檢測成功，本作業已鎖定")).toBeInTheDocument();
@@ -904,7 +904,7 @@ describe("路徑圖例（票 22）", () => {
   ];
 
   function legendButtonOf(): HTMLElement {
-    return within(groupOf("流程問題")).getByRole("button", { name: "圖例" });
+    return within(groupOf("檢測作業問題")).getByRole("button", { name: "圖例" });
   }
 
   it("畫布不再固定顯示圖例，工具列按鈕預設收起且具無障礙名稱", async () => {

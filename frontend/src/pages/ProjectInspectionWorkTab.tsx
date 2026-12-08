@@ -81,12 +81,11 @@ import { ProjectInspectionWorkCopy } from "./ProjectInspectionWorkCopy";
 import { legalSources } from "./inspectionCopySources";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
-import { InspectionCompletionProblemList } from "./InspectionCompletionProblemList";
 import {
   InspectionWorkCanvas,
   type CanvasDeleteSelection,
   type CanvasNodeMove,
-  type FlowProblemLocateRequest,
+  type WorkProblemLocateRequest,
 } from "./InspectionWorkCanvas";
 import {
   applyLayoutPositions,
@@ -116,16 +115,12 @@ import {
   type CanvasSize,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
+import { collectFlowProblems } from "./inspectionFlowProblems";
 import {
-  collectFlowProblems,
-  guardCompletionByFlowProblems,
-  type FlowProblem,
-} from "./inspectionFlowProblems";
-import {
-  completionListProblems,
-  completionProblemsIn,
-  isFlowCompletionProblem,
-} from "./inspectionCompletion";
+  composeInspectionWorkProblems,
+  hasCanvasTarget,
+  type InspectionWorkProblem,
+} from "./inspectionWorkProblems";
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
 import { draftInputProps, useNodeTextDraft } from "./inspectionTextDraft";
@@ -1077,8 +1072,8 @@ function WorkEditor({
   }));
   const [commandError, setCommandError] = useState<string | null>(null);
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
-  const [flowProblemsExpanded, setFlowProblemsExpanded] = useState(false);
-  const [locateRequest, setLocateRequest] = useState<FlowProblemLocateRequest | null>(null);
+  const [workProblemsExpanded, setWorkProblemsExpanded] = useState(false);
+  const [locateRequest, setLocateRequest] = useState<WorkProblemLocateRequest | null>(null);
   /** Every gap the last completion attempt reported (ticket 22). */
   const [completionProblems, setCompletionProblems] = useState<CompletionProblem[]>([]);
   const [completionBusy, setCompletionBusy] = useState(false);
@@ -1144,14 +1139,11 @@ function WorkEditor({
   }, [fieldPanelOpen, projectPath, work.test_item_id, work.target, queryClient]);
 
   const workStructure = normalizeWorkStructure(work);
-  // Live flow problems drive the canvas marks and the toolbar count; the
-  // completion command validates saved data itself and returns its own
-  // full problem list (ticket 22).
+  // Live flow problems drive the canvas marks and are recomputed from the
+  // current structure (ticket 08). The toolbar list composes them with the
+  // gaps of the last completion attempt under one identity (ticket 02).
   const flowProblems = collectFlowProblems(structure);
-  const completionCanvasProblems = completionListProblems(completionProblems);
-  const completionToolsProblems = completionProblemsIn(completionProblems, "tools");
-  const completionJudgmentProblems = completionProblemsIn(completionProblems, "judgment");
-  const completionPeriodProblems = completionProblemsIn(completionProblems, "period");
+  const workProblems = composeInspectionWorkProblems(flowProblems, completionProblems);
 
   const autosave = useAutosave<WorkSnapshot, InspectionWorkResponse>({
     revision: work.revision,
@@ -1176,6 +1168,9 @@ function WorkEditor({
     },
     onSaved: (updated) => {
       revisionRef.current = updated.revision;
+      // 任一成功保存都會讓上一次完成檢測的缺漏過期；即時流程問題仍由目前
+      // 結構重新計算。圖片編輯器凍結畫布時也一樣，先整批清除再排隊套用。
+      retireCompletionGaps();
       // 圖片編輯器開啟期間凍結畫布：存檔成功只留下最新成功快照，不套用
       // 後端正規化後的結構，也不讓工作區查詢失效；關閉時套用一次。
       if (imageEditorOpenRef.current) {
@@ -1249,9 +1244,11 @@ function WorkEditor({
       setJudgment(merge.body.judgment);
     }
     // Keep commands and the cached server baseline on the fresh revision
-    // even if the resend that follows fails again.
+    // even if the resend that follows fails again. The refetch is a successful
+    // server read, so the last completion gaps are stale here too.
     revisionRef.current = fresh.revision;
     onSaved(fresh);
+    retireCompletionGaps();
     return { revision: fresh.revision, body: merge.body };
   }
 
@@ -1471,10 +1468,13 @@ function WorkEditor({
     } catch (caught) {
       if (caught instanceof CompletionBlockedError) {
         setCompletionProblems(caught.problems);
-        // Flow gaps live in the flow list; expand it like the old gate did.
-        guardCompletionByFlowProblems(caught.problems.filter(isFlowCompletionProblem), () =>
-          setFlowProblemsExpanded(true),
-        );
+        // Every blocked completion explains itself in the unified list; the
+        // live flow items are already part of it.
+        // Every blocked completion explains itself in the unified list; the
+        // live flow items are already part of it.
+        if (caught.problems.length > 0) {
+          setWorkProblemsExpanded(true);
+        }
       } else {
         setCommandError(translateApiError(t, caught));
       }
@@ -1561,6 +1561,7 @@ function WorkEditor({
         name,
       });
       queryClient.setQueryData(fieldsQueryKey, updated);
+      retireCompletionGaps();
       const created = updated.common_fields?.[updated.common_fields.length - 1];
       return created?.field_id ?? "";
     }
@@ -1605,6 +1606,7 @@ function WorkEditor({
         name,
       });
       queryClient.setQueryData(fieldsQueryKey, updated);
+      retireCompletionGaps();
       return;
     }
     const updated = await updateInspectionScenarioField({
@@ -1630,6 +1632,7 @@ function WorkEditor({
         confirm: true,
       });
       queryClient.setQueryData(fieldsQueryKey, updated);
+      retireCompletionGaps();
       if (fieldId in commonFieldValuesRef.current) {
         const next = { ...commonFieldValuesRef.current };
         delete next[fieldId];
@@ -1678,18 +1681,12 @@ function WorkEditor({
   }
 
   /** Pan, zoom and select the canvas elements of one clicked problem. */
-  function locateFlowProblem(flowProblem: FlowProblem): void {
-    locateTokenRef.current += 1;
-    setLocateRequest({ problem: flowProblem, token: locateTokenRef.current });
-  }
-
-  /** Same locate behaviour for the gaps the completion command returned. */
-  function locateCompletionProblem(problem: CompletionProblem): void {
-    if (problem.element_kind === "work") {
+  function locateWorkProblem(entry: InspectionWorkProblem): void {
+    if (!hasCanvasTarget(structureRef.current, entry.problem)) {
       return;
     }
     locateTokenRef.current += 1;
-    setLocateRequest({ problem, token: locateTokenRef.current });
+    setLocateRequest({ problem: entry.problem, token: locateTokenRef.current });
   }
 
   function lifecycleCommand(
@@ -1746,7 +1743,16 @@ function WorkEditor({
     the stale gaps of the last blocked completion attempt (ticket 22). */
   function notifySaved(updated: InspectionWorkResponse): void {
     onSaved(updated);
-    setCompletionProblems([]);
+    retireCompletionGaps();
+  }
+
+  /** Clear every completion gap in one batch after a successful save/change.
+
+    Live flow problems are not state: they recompute from the current
+    structure, so they stay. Completion API failures never call this.
+  */
+  function retireCompletionGaps(): void {
+    setCompletionProblems((current) => (current.length === 0 ? current : []));
   }
 
   function openScenarioDelete(scenarioId: string): void {
@@ -2206,7 +2212,7 @@ function WorkEditor({
       });
       revisionRef.current = updated.revision;
       autosave.sync(updated.revision);
-      onSaved(updated);
+      notifySaved(updated);
       const serverStructure = normalizeWorkStructure(updated);
       if (sameStructure(structureRef.current, before)) {
         recordCanvasCommand(before, serverStructure);
@@ -2975,9 +2981,10 @@ function WorkEditor({
         commandsBlocked={commandsBlocked}
         focusScenarioId={focusScenarioId}
         flowProblems={flowProblems}
-        flowProblemsExpanded={flowProblemsExpanded}
-        onToggleFlowProblems={() => setFlowProblemsExpanded((open) => !open)}
-        onLocateFlowProblem={locateFlowProblem}
+        workProblems={workProblems}
+        workProblemsExpanded={workProblemsExpanded}
+        onToggleWorkProblems={() => setWorkProblemsExpanded((open) => !open)}
+        onLocateWorkProblem={locateWorkProblem}
         locateRequest={locateRequest}
         commonFields={fieldsQuery.data?.common_fields ?? []}
         commonFieldValues={commonFieldValues}
@@ -3173,15 +3180,6 @@ function WorkEditor({
                 )}
                 {toolsState === "na" && <p>{t("inspectionWork.tools.naHint")}</p>}
                 {toolsState === "unconfirmed" && <p>{t("inspectionWork.tools.unconfirmedHint")}</p>}
-                {completionToolsProblems.length > 0 && (
-                  <ul>
-                    {completionToolsProblems.map((problem, index) => (
-                      <li key={`${problem.problem_type}-${index}`}>
-                        {t(problem.message_key, problem.params ?? {})}
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </section>
               <section aria-label={t("inspectionWork.judgment.areaLabel")}>
                 <h4>{t("inspectionWork.judgment.title")}</h4>
@@ -3218,15 +3216,6 @@ function WorkEditor({
                   <ul>
                     {missingTexts.map((reason, index) => (
                       <li key={`${index}-${reason}`}>{reason}</li>
-                    ))}
-                  </ul>
-                )}
-                {completionJudgmentProblems.length > 0 && (
-                  <ul>
-                    {completionJudgmentProblems.map((problem, index) => (
-                      <li key={`${problem.problem_type}-${index}`}>
-                        {t(problem.message_key, problem.params ?? {})}
-                      </li>
                     ))}
                   </ul>
                 )}
@@ -3297,15 +3286,6 @@ function WorkEditor({
                   </div>
                 )}
                 {locked && <p>{t("inspectionPeriod.locked")}</p>}
-                {completionPeriodProblems.length > 0 && (
-                  <ul>
-                    {completionPeriodProblems.map((problem, index) => (
-                      <li key={`${problem.problem_type}-${index}`}>
-                        {t(problem.message_key, problem.params ?? {})}
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </div>
             </div>
             <div
@@ -3325,12 +3305,6 @@ function WorkEditor({
           </>,
           sideHost,
         )}
-      <InspectionCompletionProblemList
-        structure={structure}
-        problems={completionCanvasProblems}
-        count={completionProblems.length}
-        onLocate={locateCompletionProblem}
-      />
     </div>
   );
 }

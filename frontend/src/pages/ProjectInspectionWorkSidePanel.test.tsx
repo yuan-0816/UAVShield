@@ -283,14 +283,14 @@ describe("右側素材與作業面板", () => {
     expect(within(judgment).getByRole("checkbox", { name: "條件一" })).toBeInTheDocument();
     expect(follows(judgment, tools)).toBe(true);
 
-    // 流程問題已移到工具列浮層：右欄不再有這個區塊，兩顆頁籤都看不到它。
-    expect(within(aside).queryByRole("region", { name: "流程問題" })).toBeNull();
-    expect(within(aside).queryByRole("heading", { name: "流程問題" })).toBeNull();
-    const countButton = screen.getByRole("button", { name: "流程問題 0" });
+    // 作業問題已移到工具列浮層：右欄不再有這個區塊，兩顆頁籤都看不到它。
+    expect(within(aside).queryByRole("region", { name: "檢測作業問題" })).toBeNull();
+    expect(within(aside).queryByRole("heading", { name: "檢測作業問題" })).toBeNull();
+    const countButton = screen.getByRole("button", { name: "作業問題 0" });
     await user.click(countButton);
-    const flow = await screen.findByRole("dialog", { name: "流程問題" });
+    const flow = await screen.findByRole("dialog", { name: "檢測作業問題" });
     expect(aside.contains(flow)).toBe(false);
-    expect(within(flow).getByText("目前沒有流程問題")).toBeInTheDocument();
+    expect(within(flow).getByText("目前沒有檢測作業問題")).toBeInTheDocument();
   });
 
   it("一般版不出現面板寬度把手，寬版才出現並可拖曳記憶寬度", async () => {
