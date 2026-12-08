@@ -1,6 +1,7 @@
 import { Alert, Button, Input, Spin } from "antd";
 import type { TFunction } from "i18next";
 import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { translateApiError, translateApiIssues } from "../api/messages";
@@ -19,8 +20,6 @@ type PanelMode =
   | { kind: "deleteValue"; scope: FieldValueScope; fieldId: string; name: string };
 
 export type ProjectInspectionWorkFieldsProps = {
-  open: boolean;
-  onClose: () => void;
   fields: InspectionFieldsResponse | undefined;
   loading: boolean;
   loadFailed: boolean;
@@ -140,7 +139,9 @@ function PanelDialog({
   onCancel: () => void;
   children: ReactNode;
 }) {
-  return (
+  // 內層確認 Modal 以 portal 掛到 body：切換頁籤時 tabpanel 會被 hidden
+  // 隱藏，但已開啟的 Modal 仍留在面板之上，使用者必須先完成或取消它。
+  return createPortal(
     <div className="inspection-field-panel__modal-overlay">
       <div
         className="inspection-field-panel__modal"
@@ -164,13 +165,12 @@ function PanelDialog({
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
 export function ProjectInspectionWorkFields({
-  open,
-  onClose,
   fields,
   loading,
   loadFailed,
@@ -189,10 +189,6 @@ export function ProjectInspectionWorkFields({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
-
-  if (!open) {
-    return null;
-  }
 
   const commonFields = fields?.common_fields ?? [];
   const scenarioFields = fields?.scenario_fields ?? [];
@@ -302,18 +298,7 @@ export function ProjectInspectionWorkFields({
   }
 
   return (
-    <div
-      className="inspection-field-panel"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="inspection-field-panel-title"
-    >
-      <div className="inspection-field-panel__header">
-        <h3 id="inspection-field-panel-title">{t("inspectionWork.fields.panelTitle")}</h3>
-        <Button autoInsertSpace={false} onClick={onClose}>
-          {t("inspectionWork.fields.close")}
-        </Button>
-      </div>
+    <div className="inspection-field-panel">
       {loadFailed && (
         <Alert type="error" message={t("inspectionWork.fields.loadFailed")} showIcon />
       )}
