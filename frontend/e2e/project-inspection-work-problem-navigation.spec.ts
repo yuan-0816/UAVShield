@@ -96,13 +96,14 @@ async function fitCanvas(page: Page): Promise<void> {
 }
 
 async function saveAfter(page: Page, action: () => Promise<void>): Promise<void> {
-  const saved = page.waitForResponse(
+  const savedResponse = page.waitForResponse(
     (response) =>
       response.request().method() === "PUT" && response.url().includes("/api/inspection-work/work"),
     { timeout: 20_000 },
   );
   await action();
-  expect((await saved).ok()).toBeTruthy();
+  const response = await savedResponse;
+  expect(response.ok(), `自動存檔失敗（HTTP ${response.status()}）`).toBeTruthy();
   await expect(workHeader(page).getByText("已儲存", { exact: true })).toBeVisible();
 }
 
@@ -180,8 +181,8 @@ test("畫布、欄位、工具、判定與期間問題導向各自的修正位�
       name: /工具狀態尚未確認/,
     })
     .click();
-  await expect(firstToolState).toBeFocused();
   await expectProblemsClosed(page, "4");
+  await expect(firstToolState).toBeFocused();
 
   // 期間問題：切換「其他」、聚焦自訂期間控制。
   await openProblems(page, "4");
@@ -192,9 +193,9 @@ test("畫布、欄位、工具、判定與期間問題導向各自的修正位�
     })
     .click();
   const customPeriod = page.getByRole("checkbox", { name: "自訂期間" });
+  await expectProblemsClosed(page, "4");
   await expect(customPeriod).toBeFocused();
   await expect(customPeriod).toBeInViewport();
-  await expectProblemsClosed(page, "4");
 
   // 準備下一次完成：填入共用步驟並插入未填值的共用欄位、建立完整情境、
   // 確認工具與期間，留下未勾選的判定條件形成情境層級判定缺漏。
@@ -270,9 +271,9 @@ test("畫布、欄位、工具、判定與期間問題導向各自的修正位�
   await expect(fieldInput).toHaveAttribute("data-field-scope", "common");
   await second.getByRole("button", { name: /欄位「委託單位」的值尚未填寫/ }).click();
   await expect(side.getByRole("tab", { name: "欄位" })).toHaveAttribute("aria-selected", "true");
+  await expectProblemsClosed(page, "2");
   await expect(fieldInput).toBeFocused();
   await expect(fieldInput).toBeInViewport();
-  await expectProblemsClosed(page, "2");
 
   // 情境層級判定問題：切換「其他」並聚焦判定控制，不以畫布定位。
   await openProblems(page, "2");
@@ -285,9 +286,9 @@ test("畫布、欄位、工具、判定與期間問題導向各自的修正位�
   await expect(side.getByRole("tab", { name: "其他" })).toHaveAttribute("aria-selected", "true");
   const judgmentSection = page.getByRole("region", { name: "本作業判定" });
   const criterion = judgmentSection.getByRole("checkbox", { name: "外觀無損傷" });
+  await expectProblemsClosed(page, "2");
   await expect(criterion).toBeFocused();
   await expect(criterion).toBeInViewport();
-  await expectProblemsClosed(page, "2");
 });
 
 test("畫布節點、連線與圖組問題沿用既有定位", async ({ page, request }) => {

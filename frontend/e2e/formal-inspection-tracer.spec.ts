@@ -484,7 +484,9 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await expect(emptyFieldAtom).toHaveClass(/inspection-step-text__field--empty/);
   await saveAfter(page, async () => {
     await emptyFieldAtom.click();
-    const valueInput = page.getByPlaceholder("輸入欄位值");
+    const valueInput = page
+      .locator(".inspection-step-text__popover")
+      .getByLabel("欄位值：檢測人員");
     await valueInput.fill("王小明");
     await valueInput.blur();
   });
