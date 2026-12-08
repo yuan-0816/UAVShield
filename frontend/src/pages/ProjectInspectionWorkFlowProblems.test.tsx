@@ -311,7 +311,7 @@ afterEach(() => {
   fitViewSpy.mockClear();
 });
 
-describe("流程問題數量與清單", () => {
+describe("作業問題數量與清單", () => {
   it("工具列持續顯示問題數量，修改失焦後更新但不自動展開清單", async () => {
     const api = mockInspectionApi();
     api.server.scenarios = blankEntryScenarios();
@@ -319,14 +319,14 @@ describe("流程問題數量與清單", () => {
     renderTab();
     await openWork(user);
 
-    const countButton = await screen.findByRole("button", { name: "流程問題 1" });
+    const countButton = await screen.findByRole("button", { name: "作業問題 1" });
     expect(countButton).toHaveAttribute("aria-expanded", "false");
     expect(countButton).toHaveAttribute("aria-haspopup", "dialog");
     // The popover stays closed; the problem is only marked on the node itself.
-    expect(screen.queryByRole("dialog", { name: "流程問題" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "檢測作業問題" })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("complementary", { name: "素材與作業面板" })?.textContent,
-    ).not.toContain("流程問題");
+    ).not.toContain("作業問題");
 
     // Node text stays local while typing (ticket 28); the blur commit is what
     // updates the count, and still without opening the popover.
@@ -334,10 +334,10 @@ describe("流程問題數量與清單", () => {
     await user.type(entry, "查驗文件");
     await user.tab();
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "流程問題 0" })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: "作業問題 0" })).toBeInTheDocument(),
     );
-    expect(screen.queryByRole("dialog", { name: "流程問題" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "流程問題 0" })).toHaveAttribute(
+    expect(screen.queryByRole("dialog", { name: "檢測作業問題" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "作業問題 0" })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
@@ -350,10 +350,10 @@ describe("流程問題數量與清單", () => {
     renderTab();
     await openWork(user);
 
-    const countButton = await screen.findByRole("button", { name: "流程問題 1" });
+    const countButton = await screen.findByRole("button", { name: "作業問題 1" });
     await user.click(countButton);
 
-    const list = await screen.findByRole("dialog", { name: "流程問題" });
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
     expect(countButton).toHaveAttribute("aria-expanded", "true");
     expect(within(list).getByText("操作內容尚未填寫")).toBeInTheDocument();
     expect(within(list).getByText("USB 情境")).toBeInTheDocument();
@@ -369,11 +369,11 @@ describe("流程問題數量與清單", () => {
     await user.type(entry, "查驗文件");
     await user.tab();
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "流程問題 0" })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: "作業問題 0" })).toBeInTheDocument(),
     );
-    await user.click(screen.getByRole("button", { name: "流程問題 0" }));
-    const emptyList = await screen.findByRole("dialog", { name: "流程問題" });
-    expect(within(emptyList).getByText("目前沒有流程問題")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "作業問題 0" }));
+    const emptyList = await screen.findByRole("dialog", { name: "檢測作業問題" });
+    expect(within(emptyList).getByText("目前沒有檢測作業問題")).toBeInTheDocument();
   });
 
   it("再次點擊、Esc 與點擊外部都會收起浮層", async () => {
@@ -383,19 +383,19 @@ describe("流程問題數量與清單", () => {
     renderTab();
     await openWork(user);
 
-    const countButton = await screen.findByRole("button", { name: "流程問題 1" });
+    const countButton = await screen.findByRole("button", { name: "作業問題 1" });
     await user.click(countButton);
-    await screen.findByRole("dialog", { name: "流程問題" });
+    await screen.findByRole("dialog", { name: "檢測作業問題" });
     await user.click(countButton);
     await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
 
     await user.click(countButton);
-    await screen.findByRole("dialog", { name: "流程問題" });
+    await screen.findByRole("dialog", { name: "檢測作業問題" });
     await user.keyboard("{Escape}");
     await waitFor(() => expect(countButton).toHaveAttribute("aria-expanded", "false"));
 
     await user.click(countButton);
-    await screen.findByRole("dialog", { name: "流程問題" });
+    await screen.findByRole("dialog", { name: "檢測作業問題" });
     const pane = document.querySelector(".react-flow__pane");
     expect(pane).not.toBeNull();
     await user.click(pane as Element);
@@ -416,8 +416,8 @@ describe("流程問題數量與清單", () => {
     expect(canvas).not.toBeNull();
     Object.defineProperty(canvas, "clientHeight", { configurable: true, value: 500 });
 
-    await user.click(await screen.findByRole("button", { name: "流程問題 1" }));
-    const list = await screen.findByRole("dialog", { name: "流程問題" });
+    await user.click(await screen.findByRole("button", { name: "作業問題 1" }));
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
     const items = list.querySelector("ul");
     expect(items).not.toBeNull();
     await waitFor(() => expect(items).toHaveStyle({ maxHeight: "300px" }));
@@ -431,9 +431,9 @@ describe("流程問題數量與清單", () => {
     renderTab();
     await openWork(user);
 
-    const countButton = await screen.findByRole("button", { name: "流程問題 1" });
+    const countButton = await screen.findByRole("button", { name: "作業問題 1" });
     await user.click(countButton);
-    const list = await screen.findByRole("dialog", { name: "流程問題" });
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
     await user.click(within(list).getByRole("button", { name: /操作內容尚未填寫/ }));
 
     await waitFor(() => expect(flowNodeProps("entry-1")?.selected).toBe(true));
@@ -450,8 +450,8 @@ describe("流程問題數量與清單", () => {
     renderTab();
     await openWork(user);
 
-    await user.click(await screen.findByRole("button", { name: "流程問題 1" }));
-    const list = await screen.findByRole("dialog", { name: "流程問題" });
+    await user.click(await screen.findByRole("button", { name: "作業問題 1" }));
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
     await user.click(
       within(list).getByRole("button", { name: /連線的來源與目標必須屬於同一情境/ }),
     );
@@ -464,7 +464,7 @@ describe("流程問題數量與清單", () => {
     );
     expect(flowNodeProps("entry-1")?.selected ?? false).toBe(false);
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "流程問題 1" })).toHaveAttribute(
+      expect(screen.getByRole("button", { name: "作業問題 1" })).toHaveAttribute(
         "aria-expanded",
         "false",
       ),
@@ -481,7 +481,7 @@ describe("流程問題數量與清單", () => {
     const entry = await waitFor(() => nodeOf("entry-1"));
     expect(within(entry).getByText("操作內容尚未填寫")).toBeInTheDocument();
     expect(entry.querySelector(".inspection-canvas-node--error")).not.toBeNull();
-    expect(screen.getByRole("button", { name: "流程問題 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "作業問題 1" })).toBeInTheDocument();
   });
 
   it("問題連線以紅色虛線與文字標記表示，不只用顏色", async () => {
@@ -491,7 +491,7 @@ describe("流程問題數量與清單", () => {
     renderTab();
     await openWork(user);
 
-    await screen.findByRole("button", { name: "流程問題 1" });
+    await screen.findByRole("button", { name: "作業問題 1" });
     expect(flowEdgeProps("conn-cross")?.className).toContain("inspection-path--error");
     expect(flowEdgeProps("conn-cross")?.data).toMatchObject({ hasProblem: true });
     // The badge carries readable text, so the mark is never colour-only.

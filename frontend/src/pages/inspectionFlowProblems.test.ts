@@ -1,12 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { InspectionCanvasNode, InspectionConnection } from "../api/inspectionWork";
 import type { CanvasScenario, WorkStructure } from "./inspectionCanvasLayout";
-import {
-  collectFlowProblems,
-  guardCompletionByFlowProblems,
-  locateTargets,
-} from "./inspectionFlowProblems";
+import { collectFlowProblems, locateTargets } from "./inspectionFlowProblems";
 
 function scenario(partial: Partial<CanvasScenario> & { scenario_id: string }): CanvasScenario {
   return {
@@ -278,33 +274,5 @@ describe("問題定位目標", () => {
     });
     expect(locate.edges).toEqual(["conn-1", "conn-2"]);
     expect(locate.nodes.sort()).toEqual(["entry-1", "op-a", "op-b"]);
-  });
-});
-
-describe("完成檢測的流程問題閘門", () => {
-  it("仍有問題時展開清單並回報阻擋", () => {
-    const expand = vi.fn();
-    const blocked = guardCompletionByFlowProblems(
-      [
-        {
-          problem_type: "result_missing",
-          message_key: "inspectionWork.flow.resultMissing",
-          scenario_id: "scenario-1",
-          element_kind: "scenario",
-          element_ids: ["scenario-1"],
-        },
-      ],
-      expand,
-    );
-
-    expect(blocked).toBe(true);
-    expect(expand).toHaveBeenCalledTimes(1);
-  });
-
-  it("沒有問題時不展開清單也不阻擋", () => {
-    const expand = vi.fn();
-
-    expect(guardCompletionByFlowProblems([], expand)).toBe(false);
-    expect(expand).not.toHaveBeenCalled();
   });
 });

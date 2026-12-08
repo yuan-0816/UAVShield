@@ -1127,8 +1127,7 @@ export const zhTW = {
       headerMore: "更多",
       headerMoreLabel: "作業更多操作",
       sidePanelLabel: "素材與作業面板",
-      sidePanelHint:
-        "此區將顯示目前檢測對象的流程問題、本作業使用工具、本作業判定、照片區與檔案室。",
+      sidePanelHint: "此區將顯示目前檢測對象的本作業使用工具、本作業判定、照片區與檔案室。",
       sidePanelTabs: "面板頁籤",
       sidePanelTabMaterials: "素材",
       sidePanelTabOther: "其他",
@@ -1521,11 +1520,6 @@ export const zhTW = {
         copyNoTargets: "此測項沒有其他可使用的檢測對象",
       },
       flow: {
-        countButton: "流程問題 {{count}}",
-        listTitle: "流程問題",
-        listCollapse: "收合清單",
-        empty: "目前沒有流程問題",
-        blockedHint: "仍有流程問題時無法完成檢測，請先修正下列問題。",
         commonStepContext: "共用步驟",
         edgeBadge: "問題",
         entryMissing: "情境尚未建立入口步驟",
@@ -1540,6 +1534,12 @@ export const zhTW = {
         decisionOptionCount: "選項至少需要兩項",
         decisionOptionBlank: "選項文字不可空白",
         decisionOptionDuplicate: "選項文字重複（不分英文字母大小寫）",
+      },
+      workProblems: {
+        countButton: "作業問題 {{count}}",
+        listTitle: "檢測作業問題",
+        empty: "目前沒有檢測作業問題",
+        blockedHint: "仍有檢測作業問題時無法完成檢測，請先修正下列問題。",
       },
       copy: {
         open: "複製流程結構",
@@ -1575,8 +1575,6 @@ export const zhTW = {
         areaLabel: "完成檢測",
         button: "完成檢測",
         success: "完成檢測成功，本作業已鎖定",
-        blocked: "完成檢測未通過，共 {{count}} 項缺漏",
-        problemsTitle: "完成檢測缺漏",
         saveBlocked: "尚有儲存失敗的內容，請先重新儲存成功再完成檢測",
         workContext: "本作業",
         reopenAreaLabel: "重新開啟檢測",

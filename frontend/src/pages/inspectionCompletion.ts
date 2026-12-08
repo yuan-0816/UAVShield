@@ -1,11 +1,13 @@
 import type { CompletionProblem } from "../api/inspectionWork";
 
-/** Contexts a completion gap is displayed in (ticket 22).
+/** Where a completion gap is fixed (ticket 02).
 
-  The completion command returns every gap of the saved work in one list;
-  the client routes each problem type to the place where the inspector
-  fixes it: the canvas (including the figure groups inside its nodes),
-  the tools section, the judgment section or the period section.
+  The completion command returns every gap of the saved work in one list; the
+  client routes each problem type to the place where the inspector fixes it:
+  the canvas (including the figure groups inside its nodes), the tools
+  section, the judgment section or the period section. The unified toolbar
+  list keeps this destination on every completion gap so ticket 03 can
+  navigate to it; today only canvas targets are actionable.
 */
 
 export type CompletionContext = "canvas" | "figure" | "tools" | "judgment" | "period";
@@ -42,43 +44,7 @@ const CONTEXTS: Record<CompletionProblem["problem_type"], CompletionContext> = {
   judgment_single_mismatch: "judgment",
 };
 
-/** The subset the live flow problem list already displays (ticket 08). */
-const FLOW_TYPES: ReadonlySet<string> = new Set([
-  "scenario_entry_missing",
-  "operation_blank",
-  "result_missing",
-  "result_unreachable",
-  "connection_cycle",
-  "connection_cross_scenario",
-  "connection_endpoint_invalid",
-  "connection_duplicate_successor",
-  "decision_question_blank",
-  "decision_option_count",
-  "decision_option_blank",
-  "decision_option_duplicate",
-]);
-
+/** The destination of one completion gap; the unified toolbar list owns it. */
 export function completionContext(problem: CompletionProblem): CompletionContext {
   return CONTEXTS[problem.problem_type];
-}
-
-/** True for the problems the live flow problem list also displays. */
-export function isFlowCompletionProblem(problem: CompletionProblem): boolean {
-  return FLOW_TYPES.has(problem.problem_type);
-}
-
-/** Gaps shown in the completion list: canvas and figure problems that the
-    flow list does not already display on its own. */
-export function completionListProblems(problems: CompletionProblem[]): CompletionProblem[] {
-  return problems.filter((problem) => {
-    const context = completionContext(problem);
-    return (context === "canvas" || context === "figure") && !isFlowCompletionProblem(problem);
-  });
-}
-
-export function completionProblemsIn(
-  problems: CompletionProblem[],
-  context: CompletionContext,
-): CompletionProblem[] {
-  return problems.filter((problem) => completionContext(problem) === context);
 }

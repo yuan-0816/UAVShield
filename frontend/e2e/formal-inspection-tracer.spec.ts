@@ -308,6 +308,8 @@ async function completeMinimalWork(
     await passText.blur();
   });
 
+  // 工具、期間與判定集中在右欄「其他」頁籤（工作區頁籤自票 01 起分頁）。
+  await page.getByRole("tab", { name: "其他" }).click();
   const toolsSection = page.getByRole("region", { name: "本作業使用工具" });
   await saveAfter(page, async () => {
     if (toolState === "using") {
@@ -330,7 +332,7 @@ async function completeMinimalWork(
     judgmentSection.getByRole("checkbox", { name: criteriaLabel }).check(),
   );
 
-  await expect(toolbar.getByRole("button", { name: "流程問題 0" })).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "作業問題 0" })).toBeVisible();
   const headerBefore = await boxOf(workHeader(page));
   await commandResponse(page, "/api/inspection-work/complete", () =>
     toolbar.getByRole("button", { name: "完成檢測" }).click(),
@@ -392,15 +394,32 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await expect(toolbar.getByRole("group", { name: "完成檢測" })).toBeVisible();
   await fitCanvas(page);
 
-  // 錯誤訊息：內容未完成時先以繁中缺漏清單回報（缺漏依修正位置分區顯示）。
+  // 錯誤訊息：內容未完成時在單一檢測作業問題 Popover 回報所有缺漏。
   await toolbar.getByRole("button", { name: "完成檢測" }).click();
-  const problems = page.getByRole("region", { name: "完成檢測缺漏" });
+  const problems = page.getByRole("dialog", { name: "檢測作業問題" });
   await expect(problems).toBeVisible();
   await expect(problems).toContainText("完成檢測需要至少一個目前參與情境");
   await expect(
-    page.getByText("工具狀態尚未確認，完成檢測前必須先確認", { exact: true }),
+    problems.getByText("工具狀態尚未確認，完成檢測前必須先確認", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("尚未設定有效的作業期間", { exact: true })).toBeVisible();
+  await expect(problems.getByText("尚未設定有效的作業期間", { exact: true })).toBeVisible();
+  // 畫布、工具、判定與期間不再各自重複完整缺漏。
+  await expect(page.getByRole("region", { name: "完成檢測缺漏" })).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("region", { name: "本作業使用工具" })
+      .getByText("工具狀態尚未確認，完成檢測前必須先確認"),
+  ).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("region", { name: "本作業判定" })
+      .getByText("唯一情境到達的結果與作業判定不一致"),
+  ).toHaveCount(0);
+  await expect(
+    page.locator('[data-field-path="period"]').getByText("尚未設定有效的作業期間"),
+  ).toHaveCount(0);
+  await toolbar.getByRole("button", { name: /作業問題/ }).click();
+  await expect(problems).toHaveCount(0);
 
   // 窄畫面（精簡版，800px）：工具列群組換成最多兩列，所有命令仍直接可見，
   // 沒有「更多」、沒有被隱藏的命令，也不產生水平捲軸（票 05、票 06）。
@@ -432,7 +451,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   ]) {
     await expect(toolbar.getByRole("button", { name: command })).toBeVisible();
   }
-  await expect(toolbar.getByRole("button", { name: /流程問題/ })).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: /作業問題/ })).toBeVisible();
   await expect(toolbar.getByRole("button", { name: "畫布更多操作" })).toHaveCount(0);
   await expect(toolbar.getByRole("button", { name: "完成檢測" })).toBeInViewport();
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -465,7 +484,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await expect(emptyFieldAtom).toHaveClass(/inspection-step-text__field--empty/);
   await saveAfter(page, async () => {
     await emptyFieldAtom.click();
-    const valueInput = page.getByLabel("欄位值：檢測人員");
+    const valueInput = page.getByPlaceholder("輸入欄位值");
     await valueInput.fill("王小明");
     await valueInput.blur();
   });
@@ -708,7 +727,8 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
     await secondFailText.blur();
   });
 
-  // 工具、期間與判定。
+  // 工具、期間與判定集中在右欄「其他」頁籤。
+  await page.getByRole("tab", { name: "其他" }).click();
   const toolsSection = page.getByRole("region", { name: "本作業使用工具" });
   await saveAfter(page, async () => {
     await toolsSection.getByRole("radio", { name: "使用工具", exact: true }).click();
@@ -731,7 +751,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await expect(judgmentSection).toContainText("作業判定：通過");
 
   // 完成作業並維持唯讀。
-  await expect(toolbar.getByRole("button", { name: "流程問題 0" })).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "作業問題 0" })).toBeVisible();
   await commandResponse(page, "/api/inspection-work/complete", () =>
     toolbar.getByRole("button", { name: "完成檢測" }).click(),
   );
@@ -805,6 +825,8 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   );
   await openWorkItem(page, "機體盤查");
   await expect(workHeading).toBeVisible();
+  // 重新載入後右欄回到預設素材頁；工具與判定在「其他」頁籤。
+  await page.getByRole("tab", { name: "其他" }).click();
   await expect(stepText).toContainText("確認機體外觀與銘牌");
   await expect(stepNode.getByRole("button", { name: /欄位引用：檢測人員/ })).toContainText(
     "王小明",
@@ -823,6 +845,8 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await expect(judgmentSection.getByRole("checkbox", { name: "外觀無損傷" })).toBeChecked();
   await expect(judgmentSection).toContainText("作業判定：通過");
   await expect(judgmentSection).toContainText("正式判定：通過");
+  // 素材清單回到「素材」頁籤確認持久化內容。
+  await page.getByRole("tab", { name: "素材" }).click();
   await expect(materials.getByText("照片_001", { exact: true })).toBeVisible();
   await expect(materials.getByText("照片_002", { exact: true })).toBeVisible();
   await expect(toolbar.getByRole("button", { name: "重新開啟檢測" })).toBeVisible();
@@ -835,6 +859,7 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
     page.getByRole("alert").filter({ hasText: "已重新開啟檢測，本作業回到進行中" }),
   ).toBeVisible();
   await expect(toolbar.getByRole("button", { name: "完成檢測" })).toBeEnabled();
+  await page.getByRole("tab", { name: "其他" }).click();
   await expect(toolsSection.getByRole("radio", { name: "使用工具", exact: true })).toBeEnabled();
 
   await saveAfter(page, async () => {
@@ -2656,9 +2681,12 @@ test("欄位頁籤列出情境專用欄位，可改名、改值與刪除且句�
   await saveAfter(page, () => fieldDialog.getByRole("button", { name: "建立" }).click());
   await expect(operationNode.getByRole("button", { name: /欄位引用：介面名稱/ })).toBeVisible();
 
-  // 欄位管理已移到右欄第三顆頁籤，直接以 tabpanel 呈現（不再是外層對話框）。
+  // 欄位管理已移到右欄第三顆頁籤，直接以 tabpanel 呈現（不再是外層對話框）；
+  // 以側欄為範圍，避免與頁面上其他同名 tabpanel 混淆。
   await page.getByRole("tab", { name: "欄位" }).click();
-  const panel = page.getByRole("tabpanel", { name: "欄位" });
+  const panel = page
+    .getByRole("complementary", { name: "素材與作業面板" })
+    .getByRole("tabpanel", { name: "欄位" });
   await expect(panel).toBeVisible();
 
   const section = panel
