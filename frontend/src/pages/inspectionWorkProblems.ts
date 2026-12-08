@@ -83,14 +83,14 @@ export function composeInspectionWorkProblems(
 
 /** True when the canvas can select an element of this problem today.
 
-  Only node, connection, field-reference and figure-group elements have a
-  canvas reference. Work-level and scenario-level gaps have no canvas node, so
-  they resolve to no target; stale references also stay readable instead of
+  Node, connection, scenario-frame, field-reference and figure-group elements
+  have a canvas reference. Work-level gaps have no canvas node, so they
+  resolve to no target; stale references also stay readable instead of
   pretending to locate something. Ticket 03 routes field and section gaps on
   their own paths and only canvas targets use this guard.
 */
 export function hasCanvasTarget(structure: WorkStructure, problem: WorkProblemLike): boolean {
-  if (!["node", "connection", "field", "figure_group"].includes(problem.element_kind)) {
+  if (!["scenario", "node", "connection", "field", "figure_group"].includes(problem.element_kind)) {
     return false;
   }
   const targets = locateTargets(structure, problem);

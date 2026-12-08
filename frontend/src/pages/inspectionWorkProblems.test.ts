@@ -208,7 +208,7 @@ describe("可定位到畫布的檢測作業問題", () => {
     ).toBe(true);
   });
 
-  it("沒有畫布元素可選的工作、情境與未引用欄位問題保持唯讀", () => {
+  it("沒有畫布元素可選的工作與未引用欄位問題保持唯讀", () => {
     expect(hasCanvasTarget(structure, gap("tools_unconfirmed", null, "work", ["work-1"]))).toBe(
       false,
     );
@@ -217,7 +217,7 @@ describe("可定位到畫布的檢測作業問題", () => {
         structure,
         gap("scenario_name_blank", "scenario-1", "scenario", ["scenario-1"]),
       ),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       hasCanvasTarget(structure, gap("field_value_missing", "scenario-1", "field", ["field-9"])),
     ).toBe(false);

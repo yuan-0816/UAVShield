@@ -1831,6 +1831,8 @@ function WorkEditor({
       if (!hasCanvasTarget(structureRef.current, entry.problem)) {
         return;
       }
+      // A pending side-panel focus must not land after a canvas locate.
+      setProblemNavigation(null);
       locateTokenRef.current += 1;
       setLocateRequest({ problem: entry.problem, token: locateTokenRef.current });
       return;

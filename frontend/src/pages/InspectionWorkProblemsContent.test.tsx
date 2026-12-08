@@ -89,12 +89,19 @@ describe("檢測作業問題清單的導向按鈕", () => {
     const node = problem("operation_blank", "inspectionWork.flow.operationBlank", "node", [
       "step-2",
     ]);
+    const scenario = problem(
+      "scenario_name_blank",
+      "errors.inspectionWork.completionScenarioNameBlank",
+      "scenario",
+      ["scenario-1"],
+      "scenario-1",
+    );
     const user = userEvent.setup();
 
     render(
       <InspectionWorkProblemsContent
         structure={structure}
-        problems={[field, tools, judgment, period, node]}
+        problems={[field, tools, judgment, period, node, scenario]}
         onLocate={onLocate}
       />,
     );
@@ -106,6 +113,7 @@ describe("檢測作業問題清單的導向按鈕", () => {
     await user.click(screen.getByRole("button", { name: /唯一情境到達的結果與作業判定不一致/ }));
     await user.click(screen.getByRole("button", { name: /尚未設定有效的作業期間/ }));
     await user.click(screen.getByRole("button", { name: /操作內容尚未填寫/ }));
+    await user.click(screen.getByRole("button", { name: /參與情境的名稱尚未填寫/ }));
 
     expect(onLocate.mock.calls.map(([entry]) => entry)).toEqual([
       field,
@@ -113,6 +121,7 @@ describe("檢測作業問題清單的導向按鈕", () => {
       judgment,
       period,
       node,
+      scenario,
     ]);
   });
 
