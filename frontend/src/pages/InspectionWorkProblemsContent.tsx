@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import type { InspectionFieldsResponse } from "../api/inspectionWork";
 import type { WorkStructure } from "./inspectionCanvasLayout";
 import type { InspectionWorkProblem } from "./inspectionWorkProblems";
 import { hasWorkProblemTarget } from "./inspectionWorkProblems";
@@ -17,11 +18,14 @@ import { hasWorkProblemTarget } from "./inspectionWorkProblems";
 */
 export function InspectionWorkProblemsContent({
   structure,
+  fields,
   problems,
   listMaxHeight,
   onLocate,
 }: {
   structure: WorkStructure;
+  /** Field definitions used to decide whether a field target still exists. */
+  fields?: InspectionFieldsResponse;
   problems: InspectionWorkProblem[];
   /** Pixel clamp measured from the canvas by the toolbar. */
   listMaxHeight?: number;
@@ -62,7 +66,7 @@ export function InspectionWorkProblemsContent({
               const where = contextLabel(entry);
               return (
                 <li key={entry.id}>
-                  {hasWorkProblemTarget(structure, entry.problem) ? (
+                  {hasWorkProblemTarget(structure, entry.problem, fields) ? (
                     <button
                       type="button"
                       className="inspection-flow-problems__item"

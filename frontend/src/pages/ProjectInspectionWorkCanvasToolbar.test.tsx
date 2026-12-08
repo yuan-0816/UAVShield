@@ -428,7 +428,7 @@ describe("畫布工具列", () => {
       "縮放與顯示全部",
       "自動排列",
       "情境定位與管理",
-      "檢測作業問題",
+      "圖例與檢測作業問題",
       "完成檢測",
     ]);
 
@@ -825,7 +825,7 @@ describe("畫布工具列", () => {
     renderTab();
     await openWork(user);
 
-    expect(within(groupOf("檢測作業問題")).getByText("0")).toBeInTheDocument();
+    expect(within(groupOf("圖例與檢測作業問題")).getByText("0")).toBeInTheDocument();
     const countButton = within(toolbarOf()).getByRole("button", { name: "作業問題 0" });
     await user.click(countButton);
     const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
@@ -880,7 +880,7 @@ describe("畫布工具列", () => {
     await openWork(user);
 
     const toolbar = toolbarOf();
-    expect(within(groupOf("檢測作業問題")).getByText("0")).toBeInTheDocument();
+    expect(within(groupOf("圖例與檢測作業問題")).getByText("0")).toBeInTheDocument();
     await user.click(within(toolbar).getByRole("button", { name: "完成檢測" }));
 
     expect(await screen.findByText("完成檢測成功，本作業已鎖定")).toBeInTheDocument();
@@ -904,7 +904,7 @@ describe("路徑圖例（票 22）", () => {
   ];
 
   function legendButtonOf(): HTMLElement {
-    return within(groupOf("檢測作業問題")).getByRole("button", { name: "圖例" });
+    return within(groupOf("圖例與檢測作業問題")).getByRole("button", { name: "圖例" });
   }
 
   it("畫布不再固定顯示圖例，工具列按鈕預設收起且具無障礙名稱", async () => {

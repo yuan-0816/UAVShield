@@ -41,6 +41,7 @@ import { useTranslation } from "react-i18next";
 import type {
   InspectionCanvasNode,
   InspectionFieldDefinition,
+  InspectionFieldsResponse,
   InspectionFigureGroup,
   InspectionResultType,
 } from "../api/inspectionWork";
@@ -1357,10 +1358,12 @@ export type InspectionWorkCanvasProps = {
   flowProblems: FlowProblem[];
   /** Every live flow problem plus the last completion gaps (ticket 02). */
   workProblems: InspectionWorkProblem[];
+  /** Field definitions decide whether a field problem still has a target. */
+  fields?: InspectionFieldsResponse;
   workProblemsExpanded: boolean;
   onToggleWorkProblems: () => void;
-  /** Locate one problem from the toolbar popover (ticket 02). */
-  onLocateWorkProblem: (problem: InspectionWorkProblem) => void;
+  /** Locate one problem; false means nothing could be found and opened. */
+  onLocateWorkProblem: (problem: InspectionWorkProblem) => boolean;
   locateRequest: WorkProblemLocateRequest | null;
   /** Test-item common field definitions in creation order. */
   commonFields: InspectionFieldDefinition[];
@@ -1446,6 +1449,7 @@ function CanvasFlow({
   focusScenarioId,
   flowProblems,
   workProblems,
+  fields,
   workProblemsExpanded,
   onToggleWorkProblems,
   onLocateWorkProblem,
@@ -3027,6 +3031,7 @@ function CanvasFlow({
         onOpenRemoved={() => setRemovedOpen(true)}
         workProblems={workProblems}
         structure={structure}
+        fields={fields}
         workProblemsExpanded={workProblemsExpanded}
         onToggleWorkProblems={onToggleWorkProblems}
         onLocateWorkProblem={onLocateWorkProblem}
