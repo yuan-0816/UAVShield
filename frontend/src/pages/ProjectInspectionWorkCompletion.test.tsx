@@ -88,6 +88,7 @@ type ServerWork = {
   status: string;
   revision: number;
   note: string;
+  period?: { start: string | null; end: string | null } | null;
   common_steps: InspectionCanvasNode[];
   scenarios: InspectionScenario[];
 };
@@ -193,6 +194,8 @@ function workGaps(): CompletionProblem[] {
 type MockOptions = {
   scenarios?: InspectionScenario[];
   commonSteps?: InspectionCanvasNode[];
+  /** Work period the fields/other tab shows when it starts. */
+  period?: { start: string | null; end: string | null } | null;
   /** Field definitions and values the fields tab shows. */
   fields?: {
     common_fields?: { field_id: string; name: string; value?: string }[];
@@ -222,6 +225,7 @@ function mockCompletionApi(options: MockOptions = {}) {
     status: "in_progress",
     revision: 1,
     note: "",
+    period: options.period ?? null,
     common_steps: options.commonSteps ?? [],
     scenarios: options.scenarios ?? [],
   };
@@ -841,6 +845,38 @@ describe("檢測作業問題導向修正位置", () => {
     );
     const custom = screen.getByRole("checkbox", { name: "自訂期間" });
     await waitFor(() => expect(custom).toHaveFocus());
+  });
+
+  it("期間格式問題聚焦可見的自訂期間日期輸入", async () => {
+    stubScroll();
+    mockCompletionApi({
+      scenarios: validScenario(),
+      period: { start: "2026-01-02T00:00:00+08:00", end: "2026-01-01T00:00:00+08:00" },
+      completeProblems: [
+        {
+          problem_type: "period_invalid",
+          message_key: "errors.inspectionPeriod.endBeforeStart",
+          params: {},
+          scenario_id: null,
+          element_kind: "work",
+          element_ids: ["work-1"],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await user.click(screen.getByRole("tab", { name: "素材" }));
+    await completeWork(user);
+    const list = await screen.findByRole("dialog", { name: "檢測作業問題" });
+    await user.click(within(list).getByRole("button", { name: /結束時間不得早於開始時間/ }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "其他" })).toHaveAttribute("aria-selected", "true"),
+    );
+    const start = document.querySelector('[data-field-path="period.start"] input');
+    expect(start).not.toBeNull();
+    await waitFor(() => expect(start).toHaveFocus());
   });
 
   function fieldGap(fieldId: string, scenarioId: string | null): CompletionProblem {
