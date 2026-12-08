@@ -176,6 +176,17 @@ test("照片列只有縮圖開啟檢視器，列內文字與空白不開啟，�
   await dropZone.scrollIntoViewIfNeeded();
   await row.dragTo(dropZone, { sourcePosition: { x: 120, y: 20 } });
   await expect(operation.locator(".inspection-figure__image")).toHaveCount(1);
+
+  // 整列任一位置都可拖曳：直接從縮圖按鈕本身開始拖曳，仍傳遞同一份素材身分。
+  await operation.getByRole("button", { name: "新增圖組" }).click();
+  const dropZones = operation.locator(".inspection-figure__drop");
+  await expect(dropZones).toHaveCount(2);
+  await toolbar.getByRole("button", { name: "顯示全部" }).click();
+  await row.scrollIntoViewIfNeeded();
+  await dropZones.nth(1).scrollIntoViewIfNeeded();
+  // thumb 是縮圖按鈕本身；此拖曳起點就在可點擊的縮圖上。
+  await thumb.dragTo(dropZones.nth(1));
+  await expect(operation.locator(".inspection-figure__image")).toHaveCount(2);
 });
 
 test("缺檔照片沒有縮圖點擊目標，列仍可聚焦拖曳且選單檢視可嘗試開啟", async ({ page, request }) => {
