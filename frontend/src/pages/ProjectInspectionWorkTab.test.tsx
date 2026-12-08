@@ -214,7 +214,10 @@ describe("檢測作業頁籤", () => {
     expect(within(header).getAllByText(/機體盤查/)).toHaveLength(1);
     expect(within(header).queryByText("機體盤查", { selector: "p" })).toBeNull();
     expect(within(header).getByText("已儲存")).toBeInTheDocument();
-    expect(within(header).getByRole("button", { name: "作業更多操作" })).toBeInTheDocument();
+    // 欄位管理已移到右欄第三顆頁籤；單一對象作業沒有複製來源時，
+    // 頁首不再留下一個空無一物的「更多」選單。
+    expect(within(header).queryByRole("button", { name: "作業更多操作" })).toBeNull();
+    expect(screen.queryByText("管理欄位")).toBeNull();
   });
 
   it("選擇測項後載入作業並修改備註送出保存", async () => {
