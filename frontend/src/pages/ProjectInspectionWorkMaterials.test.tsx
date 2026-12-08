@@ -217,7 +217,7 @@ function mockMaterialsFetch(options: {
 }
 
 describe("檢測對象素材區", () => {
-  it("照片與檔案以分類切換，列上沒有按鈕並由右鍵選單檢視或下載", async () => {
+  it("照片與檔案以分類切換，照片列只有縮圖按鈕並由右鍵選單檢視或下載", async () => {
     const user = userEvent.setup();
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     mockMaterialsFetch({
@@ -234,7 +234,11 @@ describe("檢測對象素材區", () => {
     expect(within(photoRow).queryByText(/原始檔名/)).toBeNull();
     expect(within(photoRow).getByText("500 位元組")).toBeInTheDocument();
     expect(screen.queryByText("檔案_001")).toBeNull();
-    expect(within(photoRow).queryByRole("button")).toBeNull();
+    // 照片列唯一的按鈕是可存取的縮圖檢視目標。
+    expect(within(photoRow).getAllByRole("button")).toHaveLength(1);
+    expect(
+      within(photoRow).getByRole("button", { name: "檢視照片 照片_001" }),
+    ).toBeInTheDocument();
     expect(within(photoRow).queryByRole("link")).toBeNull();
 
     fireEvent.contextMenu(photoRow);
@@ -377,7 +381,7 @@ describe("檢測對象素材區", () => {
     expect(within(section).getByText("照片_002")).toBeInTheDocument();
 
     const row = within(section).getByText("照片_001").closest("li") as HTMLElement;
-    await user.click(row);
+    await user.click(within(row).getByRole("button", { name: "檢視照片 照片_001" }));
     const viewer = await screen.findByRole("dialog", { name: "照片_001" });
     expect(within(viewer).getByText("已使用")).toBeInTheDocument();
     await user.keyboard("{Escape}");
@@ -478,7 +482,7 @@ describe("檢測對象素材區", () => {
     renderMaterials();
 
     const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
-    await user.click(row);
+    await user.click(within(row).getByRole("button", { name: "檢視照片 照片_001" }));
 
     const dialog = await screen.findByRole("dialog", { name: "照片_001" });
     expect(openSpy).not.toHaveBeenCalled();
@@ -556,7 +560,7 @@ describe("檢測對象素材區", () => {
     const usedRadio = await screen.findByRole("radio", { name: /^已\s*使用$/ });
     await user.click(usedRadio.closest("label") ?? usedRadio);
     const firstRow = (await screen.findByText("照片_已用一")).closest("li") as HTMLElement;
-    await user.click(firstRow);
+    await user.click(within(firstRow).getByRole("button", { name: "檢視照片 照片_已用一" }));
 
     let dialog = await screen.findByRole("dialog", { name: "照片_已用一" });
     expect(within(dialog).getByText("第 1 張，共 2 張")).toBeInTheDocument();
@@ -583,13 +587,113 @@ describe("檢測對象素材區", () => {
     expect(screen.getByText("照片_已用一")).toBeInTheDocument();
   });
 
+  it("只有照片縮圖開啟檢視器，名稱、狀態、描述與列內空白都不開啟", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({
+      list: () =>
+        jsonResponse(listBody([photoRecord({ used: true, description: "異常畫面" })], [])),
+    });
+    renderMaterials();
+
+    const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+
+    await user.click(within(row).getByText("照片_001"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(within(row).getByText("已使用"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(within(row).getByText("異常畫面"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(row);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(within(row).getByRole("button", { name: "檢視照片 照片_001" }));
+    const viewer = await screen.findByRole("dialog", { name: "照片_001" });
+    const image = viewer.querySelector("img") as HTMLImageElement;
+    // 顯示副本是預設變體（不帶 variant 參數），檢視器不得使用縮圖。
+    expect(image.getAttribute("src")).toContain(`material_id=${"a".repeat(32)}`);
+    expect(image.getAttribute("src")).not.toContain("variant=thumb");
+  });
+
+  it("缺檔照片沒有縮圖按鈕，右鍵與鍵盤選單仍可檢視", async () => {
+    const user = userEvent.setup();
+    mockMaterialsFetch({
+      list: () =>
+        jsonResponse(
+          listBody(
+            [
+              photoRecord(),
+              photoRecord({
+                material_id: "c".repeat(32),
+                serial: 2,
+                display_name: "照片_002",
+                presence: "missing",
+              }),
+            ],
+            [],
+          ),
+        ),
+    });
+    renderMaterials();
+
+    const normalRow = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    expect(
+      within(normalRow).getByRole("button", { name: "檢視照片 照片_001" }),
+    ).toBeInTheDocument();
+
+    const missingRow = (await screen.findByText("照片_002")).closest("li") as HTMLElement;
+    expect(missingRow.querySelector("img")).toBeNull();
+    expect(within(missingRow).queryByRole("button")).toBeNull();
+
+    fireEvent.contextMenu(missingRow);
+    const menu = await screen.findByRole("menu");
+    await user.click(within(menu).getByRole("menuitem", { name: "檢視" }));
+    const viewer = await screen.findByRole("dialog", { name: "照片_002" });
+    expect(within(viewer).getByText("素材檔案遺失，無法預覽")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // 缺檔照片列仍可聚焦，Shift+F10 選單的檢視仍可執行。
+    missingRow.focus();
+    expect(missingRow).toHaveFocus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    await screen.findByRole("menu");
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: "照片_002" })).toBeInTheDocument();
+  });
+
+  it("整列可拖曳並保留素材身分，縮圖停用原生圖片拖曳", async () => {
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([photoRecord()], [])) });
+    renderMaterials();
+
+    const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    expect(row).toHaveAttribute("tabindex", "0");
+    expect(row).toHaveAttribute("draggable", "true");
+
+    const thumb = within(row).getByRole("button", { name: "檢視照片 照片_001" });
+    expect(thumb).toHaveAttribute("draggable", "false");
+    const image = row.querySelector("img") as HTMLImageElement;
+    expect(image).not.toBeNull();
+    expect(image).toHaveAttribute("draggable", "false");
+    expect(image.getAttribute("src")).toContain("variant=thumb");
+
+    // 從列內非縮圖位置開始拖曳：事件冒泡到素材列，傳遞既有素材身分。
+    const dataTransfer = { types: [FIGURE_MATERIAL_MIME], setData: vi.fn(), effectAllowed: "" };
+    fireEvent.dragStart(within(row).getByText("照片_001"), { dataTransfer });
+    expect(dataTransfer.setData).toHaveBeenCalledWith(FIGURE_MATERIAL_MIME, "a".repeat(32));
+    expect(dataTransfer.effectAllowed).toBe("copy");
+  });
+
   it("檢視未使用且沒有描述的照片顯示未使用與空白提示", async () => {
     const user = userEvent.setup();
     mockMaterialsFetch({ list: () => jsonResponse(listBody([photoRecord()], [])) });
     renderMaterials();
 
     const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
-    await user.click(row);
+    await user.click(within(row).getByRole("button", { name: "檢視照片 照片_001" }));
 
     const dialog = await screen.findByRole("dialog", { name: "照片_001" });
     expect(within(dialog).getByText("未使用")).toBeInTheDocument();
@@ -613,7 +717,7 @@ describe("檢測對象素材區", () => {
     renderMaterials();
 
     const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
-    await user.click(row);
+    await user.click(within(row).getByRole("button", { name: "檢視照片 照片_001" }));
     const dialog = await screen.findByRole("dialog", { name: "照片_001" });
 
     const input = document.createElement("input");
