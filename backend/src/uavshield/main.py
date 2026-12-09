@@ -87,6 +87,7 @@ def create_app(
 
     resolved_data_dir = Path(data_dir) if data_dir is not None else data_dir_from_environment()
     upload_jobs = UploadJobRegistry()
+    app.state.upload_jobs = upload_jobs
     upload_sessions = UploadSessionRegistry(sleep_inhibitor, on_revoke=upload_jobs.cancel_project)
     upload_events = UploadEventInbox()
     standards_repository = StandardsRepository(resolved_data_dir)
@@ -126,7 +127,9 @@ def create_app(
         ),
         prefix="/api",
     )
-    inspection_work_service = InspectionWorkService(standards_repository)
+    inspection_work_service = InspectionWorkService(
+        standards_repository, completion_guard=upload_jobs.completion_guard
+    )
     app.include_router(
         build_inspection_work_router(inspection_work_service),
         prefix="/api",

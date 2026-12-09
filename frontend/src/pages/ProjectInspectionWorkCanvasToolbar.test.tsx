@@ -8,6 +8,7 @@ import type { InspectionCanvasNode, InspectionScenario } from "../api/inspection
 import { normalizeWorkStructure } from "./inspectionCanvasLayout";
 import { collectFlowProblems } from "./inspectionFlowProblems";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
+import { subscribeOpenUploadCenter } from "./uploadCenterBus";
 
 // React Flow rendering makes these interaction tests heavier than average, and
 // the shared machine load pushes the default 5s limit into flake territory.
@@ -180,7 +181,18 @@ function validScenario(): InspectionScenario[] {
   ];
 }
 
-function mockInspectionApi(initial: { scenarios?: InspectionScenario[] } = {}) {
+type BlockingUpload = {
+  upload_id: string;
+  original_filename: string;
+  status: string;
+  source: string;
+};
+
+function mockInspectionApi(
+  initial: { scenarios?: InspectionScenario[]; blockingUploads?: BlockingUpload[] } = {},
+) {
+  let blockingUploads = [...(initial.blockingUploads ?? [])];
+  let receivingPaused = false;
   const server: ServerWork = {
     project_id: "project-1",
     chapter_id: "6",
@@ -238,7 +250,51 @@ function mockInspectionApi(initial: { scenarios?: InspectionScenario[] } = {}) {
     }
     if (method === "POST") {
       posts.push({ path: url, body });
+      if (url.includes("/projects/upload-jobs/receiving/pause")) {
+        receivingPaused = true;
+        return jsonResponse({ test_item_id: "6.1.1", target: "UAV", paused: true });
+      }
+      if (url.includes("/projects/upload-jobs/receiving/resume")) {
+        receivingPaused = false;
+        return jsonResponse({ test_item_id: "6.1.1", target: "UAV", paused: false });
+      }
+      if (url.includes("/projects/upload-jobs/") && url.includes("/cancel")) {
+        const uploadId = url.split("/projects/upload-jobs/")[1]?.split("/")[0] ?? "";
+        const cancelled = blockingUploads.find((job) => job.upload_id === uploadId);
+        blockingUploads = blockingUploads.filter((job) => job.upload_id !== uploadId);
+        return jsonResponse({
+          upload_id: uploadId,
+          test_item_id: "6.1.1",
+          test_item_name: "機體盤查",
+          target: "UAV",
+          target_active: true,
+          original_filename: cancelled?.original_filename ?? "",
+          size_bytes: 1,
+          chunk_size: 1,
+          confirmed_offset: 0,
+          status: "cancelled",
+          source: "device-one",
+          cancel_reason: "inspector_cancelled",
+          material_id: null,
+          derived_status: null,
+          created_at: "2026-12-09T10:00:00",
+          expires_at: "2026-12-10T10:00:00",
+        });
+      }
       if (url.includes("/inspection-work/complete")) {
+        if (blockingUploads.length > 0) {
+          return errorResponse(409, {
+            code: "inspection_work_uploads_pending",
+            message_key: "errors.inspectionWork.uploadsPending",
+            field_path: null,
+            params: {
+              count: String(blockingUploads.length),
+              upload_ids: blockingUploads.map((job) => job.upload_id).join(","),
+            },
+            issues: [],
+            jobs: blockingUploads,
+          });
+        }
         // Mini completion backend: flow gaps block with the whole set.
         const structure = normalizeWorkStructure({
           common_steps: server.common_steps,
@@ -324,7 +380,14 @@ function mockInspectionApi(initial: { scenarios?: InspectionScenario[] } = {}) {
     throw new Error(`unexpected ${url}`);
   });
 
-  return { server, putBodies, posts, deletes };
+  return {
+    server,
+    putBodies,
+    posts,
+    deletes,
+    blockingUploads: () => blockingUploads,
+    receivingPaused: () => receivingPaused,
+  };
 }
 
 function renderTab() {
@@ -892,6 +955,84 @@ describe("畫布工具列", () => {
     expect(await screen.findByText("已重新開啟檢測，本作業回到進行中")).toBeInTheDocument();
     expect(api.server.status).toBe("in_progress");
     expect(within(toolbarOf()).getByRole("button", { name: "完成檢測" })).toBeInTheDocument();
+  });
+
+  it("未完成上傳保留完成按鈕、在工具列顯示警告並可前往上傳中心", async () => {
+    mockInspectionApi({
+      scenarios: validScenario(),
+      blockingUploads: [
+        {
+          upload_id: "upload-1",
+          original_filename: "外部.bin",
+          status: "uploading",
+          source: "device-one",
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    const openCenter = vi.fn();
+    const unsubscribe = subscribeOpenUploadCenter(openCenter);
+    renderTab();
+    await openWork(user);
+
+    const toolbar = toolbarOf();
+    const complete = within(toolbar).getByRole("button", { name: "完成檢測" });
+    expect(complete).toBeEnabled();
+    await user.click(complete);
+
+    const warning = await screen.findByRole("dialog", { name: "未完成上傳" });
+    expect(within(warning).getByText("外部.bin")).toBeInTheDocument();
+    expect(within(warning).getByText("傳輸中")).toBeInTheDocument();
+    // Uploads stay outside the inspection problem count.
+    expect(within(toolbarOf()).getByRole("button", { name: "作業問題 0" })).toBeInTheDocument();
+
+    await user.click(within(warning).getByRole("button", { name: "查看上傳中心" }));
+    expect(openCenter).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it("可暫停接收並批次取消未完成上傳，取消前再次確認", async () => {
+    const api = mockInspectionApi({
+      scenarios: validScenario(),
+      blockingUploads: [
+        {
+          upload_id: "upload-1",
+          original_filename: "第一.bin",
+          status: "pending",
+          source: "device-one",
+        },
+        {
+          upload_id: "upload-2",
+          original_filename: "第二.bin",
+          status: "paused",
+          source: "device-two",
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+    await user.click(within(toolbarOf()).getByRole("button", { name: "完成檢測" }));
+
+    const warning = await screen.findByRole("dialog", { name: "未完成上傳" });
+    await user.click(within(warning).getByRole("button", { name: "暫停接收" }));
+    await waitFor(() =>
+      expect(api.posts.some((post) => post.path.includes("/receiving/pause"))).toBe(true),
+    );
+    expect(api.receivingPaused()).toBe(true);
+    expect(within(warning).getByRole("button", { name: "恢復接收" })).toBeInTheDocument();
+
+    await user.click(within(warning).getByRole("button", { name: "取消未完成" }));
+    expect(await screen.findByText("取消未完成上傳？")).toBeInTheDocument();
+    expect(screen.getByText(/將取消本作業 2 個未完成上傳/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "確認取消" }));
+
+    await waitFor(() => expect(api.blockingUploads()).toHaveLength(0));
+    expect(api.posts.filter((post) => post.path.includes("/cancel"))).toHaveLength(2);
+
+    // After the jobs are gone the same button completes the work.
+    await user.click(within(toolbarOf()).getByRole("button", { name: "完成檢測" }));
+    expect(await screen.findByText("完成檢測成功，本作業已鎖定")).toBeInTheDocument();
   });
 });
 

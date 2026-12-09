@@ -1442,6 +1442,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/upload-jobs/receiving/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause Receiving */
+        post: operations["pause_receiving_api_projects_upload_jobs_receiving_pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/upload-jobs/receiving/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume Receiving */
+        post: operations["resume_receiving_api_projects_upload_jobs_receiving_resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/upload-jobs/{upload_id}/pause": {
         parameters: {
             query?: never;
@@ -1659,6 +1693,20 @@ export interface components {
             params?: {
                 [key: string]: string;
             };
+        };
+        /**
+         * BlockingUpload
+         * @description One unfinished upload fixed to the work a completion command addressed.
+         */
+        BlockingUpload: {
+            /** Upload Id */
+            upload_id: string;
+            /** Original Filename */
+            original_filename: string;
+            /** Status */
+            status: string;
+            /** Source */
+            source: string;
         };
         /** Body_create_upload_job_upload_api_uploads_post */
         Body_create_upload_job_upload_api_uploads_post: {
@@ -3307,6 +3355,26 @@ export interface components {
             /** Version */
             version?: string | null;
         };
+        /**
+         * InspectionUploadsBlocked
+         * @description 409 body of the completion command: unfinished uploads of this work.
+         */
+        InspectionUploadsBlocked: {
+            /** Code */
+            code: string;
+            /** Message Key */
+            message_key: string;
+            /** Field Path */
+            field_path?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: string;
+            };
+            /** Issues */
+            issues?: components["schemas"]["ApiIssue"][];
+            /** Jobs */
+            jobs?: components["schemas"]["BlockingUpload"][];
+        };
         /** InspectionWorkResponse */
         InspectionWorkResponse: {
             /** Project Id */
@@ -3977,6 +4045,19 @@ export interface components {
             cleared: number;
         };
         /**
+         * ProjectUploadDestination
+         * @description One work whose inspector paused new external uploads.
+         */
+        ProjectUploadDestination: {
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+        };
+        /**
          * ProjectUploadEvent
          * @description One external upload as the loopback API replays it to the browser.
          */
@@ -4055,6 +4136,20 @@ export interface components {
         ProjectUploadJobsResponse: {
             /** Jobs */
             jobs: components["schemas"]["ProjectUploadJobResponse"][];
+            /** Paused Destinations */
+            paused_destinations?: components["schemas"]["ProjectUploadDestination"][];
+        };
+        /** ProjectUploadReceivingResponse */
+        ProjectUploadReceivingResponse: {
+            /** Test Item Id */
+            test_item_id: string;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "UAV" | "GCS" | "UAV_GCS";
+            /** Paused */
+            paused: boolean;
         };
         /**
          * ProjectUploadSessionAddress
@@ -7532,7 +7627,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiError"];
+                    "application/json": components["schemas"]["InspectionUploadsBlocked"];
                 };
             };
             /** @description Unprocessable Content */
@@ -10658,6 +10753,144 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectUploadClearResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    pause_receiving_api_projects_upload_jobs_receiving_pause_post: {
+        parameters: {
+            query: {
+                path: string;
+                test_item_id: string;
+                target: "UAV" | "GCS" | "UAV_GCS";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectUploadReceivingResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    resume_receiving_api_projects_upload_jobs_receiving_resume_post: {
+        parameters: {
+            query: {
+                path: string;
+                test_item_id: string;
+                target: "UAV" | "GCS" | "UAV_GCS";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectUploadReceivingResponse"];
                 };
             };
             /** @description Not Found */

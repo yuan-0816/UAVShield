@@ -865,6 +865,21 @@ class InspectionCompletionBlocked(ApiError):
     problems: list[CompletionProblem] = Field(default_factory=list[CompletionProblem])
 
 
+class BlockingUpload(BaseModel):
+    """One unfinished upload fixed to the work a completion command addressed."""
+
+    upload_id: str
+    original_filename: str
+    status: str
+    source: str
+
+
+class InspectionUploadsBlocked(ApiError):
+    """409 body of the completion command: unfinished uploads of this work."""
+
+    jobs: list[BlockingUpload] = Field(default_factory=list[BlockingUpload])
+
+
 class InspectionFieldCreateRequest(BaseModel):
     """Create one test-item common field definition (ticket 11)."""
 

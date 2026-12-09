@@ -1087,6 +1087,7 @@ export const zhTW = {
         copyPairInvalid:
           "流程結構只能由共同作業複製到 UAV 或 GCS，或由 UAV、GCS 其中一份複製到共同作業",
         copyTargetOccupied: "目的作業已有內容，請改以完全覆蓋並再次確認後複製",
+        uploadsPending: "本作業還有 {{count}} 個未完成上傳，請先處理後再完成檢測",
       },
       uploadIngress: {
         invalidSession: "上傳連結已失效，請重新掃描專案中的 QR Code",
@@ -1097,6 +1098,7 @@ export const zhTW = {
         fileMismatch: "選取的檔案與未完成工作的原檔不同，請選擇正確的原檔",
         notReady: "檔案尚未完整傳送，請繼續上傳後再完成",
         jobState: "這筆上傳工作目前的狀態不允許這個操作",
+        destinationPaused: "檢測人員已暫停此作業接收新的外部上傳，請稍後再試",
       },
       inspectionPeriod: {
         incomplete: "開始與結束必須同時填寫",
@@ -1610,6 +1612,30 @@ export const zhTW = {
         reopenAreaLabel: "重新開啟檢測",
         reopen: "重新開啟檢測",
         reopenSuccess: "已重新開啟檢測，本作業回到進行中",
+      },
+      uploadWarning: {
+        title: "未完成上傳",
+        button: "未完成上傳 {{count}}",
+        pausedButton: "已暫停接收",
+        hint: "本作業還有 {{count}} 個未完成上傳。完成檢測前請等待、暫停接收或取消這些工作。",
+        pausedHint: "本作業已暫停接收新的外部上傳；恢復接收後外部裝置才能再加入檔案。",
+        waitHint: "也可以先等待上傳完成，再按一次完成檢測。",
+        openCenter: "查看上傳中心",
+        pauseReceiving: "暫停接收",
+        resumeReceiving: "恢復接收",
+        cancelAll: "取消未完成",
+        cancelTitle: "取消未完成上傳？",
+        cancelBody:
+          "將取消本作業 {{count}} 個未完成上傳並清除尚未提交的內容；已登錄素材不會被刪除。",
+        cancelConfirm: "確認取消",
+        cancelKeep: "保留",
+        status: {
+          pending: "等待中",
+          uploading: "傳輸中",
+          paused: "已暫停",
+          ready: "已上傳，等待登錄",
+          verifying: "驗證中",
+        },
       },
     },
     inspectionTools: {

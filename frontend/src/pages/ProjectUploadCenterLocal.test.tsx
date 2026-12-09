@@ -16,6 +16,7 @@ const centerApi = vi.hoisted(() => ({
   resumeProjectUpload: vi.fn(),
   cancelProjectUpload: vi.fn(),
   clearFinishedProjectUploads: vi.fn(),
+  projectUploadJobsQueryKey: (path: string) => ["project-upload-jobs", path] as const,
 }));
 
 vi.mock("../api/uploadCenter", () => centerApi);
@@ -39,7 +40,9 @@ function EnqueueOnce() {
 }
 
 beforeEach(() => {
-  centerApi.fetchProjectUploadJobs.mockReset().mockResolvedValue({ jobs: [] });
+  centerApi.fetchProjectUploadJobs
+    .mockReset()
+    .mockResolvedValue({ jobs: [], paused_destinations: [] });
   centerApi.pauseProjectUpload.mockReset();
   centerApi.resumeProjectUpload.mockReset();
   centerApi.cancelProjectUpload.mockReset();

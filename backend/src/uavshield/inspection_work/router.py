@@ -54,6 +54,7 @@ from uavshield.inspection_work.models import (
     InspectionStructureCopyImpact,
     InspectionStructureCopyRequest,
     InspectionTestItemNav,
+    InspectionUploadsBlocked,
     InspectionWorkResponse,
     InspectionWorkSaveRequest,
     InspectionWorkspaceResponse,
@@ -80,6 +81,7 @@ from uavshield.inspection_work.service import (
     InspectionWorkPeriodLockedError,
     InspectionWorkRevisionConflictError,
     InspectionWorkService,
+    InspectionWorkUploadsPendingError,
     InspectionWorkWriteError,
     MaterialCopySameTargetError,
     MaterialCopySourceInvalidError,
@@ -202,6 +204,19 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
                 code="inspection_work_incomplete",
                 message_key="errors.inspectionWork.incomplete",
                 problems=error.problems,
+            ).model_dump(),
+        )
+    except InspectionWorkUploadsPendingError as error:
+        return JSONResponse(
+            status_code=409,
+            content=InspectionUploadsBlocked(
+                code="inspection_work_uploads_pending",
+                message_key="errors.inspectionWork.uploadsPending",
+                params={
+                    "count": str(len(error.jobs)),
+                    "upload_ids": ",".join(job.upload_id for job in error.jobs),
+                },
+                jobs=error.jobs,
             ).model_dump(),
         )
     except InspectionWorkNotCompletedError:
@@ -370,7 +385,10 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
     @router.post(
         "/inspection-work/complete",
         response_model=InspectionWorkResponse,
-        responses={422: {"model": InspectionCompletionBlocked}},
+        responses={
+            409: {"model": InspectionUploadsBlocked},
+            422: {"model": InspectionCompletionBlocked},
+        },
     )
     def complete_work(
         request: InspectionStatusCommandRequest,

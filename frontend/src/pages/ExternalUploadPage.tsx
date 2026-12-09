@@ -73,9 +73,14 @@ function isTransient(error: unknown): boolean {
   if (!(error instanceof ApiRequestError)) {
     return true;
   }
-  return ["upload_offset_conflict", "upload_job_state", "upload_file_mismatch"].every(
-    (code) => error.code !== code,
-  );
+  return [
+    "upload_offset_conflict",
+    "upload_job_state",
+    "upload_file_mismatch",
+    // The inspector paused this destination: retrying in a loop would only
+    // hit the same refusal until they resume receiving.
+    "upload_destination_paused",
+  ].every((code) => error.code !== code);
 }
 
 function percentOf(job: UploadJobResponse): number {

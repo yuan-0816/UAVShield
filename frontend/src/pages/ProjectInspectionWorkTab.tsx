@@ -61,6 +61,8 @@ import {
   updateInspectionScenarioField,
   uploadInspectionMaterial,
   CompletionBlockedError,
+  UploadsPendingError,
+  type BlockingUpload,
   type CompletionProblem,
   type InspectionCanvasNode,
   type InspectionFieldsResponse,
@@ -77,6 +79,14 @@ import {
   type InspectionWorkspaceResponse,
   type ScenarioDeleteImpact,
 } from "../api/inspectionWork";
+import {
+  blockingUploadsForWork,
+  cancelProjectUpload,
+  fetchProjectUploadJobs,
+  pauseUploadReceiving,
+  projectUploadJobsQueryKey,
+  resumeUploadReceiving,
+} from "../api/uploadCenter";
 import { PeriodFields } from "../components/PeriodFields";
 import { translateApiError, translateApiIssues } from "../api/messages";
 import { fetchProjectTools, type ProjectTool } from "../api/projectTools";
@@ -137,6 +147,8 @@ import {
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
 import { draftInputProps, useNodeTextDraft } from "./inspectionTextDraft";
+import { INSPECTOR_CANCELLED_REASON } from "./uploadCenter";
+import { requestOpenUploadCenter } from "./uploadCenterBus";
 import type { FigureActions, FigureTarget } from "./inspectionFigureNumbers";
 import { InspectionImageEditor } from "./InspectionImageEditor";
 import type { EditState } from "./imageEditState";
@@ -1229,6 +1241,17 @@ function WorkEditor({
   /** Every gap the last completion attempt reported (ticket 22). */
   const [completionProblems, setCompletionProblems] = useState<CompletionProblem[]>([]);
   const [completionBusy, setCompletionBusy] = useState(false);
+  // Unfinished uploads reported by the last completion attempt (ticket 08).
+  // They never enter `completionProblems`: uploads are not inspection issues.
+  const [attemptBlockingUploads, setAttemptBlockingUploads] = useState<BlockingUpload[] | null>(
+    null,
+  );
+  const [uploadWarningOpenRequest, setUploadWarningOpenRequest] = useState(0);
+  const [receivingPaused, setReceivingPaused] = useState(false);
+  const [receivingBusy, setReceivingBusy] = useState(false);
+  const [cancelUploadsPending, setCancelUploadsPending] = useState(false);
+  const [cancelUploadsBusy, setCancelUploadsBusy] = useState(false);
+  const [cancelUploadsError, setCancelUploadsError] = useState<string | null>(null);
   const locateTokenRef = useRef(0);
   const problemNavigationTokenRef = useRef(0);
   const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
@@ -1278,6 +1301,62 @@ function WorkEditor({
     queryFn: () => fetchInspectionMaterials(projectPath, work.test_item_id, work.target),
     retry: false,
   });
+  // The header upload centre already polls this key; this observer only reads
+  // the shared cache so the toolbar can warn before the first click. It never
+  // starts a second poll of its own.
+  const uploadJobsQuery = useQuery({
+    queryKey: projectUploadJobsQueryKey(projectPath),
+    queryFn: () => fetchProjectUploadJobs(projectPath),
+    enabled: false,
+    retry: false,
+  });
+  const proactiveBlockingUploads = blockingUploadsForWork(
+    uploadJobsQuery.data?.jobs ?? [],
+    work.test_item_id,
+    work.target,
+  );
+  const blockingUploads: BlockingUpload[] = [];
+  const blockingById = new Map<string, BlockingUpload>();
+  for (const job of proactiveBlockingUploads) {
+    blockingById.set(job.upload_id, {
+      upload_id: job.upload_id,
+      original_filename: job.original_filename,
+      status: job.status,
+      source: job.source,
+    });
+  }
+  for (const job of attemptBlockingUploads ?? []) {
+    blockingById.set(job.upload_id, job);
+  }
+  blockingUploads.push(...blockingById.values());
+  const serverReceivingPaused = (uploadJobsQuery.data?.paused_destinations ?? []).some(
+    (destination) =>
+      destination.test_item_id === work.test_item_id && destination.target === work.target,
+  );
+  const receivingPausedRef = useRef(false);
+  const pausedInitializedRef = useRef(false);
+  const receivingPausedNow = receivingPaused || serverReceivingPaused;
+  useEffect(() => {
+    receivingPausedRef.current = receivingPausedNow;
+  }, [receivingPausedNow]);
+  useEffect(() => {
+    if (!pausedInitializedRef.current && uploadJobsQuery.data !== undefined) {
+      pausedInitializedRef.current = true;
+      setReceivingPaused(serverReceivingPaused);
+    }
+  }, [uploadJobsQuery.data, serverReceivingPaused]);
+  // Leaving this work abandons the completion flow: accept new external
+  // uploads again instead of leaving the destination paused invisibly.
+  useEffect(
+    () => () => {
+      if (receivingPausedRef.current) {
+        void resumeUploadReceiving(projectPath, work.test_item_id, work.target).catch(() => {
+          // The project may already be closing; nothing to recover here.
+        });
+      }
+    },
+    [projectPath, work.test_item_id, work.target],
+  );
   // 每次切換進「欄位」頁籤都重新取得欄位與引用狀態，保留舊入口開啟時的
   // 資料新鮮度保證；切換作業時 WorkEditor 會以新的 work_id 重掛，這個效果
   // 也會再執行一次並只取得目前作業的欄位。
@@ -1593,6 +1672,65 @@ function WorkEditor({
     scheduleSnapshot(note, next, toolsState, toolIds, draftPeriod, judgment);
   }
 
+  /** Pause or resume new external uploads for this work (ticket 08). */
+  async function toggleUploadReceiving(): Promise<void> {
+    if (receivingBusy) {
+      return;
+    }
+    setReceivingBusy(true);
+    try {
+      if (receivingPausedNow) {
+        await resumeUploadReceiving(projectPath, work.test_item_id, work.target);
+        setReceivingPaused(false);
+      } else {
+        await pauseUploadReceiving(projectPath, work.test_item_id, work.target);
+        setReceivingPaused(true);
+      }
+      void queryClient.invalidateQueries({ queryKey: projectUploadJobsQueryKey(projectPath) });
+    } catch (caught) {
+      setCommandError(translateApiError(t, caught));
+    } finally {
+      setReceivingBusy(false);
+    }
+  }
+
+  /** Abandoning the completion flow must not leave the work paused. */
+  function resumeReceivingIfPaused(): void {
+    if (!receivingPausedNow) {
+      return;
+    }
+    setReceivingPaused(false);
+    void resumeUploadReceiving(projectPath, work.test_item_id, work.target).catch(() => {
+      // The destination may have been closed with the project; nothing to do.
+    });
+  }
+
+  function requestCancelUploads(): void {
+    setCancelUploadsError(null);
+    setCancelUploadsPending(true);
+  }
+
+  /** Cancel every unfinished job fixed to this work after one confirmation. */
+  async function confirmCancelUploads(): Promise<void> {
+    if (cancelUploadsBusy) {
+      return;
+    }
+    setCancelUploadsBusy(true);
+    setCancelUploadsError(null);
+    try {
+      for (const job of blockingUploads) {
+        await cancelProjectUpload(projectPath, job.upload_id, INSPECTOR_CANCELLED_REASON);
+      }
+      setAttemptBlockingUploads(null);
+      setCancelUploadsPending(false);
+      void queryClient.invalidateQueries({ queryKey: projectUploadJobsQueryKey(projectPath) });
+    } catch (caught) {
+      setCancelUploadsError(translateApiError(t, caught));
+    } finally {
+      setCancelUploadsBusy(false);
+    }
+  }
+
   /** One completion attempt (ticket 22): commit local edits first, then ask
     the backend, which re-validates the saved work on its own and returns
     every gap of one structured list. */
@@ -1631,9 +1769,18 @@ function WorkEditor({
         expected_revision: revisionRef.current,
       });
       applyWorkUpdate(updated);
+      setAttemptBlockingUploads(null);
+      resumeReceivingIfPaused();
       setInfoMessage(t("inspectionWork.complete.success"));
     } catch (caught) {
-      if (caught instanceof CompletionBlockedError) {
+      if (caught instanceof UploadsPendingError) {
+        // Uploads are not inspection problems: they stay in their own warning
+        // and never change the work problem count.
+        setAttemptBlockingUploads(caught.jobs);
+        if (caught.jobs.length > 0) {
+          setUploadWarningOpenRequest((tick) => tick + 1);
+        }
+      } else if (caught instanceof CompletionBlockedError) {
         setCompletionProblems(caught.problems);
         // Every blocked completion explains itself in the unified list; the
         // live flow items are already part of it.
@@ -3223,7 +3370,37 @@ function WorkEditor({
         completionBlocked={completionBlocked}
         locked={locked}
         onReopenInspection={() => void reopenInspection()}
+        uploadWarning={{
+          jobs: blockingUploads,
+          paused: receivingPausedNow,
+          openRequest: uploadWarningOpenRequest,
+          onOpenCenter: () => {
+            // The centre is the place to act; its own polling becomes the
+            // source of truth for what is still unfinished.
+            setAttemptBlockingUploads(null);
+            requestOpenUploadCenter();
+          },
+          onTogglePause: () => void toggleUploadReceiving(),
+          onCancelAll: requestCancelUploads,
+          onDismiss: resumeReceivingIfPaused,
+        }}
       />
+      <Modal
+        open={cancelUploadsPending}
+        title={t("inspectionWork.uploadWarning.cancelTitle")}
+        okText={t("inspectionWork.uploadWarning.cancelConfirm")}
+        cancelText={t("inspectionWork.uploadWarning.cancelKeep")}
+        okButtonProps={{ danger: true, autoInsertSpace: false }}
+        cancelButtonProps={{ autoInsertSpace: false }}
+        confirmLoading={cancelUploadsBusy}
+        onOk={() => void confirmCancelUploads()}
+        onCancel={() => setCancelUploadsPending(false)}
+      >
+        <p>{t("inspectionWork.uploadWarning.cancelBody", { count: blockingUploads.length })}</p>
+        {cancelUploadsError !== null && (
+          <Alert type="error" message={cancelUploadsError} showIcon />
+        )}
+      </Modal>
       {imageEdit !== null && (
         <InspectionImageEditor
           key={imageEdit.usage.usage_id}

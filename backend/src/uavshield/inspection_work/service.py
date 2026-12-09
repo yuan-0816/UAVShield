@@ -11,7 +11,8 @@ import contextlib
 import os
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, Protocol, cast
@@ -53,6 +54,7 @@ from uavshield.inspection_work.models import (
     MAX_NOTE_LENGTH,
     NODE_WIDTH_MAX,
     NODE_WIDTH_MIN,
+    BlockingUpload,
     CompletionProblem,
     InspectionAnswerRequest,
     InspectionCanvasCommandRequest,
@@ -182,6 +184,43 @@ class InspectionWorkIncompleteError(Exception):
     def __init__(self, problems: list[CompletionProblem]) -> None:
         super().__init__("inspection work is incomplete")
         self.problems = problems
+
+
+class BlockingUploadLike(Protocol):
+    """The upload fields completion needs; the registry owns the real job."""
+
+    upload_id: str
+    original_filename: str
+    status: str
+    source: str
+
+
+CompletionGuard = Callable[
+    [str, str, WorkTarget],
+    AbstractContextManager[Sequence[BlockingUploadLike]],
+]
+
+
+def _no_blocking_uploads(
+    project_path: str, test_item_id: str, target: WorkTarget
+) -> AbstractContextManager[Sequence[BlockingUploadLike]]:
+    return contextlib.nullcontext(())
+
+
+class InspectionWorkUploadsPendingError(Exception):
+    """Completion found unfinished uploads fixed to this destination."""
+
+    def __init__(self, jobs: Sequence[BlockingUploadLike]) -> None:
+        super().__init__("inspection work has unfinished uploads")
+        self.jobs = [
+            BlockingUpload(
+                upload_id=job.upload_id,
+                original_filename=job.original_filename,
+                status=job.status,
+                source=job.source,
+            )
+            for job in jobs
+        ]
 
 
 class InspectionWorkNotCompletedError(Exception):
@@ -1833,8 +1872,15 @@ MaterialIndexKey = tuple[str, str, str]
 
 
 class InspectionWorkService:
-    def __init__(self, standards: StandardsRepository) -> None:
+    def __init__(
+        self,
+        standards: StandardsRepository,
+        completion_guard: CompletionGuard | None = None,
+    ) -> None:
         self._standards = standards
+        # The upload registry owns unfinished jobs, so it injects the check
+        # here instead of this module importing the upload subsystem.
+        self._completion_guard: CompletionGuard = completion_guard or _no_blocking_uploads
         # Content requests repeat for every canvas preview. Resolving a
         # material id through project.json and the standard on each request is
         # pure overhead once the path is known, so the material list publishes
@@ -1924,35 +1970,45 @@ class InspectionWorkService:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
             if work.status == "completed":
                 raise InspectionWorkCompletedError
-            _, item = self._require_item(document, standard, request.test_item_id)
-            entry = document.inspection_work.test_items[request.test_item_id]
-            problems = collect_completion_problems(
-                item,
-                work,
-                entry.common_fields,
-                effective_period(work.period, document.inspection_period),
-                figure_completion_issues(work),
-            )
-            if problems:
-                raise InspectionWorkIncompleteError(problems)
-            updated = work.model_copy(
-                update={
-                    "status": "completed",
-                    "formal_result": compute_working_result(
-                        item.criteria,
-                        item.criteria_logic,
-                        work.condition_values,
-                        work.not_applicable,
-                    ),
-                    "completed_at": datetime.now(TAIPEI).isoformat(),
-                    "revision": work.revision + 1,
-                }
-            )
-            document = self._replace_work(document, request.test_item_id, request.target, updated)
-            self._persist(resolved, document)
-            return self._work_response(
-                document, chapter_id, request.test_item_id, updated, standard
-            )
+            # The guard holds its gate from this check until the save below:
+            # an upload created at the same moment either appears here or is
+            # created after the completion has landed.
+            with self._completion_guard(
+                str(resolved), request.test_item_id, request.target
+            ) as blocking:
+                if blocking:
+                    raise InspectionWorkUploadsPendingError(blocking)
+                _, item = self._require_item(document, standard, request.test_item_id)
+                entry = document.inspection_work.test_items[request.test_item_id]
+                problems = collect_completion_problems(
+                    item,
+                    work,
+                    entry.common_fields,
+                    effective_period(work.period, document.inspection_period),
+                    figure_completion_issues(work),
+                )
+                if problems:
+                    raise InspectionWorkIncompleteError(problems)
+                updated = work.model_copy(
+                    update={
+                        "status": "completed",
+                        "formal_result": compute_working_result(
+                            item.criteria,
+                            item.criteria_logic,
+                            work.condition_values,
+                            work.not_applicable,
+                        ),
+                        "completed_at": datetime.now(TAIPEI).isoformat(),
+                        "revision": work.revision + 1,
+                    }
+                )
+                document = self._replace_work(
+                    document, request.test_item_id, request.target, updated
+                )
+                self._persist(resolved, document)
+                return self._work_response(
+                    document, chapter_id, request.test_item_id, updated, standard
+                )
 
     def reopen_work(self, request: InspectionStatusCommandRequest) -> InspectionWorkResponse:
         """Clear the completion lock and return the work to in progress (ticket 22).

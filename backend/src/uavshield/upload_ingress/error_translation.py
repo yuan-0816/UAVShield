@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from uavshield.errors import error_response
 from uavshield.upload_ingress.jobs import (
     UploadChunkConflictError,
+    UploadDestinationPausedError,
     UploadFileMismatchError,
     UploadJobExpiredError,
     UploadJobNotFoundError,
@@ -26,6 +27,7 @@ UPLOAD_JOB_ERROR_TYPES = (
     UploadFileMismatchError,
     UploadNotReadyError,
     UploadJobStateError,
+    UploadDestinationPausedError,
 )
 
 
@@ -58,4 +60,10 @@ def upload_job_error_response(error: Exception) -> JSONResponse:
         )
     if isinstance(error, UploadJobStateError):
         return error_response(409, "upload_job_state", "errors.uploadIngress.jobState")
+    if isinstance(error, UploadDestinationPausedError):
+        return error_response(
+            409,
+            "upload_destination_paused",
+            "errors.uploadIngress.destinationPaused",
+        )
     raise ValueError(f"not an upload job error: {type(error).__name__}")

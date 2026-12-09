@@ -1,5 +1,6 @@
 import {
   ApartmentOutlined,
+  CloudUploadOutlined,
   DeleteOutlined,
   ExpandOutlined,
   NodeIndexOutlined,
@@ -16,13 +17,27 @@ import { Badge, Button, Popover, Select, Tooltip } from "antd";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { InspectionFieldsResponse } from "../api/inspectionWork";
+import type { BlockingUpload, InspectionFieldsResponse } from "../api/inspectionWork";
+import { InspectionUploadWarningContent } from "./InspectionUploadWarningContent";
 import { InspectionWorkProblemsContent } from "./InspectionWorkProblemsContent";
 import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
 import type { WorkStructure } from "./inspectionCanvasLayout";
 import type { InspectionWorkProblem } from "./inspectionWorkProblems";
 
 export type ToolbarScenarioOption = { value: string; label: string };
+
+/** Unfinished uploads of the current work plus the commands that clear them. */
+export type ToolbarUploadWarning = {
+  jobs: BlockingUpload[];
+  paused: boolean;
+  /** Increment to open the warning after a refused completion attempt. */
+  openRequest: number;
+  onOpenCenter: () => void;
+  onTogglePause: () => void;
+  onCancelAll: () => void;
+  /** Closing the warning abandons the completion attempt and resumes input. */
+  onDismiss: () => void;
+};
 
 export type InspectionCanvasToolbarProps = {
   canUndo: boolean;
@@ -52,6 +67,8 @@ export type InspectionCanvasToolbarProps = {
   /** A completed work offers reopening instead of completing again. */
   locked: boolean;
   onReopenInspection: () => void;
+  /** Unfinished uploads of this work; completion itself stays clickable. */
+  uploadWarning?: ToolbarUploadWarning;
 };
 
 /** Compact toolbar with every canvas command directly visible (ticket 05).
@@ -68,6 +85,7 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
   const zoom = useStore((state) => state.transform[2]);
   const [missingScenario, setMissingScenario] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
+  const [uploadWarningOpen, setUploadWarningOpen] = useState(false);
   const [flowListMaxHeight, setFlowListMaxHeight] = useState<number | undefined>(undefined);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const blocked = props.commandsBlocked;
@@ -76,6 +94,15 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
   const workProblemsLabel = t("inspectionWork.workProblems.countButton", {
     count: workProblemCount,
   });
+  const uploadWarning = props.uploadWarning;
+  const uploadWarningVisible =
+    uploadWarning !== undefined && (uploadWarning.jobs.length > 0 || uploadWarning.paused);
+  const uploadWarningLabel =
+    uploadWarning === undefined
+      ? ""
+      : uploadWarning.jobs.length > 0
+        ? t("inspectionWork.uploadWarning.button", { count: uploadWarning.jobs.length })
+        : t("inspectionWork.uploadWarning.pausedButton");
 
   // Long problem lists scroll inside the popover. Measure the canvas instead
   // of the viewport so the clamped list stays below the header and clear of
@@ -88,6 +115,16 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
     const height = canvas instanceof HTMLElement ? canvas.clientHeight : 0;
     setFlowListMaxHeight(height > 0 ? Math.round(height * 0.6) : undefined);
   }, [props.workProblemsExpanded]);
+
+  const uploadWarningOpenRequest = props.uploadWarning?.openRequest ?? 0;
+  useEffect(() => {
+    if (uploadWarningOpenRequest > 0) {
+      // A refused completion must surface the warning without a second click.
+      // The counter only changes after that user action, so it cannot loop.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setUploadWarningOpen(true);
+    }
+  }, [uploadWarningOpenRequest]);
 
   function changeZoom(delta: number): void {
     const next = Math.min(2, Math.max(0.2, Math.round((zoom + delta) * 10) / 10));
@@ -359,6 +396,47 @@ export function InspectionCanvasToolbar(props: InspectionCanvasToolbarProps) {
               : t("inspectionWork.complete.areaLabel")
           }
         >
+          {uploadWarningVisible && uploadWarning !== undefined && (
+            <Popover
+              open={uploadWarningOpen}
+              onOpenChange={(open) => {
+                setUploadWarningOpen(open);
+                if (!open) {
+                  uploadWarning.onDismiss();
+                }
+              }}
+              trigger="click"
+              placement="topRight"
+              destroyOnHidden
+              arrow={false}
+              getPopupContainer={() => toolbarRef.current ?? document.body}
+              title={t("inspectionWork.uploadWarning.title")}
+              content={
+                <InspectionUploadWarningContent
+                  jobs={uploadWarning.jobs}
+                  paused={uploadWarning.paused}
+                  onOpenCenter={() => {
+                    setUploadWarningOpen(false);
+                    uploadWarning.onOpenCenter();
+                  }}
+                  onTogglePause={uploadWarning.onTogglePause}
+                  onCancelAll={() => {
+                    setUploadWarningOpen(false);
+                    uploadWarning.onCancelAll();
+                  }}
+                />
+              }
+            >
+              <Button
+                danger={uploadWarning.jobs.length > 0}
+                icon={<CloudUploadOutlined />}
+                aria-label={uploadWarningLabel}
+                title={uploadWarningLabel}
+              >
+                {uploadWarningLabel}
+              </Button>
+            </Popover>
+          )}
           {props.locked ? (
             <Button disabled={props.completionBlocked} onClick={props.onReopenInspection}>
               {t("inspectionWork.complete.reopen")}

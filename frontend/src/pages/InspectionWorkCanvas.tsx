@@ -111,7 +111,11 @@ import { NodeFigures } from "./InspectionNodeFigures";
 import { StepTextEditor, type StepTextFieldContext } from "./StepTextEditor";
 import { locateTargets, type FlowProblem, type ProblemLike } from "./inspectionFlowProblems";
 import type { InspectionWorkProblem } from "./inspectionWorkProblems";
-import { InspectionCanvasToolbar, type ToolbarScenarioOption } from "./InspectionCanvasToolbar";
+import {
+  InspectionCanvasToolbar,
+  type ToolbarScenarioOption,
+  type ToolbarUploadWarning,
+} from "./InspectionCanvasToolbar";
 import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
 
 type StartData = Record<string, never>;
@@ -1424,6 +1428,8 @@ export type InspectionWorkCanvasProps = {
   /** A completed work offers reopening instead of completing again. */
   locked: boolean;
   onReopenInspection: () => void;
+  /** Unfinished uploads of this work; completion itself stays clickable. */
+  uploadWarning?: ToolbarUploadWarning;
 };
 
 export function InspectionWorkCanvas(props: InspectionWorkCanvasProps) {
@@ -1496,6 +1502,7 @@ function CanvasFlow({
   completionBlocked,
   locked,
   onReopenInspection,
+  uploadWarning,
 }: InspectionWorkCanvasProps) {
   const { t } = useTranslation();
   const flow = useReactFlow();
@@ -3039,6 +3046,7 @@ function CanvasFlow({
         completionBlocked={completionBlocked}
         locked={locked}
         onReopenInspection={onReopenInspection}
+        uploadWarning={uploadWarning}
       />
       {removedOpen && (
         <Modal
