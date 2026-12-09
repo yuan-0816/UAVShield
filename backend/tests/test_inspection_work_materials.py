@@ -13,6 +13,7 @@ from test_inspection_work import (
     seed_catalog,
 )
 from uavshield.main import create_app
+from upload_payloads import upload_local_file
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"ticket14-fake-png-body"
 JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"ticket14-fake-jpeg-body"
@@ -35,10 +36,14 @@ def upload(
     test_item_id: str = "6.1.1",
     target: str = "UAV",
 ) -> Any:
-    return client.post(
-        "/api/inspection-work/materials/upload",
-        data={"path": str(project), "test_item_id": test_item_id, "target": target},
-        files={"file": (file_name, content, content_type)},
+    return upload_local_file(
+        client,
+        project,
+        file_name,
+        content,
+        content_type,
+        test_item_id=test_item_id,
+        target=target,
     )
 
 
@@ -66,7 +71,7 @@ def test_upload_photo_creates_target_folder_metadata_and_list_entry(tmp_path: Pa
 
     response = upload(client, project, "截圖.png", PNG_BYTES, "image/png")
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 200, response.text
     record = response.json()
     material_id = record["material_id"]
     assert len(material_id) == 32
@@ -83,8 +88,8 @@ def test_upload_photo_creates_target_folder_metadata_and_list_entry(tmp_path: Pa
     photos_dir = project / "inspection-materials" / "6.1.1" / "UAV" / "photos"
     stored = photos_dir / f"{material_id}.png"
     assert stored.read_bytes() == PNG_BYTES
-    pending = project / "inspection-materials" / "6.1.1" / "UAV" / ".pending"
-    assert not pending.exists() or list(pending.iterdir()) == []
+    jobs = project / "inspection-materials" / ".upload-jobs"
+    assert not jobs.exists() or list(jobs.iterdir()) == []
 
     materials = stored_materials(project)
     metadata = materials["6.1.1"]["UAV"]["photos"][material_id]
@@ -117,8 +122,8 @@ def test_generic_files_enter_file_room_without_extension_allow_list(tmp_path: Pa
         client, project, "工具.exe", b"MZ\x90\x00 executable", "application/x-msdownload"
     )
 
-    assert first.status_code == 201, first.text
-    assert second.status_code == 201, second.text
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
     first_record = first.json()
     second_record = second.json()
     assert first_record["kind"] == "file"
@@ -176,8 +181,6 @@ def test_image_like_upload_with_invalid_content_is_reported_not_diverted(
     files = materials_root / "files"
     assert not photos.exists() or list(photos.iterdir()) == []
     assert not files.exists() or list(files.iterdir()) == []
-    pending = materials_root / ".pending"
-    assert not pending.exists() or list(pending.iterdir()) == []
     assert stored_materials(project) == {}
 
     listed = material_list(client, project)
@@ -199,7 +202,7 @@ def test_classification_uses_content_not_extension(tmp_path: Path) -> None:
 
     for file_name, content, content_type in cases:
         response = upload(client, project, file_name, content, content_type)
-        assert response.status_code == 201, response.text
+        assert response.status_code == 200, response.text
         record = response.json()
         assert record["kind"] == "photo", file_name
 
@@ -239,7 +242,7 @@ def test_material_folders_are_isolated_per_test_item_and_target(tmp_path: Path) 
     third = upload(
         client, project, "c.png", PNG_BYTES, "image/png", test_item_id="6.1.2", target="GCS"
     )
-    assert [response.status_code for response in (first, second, third)] == [201, 201, 201]
+    assert [response.status_code for response in (first, second, third)] == [200, 200, 200]
 
     materials_root = project / "inspection-materials"
     assert (materials_root / "6.1.1" / "UAV" / "photos").is_dir()
@@ -438,8 +441,8 @@ def test_metadata_write_failure_leaves_no_file_or_temp_residue(
     files = materials_root / "files"
     assert not photos.exists() or list(photos.iterdir()) == []
     assert not files.exists() or list(files.iterdir()) == []
-    pending = materials_root / ".pending"
-    assert not pending.exists() or list(pending.iterdir()) == []
+    jobs = project / "inspection-materials" / ".upload-jobs"
+    assert not jobs.exists() or list(jobs.iterdir()) == []
 
     monkeypatch.undo()
     listed = material_list(client, project)
@@ -454,7 +457,7 @@ def test_large_upload_has_no_fixed_size_cap(tmp_path: Path) -> None:
 
     response = upload(client, project, "全景.jpg", payload, "image/jpeg")
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 200, response.text
     record = response.json()
     assert record["size_bytes"] == len(payload)
     stored = (
@@ -473,10 +476,9 @@ def test_material_endpoints_are_in_openapi_schema() -> None:
 
     list_operation = schema["paths"]["/api/inspection-work/materials"]["get"]
     assert list_operation["operationId"] == "list_materials_api_inspection_work_materials_get"
-    upload_paths = schema["paths"]["/api/inspection-work/materials/upload"]["post"]
-    assert upload_paths["operationId"] == (
-        "upload_material_api_inspection_work_materials_upload_post"
-    )
+    jobs = schema["paths"]["/api/inspection-work/material-uploads"]
+    assert set(jobs) == {"get", "post"}
+    assert "/api/inspection-work/materials/upload" not in schema["paths"]
     operations = schema["paths"]["/api/inspection-work/materials/content"]
     assert set(schema["paths"]["/api/inspection-work/materials/description"]) == {"patch"}
     assert set(operations) == {"get"}

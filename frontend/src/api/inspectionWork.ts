@@ -1,6 +1,7 @@
 import { ApiRequestError, apiRequest } from "./client";
 import type { ApiError } from "./client";
 import type { components } from "./generated";
+import { computeFileFingerprint } from "./uploadIngress";
 
 export type InspectionWorkspaceResponse = components["schemas"]["InspectionWorkspaceResponse"];
 export type InspectionChapterNav = components["schemas"]["InspectionChapterNav"];
@@ -510,75 +511,6 @@ export function copyInspectionMaterial(
   });
 }
 
-function uploadError(request: XMLHttpRequest): ApiRequestError {
-  const body = request.response as ApiError | null;
-  if (body !== null && typeof body === "object" && "code" in body) {
-    return new ApiRequestError(body);
-  }
-  return new ApiRequestError({
-    code: "upload_failed",
-    message_key: "errors.unexpected",
-    field_path: null,
-    params: {},
-  });
-}
-
-/** Single file upload with progress: XHR is used because fetch cannot report
- * upload progress for large material. An aborted signal cancels the transfer
- * so the backend can clear its unfinished staging file. */
-export function uploadInspectionMaterial(options: {
-  path: string;
-  testItemId: string;
-  target: InspectionWorkTarget;
-  file: File;
-  onProgress?: (percent: number) => void;
-  signal?: AbortSignal;
-}): Promise<InspectionMaterialRecord> {
-  const { path, testItemId, target, file, onProgress, signal } = options;
-  return new Promise<InspectionMaterialRecord>((resolve, reject) => {
-    const request = new XMLHttpRequest();
-    // 後端以 multipart form 接收目的地欄位與檔案，查詢字串不是契約的一部分。
-    request.open("POST", "/api/inspection-work/materials/upload");
-    request.responseType = "json";
-    request.upload.addEventListener("progress", (event) => {
-      if (onProgress !== undefined && event.lengthComputable && event.total > 0) {
-        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
-      }
-    });
-    const settle = (action: () => void) => {
-      signal?.removeEventListener("abort", onAbort);
-      action();
-    };
-    function onAbort(): void {
-      request.abort();
-    }
-    request.addEventListener("load", () => {
-      settle(() => {
-        if (request.status >= 200 && request.status < 300) {
-          resolve(request.response as InspectionMaterialRecord);
-        } else {
-          reject(uploadError(request));
-        }
-      });
-    });
-    request.addEventListener("error", () => settle(() => reject(uploadError(request))));
-    request.addEventListener("abort", () => settle(() => reject(uploadError(request))));
-    if (signal !== undefined) {
-      if (signal.aborted) {
-        reject(uploadError(request));
-        return;
-      }
-      signal.addEventListener("abort", onAbort);
-    }
-    const form = new FormData();
-    form.append("path", path);
-    form.append("test_item_id", testItemId);
-    form.append("target", target);
-    form.append("file", file, file.name);
-    request.send(form);
-  });
-}
-
 export function updateInspectionMaterialDescription(
   request: InspectionMaterialDescriptionRequest,
 ): Promise<InspectionMaterialRecord> {
@@ -702,6 +634,34 @@ export function completeInspectionMaterialUpload(
     `${MATERIAL_UPLOAD_URL}/${uploadId}/complete?${params.toString()}`,
     { method: "POST" },
   );
+}
+
+/**
+ * Save one file through the project-scoped resumable job protocol and return
+ * the committed material. Explicit actions without a queue row (such as a
+ * pasted figure) still use the same upload job as the material panel, so the
+ * upload centre observes it and no whole-file request bypasses the contract.
+ */
+export async function uploadInspectionMaterialFile(options: {
+  path: string;
+  testItemId: string;
+  target: InspectionWorkTarget;
+  file: File;
+}): Promise<InspectionMaterialRecord> {
+  const fingerprint = await computeFileFingerprint(options.file);
+  const job = await createInspectionMaterialUpload({ ...options, fingerprint });
+  let confirmed = job.confirmed_offset;
+  while (confirmed < job.size_bytes) {
+    const end = Math.min(job.size_bytes, confirmed + job.chunk_size);
+    const response = await sendInspectionMaterialUploadChunk({
+      path: options.path,
+      uploadId: job.upload_id,
+      offset: confirmed,
+      chunk: options.file.slice(confirmed, end),
+    });
+    confirmed = response.confirmed_offset;
+  }
+  return completeInspectionMaterialUpload(options.path, job.upload_id);
 }
 
 export type InspectionMaterialContentVariant = "original" | "display" | "thumb";

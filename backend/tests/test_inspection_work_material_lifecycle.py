@@ -152,7 +152,7 @@ def material_thumbnail(project: Path, test_item_id: str, target: str, stored_fil
 def test_lazily_generated_thumbnails_stay_out_of_the_material_scan(tmp_path: Path) -> None:
     client, project = prepare_project(tmp_path)
     created = upload(client, project, "既有照片.jpg", encoded_image((1600, 900)), "image/jpeg")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
     wait_for_derived_files(derived_dir(project))
     shutil.rmtree(derived_dir(project))
@@ -172,7 +172,7 @@ def test_existing_photo_gets_a_thumbnail_on_first_request(tmp_path: Path) -> Non
     client, project = prepare_project(tmp_path)
     original = encoded_image((1600, 900))
     created = upload(client, project, "既有照片.jpg", original, "image/jpeg")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
 
     # An existing project has originals but no rebuildable derivatives.
@@ -194,7 +194,7 @@ def test_failed_lazy_generation_falls_back_and_can_be_retried(
     client, project = prepare_project(tmp_path)
     original = encoded_image((1200, 800))
     created = upload(client, project, "照片.jpg", original, "image/jpeg")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
     wait_for_derived_files(derived_dir(project))
     shutil.rmtree(derived_dir(project))
@@ -220,7 +220,7 @@ def test_concurrent_thumbnail_requests_generate_only_once(tmp_path: Path, monkey
 
     client, project = prepare_project(tmp_path)
     created = upload(client, project, "併發照片.jpg", encoded_image((1600, 900)), "image/jpeg")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
     wait_for_derived_files(derived_dir(project))
     shutil.rmtree(derived_dir(project))
@@ -262,7 +262,7 @@ def test_concurrent_thumbnail_requests_generate_only_once(tmp_path: Path, monkey
 def test_delete_moves_the_original_and_drops_its_thumbnail(tmp_path: Path) -> None:
     client, project = prepare_project(tmp_path)
     created = upload(client, project, "證據.jpg", encoded_image((900, 600)), "image/jpeg")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
     assert content(client, project, material_id, "thumb").status_code == 200
     assert thumbnail_file(project, material_id).is_file()
@@ -277,7 +277,7 @@ def test_delete_moves_the_original_and_drops_its_thumbnail(tmp_path: Path) -> No
 def test_purge_removes_a_leftover_thumbnail_from_an_older_project(tmp_path: Path) -> None:
     client, project = prepare_project(tmp_path)
     created = upload(client, project, "證據.jpg", encoded_image((900, 600)), "image/jpeg")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
     assert delete_material(client, project, material_id).status_code == 200
 
@@ -296,7 +296,7 @@ def test_restore_regenerates_the_thumbnail_for_the_restored_original(
 ) -> None:
     client, project = prepare_project(tmp_path)
     created = upload(client, project, "證據.jpg", encoded_image((1600, 900)), "image/jpeg")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
     assert content(client, project, material_id, "thumb").status_code == 200
     assert delete_material(client, project, material_id).status_code == 200
@@ -328,7 +328,7 @@ def test_cross_target_copy_gets_its_own_thumbnail_for_the_copied_original(
         test_item_id="6.1.2",
         target="UAV",
     )
-    assert source.status_code == 201, source.text
+    assert source.status_code == 200, source.text
     source_id = source.json()["material_id"]
     assert content(client, project, source_id, "thumb", "6.1.2", "UAV").status_code == 200
 

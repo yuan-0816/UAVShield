@@ -408,7 +408,9 @@ test("畫布圖組縮圖開啟編輯器、標註、關閉後縮圖更新且重�
   await expect(figureDrop).toHaveCount(1);
   await fitCanvas(page);
   const uploadResponse = page.waitForResponse(
-    (response) => response.url().includes("/api/inspection-work/materials/upload"),
+    (response) =>
+      response.url().includes("/api/inspection-work/material-uploads/") &&
+      response.url().includes("/complete"),
     { timeout: 30_000 },
   );
   await figureDrop.evaluate(

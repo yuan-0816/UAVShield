@@ -1,9 +1,9 @@
 """Inspection work endpoints: HTTP input/output and error translation only."""
 
 from collections.abc import Callable
-from typing import Annotated, Any, Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
-from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from uavshield.errors import ApiError, ApiIssue, error_response
@@ -664,28 +664,6 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionMaterialCopyRequest,
     ) -> InspectionMaterialRecord | JSONResponse:
         return _run(lambda: service.copy_material(request))
-
-    @router.post(
-        "/inspection-work/materials/upload",
-        response_model=InspectionMaterialRecord,
-        status_code=201,
-    )
-    def upload_material(
-        path: Annotated[str, Form()],
-        test_item_id: Annotated[str, Form()],
-        target: Annotated[WorkTarget, Form()],
-        file: Annotated[UploadFile, File()],
-    ) -> InspectionMaterialRecord | JSONResponse:
-        return _run(
-            lambda: service.upload_material(
-                path,
-                test_item_id,
-                target,
-                file.filename or "",
-                file.content_type or "",
-                file.file,
-            )
-        )
 
     @router.patch(
         "/inspection-work/materials/description",

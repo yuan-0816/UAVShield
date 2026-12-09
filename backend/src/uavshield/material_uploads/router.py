@@ -15,6 +15,7 @@ from uavshield.inspection_work.material_storage import (
 )
 from uavshield.inspection_work.models import InspectionMaterialRecord
 from uavshield.inspection_work.service import (
+    InspectionWorkCompletedError,
     InspectionWorkInactiveError,
     InspectionWorkNotFoundError,
     MaterialDimensionsTooLargeError,
@@ -51,6 +52,10 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         return error_response(404, "inspection_work_not_found", "errors.inspectionWork.notFound")
     except InspectionWorkInactiveError:
         return error_response(409, "inspection_work_inactive", "errors.inspectionWork.inactiveWork")
+    except InspectionWorkCompletedError:
+        return error_response(
+            409, "inspection_work_completed", "errors.inspectionWork.workCompleted"
+        )
     except UPLOAD_JOB_ERROR_TYPES as error:
         return upload_job_error_response(error)
     except MaterialWriteError:

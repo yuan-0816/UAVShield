@@ -47,13 +47,18 @@ def read_materials(
 
 
 def upload_photo(harness: Harness, token: str, target: str = "UAV"):
-    response = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "6.1.2", "target": target},
-        files={"file": ("切換前照片.png", PNG_BYTES, "image/png")},
+    from upload_payloads import upload_ingress_file
+
+    response = upload_ingress_file(
+        harness,
+        token,
+        "切換前照片.png",
+        PNG_BYTES,
+        "image/png",
+        test_item_id="6.1.2",
+        target=target,
     )
-    assert response.status_code == 201, response.text
+    assert response.status_code == 200, response.text
     return response.json()
 
 

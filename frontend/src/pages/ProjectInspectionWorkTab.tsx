@@ -59,7 +59,7 @@ import {
   switchInspectionMode,
   updateInspectionCommonField,
   updateInspectionScenarioField,
-  uploadInspectionMaterial,
+  uploadInspectionMaterialFile,
   CompletionBlockedError,
   UploadsPendingError,
   type BlockingUpload,
@@ -2946,7 +2946,7 @@ function WorkEditor({
       }
       let materialId: string;
       try {
-        const record = await uploadInspectionMaterial({
+        const record = await uploadInspectionMaterialFile({
           path: projectPath,
           testItemId: work.test_item_id,
           target: work.target,

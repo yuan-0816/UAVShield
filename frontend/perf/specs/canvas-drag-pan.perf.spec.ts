@@ -28,6 +28,7 @@ import {
   gotoWorkspace,
   seedActiveStandard,
   seedCatalog,
+  uploadMaterialViaJobs,
 } from "../../e2e/seed-helpers";
 import {
   ctrlPan,
@@ -70,19 +71,11 @@ const EXPECTED_SAMPLE = {
 };
 
 async function uploadPhoto(request: APIRequestContext, projectPath: string): Promise<string> {
-  const response = await request.post("/api/inspection-work/materials/upload", {
-    multipart: {
-      path: projectPath,
-      test_item_id: "6.1.1",
-      target: "UAV",
-      file: { name: "perf.png", mimeType: "image/png", buffer: PNG_BYTES },
-    },
+  const record = await uploadMaterialViaJobs(request, projectPath, "6.1.1", "UAV", {
+    name: "perf.png",
+    mimeType: "image/png",
+    buffer: PNG_BYTES,
   });
-  expect(
-    response.ok(),
-    `upload failed: ${response.status()} ${await response.text()}`,
-  ).toBeTruthy();
-  const record = (await response.json()) as { material_id: string };
   return record.material_id;
 }
 

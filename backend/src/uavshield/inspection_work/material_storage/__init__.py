@@ -21,7 +21,6 @@ from uavshield.inspection_work.material_storage.storage import (
     MaterialStorage,
     MaterialTooLargeError,
     MaterialWriteError,
-    StagedMaterial,
     safe_suffix,
 )
 from uavshield.inspection_work.material_storage.trash import (
@@ -40,7 +39,6 @@ __all__ = [
     "MaterialStorage",
     "MaterialTooLargeError",
     "MaterialWriteError",
-    "StagedMaterial",
     "classify_upload",
     "declared_material_kind",
     "detect_image_media",

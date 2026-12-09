@@ -68,11 +68,8 @@ from uavshield.projects.validation import ProjectIssue
 from uavshield.upload_ingress import (
     ProjectCloseRequest,
     ProjectCloseResponse,
-    ProjectUploadEvent,
-    ProjectUploadEventsResponse,
     ProjectUploadSessionAddress,
     ProjectUploadSessionResponse,
-    UploadEventInbox,
     UploadSessionRegistry,
 )
 
@@ -104,7 +101,6 @@ def _path_invalid_response(issues: list[ProjectIssue]) -> JSONResponse:
 def build_projects_router(
     service: ProjectService,
     upload_sessions: UploadSessionRegistry,
-    upload_events: UploadEventInbox,
 ) -> APIRouter:
     router = APIRouter(tags=["projects"], responses=RESPONSES)
 
@@ -216,35 +212,6 @@ def build_projects_router(
                     available=entry.available,
                 )
                 for entry in addresses
-            ],
-        )
-
-    @router.get("/projects/upload-events", response_model=ProjectUploadEventsResponse)
-    def project_upload_events(
-        path: str, after: int | None = None
-    ) -> ProjectUploadEventsResponse | JSONResponse:
-        """Cursor-based feed of external uploads seen by this process.
-
-        The main loopback API is the only channel through which the
-        browser learns about ingress uploads; without `after` the caller
-        only receives the current cursor as a baseline.
-        """
-        resolved, issues = resolve_project_path(path)
-        if issues or resolved is None:
-            return _path_invalid_response(issues)
-        cursor, entries = upload_events.since(str(resolved), after)
-        return ProjectUploadEventsResponse(
-            cursor=cursor,
-            events=[
-                ProjectUploadEvent(
-                    seq=seq,
-                    test_item_id=event.test_item_id,
-                    test_item_name=event.test_item_name,
-                    target=event.target,
-                    material_id=event.material_id,
-                    kind=event.kind,
-                )
-                for seq, event in entries
             ],
         )
 

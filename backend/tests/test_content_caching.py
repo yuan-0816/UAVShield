@@ -64,7 +64,7 @@ def material_list(client: TestClient, project: Path) -> Any:
 
 def uploaded_photo(client: TestClient, project: Path) -> str:
     created = upload(client, project, "照片.jpg", encoded_image(), "image/jpeg")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     return created.json()["material_id"]
 
 

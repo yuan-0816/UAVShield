@@ -8,15 +8,14 @@ material storage.
 from __future__ import annotations
 
 import re
-from typing import BinaryIO
 
 from uavshield.inspection_work.models import InspectionMaterialRecord, WorkTarget
 from uavshield.inspection_work.service import (
+    InspectionWorkCompletedError,
     InspectionWorkInactiveError,
     InspectionWorkNotFoundError,
     InspectionWorkService,
 )
-from uavshield.upload_ingress.events import MaterialUploadedEvent, UploadEventInbox
 from uavshield.upload_ingress.jobs import LOCAL_SOURCE, UploadJob, UploadJobRegistry
 from uavshield.upload_ingress.models import (
     UploadDestination,
@@ -49,12 +48,10 @@ class UploadIngressService:
         self,
         sessions: UploadSessionRegistry,
         inspection: InspectionWorkService,
-        events: UploadEventInbox,
         jobs: UploadJobRegistry,
     ) -> None:
         self._sessions = sessions
         self._inspection = inspection
-        self._events = events
         self._jobs = jobs
 
     def require_session(self, token: str | None) -> UploadSession:
@@ -95,45 +92,6 @@ class UploadIngressService:
             project_name=session.project_name,
             destinations=destinations,
         )
-
-    def upload(
-        self,
-        token: str | None,
-        test_item_id: str,
-        target: WorkTarget,
-        filename: str,
-        content_type: str,
-        stream: BinaryIO,
-    ) -> InspectionMaterialRecord:
-        """Stream one file through the shared material storage of the project.
-
-        The destination is validated by the inspection work domain module
-        against the session's own project; no path ever arrives from the
-        external device. A successful commit is announced to the main
-        process inbox so the loopback API can notify the browser.
-        """
-        session = self.require_session(token)
-        record = self._inspection.upload_material(
-            session.project_path,
-            test_item_id,
-            target,
-            filename,
-            content_type,
-            stream,
-            commit_gate=lambda: self._require_active(session),
-        )
-        self._events.publish(
-            MaterialUploadedEvent(
-                project_path=session.project_path,
-                project_id=session.project_id,
-                test_item_id=test_item_id,
-                test_item_name=self._test_item_name(session.project_path, test_item_id),
-                target=target,
-                material_id=record.material_id,
-                kind=record.kind,
-            )
-        )
-        return record
 
     def create_job(
         self,
@@ -207,17 +165,6 @@ class UploadIngressService:
             self._jobs.restore_ready(job)
             raise
         self._jobs.mark_completed(job, record.material_id, record.kind)
-        self._events.publish(
-            MaterialUploadedEvent(
-                project_path=session.project_path,
-                project_id=session.project_id,
-                test_item_id=job.test_item_id,
-                test_item_name=self._test_item_name(session.project_path, job.test_item_id),
-                target=job.target,
-                material_id=record.material_id,
-                kind=record.kind,
-            )
-        )
         return record
 
     def cancel_job(
@@ -236,9 +183,12 @@ class UploadIngressService:
             for item in chapter.test_items:
                 if item.test_item_id != test_item_id:
                     continue
-                active = {summary.target for summary in item.works if summary.is_active}
-                if target not in active:
+                active = {summary.target: summary for summary in item.works if summary.is_active}
+                summary = active.get(target)
+                if summary is None:
                     raise InspectionWorkInactiveError
+                if summary.status == "completed":
+                    raise InspectionWorkCompletedError
                 return
         raise InspectionWorkNotFoundError
 
@@ -256,12 +206,3 @@ class UploadIngressService:
             expires_at=job.expires_at,
             cancel_reason=job.cancel_reason,
         )
-
-    def _test_item_name(self, project_path: str, test_item_id: str) -> str:
-        """Display name of the destination, so the computer side can name it."""
-        workspace = self._inspection.workspace(project_path)
-        for chapter in workspace.chapters:
-            for item in chapter.test_items:
-                if item.test_item_id == test_item_id:
-                    return item.name
-        return test_item_id

@@ -15,7 +15,7 @@ from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 from uavshield import image_pipeline
 from uavshield.image_content import ServedImage, resolve_image_variant
@@ -1914,7 +1914,8 @@ class InspectionWorkService:
             document, prepared = self._ensure_works(document, standard)
             if prepared:
                 self._persist(resolved, document)
-            self._locate(document, standard, test_item_id, target)
+            _, work = self._locate(document, standard, test_item_id, target)
+            require_editable(work)
 
     def read_work(
         self, raw_path: str, test_item_id: str, target: WorkTarget
@@ -3229,95 +3230,6 @@ class InspectionWorkService:
         except MaterialPathInvalidError:
             return False
         return path.is_file()
-
-    def upload_material(
-        self,
-        raw_path: str,
-        test_item_id: str,
-        target: WorkTarget,
-        filename: str,
-        content_type: str,
-        stream: BinaryIO,
-        commit_gate: Callable[[], None] | None = None,
-    ) -> InspectionMaterialRecord:
-        """Stream one upload into the target folder and register it atomically.
-
-        The unfinished temp file never receives a material id: the id is only
-        assigned after content classification, and a failed metadata commit
-        removes the promoted file again. An optional `commit_gate` runs after
-        the transfer and before any registration: the caller may refuse the
-        commit (for example because the upload session was revoked while the
-        file was in flight), which discards the temp file without side effects.
-        """
-        resolved = self._resolve(raw_path)
-        with project_lock(resolved):
-            document, standard = self._load(resolved)
-            try:
-                document, prepared = self._ensure_works(document, standard)
-                if prepared:
-                    self._persist(resolved, document)
-            except InspectionWorkWriteError as error:
-                raise MaterialWriteError from error
-            _, work = self._locate(document, standard, test_item_id, target)
-            require_editable(work)
-
-            storage = MaterialStorage(resolved)
-            staged = storage.stage(test_item_id, target)
-            try:
-                size, head = storage.write_stream(staged, stream)
-                if commit_gate is not None:
-                    commit_gate()
-                kind, media = classify_upload(head, filename, content_type)
-                if size > size_limit(kind):
-                    raise MaterialTooLargeError(size_limit(kind), kind)
-                if kind == "photo" and image_pipeline.exceeds_long_edge(staged.path):
-                    raise MaterialDimensionsTooLargeError
-                material_id = uuid.uuid4().hex
-                original_filename = Path(filename.replace("\\", "/")).name
-                stored_name = f"{material_id}{stored_suffix(kind, media, original_filename)}"
-                relative_path = storage.relative_path(test_item_id, target, kind, stored_name)
-
-                materials = self._target_materials(document, test_item_id, target)
-                photos = dict(materials.photos)
-                files = dict(materials.files)
-                bucket = photos if kind == "photo" else files
-                serial = next_material_serial(bucket)
-                record = MaterialRecordData(
-                    material_id=material_id,
-                    serial=serial,
-                    display_name=format_material_display_name(kind, serial, ""),
-                    original_filename=original_filename,
-                    stored_filename=stored_name,
-                    relative_path=relative_path,
-                    size_bytes=size,
-                    content_type=media,
-                )
-                bucket[material_id] = record
-
-                promoted = storage.promote(staged, kind, stored_name)
-                updated = self._replace_target_materials(
-                    document,
-                    test_item_id,
-                    target,
-                    materials.model_copy(update={"photos": photos, "files": files}),
-                )
-                try:
-                    self._persist(resolved, updated)
-                except InspectionWorkWriteError as error:
-                    storage.remove(relative_path)
-                    raise MaterialWriteError from error
-                if kind == "photo":
-                    # Generation happens after the commit, on the background
-                    # pool, so a slow HEIC decode never delays the response.
-                    image_pipeline.prefetch_derivatives([promoted])
-                return record_response(
-                    record,
-                    kind,
-                    image_pipeline.content_version(promoted),
-                    image_pipeline.derivative_state(promoted) if kind == "photo" else None,
-                )
-            finally:
-                storage.discard(staged)
 
     def commit_staged_upload(
         self,

@@ -8,8 +8,9 @@ answering by project path.
 
 from __future__ import annotations
 
+from uavshield.inspection_work.material_storage import MaterialWriteError
 from uavshield.inspection_work.models import InspectionMaterialRecord, WorkTarget
-from uavshield.inspection_work.service import InspectionWorkService
+from uavshield.inspection_work.service import InspectionWorkService, InspectionWorkWriteError
 from uavshield.projects.service import ProjectPathInvalidError, resolve_project_path
 from uavshield.upload_ingress.jobs import LOCAL_SOURCE, UploadJob, UploadJobRegistry
 from uavshield.upload_ingress.models import UploadJobResponse
@@ -31,7 +32,10 @@ class MaterialUploadService:
         fingerprint: str,
     ) -> UploadJobResponse:
         project_path = self._project_path(raw_path)
-        self._inspection.require_active_work(project_path, test_item_id, target)
+        try:
+            self._inspection.require_active_work(project_path, test_item_id, target)
+        except InspectionWorkWriteError as error:
+            raise MaterialWriteError from error
         job = self._jobs.create(
             project_path,
             project_id="",

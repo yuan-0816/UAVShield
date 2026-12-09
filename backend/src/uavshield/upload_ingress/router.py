@@ -5,17 +5,17 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any, TypeVar
 
-from fastapi import APIRouter, File, Form, Header, Request, UploadFile
+from fastapi import APIRouter, Form, Header, Request
 from fastapi.responses import JSONResponse
 
 from uavshield.errors import ApiError, error_response
 from uavshield.inspection_work.material_storage import (
     ImageContentInvalidError,
-    MaterialDestinationInvalidError,
     MaterialWriteError,
 )
 from uavshield.inspection_work.models import InspectionMaterialRecord, WorkTarget
 from uavshield.inspection_work.service import (
+    InspectionWorkCompletedError,
     InspectionWorkInactiveError,
     InspectionWorkNotFoundError,
     InspectionWorkWriteError,
@@ -63,16 +63,13 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         return error_response(404, "inspection_work_not_found", "errors.inspectionWork.notFound")
     except InspectionWorkInactiveError:
         return error_response(409, "inspection_work_inactive", "errors.inspectionWork.inactiveWork")
+    except InspectionWorkCompletedError:
+        return error_response(
+            409, "inspection_work_completed", "errors.inspectionWork.workCompleted"
+        )
     except InspectionWorkWriteError:
         return error_response(
             500, "inspection_work_write_failed", "errors.inspectionWork.writeFailed"
-        )
-    except MaterialDestinationInvalidError:
-        return error_response(
-            422,
-            "material_destination_invalid",
-            "errors.inspectionWork.materialDestinationInvalid",
-            field_path="test_item_id",
         )
     except ImageContentInvalidError:
         return error_response(
@@ -112,29 +109,6 @@ def build_upload_ingress_router(service: UploadIngressService) -> APIRouter:
     ) -> UploadDestinationsResponse | JSONResponse:
         try:
             return _run(lambda: service.destinations(token))
-        except InvalidUploadSessionError:
-            return error_response(
-                401, "upload_session_invalid", "errors.uploadIngress.invalidSession"
-            )
-
-    @router.post("/materials", response_model=InspectionMaterialRecord, status_code=201)
-    def upload_material(
-        test_item_id: Annotated[str, Form()],
-        target: Annotated[WorkTarget, Form()],
-        file: Annotated[UploadFile, File()],
-        token: Annotated[str | None, Header(alias=TOKEN_HEADER_NAME)] = None,
-    ) -> InspectionMaterialRecord | JSONResponse:
-        try:
-            return _run(
-                lambda: service.upload(
-                    token,
-                    test_item_id,
-                    target,
-                    file.filename or "",
-                    file.content_type or "",
-                    file.file,
-                )
-            )
         except InvalidUploadSessionError:
             return error_response(
                 401, "upload_session_invalid", "errors.uploadIngress.invalidSession"

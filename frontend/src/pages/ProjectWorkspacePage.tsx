@@ -22,7 +22,6 @@ import { discardStagedDeclaration } from "../api/declarations";
 import { fetchStandard } from "../api/standards";
 import { ProjectModeHeader, type ProjectHeaderSlots } from "../components/ProjectModeHeader";
 import type { ProjectSection } from "../components/projectSections";
-import { UploadRealtime } from "../components/UploadRealtime";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { formatTaipeiDateTime } from "../format";
@@ -443,7 +442,6 @@ function ProjectForm({
   const [section, setSection] = useState<ProjectSection>("overview");
   const [infoTab, setInfoTab] = useState("info");
   const [currentTestItemId, setCurrentTestItemId] = useState<string | null>(null);
-  const [currentTarget, setCurrentTarget] = useState<string | null>(null);
 
   const displayGroups = useMemo(() => {
     const groups: Array<{
@@ -1040,15 +1038,6 @@ function ProjectForm({
           uploadCenter={<ProjectUploadCenter projectPath={project.path} />}
         />
 
-        <UploadRealtime
-          projectPath={project.path}
-          view={
-            section === "inspection" && currentTestItemId !== null && currentTarget !== null
-              ? { testItemId: currentTestItemId, target: currentTarget }
-              : null
-          }
-        />
-
         {failureMessage !== null && <Alert type="error" message={failureMessage} showIcon />}
         {issues.length > 0 && (
           <Alert
@@ -1076,9 +1065,8 @@ function ProjectForm({
             {section === "inspection" && (
               <ProjectInspectionWorkTab
                 projectPath={project.path}
-                onSelectionChange={(testItemId, target) => {
+                onSelectionChange={(testItemId) => {
                   setCurrentTestItemId(testItemId);
-                  setCurrentTarget(target);
                 }}
               />
             )}
