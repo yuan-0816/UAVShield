@@ -213,6 +213,32 @@ def test_cancel_discards_chunks_and_blocks_further_progress(tmp_path: Path) -> N
     assert after.json()["code"] == "upload_job_state"
 
 
+def test_cancel_can_carry_a_reason_for_the_external_page(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+    upload_id = create_job(harness, token).json()["upload_id"]
+    send_chunk(harness, token, upload_id, 0, b"hello")
+
+    cancelled = harness.ingress.post(
+        f"{JOB_URL}/{upload_id}/cancel",
+        headers=token_header(token),
+        json={"reason": "檢測人員已取消此上傳"},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["cancel_reason"] == "檢測人員已取消此上傳"
+
+    listed = harness.ingress.get(JOB_URL, headers=token_header(token))
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["jobs"][0]["cancel_reason"] == "檢測人員已取消此上傳"
+
+    # A cancel without a reason keeps the field empty and stays compatible.
+    second_id = create_job(harness, token).json()["upload_id"]
+    plain = harness.ingress.post(f"{JOB_URL}/{second_id}/cancel", headers=token_header(token))
+    assert plain.status_code == 200, plain.text
+    assert plain.json()["cancel_reason"] is None
+
+
 def test_closing_the_project_discards_unfinished_jobs(tmp_path: Path) -> None:
     harness = make_harness(tmp_path)
     token = active_token(harness)

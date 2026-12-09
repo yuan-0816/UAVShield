@@ -292,7 +292,11 @@ def test_destinations_list_only_in_scope_test_items_and_active_targets(
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == {"destinations"}
+    assert set(body) == {"project_name", "destinations"}
+    assert body["project_name"] == "測試專案"
+    # Only the display name leaves the process: no project path or token.
+    assert str(harness.project) not in response.text
+    assert token not in response.text
     assert body["destinations"] == [
         {"test_item_id": "6.1.1", "name": "機體盤查", "targets": ["UAV"]},
         {"test_item_id": "6.1.2", "name": "地面站盤查", "targets": ["UAV", "GCS"]},
@@ -650,6 +654,12 @@ def test_ingress_offers_no_listing_or_download_of_existing_data(
     allowed_routes = {
         "/upload/api/destinations",
         "/upload/api/materials",
+        "/upload/api/uploads",
+        "/upload/api/uploads/{upload_id}",
+        "/upload/api/uploads/{upload_id}/chunks",
+        "/upload/api/uploads/{upload_id}/reselect",
+        "/upload/api/uploads/{upload_id}/complete",
+        "/upload/api/uploads/{upload_id}/cancel",
         "/upload/api/{rest:path}",
         "/assets",
         "/",

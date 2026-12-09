@@ -176,14 +176,12 @@ test("其他設備以 QR 工作階段上傳素材並在正式專案讀回，關�
   const externalPage = await external.newPage();
   await externalPage.goto(uploadUrl ?? "");
   await expect(externalPage.getByRole("heading", { name: "外部設備上傳" })).toBeVisible();
-  await externalPage.getByLabel("測項").selectOption("6.1.1");
-  await externalPage.getByLabel("檢測對象").selectOption("UAV");
+  await externalPage.getByLabel("檢測項目").selectOption("6.1.1");
   await externalPage.getByLabel("要上傳的檔案").setInputFiles({
     name: "截圖.png",
     mimeType: "image/png",
     buffer: PNG_BYTES,
   });
-  await externalPage.getByRole("button", { name: "上傳", exact: true }).click();
   await expect(externalPage.getByText(/已上傳 照片_001/)).toBeVisible();
 
   // 正式專案讀回：素材出現在目的測項與檢測對象。

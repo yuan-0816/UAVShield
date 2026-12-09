@@ -3431,3 +3431,378 @@ body:has(.app-shell--project) {
   border-color: var(--teal);
   color: var(--teal);
 }
+
+/* ------------------------------------------------------------------ 外部手機批次上傳（票 03）------------------------------------------------------------------
+   手機優先的單欄版面：目的地選擇、三種來源、緊湊佇列。佇列列內的暫停、繼續與
+   取消只佔右上角 44px 圖示，不另佔一列；長檔名以單行省略，完整名稱留在
+   title 與 aria-label。 */
+.external-upload-page {
+  width: min(100%, 680px);
+  margin: 0 auto;
+  padding: 16px 14px 48px;
+  color: #17333d;
+}
+
+.external-upload-page h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.external-upload-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #d7e1e3;
+}
+
+.external-upload-project {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 4px 0 0;
+  color: #667b82;
+  font-size: 12px;
+}
+
+.external-upload-project strong {
+  color: #17333d;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.external-upload-body {
+  display: grid;
+  gap: 14px;
+  padding-top: 14px;
+}
+
+.external-upload-message {
+  margin: 0;
+  color: #57606a;
+}
+
+.external-upload-destination {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-left: 3px solid #0b665c;
+  border-radius: 0 8px 8px 0;
+  background: #e9f5f2;
+}
+
+.external-upload-destination h2,
+.external-upload-queue h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.external-upload-field {
+  display: grid;
+  gap: 6px;
+}
+
+.external-upload-field label {
+  color: #667b82;
+  font-size: 12px;
+}
+
+.external-upload-field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 34px 9px 11px;
+  border: 1px solid #c9d6da;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #17333d;
+  font: inherit;
+}
+
+.external-upload-field select:focus-visible {
+  outline: 2px solid #0b665c;
+  outline-offset: 1px;
+}
+
+.external-upload-fixed-destination {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.external-upload-fixed-destination span {
+  color: #667b82;
+  font-size: 11px;
+}
+
+.external-upload-fixed-destination strong {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.external-upload-hint {
+  margin: 0;
+  color: #667b82;
+  font-size: 12px;
+}
+
+.external-upload-sources {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.external-upload-source-button {
+  min-height: 62px;
+  padding: 8px;
+  border: 1px solid #c9d6da;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #17333d;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.external-upload-source-button:hover:not(:disabled) {
+  border-color: #0b665c;
+  color: #084e47;
+}
+
+.external-upload-source-button:disabled {
+  color: #8a9aa0;
+  cursor: not-allowed;
+}
+
+.external-upload-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.external-upload-queue {
+  display: grid;
+  gap: 8px;
+}
+
+.external-upload-queue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.external-upload-queue-toggle {
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid #c9d6da;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #17333d;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.external-upload-queue-toggle:disabled {
+  color: #8a9aa0;
+  cursor: not-allowed;
+}
+
+.external-upload-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.external-upload-task {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid #d7e1e3;
+  border-radius: 9px;
+  background: #ffffff;
+}
+
+.external-upload-task-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.external-upload-task-heading {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 1px;
+  min-width: 0;
+}
+
+.external-upload-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.external-upload-status {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.external-upload-status--uploading,
+.external-upload-status--verifying {
+  color: #0b665c;
+}
+
+.external-upload-status--paused {
+  color: #9a5b06;
+}
+
+.external-upload-status--needs_reselect,
+.external-upload-status--failed {
+  color: #b42318;
+}
+
+.external-upload-status--success {
+  color: #26734d;
+}
+
+.external-upload-status--cancelled {
+  color: #667b82;
+}
+
+.external-upload-icon-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  margin: -6px -6px 0 0;
+}
+
+.external-upload-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #667b82;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.external-upload-icon-button:hover {
+  background: #eef3f3;
+  color: #17333d;
+}
+
+.external-upload-icon-button--danger:hover {
+  background: #fff0ee;
+  color: #b42318;
+}
+
+.external-upload-task-destination {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: #667b82;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.external-upload-progress {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: #d7e1e3;
+}
+
+.external-upload-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #0b665c;
+}
+
+.external-upload-reselect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: #667b82;
+  font-size: 12px;
+}
+
+.external-upload-reselect-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: #0b665c;
+  color: #ffffff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.external-upload-failure {
+  display: grid;
+  gap: 6px;
+}
+
+.external-upload-retry {
+  justify-self: start;
+  min-height: 40px;
+  padding: 6px 11px;
+  border: 1px solid #c9d6da;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #17333d;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.external-upload-summary {
+  margin: 0;
+  color: #667b82;
+  font-size: 12px;
+}
+
+@media (pointer: coarse) {
+  .external-upload-icon-button {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (max-width: 380px) {
+  .external-upload-sources {
+    grid-template-columns: 1fr;
+  }
+}

@@ -76,7 +76,10 @@ class UploadIngressService:
                             targets=targets,
                         )
                     )
-        return UploadDestinationsResponse(destinations=destinations)
+        return UploadDestinationsResponse(
+            project_name=session.project_name,
+            destinations=destinations,
+        )
 
     def upload(
         self,
@@ -200,10 +203,12 @@ class UploadIngressService:
         )
         return record
 
-    def cancel_job(self, token: str | None, upload_id: str) -> UploadJobResponse:
+    def cancel_job(
+        self, token: str | None, upload_id: str, reason: str | None = None
+    ) -> UploadJobResponse:
         session = self.require_session(token)
         job = self._jobs.get(session.project_path, upload_id)
-        self._jobs.cancel(job)
+        self._jobs.cancel(job, reason)
         return self._job_response(job)
 
     def _require_active_destination(
@@ -232,6 +237,7 @@ class UploadIngressService:
             confirmed_offset=job.confirmed_offset,
             status=job.status,
             expires_at=job.expires_at,
+            cancel_reason=job.cancel_reason,
         )
 
     def _test_item_name(self, project_path: str, test_item_id: str) -> str:
