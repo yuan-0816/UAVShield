@@ -78,17 +78,14 @@ async function openInspectionWork(
 
 async function uploadPhoto(page: Page, fileName: string, displayName: string): Promise<void> {
   const materials = page.getByRole("region", { name: "素材區" });
-  const uploadResponse = page.waitForResponse(
-    (response) => response.url().includes("/api/inspection-work/materials/upload"),
-    { timeout: 20_000 },
-  );
   await materials.locator('input[type="file"]').first().setInputFiles({
     name: fileName,
     mimeType: "image/png",
     buffer: PNG_BYTES,
   });
-  expect((await uploadResponse).ok()).toBeTruthy();
-  await expect(materials.getByText(displayName, { exact: true })).toBeVisible();
+  await expect(materials.getByText(displayName, { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
 }
 
 function photoRow(page: Page, displayName = "照片_001"): ReturnType<Page["locator"]> {

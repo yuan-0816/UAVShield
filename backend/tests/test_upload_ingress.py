@@ -650,6 +650,12 @@ def test_ingress_offers_no_listing_or_download_of_existing_data(
     allowed_routes = {
         "/upload/api/destinations",
         "/upload/api/materials",
+        "/upload/api/uploads",
+        "/upload/api/uploads/{upload_id}",
+        "/upload/api/uploads/{upload_id}/chunks",
+        "/upload/api/uploads/{upload_id}/reselect",
+        "/upload/api/uploads/{upload_id}/complete",
+        "/upload/api/uploads/{upload_id}/cancel",
         "/upload/api/{rest:path}",
         "/assets",
         "/",

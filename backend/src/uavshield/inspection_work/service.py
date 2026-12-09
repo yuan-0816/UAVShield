@@ -1832,6 +1832,21 @@ class InspectionWorkService:
                 self._persist(resolved, document)
             return self._workspace_response(document, standard)
 
+    def require_active_work(self, raw_path: str, test_item_id: str, target: WorkTarget) -> None:
+        """Refuse a new upload destination that is not an active work now.
+
+        The check shares the read path of the workspace: legal works are
+        prepared first, so the destination keeps the same not-found and
+        inactive semantics as every other inspection-work endpoint.
+        """
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            self._locate(document, standard, test_item_id, target)
+
     def read_work(
         self, raw_path: str, test_item_id: str, target: WorkTarget
     ) -> InspectionWorkResponse:

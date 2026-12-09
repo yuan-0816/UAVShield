@@ -81,6 +81,8 @@ export type MaterialTrashRecord = components["schemas"]["MaterialTrashRecord"];
 export type InspectionMaterialTrashListResponse =
   components["schemas"]["InspectionMaterialTrashListResponse"];
 export type InspectionMaterialCopyRequest = components["schemas"]["InspectionMaterialCopyRequest"];
+export type MaterialUploadJob = components["schemas"]["UploadJobResponse"];
+export type MaterialUploadJobsResponse = components["schemas"]["UploadJobsResponse"];
 export type CompletionProblem = components["schemas"]["CompletionProblem"];
 export type InspectionStatusCommandRequest =
   components["schemas"]["InspectionStatusCommandRequest"];
@@ -563,6 +565,121 @@ export function updateInspectionMaterialDescription(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
+}
+
+const MATERIAL_UPLOAD_URL = "/api/inspection-work/material-uploads";
+
+/** Create one project-scoped resumable job with its destination fixed now. */
+export function createInspectionMaterialUpload(options: {
+  path: string;
+  testItemId: string;
+  target: InspectionWorkTarget;
+  file: File;
+  fingerprint: string;
+}): Promise<MaterialUploadJob> {
+  const params = new URLSearchParams({ path: options.path });
+  return apiRequest<MaterialUploadJob>(`${MATERIAL_UPLOAD_URL}?${params.toString()}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      test_item_id: options.testItemId,
+      target: options.target,
+      filename: options.file.name,
+      content_type: options.file.type,
+      size_bytes: options.file.size,
+      fingerprint: options.fingerprint,
+    }),
+  });
+}
+
+export function fetchInspectionMaterialUploads(path: string): Promise<MaterialUploadJobsResponse> {
+  const params = new URLSearchParams({ path });
+  return apiRequest<MaterialUploadJobsResponse>(`${MATERIAL_UPLOAD_URL}?${params.toString()}`);
+}
+
+async function uploadJobCommand(
+  path: string,
+  uploadId: string,
+  action: "pause" | "resume" | "cancel",
+): Promise<MaterialUploadJob> {
+  const params = new URLSearchParams({ path });
+  return apiRequest<MaterialUploadJob>(
+    `${MATERIAL_UPLOAD_URL}/${uploadId}/${action}?${params.toString()}`,
+    { method: "POST" },
+  );
+}
+
+export function pauseInspectionMaterialUpload(
+  path: string,
+  uploadId: string,
+): Promise<MaterialUploadJob> {
+  return uploadJobCommand(path, uploadId, "pause");
+}
+
+export function resumeInspectionMaterialUpload(
+  path: string,
+  uploadId: string,
+): Promise<MaterialUploadJob> {
+  return uploadJobCommand(path, uploadId, "resume");
+}
+
+export function cancelInspectionMaterialUpload(
+  path: string,
+  uploadId: string,
+): Promise<MaterialUploadJob> {
+  return uploadJobCommand(path, uploadId, "cancel");
+}
+
+/** One chunk is raw bytes; the confirmed offset comes back from the server. */
+export async function sendInspectionMaterialUploadChunk(options: {
+  path: string;
+  uploadId: string;
+  offset: number;
+  chunk: Blob;
+  signal?: AbortSignal;
+}): Promise<MaterialUploadJob> {
+  const params = new URLSearchParams({
+    path: options.path,
+    offset: String(options.offset),
+  });
+  const response = await fetch(
+    `${MATERIAL_UPLOAD_URL}/${options.uploadId}/chunks?${params.toString()}`,
+    {
+      method: "PUT",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/octet-stream",
+      },
+      body: options.chunk,
+      signal: options.signal,
+    },
+  );
+  if (!response.ok) {
+    let body: ApiError;
+    try {
+      body = (await response.json()) as ApiError;
+    } catch {
+      body = {
+        code: "upload_failed",
+        message_key: "errors.unexpected",
+        field_path: null,
+        params: {},
+      };
+    }
+    throw new ApiRequestError(body);
+  }
+  return (await response.json()) as MaterialUploadJob;
+}
+
+export function completeInspectionMaterialUpload(
+  path: string,
+  uploadId: string,
+): Promise<InspectionMaterialRecord> {
+  const params = new URLSearchParams({ path });
+  return apiRequest<InspectionMaterialRecord>(
+    `${MATERIAL_UPLOAD_URL}/${uploadId}/complete?${params.toString()}`,
+    { method: "POST" },
+  );
 }
 
 export type InspectionMaterialContentVariant = "original" | "display" | "thumb";

@@ -28,6 +28,8 @@ from uavshield.inspection_tools.router import build_inspection_tools_router
 from uavshield.inspection_tools.service import InspectionToolsService
 from uavshield.inspection_work.router import build_inspection_work_router
 from uavshield.inspection_work.service import InspectionWorkService
+from uavshield.material_uploads.router import build_material_uploads_router
+from uavshield.material_uploads.service import MaterialUploadService
 from uavshield.picker.router import build_picker_router
 from uavshield.picker.service import PickerService
 from uavshield.project_information.repository import ProjectInfoRepository
@@ -125,6 +127,10 @@ def create_app(
     inspection_work_service = InspectionWorkService(standards_repository)
     app.include_router(
         build_inspection_work_router(inspection_work_service),
+        prefix="/api",
+    )
+    app.include_router(
+        build_material_uploads_router(MaterialUploadService(inspection_work_service, upload_jobs)),
         prefix="/api",
     )
 

@@ -26,14 +26,9 @@ from uavshield.projects.error_translation import (
     PROJECT_ERROR_TYPES,
     project_error_response,
 )
-from uavshield.upload_ingress.jobs import (
-    UploadChunkConflictError,
-    UploadFileMismatchError,
-    UploadJobExpiredError,
-    UploadJobNotFoundError,
-    UploadJobStateError,
-    UploadNotReadyError,
-    UploadOffsetConflictError,
+from uavshield.upload_ingress.error_translation import (
+    UPLOAD_JOB_ERROR_TYPES,
+    upload_job_error_response,
 )
 from uavshield.upload_ingress.models import (
     UploadDestinationsResponse,
@@ -95,33 +90,8 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         return error_response(
             422, "material_dimensions_too_large", "errors.inspectionWork.materialDimensionsTooLarge"
         )
-    except UploadJobNotFoundError:
-        return error_response(404, "upload_job_not_found", "errors.uploadIngress.jobNotFound")
-    except UploadJobExpiredError:
-        return error_response(410, "upload_job_expired", "errors.uploadIngress.jobExpired")
-    except UploadOffsetConflictError as error:
-        return error_response(
-            409,
-            "upload_offset_conflict",
-            "errors.uploadIngress.offsetConflict",
-            params={"expected_offset": str(error.expected_offset)},
-        )
-    except UploadChunkConflictError:
-        return error_response(409, "upload_chunk_conflict", "errors.uploadIngress.chunkConflict")
-    except UploadFileMismatchError:
-        return error_response(409, "upload_file_mismatch", "errors.uploadIngress.fileMismatch")
-    except UploadNotReadyError as error:
-        return error_response(
-            409,
-            "upload_not_ready",
-            "errors.uploadIngress.notReady",
-            params={
-                "confirmed_offset": str(error.confirmed_offset),
-                "size_bytes": str(error.size_bytes),
-            },
-        )
-    except UploadJobStateError:
-        return error_response(409, "upload_job_state", "errors.uploadIngress.jobState")
+    except UPLOAD_JOB_ERROR_TYPES as error:
+        return upload_job_error_response(error)
 
 
 def build_upload_ingress_router(service: UploadIngressService) -> APIRouter:

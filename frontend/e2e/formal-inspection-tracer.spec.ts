@@ -535,16 +535,13 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
 
   // 本機證據：素材區上傳。
   const materials = page.getByRole("region", { name: "素材區" });
-  const uploadResponse = page.waitForResponse(
-    (response) => response.url().includes("/api/inspection-work/materials/upload"),
-    { timeout: 20_000 },
-  );
   await materials
     .locator('input[type="file"]')
     .first()
     .setInputFiles({ name: "外觀照片.png", mimeType: "image/png", buffer: PNG_BYTES });
-  expect((await uploadResponse).ok()).toBeTruthy();
-  await expect(materials.getByText("照片_001", { exact: true })).toBeVisible();
+  await expect(materials.getByText("照片_001", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
 
   // 圖組：新增、剪貼簿貼上、圖說校驗、排列與圖號引用。
   await operations.getByRole("button", { name: "新增圖組" }).click();
