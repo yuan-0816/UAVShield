@@ -29,6 +29,7 @@ class UploadJobResponse(BaseModel):
     confirmed_offset: int
     status: str
     expires_at: datetime
+    cancel_reason: str | None = None
 
 
 class UploadJobsResponse(BaseModel):
@@ -40,7 +41,14 @@ class UploadReselectRequest(BaseModel):
     fingerprint: str
 
 
+class UploadCancelRequest(BaseModel):
+    reason: str | None = None
+
+
 class UploadDestinationsResponse(BaseModel):
+    """The display name of the open project plus the currently uploadable items."""
+
+    project_name: str
     destinations: list[UploadDestination]
 
 

@@ -85,6 +85,7 @@ class UploadJob:
     staged_path: Path
     confirmed_offset: int = 0
     status: str = PENDING
+    cancel_reason: str | None = None
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
     expires_at: datetime = field(default_factory=lambda: datetime.now() + JOB_TTL)
@@ -265,11 +266,12 @@ class UploadJobRegistry:
             job.updated_at = datetime.now()
             return job
 
-    def cancel(self, job: UploadJob) -> None:
+    def cancel(self, job: UploadJob, reason: str | None = None) -> None:
         with job.lock:
             if job.status == COMPLETED:
                 raise UploadJobStateError
             job.status = CANCELLED
+            job.cancel_reason = reason
             job.updated_at = datetime.now()
         self._remove_staged(job)
 

@@ -31,6 +31,7 @@ from uavshield.upload_ingress.error_translation import (
     upload_job_error_response,
 )
 from uavshield.upload_ingress.models import (
+    UploadCancelRequest,
     UploadDestinationsResponse,
     UploadJobResponse,
     UploadJobsResponse,
@@ -228,10 +229,12 @@ def build_upload_ingress_router(service: UploadIngressService) -> APIRouter:
     @router.post("/uploads/{upload_id}/cancel", response_model=UploadJobResponse)
     def cancel_upload_job(
         upload_id: str,
+        request: UploadCancelRequest | None = None,
         token: Annotated[str | None, Header(alias=TOKEN_HEADER_NAME)] = None,
     ) -> UploadJobResponse | JSONResponse:
         try:
-            return _run(lambda: service.cancel_job(token, upload_id))
+            reason = request.reason if request is not None else None
+            return _run(lambda: service.cancel_job(token, upload_id, reason))
         except InvalidUploadSessionError:
             return error_response(
                 401, "upload_session_invalid", "errors.uploadIngress.invalidSession"

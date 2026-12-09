@@ -4303,6 +4303,11 @@ export interface components {
             /** Tool Source Ids */
             tool_source_ids?: string[];
         };
+        /** UploadCancelRequest */
+        UploadCancelRequest: {
+            /** Reason */
+            reason?: string | null;
+        };
         /**
          * UploadDestination
          * @description One test item the external page may upload to right now.
@@ -4315,8 +4320,13 @@ export interface components {
             /** Targets */
             targets: ("UAV" | "GCS" | "UAV_GCS")[];
         };
-        /** UploadDestinationsResponse */
+        /**
+         * UploadDestinationsResponse
+         * @description The display name of the open project plus the currently uploadable items.
+         */
         UploadDestinationsResponse: {
+            /** Project Name */
+            project_name: string;
             /** Destinations */
             destinations: components["schemas"]["UploadDestination"][];
         };
@@ -4349,6 +4359,8 @@ export interface components {
              * Format: date-time
              */
             expires_at: string;
+            /** Cancel Reason */
+            cancel_reason?: string | null;
         };
         /** UploadJobsResponse */
         UploadJobsResponse: {
@@ -10975,7 +10987,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UploadCancelRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

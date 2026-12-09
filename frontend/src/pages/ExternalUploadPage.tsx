@@ -1,5 +1,6 @@
+import { CloseOutlined, PauseOutlined, PlayCircleOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Progress, Spin } from "antd";
+import { Alert, Modal, Spin } from "antd";
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
@@ -12,6 +13,7 @@ import {
   computeFileFingerprint,
   createUploadJob,
   fetchUploadDestinations,
+  fetchUploadJob,
   fetchUploadJobs,
   reselectUploadJob,
   sendUploadChunk,
@@ -19,7 +21,14 @@ import {
 } from "../api/uploadIngress";
 
 type QueuePhase =
-  "waiting" | "uploading" | "paused" | "needs_reselect" | "success" | "failed" | "cancelled";
+  | "waiting"
+  | "uploading"
+  | "paused"
+  | "needs_reselect"
+  | "verifying"
+  | "success"
+  | "failed"
+  | "cancelled";
 
 type QueueItem = {
   key: string;
@@ -28,16 +37,17 @@ type QueueItem = {
   filename: string;
   testItemId: string;
   target: string;
-  testItemLabel: string;
-  targetLabel: string;
   phase: QueuePhase;
   percent: number;
   error: unknown;
+  cancelReason: string | null;
   displayName: string;
 };
 
 const UPLOAD_CONCURRENCY = 2;
 const RETRY_LIMIT = 5;
+const ICON_BUTTON_STYLE = { width: 44, height: 44 };
+const QUEUE_POLL_MS = 5000;
 
 function isTransient(error: unknown): boolean {
   if (!(error instanceof ApiRequestError)) {
@@ -55,6 +65,32 @@ function percentOf(job: UploadJobResponse): number {
   return Math.min(100, Math.round((job.confirmed_offset / job.size_bytes) * 100));
 }
 
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function browserReady(): boolean {
+  return navigator.onLine !== false && document.visibilityState !== "hidden";
+}
+
+function waitForBrowserReady(): Promise<void> {
+  if (browserReady()) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const check = () => {
+      if (!browserReady()) return;
+      window.removeEventListener("online", check);
+      window.removeEventListener("offline", check);
+      document.removeEventListener("visibilitychange", check);
+      resolve();
+    };
+    window.addEventListener("online", check);
+    window.addEventListener("offline", check);
+    document.addEventListener("visibilitychange", check);
+  });
+}
+
 export function ExternalUploadPage() {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
@@ -62,12 +98,15 @@ export function ExternalUploadPage() {
 
   const [testItemId, setTestItemId] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine !== false);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const startedRef = useRef<Set<string>>(new Set());
   const pausedRef = useRef<Set<string>>(new Set());
+  const cancelledRef = useRef<Set<string>>(new Set());
   const counterRef = useRef(0);
 
   const destinationsQuery = useQuery({
@@ -82,22 +121,60 @@ export function ExternalUploadPage() {
     queryFn: () => fetchUploadJobs(token),
     enabled: token !== "",
     retry: false,
+    refetchInterval: queue.some((item) =>
+      ["waiting", "uploading", "paused", "needs_reselect", "verifying"].includes(item.phase),
+    )
+      ? QUEUE_POLL_MS
+      : false,
+    refetchIntervalInBackground: true,
   });
 
   const destinations = destinationsQuery.data?.destinations ?? [];
+  const projectName = destinationsQuery.data?.project_name ?? "";
   const selected = destinations.find((item) => item.test_item_id === testItemId) ?? null;
+  const availableTargets = selected?.targets ?? [];
+  const destinationReady = selected !== null && target !== null;
   const targetLabel = (value: string) => t(`inspectionWork.targets.${value}`);
+
+  useEffect(() => {
+    const update = () => setIsOnline(navigator.onLine !== false);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
 
   useEffect(() => {
     const jobs = unfinishedQuery.data?.jobs ?? [];
     if (jobs.length === 0) {
       return;
     }
-    // The unfinished jobs arrive from an async query; merging them into the
-    // local queue is the sync point for that external state.
+    // The server list is the authority for restored and remotely cancelled
+    // jobs; merging it into the local queue is the sync point for that state.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setQueue((current) => {
-      const existing = new Set(current.map((item) => item.uploadId));
+      let changed = false;
+      const refreshed = current.map((item) => {
+        if (item.uploadId === null) return item;
+        const job = jobs.find((entry) => entry.upload_id === item.uploadId);
+        if (job === undefined) return item;
+        if (job.status === "cancelled" && item.phase !== "cancelled") {
+          changed = true;
+          return {
+            ...item,
+            phase: "cancelled" as const,
+            percent: percentOf(job),
+            file: null,
+            cancelReason: job.cancel_reason ?? null,
+          };
+        }
+        return item;
+      });
+      const existing = new Set(
+        current.map((item) => item.uploadId).filter((value): value is string => value !== null),
+      );
       const additions = jobs
         .filter((job) => !existing.has(job.upload_id))
         .filter((job) => job.status !== "completed" && job.status !== "cancelled")
@@ -108,67 +185,100 @@ export function ExternalUploadPage() {
           filename: job.original_filename,
           testItemId: job.test_item_id,
           target: job.target,
-          testItemLabel: job.test_item_id,
-          targetLabel: targetLabel(job.target),
           phase: "needs_reselect",
           percent: percentOf(job),
           error: null,
+          cancelReason: null,
           displayName: "",
         }));
-      return [...current, ...additions];
+      if (!changed && additions.length === 0) {
+        return current;
+      }
+      return [...refreshed, ...additions];
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unfinishedQuery.data]);
-
-  function handleFilesChange(event: ChangeEvent<HTMLInputElement>): void {
-    setSelectedFiles(Array.from(event.target.files ?? []));
-    setValidationMessage(null);
-  }
-
-  function handleUpload(): void {
-    if (
-      token === "" ||
-      testItemId === null ||
-      target === null ||
-      selected === null ||
-      selectedFiles.length === 0
-    ) {
-      setValidationMessage(t("externalUpload.chooseFileFirst"));
-      return;
-    }
-    const testItemLabel = `${selected.test_item_id} ${selected.name}`;
-    const targetText = targetLabel(target);
-    const items = selectedFiles.map<QueueItem>((file) => ({
-      key: `upload-${counterRef.current++}`,
-      file,
-      uploadId: null,
-      filename: file.name,
-      testItemId,
-      target,
-      testItemLabel,
-      targetLabel: targetText,
-      phase: "waiting",
-      percent: 0,
-      error: null,
-      displayName: "",
-    }));
-    setQueue((current) => [...current, ...items]);
-    setSelectedFiles([]);
-    if (inputRef.current !== null) {
-      inputRef.current.value = "";
-    }
-    setValidationMessage(null);
-  }
 
   function updateItem(key: string, patch: Partial<QueueItem>): void {
     setQueue((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)));
   }
 
+  function testItemLabel(item: QueueItem): string {
+    const destination = destinations.find((entry) => entry.test_item_id === item.testItemId);
+    return destination === undefined
+      ? item.testItemId
+      : `${destination.test_item_id} ${destination.name}`;
+  }
+
+  function destinationText(item: QueueItem): string {
+    return `${testItemLabel(item)} · ${targetLabel(item.target)}`;
+  }
+
+  function handleTestItemChange(value: string): void {
+    setTestItemId(value === "" ? null : value);
+    const next = destinations.find((item) => item.test_item_id === value);
+    setTarget(next !== undefined && next.targets.length === 1 ? (next.targets[0] ?? null) : null);
+    setValidationMessage(null);
+  }
+
+  function handleFilesChange(event: ChangeEvent<HTMLInputElement>): void {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (files.length === 0) {
+      return;
+    }
+    if (!destinationReady || selected === null || target === null) {
+      setValidationMessage(t("externalUpload.chooseFileFirst"));
+      return;
+    }
+    const snapshotItemId = selected.test_item_id;
+    const snapshotTarget = target;
+    const items = files.map<QueueItem>((file) => ({
+      key: `upload-${counterRef.current++}`,
+      file,
+      uploadId: null,
+      filename: file.name,
+      testItemId: snapshotItemId,
+      target: snapshotTarget,
+      phase: "waiting",
+      percent: 0,
+      error: null,
+      cancelReason: null,
+      displayName: "",
+    }));
+    setQueue((current) => [...current, ...items]);
+    setValidationMessage(null);
+  }
+
+  function isCancelled(key: string): boolean {
+    return cancelledRef.current.has(key);
+  }
+
+  function markStopped(item: QueueItem, job: UploadJobResponse): void {
+    const cancelled = isCancelled(item.key);
+    updateItem(item.key, {
+      phase: cancelled ? "cancelled" : "paused",
+      percent: percentOf(job),
+      file: cancelled ? null : item.file,
+      cancelReason: cancelled ? null : item.cancelReason,
+    });
+  }
+
+  async function mayContinue(key: string): Promise<boolean> {
+    while (!isCancelled(key) && !pausedRef.current.has(key)) {
+      if (!browserReady()) {
+        await waitForBrowserReady();
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
   async function uploadChunks(item: QueueItem, file: File, initial: UploadJobResponse) {
     let job = initial;
     while (job.confirmed_offset < job.size_bytes) {
-      if (pausedRef.current.has(item.key)) {
-        updateItem(item.key, { phase: "paused", percent: percentOf(job) });
+      if (!(await mayContinue(item.key))) {
+        markStopped(item, job);
         return;
       }
       const start = job.confirmed_offset;
@@ -176,6 +286,10 @@ export function ExternalUploadPage() {
       const chunk = file.slice(start, end);
       let attempt = 0;
       for (;;) {
+        if (!(await mayContinue(item.key))) {
+          markStopped(item, job);
+          return;
+        }
         try {
           job = await sendUploadChunk({
             token,
@@ -185,16 +299,33 @@ export function ExternalUploadPage() {
           });
           break;
         } catch (error) {
-          if (attempt >= RETRY_LIMIT || !isTransient(error)) {
+          if (isCancelled(item.key)) {
+            return;
+          }
+          if (pausedRef.current.has(item.key)) {
+            markStopped(item, job);
+            return;
+          }
+          // Losing the network or the phone going to standby is not a failed
+          // attempt: wait for the page to be active again and retry free of charge.
+          if (!browserReady()) {
+            await waitForBrowserReady();
+            continue;
+          }
+          if (!isTransient(error) || attempt >= RETRY_LIMIT) {
             throw error;
           }
           attempt += 1;
-          await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+          await delay(250 * attempt);
         }
       }
       updateItem(item.key, { percent: percentOf(job) });
     }
-    updateItem(item.key, { phase: "uploading", percent: 100 });
+    if (!(await mayContinue(item.key))) {
+      markStopped(item, job);
+      return;
+    }
+    updateItem(item.key, { phase: "verifying", percent: 100 });
     const record = await completeUploadJob(token, job.upload_id);
     updateItem(item.key, {
       phase: "success",
@@ -209,10 +340,14 @@ export function ExternalUploadPage() {
       return;
     }
     updateItem(item.key, { phase: "uploading", error: null });
+    let activeUploadId = item.uploadId;
     try {
       const fingerprint = await computeFileFingerprint(item.file);
+      if (isCancelled(item.key)) {
+        return;
+      }
       const job =
-        item.uploadId === null
+        activeUploadId === null
           ? await createUploadJob({
               token,
               testItemId: item.testItemId,
@@ -222,15 +357,53 @@ export function ExternalUploadPage() {
             })
           : await reselectUploadJob({
               token,
-              uploadId: item.uploadId,
+              uploadId: activeUploadId,
               file: item.file,
               fingerprint,
             });
+      activeUploadId = job.upload_id;
+      if (isCancelled(item.key)) {
+        await cancelUploadJob(token, activeUploadId).catch(() => undefined);
+        return;
+      }
       updateItem(item.key, { uploadId: job.upload_id, percent: percentOf(job) });
+      if (job.status === "cancelled") {
+        updateItem(item.key, {
+          phase: "cancelled",
+          percent: percentOf(job),
+          file: null,
+          cancelReason: job.cancel_reason ?? null,
+        });
+        return;
+      }
       await uploadChunks(item, item.file, job);
     } catch (error) {
+      if (isCancelled(item.key)) {
+        return;
+      }
       if (error instanceof ApiRequestError && error.code === "upload_file_mismatch") {
         updateItem(item.key, { phase: "needs_reselect", error });
+        return;
+      }
+      if (
+        activeUploadId !== null &&
+        error instanceof ApiRequestError &&
+        ["upload_job_state", "upload_job_not_found"].includes(error.code)
+      ) {
+        const serverJob = await fetchUploadJob(token, activeUploadId).catch(() => null);
+        if (serverJob?.status === "cancelled") {
+          updateItem(item.key, {
+            phase: "cancelled",
+            percent: percentOf(serverJob),
+            file: null,
+            cancelReason: serverJob.cancel_reason ?? null,
+            error: null,
+          });
+          return;
+        }
+      }
+      if (pausedRef.current.has(item.key)) {
+        updateItem(item.key, { phase: "paused" });
         return;
       }
       updateItem(item.key, { phase: "failed", error });
@@ -238,7 +411,9 @@ export function ExternalUploadPage() {
   }
 
   useEffect(() => {
-    const running = queue.filter((item) => item.phase === "uploading").length;
+    const running = queue.filter(
+      (item) => item.phase === "uploading" || item.phase === "verifying",
+    ).length;
     let slots = UPLOAD_CONCURRENCY - running;
     if (slots <= 0) return;
     for (const item of queue) {
@@ -259,13 +434,39 @@ export function ExternalUploadPage() {
       updateItem(item.key, { phase: "waiting" });
       return;
     }
-    pausedRef.current.add(item.key);
     if (item.phase === "waiting") {
+      pausedRef.current.add(item.key);
       updateItem(item.key, { phase: "paused" });
+      return;
+    }
+    if (item.phase === "uploading") {
+      pausedRef.current.add(item.key);
+    }
+  }
+
+  function toggleAll(): void {
+    const pausable = queue.filter((item) => item.phase === "waiting" || item.phase === "uploading");
+    if (pausable.length > 0) {
+      for (const item of pausable) {
+        pausedRef.current.add(item.key);
+        if (item.phase === "waiting") {
+          updateItem(item.key, { phase: "paused" });
+        }
+      }
+      return;
+    }
+    for (const item of queue) {
+      if (item.phase !== "paused") continue;
+      pausedRef.current.delete(item.key);
+      startedRef.current.delete(item.key);
+      updateItem(item.key, { phase: "waiting" });
     }
   }
 
   async function cancelItem(item: QueueItem): Promise<void> {
+    cancelledRef.current.add(item.key);
+    pausedRef.current.delete(item.key);
+    startedRef.current.delete(item.key);
     if (item.uploadId !== null) {
       try {
         await cancelUploadJob(token, item.uploadId);
@@ -273,37 +474,91 @@ export function ExternalUploadPage() {
         // A job that already vanished is still cancelled from this page.
       }
     }
-    pausedRef.current.delete(item.key);
-    startedRef.current.delete(item.key);
-    updateItem(item.key, { phase: "cancelled", percent: 0, file: null });
+    updateItem(item.key, {
+      phase: "cancelled",
+      percent: 0,
+      file: null,
+      error: null,
+      cancelReason: null,
+    });
+  }
+
+  function requestCancel(item: QueueItem): void {
+    Modal.confirm({
+      title: t("externalUpload.cancelConfirmTitle"),
+      content: t("externalUpload.cancelConfirmBody", { name: item.filename }),
+      okText: t("externalUpload.cancelConfirmOk"),
+      cancelText: t("externalUpload.cancelConfirmKeep"),
+      okButtonProps: { danger: true },
+      onOk: () => cancelItem(item),
+    });
   }
 
   function reselect(item: QueueItem, file: File): void {
     startedRef.current.delete(item.key);
     pausedRef.current.delete(item.key);
-    updateItem(item.key, { file, phase: "waiting", error: null, filename: file.name });
+    cancelledRef.current.delete(item.key);
+    updateItem(item.key, { file, phase: "waiting", error: null });
   }
 
   function retryItem(item: QueueItem): void {
+    if (item.file === null) return;
     startedRef.current.delete(item.key);
     pausedRef.current.delete(item.key);
-    updateItem(item.key, { phase: item.file === null ? "needs_reselect" : "waiting", error: null });
+    cancelledRef.current.delete(item.key);
+    updateItem(item.key, { phase: "waiting", error: null });
+  }
+
+  function statusText(item: QueueItem): string {
+    switch (item.phase) {
+      case "waiting":
+        return t("externalUpload.queueWaiting");
+      case "uploading":
+        return t("externalUpload.progress", { value: item.percent });
+      case "paused":
+        return t("externalUpload.queuePaused", { value: item.percent });
+      case "needs_reselect":
+        return t("externalUpload.needsReselect");
+      case "verifying":
+        return t("externalUpload.verifying");
+      case "success":
+        return t("externalUpload.uploadedAs", {
+          name: item.displayName === "" ? item.filename : item.displayName,
+        });
+      case "failed":
+        return t("externalUpload.uploadFailed");
+      case "cancelled":
+        return item.cancelReason === null
+          ? t("externalUpload.cancelled")
+          : t("externalUpload.cancelledWithReason", { reason: item.cancelReason });
+    }
   }
 
   const successCount = queue.filter((item) => item.phase === "success").length;
   const failedCount = queue.filter((item) => item.phase === "failed").length;
+  const pausableCount = queue.filter(
+    (item) => item.phase === "waiting" || item.phase === "uploading",
+  ).length;
 
   const shell = (content: ReactNode) => (
-    <section className="workspace">
-      <header className="workspace-header">
-        <h1>{t("externalUpload.title")}</h1>
+    <section className="workspace external-upload-page">
+      <header className="external-upload-header">
+        <div>
+          <h1>{t("externalUpload.title")}</h1>
+          {projectName !== "" && (
+            <p className="external-upload-project">
+              <span>{t("externalUpload.projectLabel")}</span>
+              <strong>{projectName}</strong>
+            </p>
+          )}
+        </div>
       </header>
       {content}
     </section>
   );
 
   if (token === "") {
-    return shell(<p>{t("externalUpload.missingToken")}</p>);
+    return shell(<p className="external-upload-message">{t("externalUpload.missingToken")}</p>);
   }
 
   if (destinationsQuery.isPending) {
@@ -322,19 +577,22 @@ export function ExternalUploadPage() {
   }
 
   return shell(
-    <div>
-      {destinations.length === 0 && <p>{t("externalUpload.noDestinations")}</p>}
-      <div>
-        <label>
-          {t("externalUpload.testItem")}
+    <div className="external-upload-body">
+      {!isOnline && <Alert type="warning" message={t("externalUpload.offline")} showIcon />}
+      {destinations.length === 0 && (
+        <p className="external-upload-message">{t("externalUpload.noDestinations")}</p>
+      )}
+      <section
+        className="external-upload-destination"
+        aria-label={t("externalUpload.destinationTitle")}
+      >
+        <h2>{t("externalUpload.destinationTitle")}</h2>
+        <div className="external-upload-field">
+          <label htmlFor="external-upload-test-item">{t("externalUpload.testItem")}</label>
           <select
-            aria-label={t("externalUpload.testItem")}
+            id="external-upload-test-item"
             value={testItemId ?? ""}
-            onChange={(event) => {
-              setTestItemId(event.target.value || null);
-              setTarget(null);
-              setValidationMessage(null);
-            }}
+            onChange={(event) => handleTestItemChange(event.target.value)}
           >
             <option value="">{t("externalUpload.selectTestItem")}</option>
             {destinations.map((item) => (
@@ -343,135 +601,223 @@ export function ExternalUploadPage() {
               </option>
             ))}
           </select>
-        </label>
+        </div>
+        {availableTargets.length > 1 && (
+          <div className="external-upload-field">
+            <label htmlFor="external-upload-target">{t("externalUpload.target")}</label>
+            <select
+              id="external-upload-target"
+              value={target ?? ""}
+              onChange={(event) => {
+                setTarget(event.target.value === "" ? null : event.target.value);
+                setValidationMessage(null);
+              }}
+            >
+              <option value="">{t("externalUpload.selectTarget")}</option>
+              {availableTargets.map((value) => (
+                <option key={value} value={value}>
+                  {targetLabel(value)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {selected !== null && target !== null && (
+          <div className="external-upload-fixed-destination">
+            <span>{t("externalUpload.nextBatch")}</span>
+            <strong>{`${selected.test_item_id} ${selected.name} · ${targetLabel(target)}`}</strong>
+          </div>
+        )}
+        {selected !== null && target === null && availableTargets.length > 1 && (
+          <p className="external-upload-hint">{t("externalUpload.chooseTargetHint")}</p>
+        )}
+        <p className="external-upload-hint">{t("externalUpload.batchHint")}</p>
+      </section>
+
+      <div className="external-upload-sources" aria-label={t("externalUpload.addFiles")}>
+        <input
+          ref={cameraInputRef}
+          className="external-upload-file-input"
+          type="file"
+          accept="image/*"
+          capture="environment"
+          aria-label={t("externalUpload.cameraInput")}
+          onChange={handleFilesChange}
+        />
+        <input
+          ref={galleryInputRef}
+          className="external-upload-file-input"
+          type="file"
+          accept="image/*"
+          multiple
+          aria-label={t("externalUpload.galleryInput")}
+          onChange={handleFilesChange}
+        />
+        <input
+          ref={fileInputRef}
+          className="external-upload-file-input"
+          type="file"
+          multiple
+          aria-label={t("externalUpload.fileLabel")}
+          onChange={handleFilesChange}
+        />
+        <button
+          type="button"
+          className="external-upload-source-button"
+          disabled={!destinationReady}
+          onClick={() => cameraInputRef.current?.click()}
+        >
+          {t("externalUpload.camera")}
+        </button>
+        <button
+          type="button"
+          className="external-upload-source-button"
+          disabled={!destinationReady}
+          onClick={() => galleryInputRef.current?.click()}
+        >
+          {t("externalUpload.gallery")}
+        </button>
+        <button
+          type="button"
+          className="external-upload-source-button"
+          disabled={!destinationReady}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          {t("externalUpload.chooseFile")}
+        </button>
       </div>
-      <div>
-        <label>
-          {t("externalUpload.target")}
-          <select
-            aria-label={t("externalUpload.target")}
-            value={target ?? ""}
-            disabled={selected === null}
-            onChange={(event) => {
-              setTarget(event.target.value || null);
-              setValidationMessage(null);
-            }}
-          >
-            <option value="">{t("externalUpload.selectTarget")}</option>
-            {(selected?.targets ?? []).map((value) => (
-              <option key={value} value={value}>
-                {targetLabel(value)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div>
-        <label>
-          {t("externalUpload.fileLabel")}
-          <input
-            ref={inputRef}
-            type="file"
-            multiple
-            aria-label={t("externalUpload.fileLabel")}
-            onChange={handleFilesChange}
-          />
-        </label>
-      </div>
-      <Button
-        type="primary"
-        autoInsertSpace={false}
-        onClick={handleUpload}
-        disabled={selected === null || target === null || selectedFiles.length === 0}
-      >
-        {t("externalUpload.upload")}
-      </Button>
       {validationMessage !== null && <Alert type="error" message={validationMessage} showIcon />}
+
       {queue.length > 0 && (
-        <ul aria-label={t("externalUpload.queueLabel")}>
-          {queue.map((item) => (
-            <li key={item.key}>
-              <span title={item.filename}>{item.filename}</span>
-              <span>{`${item.testItemLabel}・${item.targetLabel}`}</span>
-              {item.phase === "waiting" && <span>{t("externalUpload.queueWaiting")}</span>}
-              {item.phase === "uploading" && (
-                <span>
-                  {t("externalUpload.progress", { value: item.percent })}
-                  <Progress
-                    percent={item.percent}
-                    aria-label={t("externalUpload.progress", { value: item.percent })}
-                  />
+        <section className="external-upload-queue" aria-label={t("externalUpload.queueLabel")}>
+          <header className="external-upload-queue-header">
+            <h2>{t("externalUpload.queueLabel")}</h2>
+            <button
+              type="button"
+              className="external-upload-queue-toggle"
+              onClick={toggleAll}
+              disabled={pausableCount === 0 && !queue.some((item) => item.phase === "paused")}
+            >
+              {pausableCount > 0 ? t("externalUpload.pauseAll") : t("externalUpload.resumeAll")}
+            </button>
+          </header>
+          <ul className="external-upload-list">
+            {queue.map((item) => (
+              <li key={item.key} className="external-upload-task">
+                <div className="external-upload-task-top">
+                  <div className="external-upload-task-heading">
+                    <span
+                      className="external-upload-name"
+                      title={item.filename}
+                      aria-label={item.filename}
+                    >
+                      {item.filename}
+                    </span>
+                    <span
+                      className={`external-upload-status external-upload-status--${item.phase}`}
+                    >
+                      {statusText(item)}
+                    </span>
+                  </div>
+                  <div className="external-upload-icon-actions">
+                    {(item.phase === "waiting" ||
+                      item.phase === "uploading" ||
+                      item.phase === "paused") && (
+                      <button
+                        type="button"
+                        className="external-upload-icon-button"
+                        style={ICON_BUTTON_STYLE}
+                        aria-label={
+                          item.phase === "paused"
+                            ? t("externalUpload.resume", { name: item.filename })
+                            : t("externalUpload.pause", { name: item.filename })
+                        }
+                        title={
+                          item.phase === "paused"
+                            ? t("externalUpload.resume", { name: item.filename })
+                            : t("externalUpload.pause", { name: item.filename })
+                        }
+                        onClick={() => togglePause(item)}
+                      >
+                        {item.phase === "paused" ? (
+                          <PlayCircleOutlined aria-hidden="true" />
+                        ) : (
+                          <PauseOutlined aria-hidden="true" />
+                        )}
+                      </button>
+                    )}
+                    {item.phase !== "success" && item.phase !== "cancelled" && (
+                      <button
+                        type="button"
+                        className="external-upload-icon-button external-upload-icon-button--danger"
+                        style={ICON_BUTTON_STYLE}
+                        aria-label={t("externalUpload.cancel", { name: item.filename })}
+                        title={t("externalUpload.cancel", { name: item.filename })}
+                        onClick={() => requestCancel(item)}
+                      >
+                        <CloseOutlined aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <span
+                  className="external-upload-task-destination"
+                  title={destinationText(item)}
+                  aria-label={destinationText(item)}
+                >
+                  {destinationText(item)}
                 </span>
-              )}
-              {item.phase === "paused" && (
-                <span>{t("externalUpload.queuePaused", { value: item.percent })}</span>
-              )}
-              {item.phase === "needs_reselect" && (
-                <span>
-                  <span>{t("externalUpload.needsReselect")}</span>
-                  <input
-                    type="file"
-                    aria-label={t("externalUpload.reselectFile", { name: item.filename })}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      if (file !== undefined) {
-                        reselect(item, file);
-                      }
-                    }}
-                  />
-                </span>
-              )}
-              {item.phase === "success" && (
-                <span>
-                  {t("externalUpload.success", {
-                    name: item.displayName,
-                    testItem: item.testItemLabel,
-                    target: item.targetLabel,
-                  })}
-                </span>
-              )}
-              {item.phase === "failed" && (
-                <span>
-                  <Alert
-                    type="error"
-                    message={t("externalUpload.uploadFailed")}
-                    description={translateApiError(t, item.error)}
-                    showIcon
-                  />
-                  <Button onClick={() => retryItem(item)}>{t("externalUpload.retry")}</Button>
-                </span>
-              )}
-              {item.phase === "cancelled" && <span>{t("externalUpload.cancelled")}</span>}
-              {(item.phase === "waiting" ||
-                item.phase === "uploading" ||
-                item.phase === "paused") && (
-                <>
-                  <Button
-                    aria-label={
-                      item.phase === "paused"
-                        ? t("externalUpload.resume", { name: item.filename })
-                        : t("externalUpload.pause", { name: item.filename })
-                    }
-                    onClick={() => togglePause(item)}
-                  >
-                    {item.phase === "paused"
-                      ? t("externalUpload.resumeShort")
-                      : t("externalUpload.pauseShort")}
-                  </Button>
-                  <Button
-                    aria-label={t("externalUpload.cancel", { name: item.filename })}
-                    onClick={() => void cancelItem(item)}
-                  >
-                    {t("externalUpload.cancelShort")}
-                  </Button>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {queue.length > 0 && (successCount > 0 || failedCount > 0) && (
-        <p>{t("externalUpload.summary", { success: successCount, failed: failedCount })}</p>
+                <div
+                  className="external-upload-progress"
+                  role="progressbar"
+                  aria-label={t("externalUpload.progress", { value: item.percent })}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={item.percent}
+                >
+                  <span style={{ width: `${item.percent}%` }} />
+                </div>
+                {item.phase === "needs_reselect" && (
+                  <div className="external-upload-reselect">
+                    <span>{t("externalUpload.reselectHint", { value: item.percent })}</span>
+                    <label className="external-upload-reselect-action">
+                      {t("externalUpload.reselectAction")}
+                      <input
+                        className="external-upload-file-input"
+                        type="file"
+                        aria-label={t("externalUpload.reselectFile", { name: item.filename })}
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          if (file !== undefined) {
+                            reselect(item, file);
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                )}
+                {item.phase === "failed" && (
+                  <div className="external-upload-failure">
+                    <Alert type="error" message={translateApiError(t, item.error)} showIcon />
+                    <button
+                      type="button"
+                      className="external-upload-retry"
+                      onClick={() => retryItem(item)}
+                    >
+                      {t("externalUpload.retry")}
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {(successCount > 0 || failedCount > 0) && (
+            <p className="external-upload-summary">
+              {t("externalUpload.summary", { success: successCount, failed: failedCount })}
+            </p>
+          )}
+        </section>
       )}
     </div>,
   );

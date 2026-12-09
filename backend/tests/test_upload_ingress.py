@@ -292,7 +292,11 @@ def test_destinations_list_only_in_scope_test_items_and_active_targets(
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == {"destinations"}
+    assert set(body) == {"project_name", "destinations"}
+    assert body["project_name"] == "測試專案"
+    # Only the display name leaves the process: no project path or token.
+    assert str(harness.project) not in response.text
+    assert token not in response.text
     assert body["destinations"] == [
         {"test_item_id": "6.1.1", "name": "機體盤查", "targets": ["UAV"]},
         {"test_item_id": "6.1.2", "name": "地面站盤查", "targets": ["UAV", "GCS"]},

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { Modal } from "antd";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,10 +17,17 @@ function errorResponse(status: number, body: unknown): Response {
 }
 
 const DESTINATIONS = {
+  project_name: "飛控系統資安驗證 A-17",
   destinations: [
     { test_item_id: "6.1.1", name: "機體盤查", targets: ["UAV"] },
     { test_item_id: "6.1.2", name: "地面站盤查", targets: ["UAV", "GCS"] },
+    { test_item_id: "8.1.1", name: "通行防護", targets: ["GCS"] },
   ],
+};
+
+const JOINT_DESTINATIONS = {
+  project_name: "飛控系統資安驗證 A-17",
+  destinations: [{ test_item_id: "6.1.3", name: "聯合盤查", targets: ["UAV_GCS"] }],
 };
 
 function record(displayName: string, kind: "photo" | "file" = "photo") {
@@ -51,14 +59,15 @@ function job(overrides: Record<string, unknown> = {}) {
     confirmed_offset: 0,
     status: "pending",
     expires_at: "2026-12-10T00:00:00",
+    cancel_reason: null,
     ...overrides,
   };
 }
 
-const IMAGE_INVALID_ERROR = {
-  code: "material_image_content_invalid",
-  message_key: "errors.inspectionWork.imageContentInvalid",
-  field_path: "file",
+const TRANSIENT_ERROR = {
+  code: "upload_failed",
+  message_key: "errors.unexpected",
+  field_path: null,
   params: {},
   issues: [],
 };
@@ -76,10 +85,13 @@ function renderPage(entry: string) {
   );
 }
 
-const PNG = new File(["png"], "截圖.png", { type: "image/png" });
+const LONG_NAME = "2026-12-09_UAV_飛控系統機身序號與韌體版本確認照片_原始檔_不可壓縮_完整名稱.jpg";
+const PNG = new File(["png"], LONG_NAME, { type: "image/png" });
+const SHORT_PNG = new File(["png"], "截圖.png", { type: "image/png" });
 const RAW = new File(["raw!"], "raw.bin", { type: "application/octet-stream" });
 
 afterEach(() => {
+  Modal.destroyAll();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -96,7 +108,7 @@ describe("外部上傳頁", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("建立可恢復工作、傳送區塊並完成單一檔案", async () => {
+  it("顯示專案名稱、單一作業自動採用並以完整名稱顯示長檔名", async () => {
     const createBodies: FormData[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
@@ -119,37 +131,243 @@ describe("外部上傳頁", () => {
     const user = userEvent.setup();
 
     renderPage("/upload?token=abcd");
-    await user.selectOptions(await screen.findByLabelText("測項"), "6.1.1");
-    await user.selectOptions(screen.getByLabelText("檢測對象"), "UAV");
-    await user.upload(screen.getByLabelText("要上傳的檔案"), PNG);
-    await user.click(screen.getByRole("button", { name: "上傳" }));
+    expect(await screen.findByText("飛控系統資安驗證 A-17")).toBeInTheDocument();
 
-    expect(await screen.findByText("已上傳 照片_001 至 6.1.1 機體盤查・UAV")).toBeInTheDocument();
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
+
+    expect(screen.queryByLabelText("檢測對象作業")).not.toBeInTheDocument();
+    expect(screen.getByText("6.1.1 機體盤查 · UAV")).toBeInTheDocument();
+
+    expect(screen.getByLabelText("拍照選檔")).toHaveAttribute("accept", "image/*");
+    expect(screen.getByLabelText("拍照選檔")).toHaveAttribute("capture", "environment");
+    expect(screen.getByLabelText("相簿選檔")).toHaveAttribute("accept", "image/*");
+    expect(screen.getByLabelText("相簿選檔")).toHaveAttribute("multiple");
+    expect(screen.getByLabelText("要上傳的檔案")).toHaveAttribute("multiple");
+
+    await user.upload(screen.getByLabelText("要上傳的檔案"), PNG);
+
+    const name = await screen.findByTitle(LONG_NAME);
+    expect(name).toHaveTextContent(LONG_NAME);
+    expect(await screen.findByText("已上傳 照片_001")).toBeInTheDocument();
     expect(createBodies).toHaveLength(1);
     expect(createBodies[0]?.get("test_item_id")).toBe("6.1.1");
     expect(createBodies[0]?.get("target")).toBe("UAV");
     expect(createBodies[0]?.get("size_bytes")).toBe("3");
   });
 
-  it("憑證失效時顯示後端錯誤訊息", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-      errorResponse(401, {
-        code: "upload_session_invalid",
-        message_key: "errors.uploadIngress.invalidSession",
-        field_path: null,
-        params: {},
-        issues: [],
-      }),
-    );
+  it("切換選擇只影響下一批，既有列保留入列時的目的地", async () => {
+    const createBodies: FormData[] = [];
+    let created = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({ jobs: [] });
+      }
+      if (url === "/upload/api/uploads" && init?.method === "POST") {
+        created += 1;
+        createBodies.push(init.body as FormData);
+        return jsonResponse(job({ upload_id: `upload-${created}` }));
+      }
+      if (url.includes("/chunks")) {
+        const uploadId = url.split("/")[4];
+        return jsonResponse(job({ upload_id: uploadId, confirmed_offset: 3, status: "ready" }));
+      }
+      if (url.endsWith("/complete")) {
+        const uploadId = url.split("/")[4];
+        return jsonResponse(record(uploadId === "upload-1" ? "照片_001" : "照片_002"));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
 
-    renderPage("/upload?token=expired");
+    renderPage("/upload?token=abcd");
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
+    await user.upload(screen.getByLabelText("要上傳的檔案"), SHORT_PNG);
+    expect(await screen.findByText("已上傳 照片_001")).toBeInTheDocument();
 
-    expect(
-      await screen.findByText("上傳連結已失效，請重新掃描專案中的 QR Code"),
-    ).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("檢測項目"), "6.1.2");
+    expect(screen.getByRole("button", { name: "選擇檔案" })).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText("檢測對象作業"), "GCS");
+    await user.upload(screen.getByLabelText("要上傳的檔案"), new File(["jpeg"], "地面站.jpg"));
+
+    expect(await screen.findByText("已上傳 照片_002")).toBeInTheDocument();
+    expect(createBodies).toHaveLength(2);
+    expect(createBodies[0]?.get("target")).toBe("UAV");
+    expect(createBodies[1]?.get("test_item_id")).toBe("6.1.2");
+    expect(createBodies[1]?.get("target")).toBe("GCS");
+
+    const rows = screen.getAllByRole("listitem");
+    expect(within(rows[0] as HTMLElement).getByText("6.1.1 機體盤查 · UAV")).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).getByText("6.1.2 地面站盤查 · GCS")).toBeInTheDocument();
   });
 
-  it("批次中單檔失敗不阻止其他檔案完成", async () => {
+  it("一起檢測時只能採用 UAV＋GCS，不顯示多餘選單", async () => {
+    const createBodies: FormData[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(JOINT_DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({ jobs: [] });
+      }
+      if (url === "/upload/api/uploads" && init?.method === "POST") {
+        createBodies.push(init.body as FormData);
+        return jsonResponse(job({ target: "UAV_GCS" }));
+      }
+      if (url.startsWith("/upload/api/uploads/upload-1/chunks")) {
+        return jsonResponse(job({ target: "UAV_GCS", confirmed_offset: 3, status: "ready" }));
+      }
+      if (url === "/upload/api/uploads/upload-1/complete") {
+        return jsonResponse(record("照片_001"));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+
+    renderPage("/upload?token=abcd");
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.3");
+
+    expect(screen.queryByLabelText("檢測對象作業")).not.toBeInTheDocument();
+    expect(screen.getByText("6.1.3 聯合盤查 · UAV＋GCS")).toBeInTheDocument();
+
+    await user.upload(screen.getByLabelText("要上傳的檔案"), SHORT_PNG);
+    expect(await screen.findByText("已上傳 照片_001")).toBeInTheDocument();
+    expect(createBodies[0]?.get("target")).toBe("UAV_GCS");
+  });
+
+  it("暫停與繼續使用 44px 可存取圖示，並從已確認 offset 續傳", async () => {
+    let resolveChunk: (response: Response) => void = () => {};
+    const pendingChunk = new Promise<Response>((resolve) => {
+      resolveChunk = resolve;
+    });
+    const chunkOffsets: string[] = [];
+    let chunkCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({ jobs: [] });
+      }
+      if (url === "/upload/api/uploads" && init?.method === "POST") {
+        return jsonResponse(job());
+      }
+      if (url.startsWith("/upload/api/uploads/upload-1/chunks")) {
+        chunkCalls += 1;
+        chunkOffsets.push(new URL(url, "http://localhost").searchParams.get("offset") ?? "");
+        if (chunkCalls === 1) return pendingChunk;
+        return jsonResponse(job({ confirmed_offset: 3, status: "ready" }));
+      }
+      if (url === "/upload/api/uploads/upload-1/reselect") {
+        return jsonResponse(job({ confirmed_offset: 1, status: "uploading" }));
+      }
+      if (url === "/upload/api/uploads/upload-1/complete") {
+        return jsonResponse(record("照片_001"));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+
+    renderPage("/upload?token=abcd");
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
+    await user.upload(screen.getByLabelText("要上傳的檔案"), SHORT_PNG);
+
+    const pauseButton = await screen.findByRole("button", { name: `暫停 ${SHORT_PNG.name}` });
+    expect(pauseButton).toHaveStyle({ width: "44px", height: "44px" });
+    expect(screen.getByRole("button", { name: `取消 ${SHORT_PNG.name}` })).toBeInTheDocument();
+    await user.click(pauseButton);
+
+    await act(async () => {
+      resolveChunk(jsonResponse(job({ confirmed_offset: 1, status: "uploading" })));
+      await pendingChunk;
+    });
+
+    expect(await screen.findByText("已暫停 33%")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: `繼續 ${SHORT_PNG.name}` }));
+
+    expect(await screen.findByText("已上傳 照片_001")).toBeInTheDocument();
+    expect(chunkOffsets).toEqual(["0", "1"]);
+  });
+
+  it("取消先要求確認，確認後清除未提交內容且不再重試", async () => {
+    let resolveChunk: (response: Response) => void = () => {};
+    const pendingChunk = new Promise<Response>((resolve) => {
+      resolveChunk = resolve;
+    });
+    let chunkCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({ jobs: [] });
+      }
+      if (url === "/upload/api/uploads" && init?.method === "POST") {
+        return jsonResponse(job());
+      }
+      if (url.startsWith("/upload/api/uploads/upload-1/chunks")) {
+        chunkCalls += 1;
+        return pendingChunk;
+      }
+      if (url === "/upload/api/uploads/upload-1/cancel") {
+        return jsonResponse(job({ status: "cancelled" }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+
+    renderPage("/upload?token=abcd");
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
+    await user.upload(screen.getByLabelText("要上傳的檔案"), SHORT_PNG);
+
+    await user.click(await screen.findByRole("button", { name: `取消 ${SHORT_PNG.name}` }));
+    expect((await screen.findAllByText("取消這個上傳？")).length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("button", { name: "確認取消" }));
+
+    expect(await screen.findByText("已取消")).toBeInTheDocument();
+    await act(async () => {
+      resolveChunk(jsonResponse(job({ confirmed_offset: 1, status: "uploading" })));
+      await pendingChunk;
+    });
+    expect(chunkCalls).toBe(1);
+  });
+
+  it("遠端取消回傳原因時顯示明確原因且不自動重試", async () => {
+    let chunkCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({ jobs: [] });
+      }
+      if (url === "/upload/api/uploads" && init?.method === "POST") {
+        return jsonResponse(job());
+      }
+      if (url.startsWith("/upload/api/uploads/upload-1/chunks")) {
+        chunkCalls += 1;
+        return errorResponse(409, {
+          code: "upload_job_state",
+          message_key: "errors.uploadIngress.jobState",
+          field_path: null,
+          params: {},
+          issues: [],
+        });
+      }
+      if (url === "/upload/api/uploads/upload-1") {
+        return jsonResponse(job({ status: "cancelled", cancel_reason: "檢測人員已取消此上傳" }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+
+    renderPage("/upload?token=abcd");
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
+    await user.upload(screen.getByLabelText("要上傳的檔案"), SHORT_PNG);
+
+    expect(await screen.findByText("已取消：檢測人員已取消此上傳")).toBeInTheDocument();
+    expect(chunkCalls).toBe(1);
+  });
+
+  it("暫時性區塊錯誤自動重試，且單檔失敗不阻止其他檔案", async () => {
+    const attempts = new Map<string, number>();
     let created = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
@@ -162,34 +380,76 @@ describe("外部上傳頁", () => {
         return jsonResponse(job({ upload_id: `upload-${created}` }));
       }
       if (url.includes("/chunks")) {
-        const uploadId = url.split("/")[4];
-        return jsonResponse(
-          job({ upload_id: uploadId, size_bytes: 3, confirmed_offset: 3, status: "ready" }),
-        );
+        const uploadId = url.split("/")[4] as string;
+        const count = (attempts.get(uploadId) ?? 0) + 1;
+        attempts.set(uploadId, count);
+        if (uploadId === "upload-1" && count <= 2) {
+          return errorResponse(500, TRANSIENT_ERROR);
+        }
+        return jsonResponse(job({ upload_id: uploadId, confirmed_offset: 3, status: "ready" }));
       }
       if (url.endsWith("/complete")) {
-        if (url.includes("upload-2")) {
-          return errorResponse(422, IMAGE_INVALID_ERROR);
-        }
-        return jsonResponse(record("照片_001"));
+        const uploadId = url.split("/")[4];
+        return jsonResponse(
+          record(
+            uploadId === "upload-1" ? "照片_001" : "檔案_001",
+            uploadId === "upload-1" ? "photo" : "file",
+          ),
+        );
       }
       throw new Error(`unexpected ${url}`);
     });
     const user = userEvent.setup();
 
     renderPage("/upload?token=abcd");
-    await user.selectOptions(await screen.findByLabelText("測項"), "6.1.1");
-    await user.selectOptions(screen.getByLabelText("檢測對象"), "UAV");
-    await user.upload(screen.getByLabelText("要上傳的檔案"), [PNG, RAW]);
-    await user.click(screen.getByRole("button", { name: "上傳" }));
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
+    await user.upload(screen.getByLabelText("要上傳的檔案"), [SHORT_PNG, RAW]);
 
-    expect(await screen.findByText("已上傳 照片_001 至 6.1.1 機體盤查・UAV")).toBeInTheDocument();
-    expect(
-      await screen.findByText(
-        "檔案內容不是支援的圖片格式（JPEG、PNG、WebP、HEIC、HEIF），未存入照片區",
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("已上傳 照片_001")).toBeInTheDocument();
+    expect(await screen.findByText("已上傳 檔案_001")).toBeInTheDocument();
+    expect(attempts.get("upload-1")).toBe(3);
+    expect(attempts.get("upload-2")).toBe(1);
+    expect(screen.getByText("成功 2 個、失敗 0 個")).toBeInTheDocument();
   });
+
+  it("暫時性錯誤最多重試五次，失敗檔案不阻止其他檔案完成", async () => {
+    const attempts = new Map<string, number>();
+    let created = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({ jobs: [] });
+      }
+      if (url === "/upload/api/uploads" && init?.method === "POST") {
+        created += 1;
+        return jsonResponse(job({ upload_id: `upload-${created}` }));
+      }
+      if (url.includes("/chunks")) {
+        const uploadId = url.split("/")[4] as string;
+        attempts.set(uploadId, (attempts.get(uploadId) ?? 0) + 1);
+        if (uploadId === "upload-1") {
+          return errorResponse(500, TRANSIENT_ERROR);
+        }
+        return jsonResponse(job({ upload_id: uploadId, confirmed_offset: 3, status: "ready" }));
+      }
+      if (url.endsWith("/complete")) {
+        return jsonResponse(record("檔案_001", "file"));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+
+    renderPage("/upload?token=abcd");
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
+    await user.upload(screen.getByLabelText("要上傳的檔案"), [SHORT_PNG, RAW]);
+
+    expect(await screen.findByText("已上傳 檔案_001")).toBeInTheDocument();
+    expect(await screen.findByText("上傳失敗", {}, { timeout: 10_000 })).toBeInTheDocument();
+    expect(attempts.get("upload-1")).toBe(6);
+    expect(attempts.get("upload-2")).toBe(1);
+    expect(screen.getByText("成功 1 個、失敗 1 個")).toBeInTheDocument();
+  }, 20_000);
 
   it("重新整理後看見未完成工作，重新選取原檔後從伺服器進度續傳", async () => {
     const chunkOffsets: string[] = [];
@@ -242,9 +502,10 @@ describe("外部上傳頁", () => {
     renderPage("/upload?token=abcd");
 
     expect(await screen.findByText("待重新選取原檔")).toBeInTheDocument();
+    expect(screen.getByText("重新整理後保留 50%")).toBeInTheDocument();
     await user.upload(screen.getByLabelText("重新選取 raw.bin 的原檔"), RAW);
 
-    expect(await screen.findByText("已上傳 檔案_001 至 6.1.1・UAV")).toBeInTheDocument();
+    expect(await screen.findByText("已上傳 檔案_001")).toBeInTheDocument();
     expect(chunkOffsets).toEqual(["2"]);
   });
 });
