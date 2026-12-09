@@ -18,7 +18,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from uavshield.inspection_work.material_storage import MaterialStorage, MaterialWriteError
+from uavshield.inspection_work.material_storage import (
+    MaterialStorage,
+    MaterialTooLargeError,
+    MaterialWriteError,
+    declared_material_kind,
+    size_limit,
+)
 from uavshield.inspection_work.models import WorkTarget
 
 CHUNK_SIZE_BYTES = 1024 * 1024
@@ -32,9 +38,13 @@ COMPLETED = "completed"
 CANCELLED = "cancelled"
 FAILED = "failed"
 PAUSED = "paused"
+EXPIRED = "expired"
 
-UNFINISHED_STATUSES = {PENDING, UPLOADING, READY, VERIFYING, PAUSED}
-RESUMABLE_STATUSES = {PENDING, UPLOADING, PAUSED}
+UNFINISHED_STATUSES = {PENDING, UPLOADING, READY, VERIFYING, PAUSED, FAILED}
+LISTED_STATUSES = UNFINISHED_STATUSES | {COMPLETED, CANCELLED}
+RESUMABLE_STATUSES = {PENDING, UPLOADING, PAUSED, FAILED}
+
+LOCAL_SOURCE = "local"
 
 
 class UploadJobNotFoundError(Exception):
@@ -83,6 +93,7 @@ class UploadJob:
     fingerprint: str
     chunk_size: int
     staged_path: Path
+    source: str = LOCAL_SOURCE
     confirmed_offset: int = 0
     status: str = PENDING
     cancel_reason: str | None = None
@@ -110,9 +121,17 @@ class UploadJobRegistry:
         content_type: str,
         size_bytes: int,
         fingerprint: str,
+        source: str = LOCAL_SOURCE,
     ) -> UploadJob:
         if size_bytes <= 0:
             raise UploadJobStateError
+        # The declared name and content type decide the bucket before a byte
+        # moves, so a job over its limit fails here instead of after a long
+        # transfer. The final commit reclassifies by actual content.
+        kind = declared_material_kind(filename, content_type)
+        limit = size_limit(kind)
+        if size_bytes > limit:
+            raise MaterialTooLargeError(limit, kind)
         storage = MaterialStorage(Path(project_path))
         storage.ensure_upload_job_dir()
         upload_id = uuid.uuid4().hex
@@ -133,6 +152,7 @@ class UploadJobRegistry:
             fingerprint=fingerprint,
             chunk_size=CHUNK_SIZE_BYTES,
             staged_path=staged_path,
+            source=source,
         )
         with self._lock:
             self._jobs[upload_id] = job
@@ -155,12 +175,17 @@ class UploadJobRegistry:
                 self._require_live(job)
             except UploadJobExpiredError:
                 continue
-            live.append(job)
+            if job.status in LISTED_STATUSES:
+                live.append(job)
         return sorted(live, key=lambda job: job.created_at)
 
     def _require_live(self, job: UploadJob) -> None:
+        if job.status == EXPIRED:
+            raise UploadJobExpiredError
         if datetime.now() >= job.expires_at and job.status in UNFINISHED_STATUSES:
-            self._discard(job)
+            with job.lock:
+                job.status = EXPIRED
+            self._remove_staged(job)
             raise UploadJobExpiredError
 
     def write_chunk(self, job: UploadJob, offset: int, data: bytes) -> UploadJob:
@@ -181,13 +206,45 @@ class UploadJobRegistry:
                     handle.flush()
                     os.fsync(handle.fileno())
             except OSError as error:
+                self._recover_after_write_failure(job)
                 raise MaterialWriteError from error
             if len(job.head) < 64:
                 job.head += data[: 64 - len(job.head)]
             job.confirmed_offset += len(data)
-            job.updated_at = datetime.now()
+            self._touch(job)
             job.status = READY if job.confirmed_offset == job.size_bytes else UPLOADING
             return job
+
+    def _recover_after_write_failure(self, job: UploadJob) -> None:
+        """Drop the unconfirmed tail, fail the job, pause its source's queue.
+
+        A failed write may have left bytes past the last confirmed offset.
+        Rewinding keeps the confirmed prefix valid so the client can resume
+        without re-sending anything the server already accepted.
+        """
+        with contextlib.suppress(OSError), job.staged_path.open("r+b") as handle:
+            handle.truncate(job.confirmed_offset)
+            handle.flush()
+            os.fsync(handle.fileno())
+        self.mark_failed(job)
+        self._pause_pending_of_source(job)
+
+    def _pause_pending_of_source(self, failed: UploadJob) -> None:
+        """Pause only the not-yet-started work of the same upload source."""
+        with self._lock:
+            siblings = [
+                job
+                for job in self._jobs.values()
+                if job.upload_id != failed.upload_id
+                and job.project_path == failed.project_path
+                and job.source == failed.source
+                and job.status == PENDING
+            ]
+        for job in siblings:
+            with job.lock:
+                if job.status == PENDING:
+                    job.status = PAUSED
+                    self._touch(job)
 
     @staticmethod
     def _verify_replay(job: UploadJob, offset: int, data: bytes) -> None:
@@ -211,7 +268,7 @@ class UploadJobRegistry:
                 raise UploadJobStateError
             if job.size_bytes != size_bytes or job.fingerprint != fingerprint:
                 raise UploadFileMismatchError
-            job.updated_at = datetime.now()
+            self._touch(job)
             return job
 
     def mark_verifying(self, job: UploadJob) -> None:
@@ -222,24 +279,24 @@ class UploadJobRegistry:
             if job.status == COMPLETED:
                 raise UploadJobStateError
             job.status = VERIFYING
-            job.updated_at = datetime.now()
+            self._touch(job)
 
     def mark_completed(self, job: UploadJob) -> None:
         with job.lock:
             job.status = COMPLETED
-            job.updated_at = datetime.now()
+            self._touch(job)
         self._remove_staged(job)
 
     def restore_ready(self, job: UploadJob) -> None:
         with job.lock:
             if job.status == VERIFYING:
                 job.status = READY
-                job.updated_at = datetime.now()
+                self._touch(job)
 
     def mark_failed(self, job: UploadJob) -> None:
         with job.lock:
             job.status = FAILED
-            job.updated_at = datetime.now()
+            self._touch(job)
 
     def pause(self, job: UploadJob) -> UploadJob:
         """Stop accepting new progress without discarding confirmed chunks."""
@@ -248,14 +305,14 @@ class UploadJobRegistry:
             if job.status not in (PENDING, UPLOADING):
                 raise UploadJobStateError
             job.status = PAUSED
-            job.updated_at = datetime.now()
+            self._touch(job)
             return job
 
     def resume(self, job: UploadJob) -> UploadJob:
-        """Return a paused job to the state its confirmed progress implies."""
+        """Return a paused or failed job to the state its progress implies."""
         with job.lock:
             self._require_live(job)
-            if job.status != PAUSED:
+            if job.status not in (PAUSED, FAILED):
                 raise UploadJobStateError
             if job.confirmed_offset == job.size_bytes:
                 job.status = READY
@@ -263,7 +320,7 @@ class UploadJobRegistry:
                 job.status = PENDING
             else:
                 job.status = UPLOADING
-            job.updated_at = datetime.now()
+            self._touch(job)
             return job
 
     def cancel(self, job: UploadJob, reason: str | None = None) -> None:
@@ -272,12 +329,17 @@ class UploadJobRegistry:
                 raise UploadJobStateError
             job.status = CANCELLED
             job.cancel_reason = reason
-            job.updated_at = datetime.now()
+            self._touch(job)
         self._remove_staged(job)
 
     def cancel_project(self, project_path: str) -> None:
+        """Forget every job of a project that is no longer open."""
         with self._lock:
-            jobs = [job for job in self._jobs.values() if job.project_path == project_path]
+            jobs = [
+                self._jobs.pop(upload_id)
+                for upload_id, job in list(self._jobs.items())
+                if job.project_path == project_path
+            ]
         for job in jobs:
             self._discard(job)
 
@@ -286,6 +348,13 @@ class UploadJobRegistry:
             if job.status not in (COMPLETED, CANCELLED):
                 job.status = CANCELLED
         self._remove_staged(job)
+
+    @staticmethod
+    def _touch(job: UploadJob) -> None:
+        """Count confirmed activity as use, so retention follows idle time."""
+        now = datetime.now()
+        job.updated_at = now
+        job.expires_at = now + JOB_TTL
 
     @staticmethod
     def _remove_staged(job: UploadJob) -> None:

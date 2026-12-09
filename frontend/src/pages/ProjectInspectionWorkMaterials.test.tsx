@@ -1132,6 +1132,33 @@ describe("檢測對象素材區", () => {
     expect(within(confirmedMissingItem).queryByText("檔案遺失")).toBeNull();
   });
 
+  it("照片衍生檔處理中或失敗時在素材列顯示對應狀態", async () => {
+    const processing = photoRecord({ derived_status: "processing" });
+    const ready = photoRecord({
+      material_id: "d".repeat(32),
+      serial: 2,
+      display_name: "照片_002",
+      derived_status: "ready",
+    });
+    const failed = photoRecord({
+      material_id: "e".repeat(32),
+      serial: 3,
+      display_name: "照片_003",
+      derived_status: "failed",
+    });
+    mockMaterialsFetch({ list: () => jsonResponse(listBody([processing, ready, failed], [])) });
+    renderMaterials();
+
+    expect(await screen.findByText("照片_001")).toBeInTheDocument();
+    const processingRow = screen.getByText("照片_001").closest("li") as HTMLElement;
+    const readyRow = screen.getByText("照片_002").closest("li") as HTMLElement;
+    const failedRow = screen.getByText("照片_003").closest("li") as HTMLElement;
+    expect(within(processingRow).getByText("處理中")).toBeInTheDocument();
+    expect(within(readyRow).queryByText("處理中")).toBeNull();
+    expect(within(readyRow).queryByText("預覽產生失敗")).toBeNull();
+    expect(within(failedRow).getByText("預覽產生失敗")).toBeInTheDocument();
+  });
+
   it("被引用照片無法移入回收區並列出全部引用位置", async () => {
     const user = userEvent.setup();
     const deleteBodies: string[] = [];

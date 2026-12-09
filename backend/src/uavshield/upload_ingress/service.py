@@ -142,6 +142,7 @@ class UploadIngressService:
             content_type,
             size_bytes,
             fingerprint,
+            source=session.session_id,
         )
         return self._job_response(job)
 

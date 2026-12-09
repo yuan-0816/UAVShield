@@ -29,6 +29,11 @@ MEDIA_EXTENSIONS = {
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
 IMAGE_CONTENT_TYPES = set(MEDIA_EXTENSIONS)
 
+# A photo keeps its original bytes and stays in the photo area, so its single
+# file limit is small; the file room accepts a large inspection artefact.
+MAX_PHOTO_BYTES = 40 * 1024 * 1024
+MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
+
 
 class ImageContentInvalidError(Exception):
     """The upload claims to be a supported image but its content is not one."""
@@ -61,6 +66,20 @@ def looks_like_supported_image(filename: str, declared_content_type: str) -> boo
         return True
     media = declared_content_type.split(";")[0].strip().lower()
     return media in IMAGE_CONTENT_TYPES
+
+
+def declared_material_kind(filename: str, declared_content_type: str) -> MaterialKind:
+    """The bucket a file claims before any byte arrived.
+
+    Only the declared name and content type are known when a resumable job is
+    created, so the pre-transfer limit follows the claim. The final commit
+    reclassifies by actual content and applies that bucket's limit again.
+    """
+    return "photo" if looks_like_supported_image(filename, declared_content_type) else "file"
+
+
+def size_limit(kind: MaterialKind) -> int:
+    return MAX_PHOTO_BYTES if kind == "photo" else MAX_FILE_BYTES
 
 
 def classify_upload(

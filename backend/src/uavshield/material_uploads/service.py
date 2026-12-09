@@ -11,7 +11,7 @@ from __future__ import annotations
 from uavshield.inspection_work.models import InspectionMaterialRecord, WorkTarget
 from uavshield.inspection_work.service import InspectionWorkService
 from uavshield.projects.service import ProjectPathInvalidError, resolve_project_path
-from uavshield.upload_ingress.jobs import UploadJob, UploadJobRegistry
+from uavshield.upload_ingress.jobs import LOCAL_SOURCE, UploadJob, UploadJobRegistry
 from uavshield.upload_ingress.models import UploadJobResponse
 
 
@@ -41,6 +41,7 @@ class MaterialUploadService:
             content_type=content_type,
             size_bytes=size_bytes,
             fingerprint=fingerprint,
+            source=LOCAL_SOURCE,
         )
         return self._job_response(job)
 

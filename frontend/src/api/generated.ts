@@ -2607,6 +2607,8 @@ export interface components {
             used: boolean;
             /** Content Version */
             content_version?: string | null;
+            /** Derived Status */
+            derived_status?: ("processing" | "ready" | "failed") | null;
         };
         /**
          * InspectionMaterialRestoreRequest

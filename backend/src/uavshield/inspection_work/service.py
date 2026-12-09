@@ -35,15 +35,16 @@ from uavshield.inspection_work.judgment import (
     validate_condition_values,
 )
 from uavshield.inspection_work.material_storage import (
-    MAX_MATERIAL_BYTES,
     MaterialPathInvalidError,
     MaterialStorage,
+    MaterialTooLargeError,
     MaterialWriteError,
     classify_upload,
     media_extension,
     restore_entry_name,
     safe_suffix,
     scan_target_folder,
+    size_limit,
     trash_entry_name,
 )
 from uavshield.inspection_work.models import (
@@ -112,6 +113,7 @@ from uavshield.inspection_work.models import (
     InspectionWorkSaveRequest,
     InspectionWorkspaceResponse,
     InspectionWorkSummary,
+    MaterialDerivedStatus,
     MaterialKind,
     MaterialPresence,
     MaterialRecordData,
@@ -255,10 +257,6 @@ class MaterialDimensionsTooLargeError(Exception):
     """The uploaded photo is longer than the accepted long edge."""
 
 
-class MaterialTooLargeError(Exception):
-    """The uploaded material exceeds the accepted single-file byte limit."""
-
-
 class MaterialDescriptionInvalidError(Exception):
     """The edited material description does not satisfy the naming rules."""
 
@@ -319,7 +317,10 @@ def stored_content_version(storage: MaterialStorage, record: MaterialRecordData)
 
 
 def record_response(
-    record: MaterialRecordData, kind: MaterialKind, content_version: str | None
+    record: MaterialRecordData,
+    kind: MaterialKind,
+    content_version: str | None,
+    derived_status: MaterialDerivedStatus | None = None,
 ) -> InspectionMaterialRecord:
     return InspectionMaterialRecord(
         material_id=record.material_id,
@@ -333,7 +334,23 @@ def record_response(
         presence=record.presence,
         used=bool(record.usage_ids),
         content_version=content_version,
+        derived_status=derived_status if kind == "photo" else None,
     )
+
+
+def stored_derived_status(
+    storage: MaterialStorage, record: MaterialRecordData, kind: MaterialKind
+) -> MaterialDerivedStatus | None:
+    """Derivative state of one stored photo, or None for files or a lost file."""
+    if kind != "photo":
+        return None
+    try:
+        path = storage.resolve(record.relative_path)
+    except MaterialPathInvalidError:
+        return None
+    if not path.is_file():
+        return None
+    return image_pipeline.derivative_state(path)
 
 
 def sorted_records(
@@ -343,7 +360,13 @@ def sorted_records(
 ) -> list[InspectionMaterialRecord]:
     ordered = sorted(bucket.values(), key=lambda record: record.serial)
     return [
-        record_response(record, kind, stored_content_version(storage, record)) for record in ordered
+        record_response(
+            record,
+            kind,
+            stored_content_version(storage, record),
+            stored_derived_status(storage, record, kind),
+        )
+        for record in ordered
     ]
 
 
@@ -3021,7 +3044,7 @@ class InspectionWorkService:
         # The list is what the canvas fetches just before it asks for every
         # preview, so start the missing thumbnails now, outside the lock and
         # without delaying the response.
-        self._prefetch_thumbnails(resolved, materials.photos)
+        self._prefetch_derivatives(resolved, materials.photos)
         return response
 
     def scan_materials(
@@ -3101,12 +3124,12 @@ class InspectionWorkService:
                 files=sorted_records(files, "file", storage),
             )
         self._publish_material_index(resolved, test_item_id, target, photos, files)
-        self._prefetch_thumbnails(resolved, photos)
+        self._prefetch_derivatives(resolved, photos)
         return response
 
     @staticmethod
-    def _prefetch_thumbnails(resolved: Path, photos: dict[str, MaterialRecordData]) -> None:
-        """Warm the derived thumbnails of a target's photos in the background."""
+    def _prefetch_derivatives(resolved: Path, photos: dict[str, MaterialRecordData]) -> None:
+        """Warm the derived copies of a target's photos in the background."""
         storage = MaterialStorage(resolved)
         originals: list[Path] = []
         for record in photos.values():
@@ -3115,7 +3138,7 @@ class InspectionWorkService:
             except MaterialPathInvalidError:
                 continue
         if originals:
-            image_pipeline.prefetch_thumbnails(originals)
+            image_pipeline.prefetch_derivatives(originals)
 
     @staticmethod
     def _material_file_exists(storage: MaterialStorage, record: MaterialRecordData) -> bool:
@@ -3162,9 +3185,9 @@ class InspectionWorkService:
                 size, head = storage.write_stream(staged, stream)
                 if commit_gate is not None:
                     commit_gate()
-                if size > MAX_MATERIAL_BYTES:
-                    raise MaterialTooLargeError
                 kind, media = classify_upload(head, filename, content_type)
+                if size > size_limit(kind):
+                    raise MaterialTooLargeError(size_limit(kind), kind)
                 if kind == "photo" and image_pipeline.exceeds_long_edge(staged.path):
                     raise MaterialDimensionsTooLargeError
                 material_id = uuid.uuid4().hex
@@ -3202,9 +3225,15 @@ class InspectionWorkService:
                     storage.remove(relative_path)
                     raise MaterialWriteError from error
                 if kind == "photo":
-                    image_pipeline.ensure_thumbnail(promoted)
-                    image_pipeline.ensure_display_copy(promoted)
-                return record_response(record, kind, image_pipeline.content_version(promoted))
+                    # Generation happens after the commit, on the background
+                    # pool, so a slow HEIC decode never delays the response.
+                    image_pipeline.prefetch_derivatives([promoted])
+                return record_response(
+                    record,
+                    kind,
+                    image_pipeline.content_version(promoted),
+                    image_pipeline.derivative_state(promoted) if kind == "photo" else None,
+                )
             finally:
                 storage.discard(staged)
 
@@ -3239,9 +3268,9 @@ class InspectionWorkService:
             require_editable(work)
             if commit_gate is not None:
                 commit_gate()
-            if size_bytes > MAX_MATERIAL_BYTES:
-                raise MaterialTooLargeError
             kind, media = classify_upload(head, filename, content_type)
+            if size_bytes > size_limit(kind):
+                raise MaterialTooLargeError(size_limit(kind), kind)
             if kind == "photo" and image_pipeline.exceeds_long_edge(staged_path):
                 raise MaterialDimensionsTooLargeError
             material_id = uuid.uuid4().hex
@@ -3285,9 +3314,15 @@ class InspectionWorkService:
                 storage.remove(relative_path)
                 raise MaterialWriteError from error
             if kind == "photo":
-                image_pipeline.ensure_thumbnail(promoted)
-                image_pipeline.ensure_display_copy(promoted)
-            return record_response(record, kind, image_pipeline.content_version(promoted))
+                # Only after the original and its metadata are durable does the
+                # background pipeline start making browser-facing copies.
+                image_pipeline.prefetch_derivatives([promoted])
+            return record_response(
+                record,
+                kind,
+                image_pipeline.content_version(promoted),
+                image_pipeline.derivative_state(promoted) if kind == "photo" else None,
+            )
 
     def update_material_description(
         self, request: InspectionMaterialDescriptionRequest
@@ -3331,10 +3366,12 @@ class InspectionWorkService:
                 materials.model_copy(update={"photos": photos, "files": files}),
             )
             self._persist(resolved, updated_document)
+            storage = MaterialStorage(resolved)
             return record_response(
                 updated_record,
                 kind,
-                stored_content_version(MaterialStorage(resolved), updated_record),
+                stored_content_version(storage, updated_record),
+                stored_derived_status(storage, updated_record, kind),
             )
 
     def confirm_material_missing(
@@ -3373,10 +3410,12 @@ class InspectionWorkService:
                     materials.model_copy(update={"photos": photos, "files": files}),
                 )
                 self._persist(resolved, updated_document)
+            storage = MaterialStorage(resolved)
             return record_response(
                 record,
                 kind,
-                stored_content_version(MaterialStorage(resolved), record),
+                stored_content_version(storage, record),
+                stored_derived_status(storage, record, kind),
             )
 
     def delete_material(self, request: InspectionMaterialDeleteRequest) -> MaterialTrashRecord:
@@ -3540,14 +3579,15 @@ class InspectionWorkService:
                     with contextlib.suppress(OSError):
                         os.replace(destination_dir / restored_name, source)
                 raise MaterialWriteError from error
+            restored = destination_dir / restored_name
             if source is not None and entry.kind == "photo":
-                restored = destination_dir / restored_name
                 image_pipeline.ensure_thumbnail(restored)
                 image_pipeline.ensure_display_copy(restored)
             return record_response(
                 record,
                 entry.kind,
-                image_pipeline.content_version(destination_dir / restored_name),
+                image_pipeline.content_version(restored),
+                image_pipeline.derivative_state(restored) if entry.kind == "photo" else None,
             )
 
     def copy_material(self, request: InspectionMaterialCopyRequest) -> InspectionMaterialRecord:
@@ -3638,7 +3678,12 @@ class InspectionWorkService:
                 copied = storage.resolve(relative_path)
                 image_pipeline.ensure_thumbnail(copied)
                 image_pipeline.ensure_display_copy(copied)
-            return record_response(record, kind, stored_content_version(storage, record))
+            return record_response(
+                record,
+                kind,
+                stored_content_version(storage, record),
+                stored_derived_status(storage, record, kind),
+            )
 
     def purge_material(self, request: InspectionMaterialPurgeRequest) -> MaterialTrashRecord:
         """Permanently delete one trashed material as a single operation.

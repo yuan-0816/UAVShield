@@ -57,8 +57,14 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
         return error_response(
             500, "material_write_failed", "errors.inspectionWork.materialWriteFailed"
         )
-    except MaterialTooLargeError:
-        return error_response(422, "material_too_large", "errors.inspectionWork.materialTooLarge")
+    except MaterialTooLargeError as error:
+        return error_response(
+            422,
+            "material_too_large",
+            "errors.inspectionWork.materialTooLarge",
+            field_path="file",
+            params={"kind": error.kind, "limit_bytes": str(error.limit_bytes)},
+        )
     except MaterialDimensionsTooLargeError:
         return error_response(
             422, "material_dimensions_too_large", "errors.inspectionWork.materialDimensionsTooLarge"

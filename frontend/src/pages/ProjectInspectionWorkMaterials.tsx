@@ -467,6 +467,12 @@ function MaterialRow({
                   )}
                 </Tag>
               )}
+              {kind === "photo" && record.derived_status === "processing" && (
+                <Tag color="blue">{t("inspectionWork.materials.derivedProcessing")}</Tag>
+              )}
+              {kind === "photo" && record.derived_status === "failed" && (
+                <Tag color="warning">{t("inspectionWork.materials.derivedFailed")}</Tag>
+              )}
             </div>
             <MaterialFacts
               variant="row"
