@@ -16,11 +16,12 @@ from uavshield.inspection_work.service import (
     InspectionWorkNotFoundError,
     InspectionWorkService,
 )
-from uavshield.upload_ingress.jobs import LOCAL_SOURCE, UploadJob, UploadJobRegistry
+from uavshield.upload_ingress.jobs import LOCAL_SOURCE, UploadJobRegistry
 from uavshield.upload_ingress.models import (
     UploadDestination,
     UploadDestinationsResponse,
     UploadJobResponse,
+    upload_job_response,
 )
 from uavshield.upload_ingress.sessions import UploadSession, UploadSessionRegistry
 
@@ -109,7 +110,6 @@ class UploadIngressService:
         self._require_active_destination(session, test_item_id, target)
         job = self._jobs.create(
             session.project_path,
-            session.project_id,
             test_item_id,
             target,
             filename,
@@ -118,24 +118,24 @@ class UploadIngressService:
             fingerprint,
             source=upload_source(session, device_id),
         )
-        return self._job_response(job)
+        return upload_job_response(job)
 
     def list_jobs(self, token: str | None) -> list[UploadJobResponse]:
         session = self.require_session(token)
         return [
-            self._job_response(job) for job in self._jobs.list_for_project(session.project_path)
+            upload_job_response(job) for job in self._jobs.list_for_project(session.project_path)
         ]
 
     def get_job(self, token: str | None, upload_id: str) -> UploadJobResponse:
         session = self.require_session(token)
-        return self._job_response(self._jobs.get(session.project_path, upload_id))
+        return upload_job_response(self._jobs.get(session.project_path, upload_id))
 
     def write_chunk(
         self, token: str | None, upload_id: str, offset: int, data: bytes
     ) -> UploadJobResponse:
         session = self.require_session(token)
         job = self._jobs.get(session.project_path, upload_id)
-        return self._job_response(self._jobs.write_chunk(job, offset, data))
+        return upload_job_response(self._jobs.write_chunk(job, offset, data))
 
     def reselect_job(
         self, token: str | None, upload_id: str, size_bytes: int, fingerprint: str
@@ -143,7 +143,7 @@ class UploadIngressService:
         """Verify a reselected local file against the job's fixed identity."""
         session = self.require_session(token)
         job = self._jobs.get(session.project_path, upload_id)
-        return self._job_response(self._jobs.verify_reselected(job, size_bytes, fingerprint))
+        return upload_job_response(self._jobs.verify_reselected(job, size_bytes, fingerprint))
 
     def complete_job(self, token: str | None, upload_id: str) -> InspectionMaterialRecord:
         session = self.require_session(token)
@@ -173,7 +173,7 @@ class UploadIngressService:
         session = self.require_session(token)
         job = self._jobs.get(session.project_path, upload_id)
         self._jobs.cancel(job, reason)
-        return self._job_response(job)
+        return upload_job_response(job)
 
     def _require_active_destination(
         self, session: UploadSession, test_item_id: str, target: WorkTarget
@@ -191,18 +191,3 @@ class UploadIngressService:
                     raise InspectionWorkCompletedError
                 return
         raise InspectionWorkNotFoundError
-
-    @staticmethod
-    def _job_response(job: UploadJob) -> UploadJobResponse:
-        return UploadJobResponse(
-            upload_id=job.upload_id,
-            test_item_id=job.test_item_id,
-            target=job.target,
-            original_filename=job.original_filename,
-            size_bytes=job.size_bytes,
-            chunk_size=job.chunk_size,
-            confirmed_offset=job.confirmed_offset,
-            status=job.status,
-            expires_at=job.expires_at,
-            cancel_reason=job.cancel_reason,
-        )

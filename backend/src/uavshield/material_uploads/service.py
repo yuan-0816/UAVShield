@@ -11,9 +11,9 @@ from __future__ import annotations
 from uavshield.inspection_work.material_storage import MaterialWriteError
 from uavshield.inspection_work.models import InspectionMaterialRecord, WorkTarget
 from uavshield.inspection_work.service import InspectionWorkService, InspectionWorkWriteError
-from uavshield.projects.service import ProjectPathInvalidError, resolve_project_path
+from uavshield.projects.service import require_project_path
 from uavshield.upload_ingress.jobs import LOCAL_SOURCE, UploadJob, UploadJobRegistry
-from uavshield.upload_ingress.models import UploadJobResponse
+from uavshield.upload_ingress.models import UploadJobResponse, upload_job_response
 
 
 class MaterialUploadService:
@@ -31,47 +31,52 @@ class MaterialUploadService:
         size_bytes: int,
         fingerprint: str,
     ) -> UploadJobResponse:
-        project_path = self._project_path(raw_path)
+        project_path = require_project_path(raw_path)
         try:
             self._inspection.require_active_work(project_path, test_item_id, target)
         except InspectionWorkWriteError as error:
             raise MaterialWriteError from error
         job = self._jobs.create(
             project_path,
-            project_id="",
-            test_item_id=test_item_id,
-            target=target,
-            filename=filename,
-            content_type=content_type,
-            size_bytes=size_bytes,
-            fingerprint=fingerprint,
+            test_item_id,
+            target,
+            filename,
+            content_type,
+            size_bytes,
+            fingerprint,
             source=LOCAL_SOURCE,
         )
-        return self._job_response(job)
+        return upload_job_response(job)
 
     def list_jobs(self, raw_path: str) -> list[UploadJobResponse]:
-        project_path = self._project_path(raw_path)
-        return [self._job_response(job) for job in self._jobs.list_for_project(project_path)]
+        project_path = require_project_path(raw_path)
+        return [upload_job_response(job) for job in self._jobs.list_for_project(project_path)]
 
     def get_job(self, raw_path: str, upload_id: str) -> UploadJobResponse:
-        project_path = self._project_path(raw_path)
-        return self._job_response(self._jobs.get(project_path, upload_id))
+        project_path = require_project_path(raw_path)
+        return upload_job_response(self._jobs.get(project_path, upload_id))
 
     def write_chunk(
         self, raw_path: str, upload_id: str, offset: int, data: bytes
     ) -> UploadJobResponse:
-        project_path = self._project_path(raw_path)
+        project_path = require_project_path(raw_path)
         job = self._jobs.get(project_path, upload_id)
-        return self._job_response(self._jobs.write_chunk(job, offset, data))
+        return upload_job_response(self._jobs.write_chunk(job, offset, data))
+
+    def reselect_job(
+        self, raw_path: str, upload_id: str, size_bytes: int, fingerprint: str
+    ) -> UploadJobResponse:
+        job = self._resolve_job(raw_path, upload_id)
+        return upload_job_response(self._jobs.verify_reselected(job, size_bytes, fingerprint))
 
     def pause_job(self, raw_path: str, upload_id: str) -> UploadJobResponse:
-        return self._job_response(self._jobs.pause(self._resolve_job(raw_path, upload_id)))
+        return upload_job_response(self._jobs.pause(self._resolve_job(raw_path, upload_id)))
 
     def resume_job(self, raw_path: str, upload_id: str) -> UploadJobResponse:
-        return self._job_response(self._jobs.resume(self._resolve_job(raw_path, upload_id)))
+        return upload_job_response(self._jobs.resume(self._resolve_job(raw_path, upload_id)))
 
     def complete_job(self, raw_path: str, upload_id: str) -> InspectionMaterialRecord:
-        project_path = self._project_path(raw_path)
+        project_path = require_project_path(raw_path)
         job = self._jobs.get(project_path, upload_id)
         self._jobs.mark_verifying(job)
         try:
@@ -94,29 +99,7 @@ class MaterialUploadService:
     def cancel_job(self, raw_path: str, upload_id: str) -> UploadJobResponse:
         job = self._resolve_job(raw_path, upload_id)
         self._jobs.cancel(job)
-        return self._job_response(job)
+        return upload_job_response(job)
 
     def _resolve_job(self, raw_path: str, upload_id: str) -> UploadJob:
-        return self._jobs.get(self._project_path(raw_path), upload_id)
-
-    @staticmethod
-    def _project_path(raw_path: str) -> str:
-        """The canonical project path every job of this API is keyed by."""
-        resolved, issues = resolve_project_path(raw_path)
-        if resolved is None or issues:
-            raise ProjectPathInvalidError(issues)
-        return str(resolved)
-
-    @staticmethod
-    def _job_response(job: UploadJob) -> UploadJobResponse:
-        return UploadJobResponse(
-            upload_id=job.upload_id,
-            test_item_id=job.test_item_id,
-            target=job.target,
-            original_filename=job.original_filename,
-            size_bytes=job.size_bytes,
-            chunk_size=job.chunk_size,
-            confirmed_offset=job.confirmed_offset,
-            status=job.status,
-            expires_at=job.expires_at,
-        )
+        return self._jobs.get(require_project_path(raw_path), upload_id)

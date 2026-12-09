@@ -8,6 +8,7 @@ export type FakeUploadJob = {
   sizeBytes: number;
   confirmedOffset: number;
   status: string;
+  fingerprint: string;
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -40,7 +41,10 @@ export class FakeUploadServer {
   paused: string[] = [];
   resumed: string[] = [];
   cancelled: string[] = [];
+  reselectBodies: Record<string, unknown>[] = [];
   failNextChunk = false;
+  /** Consecutive transient chunk failures that do not move the job state. */
+  failChunkTimes = 0;
   gate: Deferred | null = null;
   materialsListCalls = 0;
   /** What the material list returns after each completion (1-based calls). */
@@ -74,11 +78,15 @@ export class FakeUploadServer {
       const chunk = /\/material-uploads\/([^/]+)\/chunks$/.exec(path);
       if (chunk !== null && method === "PUT") {
         const job = this.requireJob(chunk[1] ?? "");
+        if (job.status === "failed") {
+          return jsonResponse({ code: "upload_job_state" }, 409);
+        }
         const offset = Number(url.searchParams.get("offset"));
         this.chunkOffsets.push(offset);
         await this.gate?.promise;
         if (this.failNextChunk) {
           this.failNextChunk = false;
+          job.status = "failed";
           return jsonResponse(
             {
               code: "material_write_failed",
@@ -90,11 +98,38 @@ export class FakeUploadServer {
             500,
           );
         }
+        if (this.failChunkTimes > 0) {
+          this.failChunkTimes -= 1;
+          return jsonResponse(
+            {
+              code: "upload_failed",
+              message_key: "errors.unexpected",
+              field_path: null,
+              params: {},
+              issues: [],
+            },
+            503,
+          );
+        }
         const size = (init?.body as Blob).size;
         if (offset !== job.confirmedOffset) {
           return jsonResponse({ code: "upload_offset_conflict" }, 409);
         }
         job.confirmedOffset += size;
+        job.status = job.confirmedOffset === job.sizeBytes ? "ready" : "uploading";
+        return jsonResponse(this.jobBody(job));
+      }
+      const reselect = /\/material-uploads\/([^/]+)\/reselect$/.exec(path);
+      if (reselect !== null && method === "POST") {
+        const job = this.requireJob(reselect[1] ?? "");
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        this.reselectBodies.push(body);
+        if (
+          Number(body["size_bytes"]) !== job.sizeBytes ||
+          String(body["fingerprint"]) !== job.fingerprint
+        ) {
+          return jsonResponse({ code: "upload_file_mismatch" }, 409);
+        }
         job.status = job.confirmedOffset === job.sizeBytes ? "ready" : "uploading";
         return jsonResponse(this.jobBody(job));
       }
@@ -147,6 +182,7 @@ export class FakeUploadServer {
       sizeBytes: Number(body["size_bytes"]),
       confirmedOffset: 0,
       status: "pending",
+      fingerprint: String(body["fingerprint"] ?? ""),
     };
     this.jobs.set(job.uploadId, job);
     return this.jobBody(job);

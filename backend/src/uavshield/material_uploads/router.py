@@ -28,7 +28,11 @@ from uavshield.upload_ingress.error_translation import (
     UPLOAD_JOB_ERROR_TYPES,
     upload_job_error_response,
 )
-from uavshield.upload_ingress.models import UploadJobResponse, UploadJobsResponse
+from uavshield.upload_ingress.models import (
+    UploadJobResponse,
+    UploadJobsResponse,
+    UploadReselectRequest,
+)
 
 LOCAL_UPLOAD_API_PREFIX = "/inspection-work/material-uploads"
 
@@ -133,6 +137,17 @@ def build_material_uploads_router(service: MaterialUploadService) -> APIRouter:
     )
     def resume_job(upload_id: str, path: str) -> UploadJobResponse | JSONResponse:
         return _run(lambda: service.resume_job(path, upload_id))
+
+    @router.post(
+        f"{LOCAL_UPLOAD_API_PREFIX}/{{upload_id}}/reselect",
+        response_model=UploadJobResponse,
+    )
+    def reselect_job(
+        upload_id: str, request: UploadReselectRequest, path: str
+    ) -> UploadJobResponse | JSONResponse:
+        return _run(
+            lambda: service.reselect_job(path, upload_id, request.size_bytes, request.fingerprint)
+        )
 
     @router.post(
         f"{LOCAL_UPLOAD_API_PREFIX}/{{upload_id}}/complete",

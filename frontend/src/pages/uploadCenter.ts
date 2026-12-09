@@ -1,5 +1,7 @@
 import type { ProjectUploadJob } from "../api/uploadCenter";
+import type { InspectionWorkTarget } from "../api/inspectionWork";
 import type { MaterialUploadJob, MaterialUploadPhase } from "./materialUploads";
+import { uploadPercent } from "./uploadProgress";
 
 /**
  * Display phases of the upload centre.
@@ -31,20 +33,17 @@ export type UploadCenterRow = {
   filename: string;
   testItemId: string;
   testItemName: string;
-  target: string;
+  target: InspectionWorkTarget;
   targetActive: boolean;
   source: string;
   phase: UploadCenterPhase;
   percent: number;
+  sizeBytes: number;
+  confirmedOffset: number;
   cancelReason: string | null;
 };
 
 export const LOCAL_SOURCE = "local";
-
-function percentOf(confirmedOffset: number, sizeBytes: number): number {
-  if (sizeBytes <= 0) return 0;
-  return Math.min(100, Math.round((confirmedOffset / sizeBytes) * 100));
-}
 
 function phaseFromLocal(phase: MaterialUploadPhase): UploadCenterPhase {
   return phase === "completed" ? "success" : phase;
@@ -119,7 +118,9 @@ export function composeUploadCenterRows(
               : "success"
             : phaseFromLocal(local.phase),
       percent:
-        local === undefined ? percentOf(job.confirmed_offset, job.size_bytes) : local.percent,
+        local === undefined ? uploadPercent(job.confirmed_offset, job.size_bytes) : local.percent,
+      sizeBytes: job.size_bytes,
+      confirmedOffset: job.confirmed_offset,
       cancelReason: job.cancel_reason ?? null,
     });
   }
@@ -140,6 +141,8 @@ export function composeUploadCenterRows(
       source: LOCAL_SOURCE,
       phase: phaseFromLocal(job.phase),
       percent: job.percent,
+      sizeBytes: job.sizeBytes,
+      confirmedOffset: job.confirmedOffset,
       cancelReason: null,
     });
   }

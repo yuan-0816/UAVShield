@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
 from uavshield.inspection_work.models import WorkTarget
+
+if TYPE_CHECKING:
+    from uavshield.upload_ingress.jobs import UploadJob
 
 
 class UploadDestination(BaseModel):
@@ -34,6 +38,22 @@ class UploadJobResponse(BaseModel):
 
 class UploadJobsResponse(BaseModel):
     jobs: list[UploadJobResponse]
+
+
+def upload_job_response(job: UploadJob) -> UploadJobResponse:
+    """The one HTTP projection shared by the ingress and the local API."""
+    return UploadJobResponse(
+        upload_id=job.upload_id,
+        test_item_id=job.test_item_id,
+        target=job.target,
+        original_filename=job.original_filename,
+        size_bytes=job.size_bytes,
+        chunk_size=job.chunk_size,
+        confirmed_offset=job.confirmed_offset,
+        status=job.status,
+        expires_at=job.expires_at,
+        cancel_reason=job.cancel_reason,
+    )
 
 
 class UploadReselectRequest(BaseModel):

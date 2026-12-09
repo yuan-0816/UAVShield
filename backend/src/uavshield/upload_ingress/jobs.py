@@ -41,10 +41,16 @@ FAILED = "failed"
 PAUSED = "paused"
 EXPIRED = "expired"
 
-UNFINISHED_STATUSES = {PENDING, UPLOADING, READY, VERIFYING, PAUSED, FAILED}
-FINISHED_STATUSES = {COMPLETED, CANCELLED, FAILED}
-LISTED_STATUSES = UNFINISHED_STATUSES | {COMPLETED, CANCELLED}
-RESUMABLE_STATUSES = {PENDING, UPLOADING, PAUSED, FAILED}
+# Jobs whose temporary chunks can still be used: expiry discards them.
+EXPIRABLE_STATUSES = {PENDING, UPLOADING, READY, VERIFYING, PAUSED, FAILED}
+# Finished records the inspector may clear from the upload centre.
+CLEARABLE_STATUSES = {COMPLETED, CANCELLED, FAILED}
+LISTED_STATUSES = EXPIRABLE_STATUSES | {COMPLETED, CANCELLED}
+# A reselected file may be verified against the job's fixed identity.
+RESELECTABLE_STATUSES = {PENDING, UPLOADING, PAUSED, FAILED}
+# Only an active job accepts new bytes; a paused job waits for an explicit
+# resume instead of silently continuing as if it were still uploading.
+WRITABLE_STATUSES = {PENDING, UPLOADING, FAILED, READY}
 # These jobs still need the destination work to stay open: waiting,
 # transferring, paused (standby or offline), waiting for a reselected file,
 # fully transferred but not committed, and the final commit itself.
@@ -94,7 +100,6 @@ class UploadDestinationPausedError(Exception):
 class UploadJob:
     upload_id: str
     project_path: str
-    project_id: str
     test_item_id: str
     target: WorkTarget
     original_filename: str
@@ -130,7 +135,6 @@ class UploadJobRegistry:
     def create(
         self,
         project_path: str,
-        project_id: str,
         test_item_id: str,
         target: WorkTarget,
         filename: str,
@@ -168,7 +172,6 @@ class UploadJobRegistry:
             job = UploadJob(
                 upload_id=upload_id,
                 project_path=project_path,
-                project_id=project_id,
                 test_item_id=test_item_id,
                 target=target,
                 original_filename=Path(filename.replace("\\", "/")).name,
@@ -267,7 +270,7 @@ class UploadJobRegistry:
     def _require_live(self, job: UploadJob) -> None:
         if job.status == EXPIRED:
             raise UploadJobExpiredError
-        if datetime.now() >= job.expires_at and job.status in UNFINISHED_STATUSES:
+        if datetime.now() >= job.expires_at and job.status in EXPIRABLE_STATUSES:
             with job.lock:
                 job.status = EXPIRED
             self._remove_staged(job)
@@ -276,7 +279,7 @@ class UploadJobRegistry:
     def write_chunk(self, job: UploadJob, offset: int, data: bytes) -> UploadJob:
         with job.lock:
             self._require_live(job)
-            if job.status not in RESUMABLE_STATUSES | {READY}:
+            if job.status not in WRITABLE_STATUSES:
                 raise UploadJobStateError
             if offset > job.confirmed_offset:
                 raise UploadOffsetConflictError(job.confirmed_offset)
@@ -349,7 +352,7 @@ class UploadJobRegistry:
     def verify_reselected(self, job: UploadJob, size_bytes: int, fingerprint: str) -> UploadJob:
         with job.lock:
             self._require_live(job)
-            if job.status not in RESUMABLE_STATUSES | {READY}:
+            if job.status not in RESELECTABLE_STATUSES | {READY}:
                 raise UploadJobStateError
             if job.size_bytes != size_bytes or job.fingerprint != fingerprint:
                 raise UploadFileMismatchError
@@ -434,7 +437,7 @@ class UploadJobRegistry:
             finished = [
                 self._jobs.pop(upload_id)
                 for upload_id, job in list(self._jobs.items())
-                if job.project_path == project_path and job.status in FINISHED_STATUSES
+                if job.project_path == project_path and job.status in CLEARABLE_STATUSES
             ]
         for job in finished:
             self._remove_staged(job)
@@ -454,6 +457,22 @@ class UploadJobRegistry:
                 ]
         for job in jobs:
             self._discard(job)
+
+    def discard_orphaned_staging(self, project_path: str) -> int:
+        """Remove staging no live job of this project can still use.
+
+        A new process starts with an empty registry, so every ``.part`` left by
+        a previous run is an orphan. When a job is still alive in this process,
+        its confirmed chunks must survive reopening the same project.
+        """
+        with self._lock:
+            live = any(
+                job.project_path == project_path and job.status in EXPIRABLE_STATUSES
+                for job in self._jobs.values()
+            )
+        if live:
+            return 0
+        return MaterialStorage(Path(project_path)).clear_upload_job_files()
 
     def _discard(self, job: UploadJob) -> None:
         with job.lock:

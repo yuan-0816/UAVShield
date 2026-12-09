@@ -99,12 +99,16 @@ def register_upload_page(app: FastAPI, static_dir: Path | None, dev_server_url: 
 
 
 def dev_upload_page(dev_server_url: str) -> str:
-    """Minimal shell that mounts the React upload route from Vite."""
+    """Minimal shell that mounts the React upload route from Vite.
+
+    The shell is only a mount point: the page's own translated heading comes
+    from the frontend, so the backend keeps no second copy of UI wording.
+    """
     base = dev_server_url.rstrip("/")
     return (
         '<!doctype html><html lang="zh-Hant-TW"><head><meta charset="UTF-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
-        '<title>外部設備上傳</title></head><body><div id="root"></div>'
+        "<title>UAVShield Upload</title></head><body><div id='root'></div>"
         f'<script type="module" src="{base}/@vite/client"></script>'
         f'<script type="module" src="{base}/src/main.tsx"></script>'
         "</body></html>"

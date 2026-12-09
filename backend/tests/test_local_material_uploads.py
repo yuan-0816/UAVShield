@@ -69,6 +69,21 @@ def command(harness: Harness, upload_id: str, action: str, *, path: str | None =
     )
 
 
+def reselect(
+    harness: Harness,
+    upload_id: str,
+    *,
+    size_bytes: int,
+    fingerprint: str,
+    path: str | None = None,
+) -> Any:
+    return harness.client.post(
+        f"{BASE}/{upload_id}/reselect",
+        params={"path": path or str(harness.project)},
+        json={"size_bytes": size_bytes, "fingerprint": fingerprint},
+    )
+
+
 def test_create_list_and_query_a_local_job(tmp_path: Path) -> None:
     harness = make_harness(tmp_path)
     open_project(harness)
@@ -198,6 +213,55 @@ def test_pause_and_resume_keep_confirmed_chunks(tmp_path: Path) -> None:
     finished = send_chunk(harness, upload_id, 5, b"world")
     assert finished.status_code == 200, finished.text
     assert finished.json()["status"] == "ready"
+
+
+def test_a_paused_job_refuses_chunks_until_it_is_resumed(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    open_project(harness)
+    upload_id = create_job(harness, size_bytes=10).json()["upload_id"]
+    assert send_chunk(harness, upload_id, 0, b"hello").status_code == 200
+    assert command(harness, upload_id, "pause").json()["status"] == "paused"
+
+    # A chunk that arrives after the inspector paused the job must not move
+    # the job back to uploading or accept any bytes.
+    refused = send_chunk(harness, upload_id, 5, b"world")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "upload_job_state"
+    after = job_response(harness, upload_id).json()
+    assert after["status"] == "paused"
+    assert after["confirmed_offset"] == 5
+
+    assert command(harness, upload_id, "resume").json()["status"] == "uploading"
+    accepted = send_chunk(harness, upload_id, 5, b"world")
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["status"] == "ready"
+    assert accepted.json()["confirmed_offset"] == 10
+
+
+def test_reselect_verifies_the_original_file_and_resumes_from_the_offset(
+    tmp_path: Path,
+) -> None:
+    harness = make_harness(tmp_path)
+    open_project(harness)
+    upload_id = create_job(harness, size_bytes=10, fingerprint="original").json()["upload_id"]
+    assert send_chunk(harness, upload_id, 0, b"hello").status_code == 200
+
+    wrong_fingerprint = reselect(harness, upload_id, size_bytes=10, fingerprint="another-file")
+    assert wrong_fingerprint.status_code == 409, wrong_fingerprint.text
+    assert wrong_fingerprint.json()["code"] == "upload_file_mismatch"
+
+    wrong_size = reselect(harness, upload_id, size_bytes=11, fingerprint="original")
+    assert wrong_size.status_code == 409, wrong_size.text
+    assert wrong_size.json()["code"] == "upload_file_mismatch"
+
+    accepted = reselect(harness, upload_id, size_bytes=10, fingerprint="original")
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["confirmed_offset"] == 5
+
+    continued = send_chunk(harness, upload_id, 5, b"world")
+    assert continued.status_code == 200, continued.text
+    assert continued.json()["confirmed_offset"] == 10
+    assert continued.json()["status"] == "ready"
 
 
 def test_cancel_discards_chunks_and_blocks_progress(tmp_path: Path) -> None:

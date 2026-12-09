@@ -577,6 +577,27 @@ export function resumeInspectionMaterialUpload(
   return uploadJobCommand(path, uploadId, "resume");
 }
 
+/** Verify a reselected original file against the job's fixed identity. */
+export function reselectInspectionMaterialUpload(options: {
+  path: string;
+  uploadId: string;
+  file: File;
+  fingerprint: string;
+}): Promise<MaterialUploadJob> {
+  const params = new URLSearchParams({ path: options.path });
+  return apiRequest<MaterialUploadJob>(
+    `${MATERIAL_UPLOAD_URL}/${options.uploadId}/reselect?${params.toString()}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        size_bytes: options.file.size,
+        fingerprint: options.fingerprint,
+      }),
+    },
+  );
+}
+
 export function cancelInspectionMaterialUpload(
   path: string,
   uploadId: string,

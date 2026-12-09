@@ -82,6 +82,22 @@ class MaterialStorage:
         except OSError as error:
             raise MaterialWriteError from error
 
+    def clear_upload_job_files(self) -> int:
+        """Remove every staged chunk file; no live job may still own one."""
+        directory = self._root / MATERIALS_DIR_NAME / UPLOAD_JOBS_DIR_NAME
+        if not directory.is_dir():
+            return 0
+        removed = 0
+        try:
+            candidates = list(directory.glob("*.part"))
+        except OSError:
+            return 0
+        for path in candidates:
+            with contextlib.suppress(OSError):
+                path.unlink()
+                removed += 1
+        return removed
+
     def promote_staged_path(
         self, staged_path: Path, test_item_id: str, target: str, kind: str, stored_filename: str
     ) -> Path:

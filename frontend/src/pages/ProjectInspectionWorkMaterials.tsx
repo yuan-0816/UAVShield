@@ -58,6 +58,9 @@ type MaterialsProps = {
 
 type Kind = "photo" | "file";
 
+/** How often a list with processing derivatives asks the server again. */
+const DERIVED_POLL_MS = 1500;
+
 type Category = "photos" | "files" | "trash";
 
 type MaterialFilter = "all" | "used" | "unused" | "missing";
@@ -894,6 +897,22 @@ export function ProjectInspectionWorkMaterials({
     retry: false,
     enabled: scanned === destination,
   });
+
+  // A committed photo is usable while its thumbnail or display copy is still
+  // being made. Keep checking until every processing derivative settles so the
+  // row does not stay on 處理中 forever.
+  const derivedProcessing =
+    (materialsQuery.data?.photos ?? []).some((record) => record.derived_status === "processing") ||
+    (materialsQuery.data?.files ?? []).some((record) => record.derived_status === "processing");
+  useEffect(() => {
+    if (!derivedProcessing) return;
+    const timer = window.setInterval(() => {
+      void queryClient.invalidateQueries({
+        queryKey: ["inspection-materials", projectPath, testItemId, target],
+      });
+    }, DERIVED_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [derivedProcessing, projectPath, testItemId, target, queryClient]);
 
   const trashQueryKey = ["inspection-material-trash", projectPath, testItemId, target];
   const trashQuery = useQuery({

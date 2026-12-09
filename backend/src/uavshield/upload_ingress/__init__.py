@@ -1,4 +1,5 @@
 from uavshield.upload_ingress.app import build_upload_ingress_app
+from uavshield.upload_ingress.jobs import UploadJobRegistry
 from uavshield.upload_ingress.models import (
     ProjectCloseRequest,
     ProjectCloseResponse,
@@ -21,6 +22,7 @@ __all__ = [
     "ProjectUploadSessionResponse",
     "UploadDestination",
     "UploadDestinationsResponse",
+    "UploadJobRegistry",
     "UploadSession",
     "UploadSessionRegistry",
     "build_upload_ingress_app",

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../i18n";
+import { ApiRequestError } from "../api/client";
 import type { ProjectUploadJob } from "../api/uploadCenter";
 import { ProjectUploadCenter } from "./ProjectUploadCenter";
 import { requestOpenUploadCenter } from "./uploadCenterBus";
@@ -239,6 +240,37 @@ describe("全域上傳中心", () => {
     expect(centerApi.cancelProjectUpload).toHaveBeenCalledWith(PROJECT, "a", "inspector_cancelled");
     expect(centerApi.cancelProjectUpload).toHaveBeenCalledWith(PROJECT, "b", "inspector_cancelled");
     expect(centerApi.cancelProjectUpload).not.toHaveBeenCalledWith(PROJECT, "c", expect.anything());
+  });
+
+  it("取消失敗的訊息顯示在確認 Modal 內，而不是中心的浮層", async () => {
+    const user = userEvent.setup();
+    centerApi.cancelProjectUpload.mockRejectedValue(
+      new ApiRequestError({
+        code: "upload_job_state",
+        message_key: "errors.uploadIngress.jobState",
+        field_path: null,
+        params: {},
+      }),
+    );
+    respond([
+      job({
+        upload_id: "active",
+        source: "device-one",
+        original_filename: "取消失敗.bin",
+        status: "uploading",
+      }),
+    ]);
+    renderCenter();
+    const center = await openCenter();
+
+    await user.click(within(center).getByRole("button", { name: "取消 取消失敗.bin" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "確認取消" }));
+
+    expect(
+      await within(dialog).findByText("這筆上傳工作目前的狀態不允許這個操作"),
+    ).toBeInTheDocument();
+    expect(within(center).queryByText("這筆上傳工作目前的狀態不允許這個操作")).toBeNull();
   });
 
   it("清除已完成紀錄只移除成功、失敗與取消，不動未完成工作", async () => {

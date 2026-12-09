@@ -100,6 +100,8 @@ import { ProjectInspectionWorkCopy } from "./ProjectInspectionWorkCopy";
 import { legalSources } from "./inspectionCopySources";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
+import { cancelUploadJobs } from "./materialUploads";
+import { useMaterialUploadJobs, useMaterialUploads } from "./MaterialUploadsContext";
 import {
   InspectionWorkCanvas,
   type CanvasDeleteSelection,
@@ -1252,6 +1254,8 @@ function WorkEditor({
   const [cancelUploadsPending, setCancelUploadsPending] = useState(false);
   const [cancelUploadsBusy, setCancelUploadsBusy] = useState(false);
   const [cancelUploadsError, setCancelUploadsError] = useState<string | null>(null);
+  const uploads = useMaterialUploads(projectPath);
+  const localUploadJobs = useMaterialUploadJobs(uploads);
   const locateTokenRef = useRef(0);
   const problemNavigationTokenRef = useRef(0);
   const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
@@ -1718,9 +1722,9 @@ function WorkEditor({
     setCancelUploadsBusy(true);
     setCancelUploadsError(null);
     try {
-      for (const job of blockingUploads) {
-        await cancelProjectUpload(projectPath, job.upload_id, INSPECTOR_CANCELLED_REASON);
-      }
+      await cancelUploadJobs(blockingUploads, localUploadJobs, uploads, (uploadId) =>
+        cancelProjectUpload(projectPath, uploadId, INSPECTOR_CANCELLED_REASON),
+      );
       setAttemptBlockingUploads(null);
       setCancelUploadsPending(false);
       void queryClient.invalidateQueries({ queryKey: projectUploadJobsQueryKey(projectPath) });

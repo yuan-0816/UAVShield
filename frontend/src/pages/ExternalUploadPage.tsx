@@ -19,6 +19,7 @@ import {
   sendUploadChunk,
   type UploadJobResponse,
 } from "../api/uploadIngress";
+import { uploadPercent } from "./uploadProgress";
 
 type QueuePhase =
   | "waiting"
@@ -84,10 +85,7 @@ function isTransient(error: unknown): boolean {
 }
 
 function percentOf(job: UploadJobResponse): number {
-  if (job.size_bytes <= 0) {
-    return 0;
-  }
-  return Math.min(100, Math.round((job.confirmed_offset / job.size_bytes) * 100));
+  return uploadPercent(job.confirmed_offset, job.size_bytes);
 }
 
 function delay(ms: number): Promise<void> {

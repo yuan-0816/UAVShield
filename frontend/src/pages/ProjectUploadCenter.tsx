@@ -60,6 +60,7 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
   const [pendingCancel, setPendingCancel] = useState<UploadCenterRow[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [cancelFailure, setCancelFailure] = useState<string | null>(null);
 
   const jobsQuery = useQuery({
     queryKey: projectUploadJobsQueryKey(projectPath),
@@ -87,7 +88,11 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
     void queryClient.invalidateQueries({ queryKey: projectUploadJobsQueryKey(projectPath) });
   }
 
-  async function command(row: UploadCenterRow, action: Action): Promise<void> {
+  async function command(
+    row: UploadCenterRow,
+    action: Action,
+    options?: { rethrow?: boolean },
+  ): Promise<void> {
     if (row.localKey !== null) {
       if (action === "pause") uploads.pause(row.localKey);
       if (action === "resume") uploads.resume(row.localKey);
@@ -103,27 +108,36 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
       }
       refresh();
     } catch (error) {
+      if (options?.rethrow === true) throw error;
       setFailure(translateApiError(t, error));
     }
   }
 
   function requestCancel(targets: UploadCenterRow[]): void {
     if (targets.length === 0) return;
-    setFailure(null);
+    setCancelFailure(null);
     setPendingCancel(targets);
+  }
+
+  function closeCancel(): void {
+    setCancelFailure(null);
+    setPendingCancel(null);
   }
 
   async function confirmCancel(): Promise<void> {
     const targets = pendingCancel ?? [];
     setBusy(true);
-    setFailure(null);
+    setCancelFailure(null);
     try {
       for (const row of targets) {
-        await command(row, "cancel");
+        await command(row, "cancel", { rethrow: true });
       }
       setSelected((current) => current.filter((key) => !targets.some((row) => row.key === key)));
       setPendingCancel(null);
       refresh();
+    } catch (error) {
+      // The confirmation stays open with the reason next to its buttons.
+      setCancelFailure(translateApiError(t, error));
     } finally {
       setBusy(false);
     }
@@ -274,6 +288,31 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
                       : row.cancelReason}
                   </p>
                 )}
+                {row.phase === "needs_reselect" && row.uploadId !== null && (
+                  <div className="upload-center-row__reselect">
+                    <span>{t("uploadCenter.reselectHint", { value: row.percent })}</span>
+                    <label className="upload-center-row__reselect-action">
+                      {t("uploadCenter.reselectAction")}
+                      <input
+                        className="external-upload-file-input"
+                        type="file"
+                        aria-label={t("uploadCenter.reselectFile", { name: row.filename })}
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          if (file !== undefined) {
+                            uploads.reselect(row.uploadId ?? "", file, {
+                              testItemId: row.testItemId,
+                              target: row.target,
+                              sizeBytes: row.sizeBytes,
+                              confirmedOffset: row.confirmedOffset,
+                            });
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                )}
               </li>
             );
           })}
@@ -288,7 +327,7 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
         cancelButtonProps={{ autoInsertSpace: false }}
         confirmLoading={busy}
         onOk={() => void confirmCancel()}
-        onCancel={() => setPendingCancel(null)}
+        onCancel={closeCancel}
       >
         <p>
           {pendingCancel !== null && pendingCancel.length > 1
@@ -297,6 +336,7 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
                 name: pendingCancel?.[0]?.filename ?? "",
               })}
         </p>
+        {cancelFailure !== null && <Alert type="error" message={cancelFailure} showIcon />}
       </Modal>
     </section>
   );

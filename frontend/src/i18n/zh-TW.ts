@@ -1809,6 +1809,9 @@ export const zhTW = {
       confirmMany: "將清除選取的 {{count}} 個工作尚未提交的內容；已登錄素材不會被刪除。",
       confirmOk: "確認取消",
       confirmKeep: "保留",
+      reselectHint: "已保留 {{value}}%，請重新選取原檔以續傳",
+      reselectAction: "重新選取原檔",
+      reselectFile: "重新選取 {{name}} 的原檔",
       status: {
         waiting: "等待中",
         uploading: "傳輸中 {{value}}%",

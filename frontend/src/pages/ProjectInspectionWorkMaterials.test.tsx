@@ -1159,6 +1159,27 @@ describe("檢測對象素材區", () => {
     expect(within(failedRow).getByText("預覽產生失敗")).toBeInTheDocument();
   });
 
+  it("照片衍生檔完成後素材列會自動刷新成可使用", async () => {
+    const processing = photoRecord({ derived_status: "processing" });
+    const ready = photoRecord({ derived_status: "ready" });
+    let listCalls = 0;
+    mockMaterialsFetch({
+      scan: () => jsonResponse(listBody([processing], [])),
+      list: () => {
+        listCalls += 1;
+        return jsonResponse(listBody([listCalls === 1 ? processing : ready], []));
+      },
+    });
+    renderMaterials();
+
+    const row = (await screen.findByText("照片_001")).closest("li") as HTMLElement;
+    expect(within(row).getByText("處理中")).toBeInTheDocument();
+
+    await waitFor(() => expect(screen.queryByText("處理中")).toBeNull(), { timeout: 6000 });
+    expect(screen.getByText("照片_001")).toBeInTheDocument();
+    expect(listCalls).toBeGreaterThanOrEqual(2);
+  });
+
   it("被引用照片無法移入回收區並列出全部引用位置", async () => {
     const user = userEvent.setup();
     const deleteBodies: string[] = [];

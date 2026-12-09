@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 from uavshield.inspection_work.models import WorkTarget
 from uavshield.inspection_work.service import InspectionWorkService
-from uavshield.projects.service import ProjectPathInvalidError, resolve_project_path
+from uavshield.projects.service import require_project_path
 from uavshield.upload_center.models import (
     ProjectUploadDestination,
     ProjectUploadJobResponse,
@@ -30,7 +30,7 @@ class ProjectUploadCenterService:
         self._jobs = jobs
 
     def list_jobs(self, raw_path: str) -> ProjectUploadJobsResponse:
-        project_path = self._project_path(raw_path)
+        project_path = require_project_path(raw_path)
         destinations = self._destinations(project_path)
         return ProjectUploadJobsResponse(
             jobs=[
@@ -51,7 +51,7 @@ class ProjectUploadCenterService:
         paused: bool,
     ) -> ProjectUploadReceivingResponse:
         """Pause or resume new external jobs fixed to one active work."""
-        project_path = self._project_path(raw_path)
+        project_path = require_project_path(raw_path)
         if paused:
             # A paused destination must still be a work the inspector can
             # open; resuming stays possible after a mode switch disabled it.
@@ -72,18 +72,18 @@ class ProjectUploadCenterService:
     def cancel(
         self, raw_path: str, upload_id: str, reason: str | None = None
     ) -> ProjectUploadJobResponse:
-        project_path = self._project_path(raw_path)
+        project_path = require_project_path(raw_path)
         job = self._jobs.get(project_path, upload_id)
         self._jobs.cancel(job, reason)
         return self._row(job, project_path, self._destinations(project_path))
 
     def clear_finished(self, raw_path: str) -> int:
-        return self._jobs.clear_finished(self._project_path(raw_path))
+        return self._jobs.clear_finished(require_project_path(raw_path))
 
     def _command(
         self, raw_path: str, upload_id: str, action: Callable[[UploadJob], UploadJob]
     ) -> ProjectUploadJobResponse:
-        project_path = self._project_path(raw_path)
+        project_path = require_project_path(raw_path)
         job = self._jobs.get(project_path, upload_id)
         return self._row(action(job), project_path, self._destinations(project_path))
 
@@ -131,11 +131,3 @@ class ProjectUploadCenterService:
         return self._inspection.material_derived_status(
             project_path, job.test_item_id, job.target, job.material_id
         )
-
-    @staticmethod
-    def _project_path(raw_path: str) -> str:
-        """The canonical project path every job of this API is keyed by."""
-        resolved, issues = resolve_project_path(raw_path)
-        if resolved is None or issues:
-            raise ProjectPathInvalidError(issues)
-        return str(resolved)

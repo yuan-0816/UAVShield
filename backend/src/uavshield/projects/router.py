@@ -70,6 +70,7 @@ from uavshield.upload_ingress import (
     ProjectCloseResponse,
     ProjectUploadSessionAddress,
     ProjectUploadSessionResponse,
+    UploadJobRegistry,
     UploadSessionRegistry,
 )
 
@@ -101,6 +102,7 @@ def _path_invalid_response(issues: list[ProjectIssue]) -> JSONResponse:
 def build_projects_router(
     service: ProjectService,
     upload_sessions: UploadSessionRegistry,
+    upload_jobs: UploadJobRegistry | None = None,
 ) -> APIRouter:
     router = APIRouter(tags=["projects"], responses=RESPONSES)
 
@@ -181,6 +183,8 @@ def build_projects_router(
         except ProjectStandardCorruptError:
             return error_response(500, "standard_corrupt", "errors.standards.corrupt")
         upload_sessions.open(Path(response.path), response.project_id, response.name)
+        if upload_jobs is not None:
+            upload_jobs.discard_orphaned_staging(response.path)
         return response
 
     @router.get("/projects/upload-session", response_model=ProjectUploadSessionResponse)

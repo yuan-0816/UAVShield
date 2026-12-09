@@ -66,3 +66,76 @@
 **未完成項目**
 
 - 實際 iPhone Safari 實機驗收未執行，保持未勾選；步驟見 `.scratch/external-upload/iphone-safari-acceptance.md`。
+
+### 2026-12-10 code review follow-up
+
+**紅燈與修正**
+
+1. `upload_ingress/jobs.py` 的 PAUSED 仍可寫入
+   - 紅燈：`test_a_paused_job_refuses_chunks_until_it_is_resumed` 在暫停後送區塊得到
+     `{"status":"ready","confirmed_offset":10}`，`assert 200 == 409`。
+   - 修正：新增 `WRITABLE_STATUSES`（pending／uploading／ready／failed），PAUSED 不再接受新位元組。
+   - 綠燈：同測試 409 `upload_job_state`、offset 維持 5；`resume` 後可續傳到 ready。
+2. 本機批次取消未同步 store
+   - 紅燈：以原 `materialUploads.ts` 執行新測試時，`cancelUploadJobs`／`markCancelled` 不存在，測試檔編譯失敗。
+   - 修正：`cancelUploadJobs` 統一送出後端取消，成功後以 `store.markCancelled` 停止該檔的區塊迴圈；`ProjectInspectionWorkTab.confirmCancelUploads` 改走此流程。
+   - 綠燈：`materialUploads.test.ts` 批次取消後 phase 為 cancelled，放行中的區塊不再完成。
+3. 本機工作缺少重新選檔入口
+   - 紅燈：後端 `POST .../material-uploads/{id}/reselect` 回 404；前端中心列找不到「重新選取 續傳.bin 的原檔」。
+   - 修正：本機 API 新增 reselect 端點並重用 `verify_reselected`；中心列提供 file input，`store.reselect` 驗證後由 `confirmed_offset` 續傳。
+   - 綠燈：後端錯誤指紋／大小回 409 `upload_file_mismatch`，正確原檔回 200 並續傳；前端 `chunkOffsets` 為 `[2, 4]`、未重新建立工作。
+4. 照片 `derived_status` 不刷新
+   - 紅燈：新增測試在只有 processing 的靜態列表下等待，找不到「處理中」消失的狀態（1 failed）。
+   - 修正：素材查詢含 processing 衍生狀態時，以 1.5 秒輪詢失效查詢，直到全部完成。
+   - 綠燈：第二次列表回 ready 後「處理中」消失。
+5. 取消確認 Modal 的錯誤顯示位置
+   - 紅燈：取消命令失敗後，Modal 內找不到「這筆上傳工作目前的狀態不允許這個操作」。
+   - 修正：取消流程改為 rethrow，`cancelFailure` 在 Modal 內以 Alert 呈現；一般載入／清除錯誤仍留在中心列表。
+   - 綠燈：錯誤只在 dialog 內出現，Popover 內沒有同一段文字。
+6. 無 Provider 時建立第二份 store
+   - 紅燈：兩個面板的計數為「甲:1／乙:0」，證明各自持有佇列。
+   - 修正：fallback store 依專案路徑快取為單一實例；Provider 仍是專案頁的正常路徑。測試 setup 以動態載入清除 fallback，避免跨測試殘留。
+   - 綠燈：加入一筆後兩個面板都顯示 `1`，且只有一次建立請求。
+7. 本機佇列缺少重試上限與離線暫停
+   - 紅燈：以原 `materialUploads.ts` 執行新測試，缺少 `MATERIAL_UPLOAD_RETRY_LIMIT` 等匯出而失敗。
+   - 修正：與外部頁一致的 5 次上限、`250ms × attempt` backoff；離線或頁面隱藏時等待，不消耗次數；磁碟寫入失敗視為不可重試。
+   - 綠燈：暫時性 503 在同一 offset 嘗試 6 次後只讓該檔失敗；離線時沒有建立請求，恢復 online 後從 0 開始完成。
+8. 專案重開後孤兒 `.part`
+   - 紅燈：`test_open_removes_orphaned_staging_when_no_job_is_alive` 開啟後 orphan 仍存在。
+   - 修正：開啟專案成功後呼叫 `UploadJobRegistry.discard_orphaned_staging`；同專案仍有未完成工作時不清除。
+   - 綠燈：孤兒被移除；live job 的 `.part` 與內容保留。
+9. ADR-0035 舊位址與 token 描述
+   - 修正：綁定位址段落改為回環＋所有啟用中私人 IPv4、排除公開與 link-local、單一位址失敗不影響其他位址，並標明由 ADR-0038 延伸；不再描述「退回 127.0.0.1 的單一位址」。
+10. `UNFINISHED_STATUSES`／`FINISHED_STATUSES` 語意
+    - 修正：改為 `EXPIRABLE_STATUSES`、`CLEARABLE_STATUSES`，另以 `RESELECTABLE_STATUSES`／`WRITABLE_STATUSES` 表達可重新驗證與可寫入；blocking、clear、expiry 集合內容不變。
+    - 綠燈：`test_upload_jobs.py`、`test_upload_resilience.py`、`test_completion_upload_guard.py` 全數通過。
+11. `UploadJob.project_id` 只寫不讀
+    - 修正：移除欄位與 `create` 參數；外部 ingress 不再傳入 session project id。
+    - 綠燈：pyright 0 errors、全套後端測試通過。
+12. `inspection-workspace.md` 模組責任
+    - 修正：補上 `MaterialUploadsContext/Provider`、`uploadCenterBus`、`InspectionUploadWarningContent`、`ProjectUploadCenter`、`uploadProgress` 的責任與「待重新選檔」入口、衍生狀態輪詢不變量。
+13. 重複 helper
+    - 修正：`upload_job_response` 集中於 `upload_ingress/models.py`；`require_project_path` 集中於 `projects/service.py`；前端 `uploadPercent` 供本機佇列、中心與外部頁共用。
+    - 綠燈：受影響後端與前端測試全數通過，無循環依賴。
+14. dev upload 頁殼硬編碼中文標題
+    - 修正：頁殼標題改為中性的 `UAVShield Upload`；實際可見標題仍由前端既有 i18n 提供，後端未新增 i18n 機制。
+
+**精準測試**
+
+- `uv run --project backend pytest backend/tests/test_local_material_uploads.py backend/tests/test_upload_jobs.py backend/tests/test_upload_staging_cleanup.py -q`：22 passed。
+- `uv run --project backend pytest backend -q`：全數 passed（含新增 4 項）。
+- `npx vitest run --no-file-parallelism src/pages/materialUploads.test.ts src/pages/MaterialUploadsContext.test.tsx src/pages/ProjectUploadCenter.test.tsx src/pages/ProjectUploadCenterLocal.test.tsx src/pages/ProjectInspectionWorkMaterials.test.tsx src/pages/ProjectInspectionWorkLocalUploads.test.tsx src/pages/ProjectInspectionWorkCanvasToolbar.test.tsx src/pages/ExternalUploadPage.test.tsx`：8 files、100 passed。
+- `$env:PLAYWRIGHT_PORT=8161; npx playwright test e2e/external-upload-full-flow.spec.ts e2e/project-upload-center.spec.ts`：3 passed（涵蓋固定網址、暫停／繼續、重新整理後重新選檔續傳、遠端取消與中心紀錄）。
+
+**靜態檢查**
+
+- `pnpm lint`：backend ruff check／format、frontend eslint／prettier 全數通過。
+- `pnpm typecheck`：pyright 0 errors、tsc 0 errors。
+- `pnpm api:types`：新增本機 reselect 端點後重新產生 `generated.ts`；`api:types:check` 於提交後無差異。
+
+**未執行與環境註記**
+
+- 一次完整後端測試出現 `test_content_caching.py::test_replacing_the_original_changes_the_version_and_revalidates_the_thumbnail` 的縮圖位元比較失敗；單獨重跑該測試通過，且本次未修改圖片管線，判定為既有的順序／環境浮動。其後完整後端測試全數通過。
+- `test_threaded_listener_keeps_working_addresses_when_one_bind_fails` 曾因 Windows 隨機埠被系統排除（WinError 10013）失敗；重跑完整套件時通過，與本次修改無關。
+- 未重跑 iPhone Safari 實機驗收。
+
