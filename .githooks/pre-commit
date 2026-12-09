@@ -1,0 +1,12 @@
+#!/bin/sh
+# 只在有暫存的前端檔案時檢查 Prettier。完整 lint 仍由 CI 的 pnpm lint 負責。
+if ! git diff --cached --name-only --diff-filter=ACMR -- frontend | grep -q .; then
+  exit 0
+fi
+
+echo "[pre-commit] prettier --check (frontend)"
+if ! pnpm --filter uavshield-frontend exec prettier --check .; then
+  echo "[pre-commit] 格式檢查失敗：執行 pnpm --filter uavshield-frontend format，重新加入暫存後再提交。"
+  echo "[pre-commit] 緊急時可用 git commit --no-verify 略過。"
+  exit 1
+fi

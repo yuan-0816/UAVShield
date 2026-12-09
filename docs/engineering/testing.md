@@ -6,6 +6,7 @@
 
 - 本機 shell 是 Windows PowerShell。
 - 搜尋檔案與內容時使用 `rg` 或專用讀取工具；命令應符合 Windows PowerShell 環境。
+- `pnpm install` 的 `prepare` 會把 `core.hooksPath` 指向 `.githooks`。提交時若有暫存的前端檔案，pre-commit 會先跑 Prettier 檢查；失敗時執行 `pnpm --filter uavshield-frontend format`，必要時才用 `git commit --no-verify`。CI 仍會執行完整 `pnpm lint`。
 
 ## 後端與 E2E
 
@@ -14,10 +15,11 @@
 - E2E 的前端由 `--static-dir dist` 提供，`frontend/src` 比 `dist` 新時會看到舊畫面。`frontend/e2e/ensure-dist.mjs` 會在啟動前比對修改時間並自動重建，跑 `npx playwright test` 同樣會經過這道檢查；遇到與目前程式碼不符的測試結果時，先確認建置是否為最新。
 
 - 平行 worktree 跑 E2E 時，每個 worktree 以 `PLAYWRIGHT_PORT` 指定不同埠（例如 `$env:PLAYWRIGHT_PORT = 8124`），避免共用預設 8123 造成伺服器互撞。webServer 啟動上限為 120 秒，首次執行需建立 uv 虛擬環境，會比後續執行久。
+- 建立與清理 worktree 使用 `scripts/worktree.ps1`：`create <name> [-Base <branch>]` 會建立 `../<repo>.worktrees/<name>`、分支 `work/<name>`，並依鎖定檔執行 `pnpm install --frozen-lockfile` 與 `uv sync`；新增前端或後端依賴時只要更新鎖定檔，不需要改腳本。`remove <name>` 會強制移除 worktree（含 `node_modules`）並留下分支供確認；`list` 顯示目前 worktree。
 
 ## 斷言品質
 
-- 每個新增的斷言都要先看過紅燈：在修正前（或暫時 `git stash` 還原修正後）執行，確認它確實因這個缺陷失敗，並把指令與失敗輸出記在票面。通過但從未失敗過的斷言，無法證明任何事。
+- 每個新增的斷言都要先看過紅燈：在修正前（或暫時 `git stash` 還原修正後）執行，確認它確實因這個缺陷失敗，並把指令與失敗輸出記在票面。票面指該票券檔案的 `## Comments`；暫存 handoff 只能輔助，不能取代票面證據。通過但從未失敗過的斷言，無法證明任何事。
 - 幾何斷言不要用 `getComputedStyle` 的隱含值（`none`、`auto`、空字串）當數量；容器是 `align-items: center` 時同一列元素的 `top` 不同，判斷列數用元素中心點。
 - 樣式合約測試要斷言具體值（顏色、線寬、位移），不要只斷言屬性存在；規則若同時改到既有狀態（例如錯誤框線），一併斷言沒有覆蓋它。
 

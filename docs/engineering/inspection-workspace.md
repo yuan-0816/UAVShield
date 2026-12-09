@@ -1,0 +1,40 @@
+# 檢測工作區
+
+修改檢測作業頁、右側面板、檢測作業問題、素材列或面板寬度時，先讀本文件。這裡只列模組責任、關鍵符號與不變量；實際行為以程式碼與測試為準。
+
+## 檔案責任
+
+- `frontend/src/pages/ProjectInspectionWorkTab.tsx`
+  - `ProjectInspectionWorkTab`：工作台外殼，擁有 `selection`、`sideTab`、面板寬度與 `layoutMode`（`standard`／`wide`／`compact`）。
+  - `WorkPane`：載入目前作業、複製流程與切換作業。
+  - `WorkEditor`：單一作業的編輯器，擁有結構、autosave、完成檢測、問題導向、欄位／其他／素材三個 tabpanel 與頁首 portal。
+  - `WorkbenchHostsContext`：把頁首控制列、訊息列與右側面板容器傳給編輯器。
+- `frontend/src/pages/ProjectInspectionWorkFields.tsx`：欄位頁籤內容；`FieldRow` 管理欄位值、引用狀態與改名／刪除；`PanelDialog` 是內層確認 Modal。
+- `frontend/src/pages/ProjectInspectionWorkMaterials.tsx`：素材列、照片列拖曳（`FIGURE_MATERIAL_MIME`）、右鍵與鍵盤選單、縮圖檢視入口。
+- `frontend/src/pages/InspectionMaterialViewer.tsx`、`MaterialFacts.tsx`：照片檢視器與素材摘要。
+- `frontend/src/pages/inspectionFlowProblems.ts`：即時流程問題規則與 `locateTargets`（節點、連線、情境框、欄位引用、圖組）。
+- `frontend/src/pages/inspectionWorkProblems.ts`：`InspectionWorkProblem` 的穩定身分、`composeInspectionWorkProblems`、`workProblemTarget`、`fieldNavigationScope`。
+- `frontend/src/pages/InspectionWorkProblemsContent.tsx`：工具列 Popover 內的問題清單。
+- `frontend/src/pages/InspectionCanvasToolbar.tsx`：`作業問題 N` 按鈕、Badge、Popover、完成檢測命令。
+- `frontend/src/pages/InspectionWorkCanvas.tsx`：React Flow 畫布、問題標記、`locateRequest` 定位效果、節點與連線編輯。
+- `frontend/src/pages/inspectionCanvasLayout.ts`：結構正規化、節點尺寸與自動排列。
+- `frontend/src/pages/materialPanelWidth.ts`：`useMaterialPanelWidth`；拖曳時以 rAF 合併並直接寫 `--material-panel-width`，放開才提交與持久化。
+- `frontend/src/pages/workspacePanels.ts`、`frontend/src/layoutBreakpoints.ts`：面板開合狀態與 `standard`／`wide`／`compact` 斷點。
+- `frontend/src/api/inspectionWork.ts`：工作、欄位、素材、完成檢測與複製 API。
+
+## 關鍵不變量
+
+- `sideTab` 由工作台層持有，切換測項／檢測對象仍保留頁籤；`WorkEditor` 依 `work_id` 重掛，所以欄位草稿與對話狀態不跨作業。
+- 右欄順序固定為素材、其他、欄位。欄位頁籤每次進入都重新取得欄位與引用狀態；未選取的 tabpanel 仍在 DOM 中但 `hidden`，測試查詢要限定可見面板。
+- 三個頁籤共用同一個 240–560px 寬度、預設值、重設與 localStorage 鍵。
+- 即時流程問題由目前結構重新計算；完成檢測缺漏只在成功保存／變更後整批清除。網路、伺服器、revision conflict 與儲存錯誤不進入問題清單。
+- 統一問題身分是 `problem_type + scenario_id + element_kind + 排序後 element_ids`。導向時先看 `problem_type`（判定、工具、期間），再看元素種類；欄位問題優先命中共用欄位，其次才是情境欄位。
+- 找不到欄位或區段控制時不切頁籤、不關 Popover；可導向項目成功後才關閉。
+- 只有成功渲染的照片縮圖會開啟檢視器；整列仍可聚焦、拖曳與開右鍵選單，缺檔照片沒有直接點擊目標。
+
+## 測試入口
+
+- 元件測試：`ProjectInspectionWorkTab.test.tsx`、`ProjectInspectionWorkSidePanel.test.tsx`、`ProjectInspectionWorkFields.test.tsx`、`ProjectInspectionWorkCompletion.test.tsx`、`ProjectInspectionWorkFlowProblems.test.tsx`、`InspectionWorkProblemsContent.test.tsx`、`ProjectInspectionWorkMaterials.test.tsx`。
+- 正式流程：`frontend/e2e/project-inspection-work-*.spec.ts`、`project-workspace-layout.spec.ts`、`formal-inspection-tracer.spec.ts`。
+- 共用種子與量測：`frontend/e2e/seed-helpers.ts`、`frontend/e2e/workspace-helpers.ts`。
+- 執行方式與 `PLAYWRIGHT_PORT`、`ensure-dist` 行為見 `docs/engineering/testing.md`。

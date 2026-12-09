@@ -17,7 +17,8 @@
     "typecheck": "uv run --project backend pyright --project backend && pnpm --filter uavshield-frontend typecheck",
     "test": "uv run --project backend pytest backend && pnpm --filter uavshield-frontend test",
     "test:e2e": "pnpm build && pnpm --filter uavshield-frontend test:e2e",
-    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm api:types:check && pnpm test:e2e"
+    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm api:types:check && pnpm test:e2e",
+    "prepare": "node scripts/setup-git-hooks.mjs"
   },
   "devDependencies": {
     "concurrently": "^10.0.6"
