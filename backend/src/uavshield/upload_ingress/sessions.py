@@ -15,6 +15,7 @@ from __future__ import annotations
 import hmac
 import secrets
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -64,11 +65,16 @@ class SessionAddress:
 class UploadSessionRegistry:
     """Holds the single active upload session of the opened project."""
 
-    def __init__(self, sleep_inhibitor: SleepInhibitor | None = None) -> None:
+    def __init__(
+        self,
+        sleep_inhibitor: SleepInhibitor | None = None,
+        on_revoke: Callable[[str], None] | None = None,
+    ) -> None:
         self._lock = threading.Lock()
         self._session: UploadSession | None = None
         self._listener: IngressListener | None = None
         self._sleep = sleep_inhibitor if sleep_inhibitor is not None else default_sleep_inhibitor()
+        self._on_revoke = on_revoke
 
     def attach_listener(self, listener: IngressListener) -> None:
         with self._lock:
@@ -84,6 +90,7 @@ class UploadSessionRegistry:
         """
         key = str(project_path)
         created = False
+        revoked_path: str | None = None
         with self._lock:
             current = self._session
             if current is not None and current.project_path == key:
@@ -98,6 +105,8 @@ class UploadSessionRegistry:
                     self._session = current
                 listener = self._listener
             else:
+                if current is not None:
+                    revoked_path = current.project_path
                 current = UploadSession(
                     session_id=secrets.token_hex(SESSION_ID_BYTES),
                     token=secrets.token_hex(TOKEN_BYTES),
@@ -108,6 +117,8 @@ class UploadSessionRegistry:
                 self._session = current
                 listener = self._listener
                 created = True
+        if revoked_path is not None and self._on_revoke is not None:
+            self._on_revoke(revoked_path)
         if created:
             if listener is not None:
                 listener.start()
@@ -126,6 +137,8 @@ class UploadSessionRegistry:
         if listener is not None:
             listener.stop()
         self._sleep.release()
+        if self._on_revoke is not None:
+            self._on_revoke(key)
         return True
 
     def session_for(self, project_path: Path) -> UploadSession | None:

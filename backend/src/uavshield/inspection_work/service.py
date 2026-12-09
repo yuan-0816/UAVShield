@@ -3182,6 +3182,87 @@ class InspectionWorkService:
             finally:
                 storage.discard(staged)
 
+    def commit_staged_upload(
+        self,
+        raw_path: str,
+        test_item_id: str,
+        target: WorkTarget,
+        filename: str,
+        content_type: str,
+        staged_path: Path,
+        size_bytes: int,
+        head: bytes,
+        commit_gate: Callable[[], None] | None = None,
+    ) -> InspectionMaterialRecord:
+        """Register an already transferred upload job file as one material.
+
+        The bytes are moved, not copied: the resumable job wrote them under
+        its own lock, so the project lock is only held for classification,
+        the final rename and the metadata commit.
+        """
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            try:
+                document, prepared = self._ensure_works(document, standard)
+                if prepared:
+                    self._persist(resolved, document)
+            except InspectionWorkWriteError as error:
+                raise MaterialWriteError from error
+            _, work = self._locate(document, standard, test_item_id, target)
+            require_editable(work)
+            if commit_gate is not None:
+                commit_gate()
+            if size_bytes > MAX_MATERIAL_BYTES:
+                raise MaterialTooLargeError
+            kind, media = classify_upload(head, filename, content_type)
+            if kind == "photo" and image_pipeline.exceeds_long_edge(staged_path):
+                raise MaterialDimensionsTooLargeError
+            material_id = uuid.uuid4().hex
+            original_filename = Path(filename.replace("\\", "/")).name
+            stored_name = f"{material_id}{stored_suffix(kind, media, original_filename)}"
+            storage = MaterialStorage(resolved)
+            relative_path = storage.relative_path(test_item_id, target, kind, stored_name)
+
+            materials = self._target_materials(document, test_item_id, target)
+            photos = dict(materials.photos)
+            files = dict(materials.files)
+            bucket = photos if kind == "photo" else files
+            serial = next_material_serial(bucket)
+            record = MaterialRecordData(
+                material_id=material_id,
+                serial=serial,
+                display_name=format_material_display_name(kind, serial, ""),
+                original_filename=original_filename,
+                stored_filename=stored_name,
+                relative_path=relative_path,
+                size_bytes=size_bytes,
+                content_type=media,
+            )
+            bucket[material_id] = record
+
+            try:
+                promoted = storage.promote_staged_path(
+                    staged_path, test_item_id, target, kind, stored_name
+                )
+            except MaterialWriteError:
+                raise
+            updated = self._replace_target_materials(
+                document,
+                test_item_id,
+                target,
+                materials.model_copy(update={"photos": photos, "files": files}),
+            )
+            try:
+                self._persist(resolved, updated)
+            except InspectionWorkWriteError as error:
+                storage.remove(relative_path)
+                raise MaterialWriteError from error
+            if kind == "photo":
+                image_pipeline.ensure_thumbnail(promoted)
+                image_pipeline.ensure_display_copy(promoted)
+            return record_response(record, kind, image_pipeline.content_version(promoted))
+
     def update_material_description(
         self, request: InspectionMaterialDescriptionRequest
     ) -> InspectionMaterialRecord:

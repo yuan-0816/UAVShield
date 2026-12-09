@@ -4,16 +4,28 @@ import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "r
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
+import { ApiRequestError } from "../api/client";
 import { translateApiError } from "../api/messages";
-import { fetchUploadDestinations, uploadIngressMaterial } from "../api/uploadIngress";
+import {
+  cancelUploadJob,
+  completeUploadJob,
+  computeFileFingerprint,
+  createUploadJob,
+  fetchUploadDestinations,
+  fetchUploadJobs,
+  reselectUploadJob,
+  sendUploadChunk,
+  type UploadJobResponse,
+} from "../api/uploadIngress";
 
-type QueuePhase = "waiting" | "uploading" | "success" | "failed";
+type QueuePhase =
+  "waiting" | "uploading" | "paused" | "needs_reselect" | "success" | "failed" | "cancelled";
 
 type QueueItem = {
   key: string;
-  file: File;
-  /** Destination snapshot: switching the selectors mid-batch never moves
-   * files that are already queued. */
+  file: File | null;
+  uploadId: string | null;
+  filename: string;
   testItemId: string;
   target: string;
   testItemLabel: string;
@@ -24,8 +36,24 @@ type QueueItem = {
   displayName: string;
 };
 
-/** Controlled low concurrency: a large selection never floods the device. */
 const UPLOAD_CONCURRENCY = 2;
+const RETRY_LIMIT = 5;
+
+function isTransient(error: unknown): boolean {
+  if (!(error instanceof ApiRequestError)) {
+    return true;
+  }
+  return ["upload_offset_conflict", "upload_job_state", "upload_file_mismatch"].every(
+    (code) => error.code !== code,
+  );
+}
+
+function percentOf(job: UploadJobResponse): number {
+  if (job.size_bytes <= 0) {
+    return 0;
+  }
+  return Math.min(100, Math.round((job.confirmed_offset / job.size_bytes) * 100));
+}
 
 export function ExternalUploadPage() {
   const { t } = useTranslation();
@@ -39,6 +67,7 @@ export function ExternalUploadPage() {
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const startedRef = useRef<Set<string>>(new Set());
+  const pausedRef = useRef<Set<string>>(new Set());
   const counterRef = useRef(0);
 
   const destinationsQuery = useQuery({
@@ -48,9 +77,48 @@ export function ExternalUploadPage() {
     retry: false,
   });
 
+  const unfinishedQuery = useQuery({
+    queryKey: ["upload-jobs", token],
+    queryFn: () => fetchUploadJobs(token),
+    enabled: token !== "",
+    retry: false,
+  });
+
   const destinations = destinationsQuery.data?.destinations ?? [];
   const selected = destinations.find((item) => item.test_item_id === testItemId) ?? null;
   const targetLabel = (value: string) => t(`inspectionWork.targets.${value}`);
+
+  useEffect(() => {
+    const jobs = unfinishedQuery.data?.jobs ?? [];
+    if (jobs.length === 0) {
+      return;
+    }
+    // The unfinished jobs arrive from an async query; merging them into the
+    // local queue is the sync point for that external state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setQueue((current) => {
+      const existing = new Set(current.map((item) => item.uploadId));
+      const additions = jobs
+        .filter((job) => !existing.has(job.upload_id))
+        .filter((job) => job.status !== "completed" && job.status !== "cancelled")
+        .map<QueueItem>((job) => ({
+          key: `job-${job.upload_id}`,
+          file: null,
+          uploadId: job.upload_id,
+          filename: job.original_filename,
+          testItemId: job.test_item_id,
+          target: job.target,
+          testItemLabel: job.test_item_id,
+          targetLabel: targetLabel(job.target),
+          phase: "needs_reselect",
+          percent: percentOf(job),
+          error: null,
+          displayName: "",
+        }));
+      return [...current, ...additions];
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unfinishedQuery.data]);
 
   function handleFilesChange(event: ChangeEvent<HTMLInputElement>): void {
     setSelectedFiles(Array.from(event.target.files ?? []));
@@ -73,6 +141,8 @@ export function ExternalUploadPage() {
     const items = selectedFiles.map<QueueItem>((file) => ({
       key: `upload-${counterRef.current++}`,
       file,
+      uploadId: null,
+      filename: file.name,
       testItemId,
       target,
       testItemLabel,
@@ -94,35 +164,87 @@ export function ExternalUploadPage() {
     setQueue((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)));
   }
 
+  async function uploadChunks(item: QueueItem, file: File, initial: UploadJobResponse) {
+    let job = initial;
+    while (job.confirmed_offset < job.size_bytes) {
+      if (pausedRef.current.has(item.key)) {
+        updateItem(item.key, { phase: "paused", percent: percentOf(job) });
+        return;
+      }
+      const start = job.confirmed_offset;
+      const end = Math.min(start + job.chunk_size, job.size_bytes);
+      const chunk = file.slice(start, end);
+      let attempt = 0;
+      for (;;) {
+        try {
+          job = await sendUploadChunk({
+            token,
+            uploadId: job.upload_id,
+            offset: start,
+            chunk,
+          });
+          break;
+        } catch (error) {
+          if (attempt >= RETRY_LIMIT || !isTransient(error)) {
+            throw error;
+          }
+          attempt += 1;
+          await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+        }
+      }
+      updateItem(item.key, { percent: percentOf(job) });
+    }
+    updateItem(item.key, { phase: "uploading", percent: 100 });
+    const record = await completeUploadJob(token, job.upload_id);
+    updateItem(item.key, {
+      phase: "success",
+      percent: 100,
+      error: null,
+      displayName: record.display_name,
+    });
+  }
+
   async function runUpload(item: QueueItem): Promise<void> {
-    updateItem(item.key, { phase: "uploading", percent: 0, error: null });
+    if (item.file === null) {
+      return;
+    }
+    updateItem(item.key, { phase: "uploading", error: null });
     try {
-      const record = await uploadIngressMaterial({
-        token,
-        testItemId: item.testItemId,
-        target: item.target,
-        file: item.file,
-        onProgress: (percent) => updateItem(item.key, { percent }),
-      });
-      updateItem(item.key, {
-        phase: "success",
-        percent: 100,
-        error: null,
-        displayName: record.display_name,
-      });
+      const fingerprint = await computeFileFingerprint(item.file);
+      const job =
+        item.uploadId === null
+          ? await createUploadJob({
+              token,
+              testItemId: item.testItemId,
+              target: item.target,
+              file: item.file,
+              fingerprint,
+            })
+          : await reselectUploadJob({
+              token,
+              uploadId: item.uploadId,
+              file: item.file,
+              fingerprint,
+            });
+      updateItem(item.key, { uploadId: job.upload_id, percent: percentOf(job) });
+      await uploadChunks(item, item.file, job);
     } catch (error) {
+      if (error instanceof ApiRequestError && error.code === "upload_file_mismatch") {
+        updateItem(item.key, { phase: "needs_reselect", error });
+        return;
+      }
       updateItem(item.key, { phase: "failed", error });
     }
   }
 
-  /** Start waiting items while fewer than the concurrency limit are running. */
   useEffect(() => {
     const running = queue.filter((item) => item.phase === "uploading").length;
     let slots = UPLOAD_CONCURRENCY - running;
     if (slots <= 0) return;
     for (const item of queue) {
       if (slots <= 0) break;
-      if (item.phase !== "waiting" || startedRef.current.has(item.key)) continue;
+      if (item.phase !== "waiting" || item.file === null) continue;
+      if (startedRef.current.has(item.key)) continue;
       startedRef.current.add(item.key);
       slots -= 1;
       void runUpload(item);
@@ -130,23 +252,46 @@ export function ExternalUploadPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queue]);
 
-  function retryItem(key: string): void {
-    startedRef.current.delete(key);
-    updateItem(key, { phase: "waiting", percent: 0, error: null });
+  function togglePause(item: QueueItem): void {
+    if (item.phase === "paused") {
+      pausedRef.current.delete(item.key);
+      startedRef.current.delete(item.key);
+      updateItem(item.key, { phase: "waiting" });
+      return;
+    }
+    pausedRef.current.add(item.key);
+    if (item.phase === "waiting") {
+      updateItem(item.key, { phase: "paused" });
+    }
   }
 
-  function retryFailed(): void {
-    for (const item of queue) {
-      if (item.phase === "failed") {
-        retryItem(item.key);
+  async function cancelItem(item: QueueItem): Promise<void> {
+    if (item.uploadId !== null) {
+      try {
+        await cancelUploadJob(token, item.uploadId);
+      } catch {
+        // A job that already vanished is still cancelled from this page.
       }
     }
+    pausedRef.current.delete(item.key);
+    startedRef.current.delete(item.key);
+    updateItem(item.key, { phase: "cancelled", percent: 0, file: null });
+  }
+
+  function reselect(item: QueueItem, file: File): void {
+    startedRef.current.delete(item.key);
+    pausedRef.current.delete(item.key);
+    updateItem(item.key, { file, phase: "waiting", error: null, filename: file.name });
+  }
+
+  function retryItem(item: QueueItem): void {
+    startedRef.current.delete(item.key);
+    pausedRef.current.delete(item.key);
+    updateItem(item.key, { phase: item.file === null ? "needs_reselect" : "waiting", error: null });
   }
 
   const successCount = queue.filter((item) => item.phase === "success").length;
   const failedCount = queue.filter((item) => item.phase === "failed").length;
-  const settled =
-    queue.length > 0 && queue.every((item) => item.phase === "success" || item.phase === "failed");
 
   const shell = (content: ReactNode) => (
     <section className="workspace">
@@ -246,7 +391,8 @@ export function ExternalUploadPage() {
         <ul aria-label={t("externalUpload.queueLabel")}>
           {queue.map((item) => (
             <li key={item.key}>
-              <span>{item.file.name}</span>
+              <span title={item.filename}>{item.filename}</span>
+              <span>{`${item.testItemLabel}・${item.targetLabel}`}</span>
               {item.phase === "waiting" && <span>{t("externalUpload.queueWaiting")}</span>}
               {item.phase === "uploading" && (
                 <span>
@@ -254,6 +400,24 @@ export function ExternalUploadPage() {
                   <Progress
                     percent={item.percent}
                     aria-label={t("externalUpload.progress", { value: item.percent })}
+                  />
+                </span>
+              )}
+              {item.phase === "paused" && (
+                <span>{t("externalUpload.queuePaused", { value: item.percent })}</span>
+              )}
+              {item.phase === "needs_reselect" && (
+                <span>
+                  <span>{t("externalUpload.needsReselect")}</span>
+                  <input
+                    type="file"
+                    aria-label={t("externalUpload.reselectFile", { name: item.filename })}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file !== undefined) {
+                        reselect(item, file);
+                      }
+                    }}
                   />
                 </span>
               )}
@@ -274,17 +438,41 @@ export function ExternalUploadPage() {
                     description={translateApiError(t, item.error)}
                     showIcon
                   />
-                  <Button onClick={() => retryItem(item.key)}>{t("externalUpload.retry")}</Button>
+                  <Button onClick={() => retryItem(item)}>{t("externalUpload.retry")}</Button>
                 </span>
+              )}
+              {item.phase === "cancelled" && <span>{t("externalUpload.cancelled")}</span>}
+              {(item.phase === "waiting" ||
+                item.phase === "uploading" ||
+                item.phase === "paused") && (
+                <>
+                  <Button
+                    aria-label={
+                      item.phase === "paused"
+                        ? t("externalUpload.resume", { name: item.filename })
+                        : t("externalUpload.pause", { name: item.filename })
+                    }
+                    onClick={() => togglePause(item)}
+                  >
+                    {item.phase === "paused"
+                      ? t("externalUpload.resumeShort")
+                      : t("externalUpload.pauseShort")}
+                  </Button>
+                  <Button
+                    aria-label={t("externalUpload.cancel", { name: item.filename })}
+                    onClick={() => void cancelItem(item)}
+                  >
+                    {t("externalUpload.cancelShort")}
+                  </Button>
+                </>
               )}
             </li>
           ))}
         </ul>
       )}
-      {settled && (
+      {queue.length > 0 && (successCount > 0 || failedCount > 0) && (
         <p>{t("externalUpload.summary", { success: successCount, failed: failedCount })}</p>
       )}
-      {failedCount > 0 && <Button onClick={retryFailed}>{t("externalUpload.retryFailed")}</Button>}
     </div>,
   );
 }

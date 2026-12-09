@@ -17,6 +17,7 @@ from typing import BinaryIO
 
 MATERIALS_DIR_NAME = "inspection-materials"
 PENDING_DIR_NAME = ".pending"
+UPLOAD_JOBS_DIR_NAME = ".upload-jobs"
 PHOTOS_DIR_NAME = "photos"
 FILES_DIR_NAME = "files"
 TRASH_DIR_NAME = "trash"
@@ -115,6 +116,37 @@ class MaterialStorage:
             self.discard(staged)
             raise MaterialWriteError from error
         staged.active = False
+        return destination
+
+    def upload_job_path(self, upload_id: str) -> Path:
+        """Temporary chunk file of one resumable upload job."""
+        return (
+            self._root
+            / MATERIALS_DIR_NAME
+            / UPLOAD_JOBS_DIR_NAME
+            / f"{self._segment(upload_id)}.part"
+        )
+
+    def ensure_upload_job_dir(self) -> None:
+        try:
+            (self._root / MATERIALS_DIR_NAME / UPLOAD_JOBS_DIR_NAME).mkdir(
+                parents=True, exist_ok=True
+            )
+        except OSError as error:
+            raise MaterialWriteError from error
+
+    def promote_staged_path(
+        self, staged_path: Path, test_item_id: str, target: str, kind: str, stored_filename: str
+    ) -> Path:
+        """Move an already written upload job file into the material area."""
+        bucket = PHOTOS_DIR_NAME if kind == "photo" else FILES_DIR_NAME
+        destination_dir = self.target_dir(test_item_id, target) / bucket
+        destination = destination_dir / stored_filename
+        try:
+            destination_dir.mkdir(parents=True, exist_ok=True)
+            os.replace(staged_path, destination)
+        except OSError as error:
+            raise MaterialWriteError from error
         return destination
 
     def discard(self, staged: StagedMaterial) -> None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from pydantic import BaseModel
 
 from uavshield.inspection_work.models import WorkTarget
@@ -13,6 +15,29 @@ class UploadDestination(BaseModel):
     test_item_id: str
     name: str
     targets: list[WorkTarget]
+
+
+class UploadJobResponse(BaseModel):
+    """Progress and fixed destination of one resumable upload job."""
+
+    upload_id: str
+    test_item_id: str
+    target: WorkTarget
+    original_filename: str
+    size_bytes: int
+    chunk_size: int
+    confirmed_offset: int
+    status: str
+    expires_at: datetime
+
+
+class UploadJobsResponse(BaseModel):
+    jobs: list[UploadJobResponse]
+
+
+class UploadReselectRequest(BaseModel):
+    size_bytes: int
+    fingerprint: str
 
 
 class UploadDestinationsResponse(BaseModel):

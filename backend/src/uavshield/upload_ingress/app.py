@@ -24,6 +24,7 @@ from uavshield.errors import (
 )
 from uavshield.inspection_work.service import InspectionWorkService
 from uavshield.upload_ingress.events import UploadEventInbox
+from uavshield.upload_ingress.jobs import UploadJobRegistry
 from uavshield.upload_ingress.router import UPLOAD_API_PREFIX, build_upload_ingress_router
 from uavshield.upload_ingress.service import UploadIngressService
 from uavshield.upload_ingress.sessions import UploadSessionRegistry
@@ -35,6 +36,7 @@ def build_upload_ingress_app(
     sessions: UploadSessionRegistry,
     inspection: InspectionWorkService,
     events: UploadEventInbox,
+    jobs: UploadJobRegistry,
     static_dir: Path | None = None,
     dev_server_url: str | None = None,
 ) -> FastAPI:
@@ -45,7 +47,7 @@ def build_upload_ingress_app(
         redoc_url=None,
         openapi_url=None,
     )
-    router = build_upload_ingress_router(UploadIngressService(sessions, inspection, events))
+    router = build_upload_ingress_router(UploadIngressService(sessions, inspection, events, jobs))
     app.include_router(router, prefix=UPLOAD_API_PREFIX)
     app.state.upload_ingress_router = router
 

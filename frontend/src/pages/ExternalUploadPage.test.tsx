@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -40,6 +40,21 @@ function record(displayName: string, kind: "photo" | "file" = "photo") {
   };
 }
 
+function job(overrides: Record<string, unknown> = {}) {
+  return {
+    upload_id: "upload-1",
+    test_item_id: "6.1.1",
+    target: "UAV",
+    original_filename: "截圖.png",
+    size_bytes: 3,
+    chunk_size: 1024 * 1024,
+    confirmed_offset: 0,
+    status: "pending",
+    expires_at: "2026-12-10T00:00:00",
+    ...overrides,
+  };
+}
+
 const IMAGE_INVALID_ERROR = {
   code: "material_image_content_invalid",
   message_key: "errors.inspectionWork.imageContentInvalid",
@@ -47,95 +62,6 @@ const IMAGE_INVALID_ERROR = {
   params: {},
   issues: [],
 };
-
-type Listener = (event?: unknown) => void;
-
-type XhrOutcome = { status: number; body: unknown };
-
-/**
- * Minimal XMLHttpRequest stand-in: `handler` answers synchronously when the
- * request is sent, or returns null to leave the transfer in flight so the
- * test can drive progress and completion by hand.
- */
-function installXhr(handler: (form: FormData, url: string) => XhrOutcome | null) {
-  const instances: FakeXhr[] = [];
-
-  class FakeXhr {
-    status = 0;
-    response: unknown = null;
-    responseType = "";
-    url = "";
-    headers: Record<string, string> = {};
-    form: FormData | null = null;
-    private readonly listeners = new Map<string, Listener[]>();
-    readonly uploadListeners: Listener[] = [];
-    readonly upload = {
-      addEventListener: (type: string, callback: Listener) => {
-        if (type === "progress") this.uploadListeners.push(callback);
-      },
-    };
-
-    open(method: string, url: string): void {
-      expect(method).toBe("POST");
-      this.url = url;
-    }
-
-    setRequestHeader(name: string, value: string): void {
-      this.headers[name] = value;
-    }
-
-    addEventListener(type: string, callback: Listener): void {
-      const existing = this.listeners.get(type) ?? [];
-      existing.push(callback);
-      this.listeners.set(type, existing);
-    }
-
-    send(form: FormData): void {
-      this.form = form;
-      instances.push(this);
-      const outcome = handler(form, this.url);
-      if (outcome !== null) {
-        this.emitProgress(100, 100);
-        this.respond(outcome.status, outcome.body);
-      }
-    }
-
-    abort(): void {
-      this.fire("abort");
-    }
-
-    emitProgress(loaded: number, total: number): void {
-      for (const callback of this.uploadListeners) {
-        callback({ lengthComputable: true, loaded, total });
-      }
-    }
-
-    respond(status: number, body: unknown): void {
-      this.status = status;
-      this.response = body;
-      this.fire("load");
-    }
-
-    private fire(type: string): void {
-      for (const callback of this.listeners.get(type) ?? []) {
-        callback();
-      }
-    }
-  }
-
-  vi.stubGlobal("XMLHttpRequest", FakeXhr);
-  return instances;
-}
-
-function mockDestinations() {
-  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const url = String(input);
-    if (url === "/upload/api/destinations") {
-      return jsonResponse(DESTINATIONS);
-    }
-    throw new Error(`unexpected ${url}`);
-  });
-}
 
 function renderPage(entry: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -151,8 +77,7 @@ function renderPage(entry: string) {
 }
 
 const PNG = new File(["png"], "截圖.png", { type: "image/png" });
-const BAD_PNG = new File(["junk"], "壞圖.png", { type: "image/png" });
-const RAW = new File(["raw"], "raw.bin", { type: "application/octet-stream" });
+const RAW = new File(["raw!"], "raw.bin", { type: "application/octet-stream" });
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -171,27 +96,39 @@ describe("外部上傳頁", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("列出可上傳目的地並以同一憑證上傳單一檔案", async () => {
-    const fetchSpy = mockDestinations();
-    const xhr = installXhr(() => ({ status: 201, body: record("照片_001") }));
+  it("建立可恢復工作、傳送區塊並完成單一檔案", async () => {
+    const createBodies: FormData[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({ jobs: [] });
+      }
+      if (url === "/upload/api/uploads" && init?.method === "POST") {
+        createBodies.push(init.body as FormData);
+        return jsonResponse(job());
+      }
+      if (url.startsWith("/upload/api/uploads/upload-1/chunks")) {
+        return jsonResponse(job({ confirmed_offset: 3, status: "ready" }));
+      }
+      if (url === "/upload/api/uploads/upload-1/complete") {
+        return jsonResponse(record("照片_001"));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
     const user = userEvent.setup();
 
     renderPage("/upload?token=abcd");
-
     await user.selectOptions(await screen.findByLabelText("測項"), "6.1.1");
     await user.selectOptions(screen.getByLabelText("檢測對象"), "UAV");
-
     await user.upload(screen.getByLabelText("要上傳的檔案"), PNG);
     await user.click(screen.getByRole("button", { name: "上傳" }));
 
     expect(await screen.findByText("已上傳 照片_001 至 6.1.1 機體盤查・UAV")).toBeInTheDocument();
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(xhr).toHaveLength(1);
-    expect(xhr[0]?.url).toBe("/upload/api/materials");
-    expect(xhr[0]?.headers["X-Upload-Token"]).toBe("abcd");
-    expect(xhr[0]?.form?.get("test_item_id")).toBe("6.1.1");
-    expect(xhr[0]?.form?.get("target")).toBe("UAV");
-    expect((xhr[0]?.form?.get("file") as File).name).toBe("截圖.png");
+    expect(createBodies).toHaveLength(1);
+    expect(createBodies[0]?.get("test_item_id")).toBe("6.1.1");
+    expect(createBodies[0]?.get("target")).toBe("UAV");
+    expect(createBodies[0]?.get("size_bytes")).toBe("3");
   });
 
   it("憑證失效時顯示後端錯誤訊息", async () => {
@@ -212,84 +149,102 @@ describe("外部上傳頁", () => {
     ).toBeInTheDocument();
   });
 
-  it("批次部分成功：逐檔顯示進度與失敗原因，失敗項目可完整重試", async () => {
-    mockDestinations();
-    // All transfers stay in flight until the test completes them by hand.
-    const xhr = installXhr(() => null);
+  it("批次中單檔失敗不阻止其他檔案完成", async () => {
+    let created = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({ jobs: [] });
+      }
+      if (url === "/upload/api/uploads" && init?.method === "POST") {
+        created += 1;
+        return jsonResponse(job({ upload_id: `upload-${created}` }));
+      }
+      if (url.includes("/chunks")) {
+        const uploadId = url.split("/")[4];
+        return jsonResponse(
+          job({ upload_id: uploadId, size_bytes: 3, confirmed_offset: 3, status: "ready" }),
+        );
+      }
+      if (url.endsWith("/complete")) {
+        if (url.includes("upload-2")) {
+          return errorResponse(422, IMAGE_INVALID_ERROR);
+        }
+        return jsonResponse(record("照片_001"));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
     const user = userEvent.setup();
 
     renderPage("/upload?token=abcd");
     await user.selectOptions(await screen.findByLabelText("測項"), "6.1.1");
     await user.selectOptions(screen.getByLabelText("檢測對象"), "UAV");
-    await user.upload(screen.getByLabelText("要上傳的檔案"), [PNG, BAD_PNG, RAW]);
+    await user.upload(screen.getByLabelText("要上傳的檔案"), [PNG, RAW]);
     await user.click(screen.getByRole("button", { name: "上傳" }));
 
-    // 受控佇列：兩個並行上傳、其餘等待，逐檔顯示進度。
-    expect(await screen.findAllByText("上傳中 0%")).toHaveLength(2);
-    expect(await screen.findAllByText("等待中")).toHaveLength(1);
-
-    await act(async () => {
-      xhr[0]?.respond(201, record("照片_001"));
-    });
     expect(await screen.findByText("已上傳 照片_001 至 6.1.1 機體盤查・UAV")).toBeInTheDocument();
-
-    await act(async () => {
-      xhr[1]?.respond(422, IMAGE_INVALID_ERROR);
-    });
     expect(
       await screen.findByText(
         "檔案內容不是支援的圖片格式（JPEG、PNG、WebP、HEIC、HEIF），未存入照片區",
       ),
     ).toBeInTheDocument();
-
-    // 第三檔在有空位後自動開始。
-    expect(await screen.findAllByText("上傳中 0%")).toHaveLength(1);
-    await act(async () => {
-      xhr[2]?.respond(201, record("檔案_001", "file"));
-    });
-    expect(await screen.findByText("已上傳 檔案_001 至 6.1.1 機體盤查・UAV")).toBeInTheDocument();
-    expect(await screen.findByText("成功 2 個、失敗 1 個")).toBeInTheDocument();
-
-    // 失敗項目顯示原因並可完整重試（重新傳送整個檔案）。
-    expect(screen.getByRole("button", { name: "重試全部失敗項目" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "重試全部失敗項目" }));
-    expect(await screen.findAllByText("上傳中 0%")).toHaveLength(1);
-    await act(async () => {
-      xhr[3]?.respond(201, record("照片_002"));
-    });
-    expect(await screen.findByText("已上傳 照片_002 至 6.1.1 機體盤查・UAV")).toBeInTheDocument();
-    expect(await screen.findByText("成功 3 個、失敗 0 個")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "重試全部失敗項目" })).not.toBeInTheDocument();
   });
 
-  it("切換目的地後以同一工作階段繼續批次上傳", async () => {
-    const fetchSpy = mockDestinations();
-    const xhr = installXhr((form) => {
-      const item = String(form.get("test_item_id"));
-      const target = String(form.get("target"));
-      if (item === "6.1.1") return { status: 201, body: record("照片_001") };
-      expect(target).toBe("GCS");
-      return { status: 201, body: record("檔案_001", "file") };
+  it("重新整理後看見未完成工作，重新選取原檔後從伺服器進度續傳", async () => {
+    const chunkOffsets: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({
+          jobs: [
+            job({
+              upload_id: "upload-9",
+              original_filename: "raw.bin",
+              size_bytes: 4,
+              confirmed_offset: 2,
+              status: "uploading",
+            }),
+          ],
+        });
+      }
+      if (url === "/upload/api/uploads/upload-9/reselect") {
+        return jsonResponse(
+          job({
+            upload_id: "upload-9",
+            original_filename: "raw.bin",
+            size_bytes: 4,
+            confirmed_offset: 2,
+            status: "uploading",
+          }),
+        );
+      }
+      if (url.startsWith("/upload/api/uploads/upload-9/chunks")) {
+        chunkOffsets.push(new URL(url, "http://localhost").searchParams.get("offset") ?? "");
+        return jsonResponse(
+          job({
+            upload_id: "upload-9",
+            original_filename: "raw.bin",
+            size_bytes: 4,
+            confirmed_offset: 4,
+            status: "ready",
+          }),
+        );
+      }
+      if (url === "/upload/api/uploads/upload-9/complete") {
+        return jsonResponse(record("檔案_001", "file"));
+      }
+      throw new Error(`unexpected ${url}`);
     });
     const user = userEvent.setup();
 
     renderPage("/upload?token=abcd");
-    await user.selectOptions(await screen.findByLabelText("測項"), "6.1.1");
-    await user.selectOptions(screen.getByLabelText("檢測對象"), "UAV");
-    await user.upload(screen.getByLabelText("要上傳的檔案"), PNG);
-    await user.click(screen.getByRole("button", { name: "上傳" }));
-    expect(await screen.findByText("已上傳 照片_001 至 6.1.1 機體盤查・UAV")).toBeInTheDocument();
 
-    // 同一工作階段切換目的地後繼續上傳，前一批結果仍留在佇列。
-    await user.selectOptions(screen.getByLabelText("測項"), "6.1.2");
-    await user.selectOptions(screen.getByLabelText("檢測對象"), "GCS");
-    await user.upload(screen.getByLabelText("要上傳的檔案"), RAW);
-    await user.click(screen.getByRole("button", { name: "上傳" }));
+    expect(await screen.findByText("待重新選取原檔")).toBeInTheDocument();
+    await user.upload(screen.getByLabelText("重新選取 raw.bin 的原檔"), RAW);
 
-    expect(await screen.findByText("已上傳 檔案_001 至 6.1.2 地面站盤查・GCS")).toBeInTheDocument();
-    expect(screen.getByText("已上傳 照片_001 至 6.1.1 機體盤查・UAV")).toBeInTheDocument();
-    // 工作階段沒有重建：目的地清單只讀取一次。
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(xhr).toHaveLength(2);
+    expect(await screen.findByText("已上傳 檔案_001 至 6.1.1・UAV")).toBeInTheDocument();
+    expect(chunkOffsets).toEqual(["2"]);
   });
 });
