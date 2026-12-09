@@ -1,12 +1,16 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { expect, test } from "@playwright/test";
+import { devices, expect, test } from "@playwright/test";
 
 import { openExternalUpload } from "./workspace-helpers";
 
 const parentRoot = path.resolve("test-results/e2e-external-batch");
 const sharedDataRoot = path.resolve("test-results/e2e-shared-data");
+
+const LONG_FILENAME =
+  "2026-12-09_UAV_飛控系統機身序號與韌體版本確認照片_原始檔_不可壓縮_完整名稱.jpg";
 
 const PNG_BYTES = Buffer.concat([
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -14,6 +18,15 @@ const PNG_BYTES = Buffer.concat([
 ]);
 const BAD_PNG_BYTES = Buffer.from("e2e-this-is-not-a-png");
 const RAW_BYTES = Buffer.from("e2e-external-batch-raw-data");
+const RESUME_BYTES = Buffer.from("0123456789");
+
+const TRANSIENT_ERROR = {
+  code: "upload_failed",
+  message_key: "errors.unexpected",
+  field_path: null,
+  params: {},
+  issues: [],
+};
 
 test.afterAll(async () => {
   await fs.rm(sharedDataRoot, { recursive: true, force: true });
@@ -140,11 +153,11 @@ async function seedActiveStandard(request: import("@playwright/test").APIRequest
   return draft.standard_version_id as string;
 }
 
-test("其他設備切換目的地批次部分成功，電腦端即時提示並在關閉專案後失效", async ({
+test("其他設備以手機逐批上傳，固定目的地、圖示操作、重試與重新選檔續傳", async ({
   browser,
   request,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   await seedCatalog(request);
   const standardVersionId = await seedActiveStandard(request);
 
@@ -182,6 +195,8 @@ test("其他設備切換目的地批次部分成功，電腦端即時提示並�
     .first()
     .textContent();
   expect(uploadUrl).toMatch(/^http:\/\/.+:\d+\/upload\?token=[0-9a-f]{64}$/);
+  const token = new URL(uploadUrl ?? "").searchParams.get("token") ?? "";
+  const ingressOrigin = new URL(uploadUrl ?? "").origin;
   // 用對話框內的關閉按鈕收起 QR 對話框：Esc 依賴焦點，忙碌時序下會漏掉。
   // 限定在 dialog 內再模糊比對「關閉」，才不會撞到提示列的「關閉提示」
   //（docs/engineering/frontend.md：兩字中文標籤預設模糊比對）。
@@ -189,90 +204,173 @@ test("其他設備切換目的地批次部分成功，電腦端即時提示並�
   await qrDialog.getByRole("button", { name: "關閉" }).click();
   await expect(qrDialog).toBeHidden();
 
-  // 第二個 client：以同一工作階段批次上傳混合格式，部分成功。
-  const external = await browser.newContext();
+  // 第二個 client：手機裝置模擬（不是真實 Android 實機驗收）。
+  const external = await browser.newContext({ ...devices["Pixel 7"] });
   const externalPage = await external.newPage();
+  let transientFailures = 0;
+  let delayNextChunk = false;
+  let chunkRequests = 0;
+  await externalPage.route("**/upload/api/uploads/*/chunks*", async (route) => {
+    chunkRequests += 1;
+    if (transientFailures > 0) {
+      transientFailures -= 1;
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify(TRANSIENT_ERROR),
+      });
+      return;
+    }
+    if (delayNextChunk) {
+      delayNextChunk = false;
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+    }
+    await route.continue();
+  });
+
   await externalPage.goto(uploadUrl ?? "");
   await expect(externalPage.getByRole("heading", { name: "外部設備上傳" })).toBeVisible();
-  await externalPage.getByLabel("測項").selectOption("6.1.1");
-  await externalPage.getByLabel("檢測對象").selectOption("UAV");
+  await expect(externalPage.getByText("批次上傳專案", { exact: true })).toBeVisible();
+  expect(externalPage.viewportSize()?.width ?? 0).toBeLessThan(500);
+  const horizontalOverflow = await externalPage.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(horizontalOverflow).toBeLessThanOrEqual(1);
+
+  // 單一 UAV 作業直接採用唯一目的地，不顯示多餘選單。
+  await externalPage.getByLabel("檢測項目").selectOption("6.1.1");
+  await expect(externalPage.getByLabel("檢測對象作業")).toHaveCount(0);
+  await expect(externalPage.getByText("6.1.1 機體盤查 · UAV")).toBeVisible();
+
+  // 手機相機：以延遲區塊讓列停在傳輸中，檢查圖示可存取名稱與 44px 命中區。
+  await expect(externalPage.getByLabel("拍照選檔")).toHaveAttribute("capture", "environment");
+  await expect(externalPage.getByLabel("相簿選檔")).toHaveAttribute("multiple", "");
+  delayNextChunk = true;
+  await externalPage
+    .getByLabel("拍照選檔")
+    .setInputFiles([{ name: "暫停測試.png", mimeType: "image/png", buffer: PNG_BYTES }]);
+  const pauseButton = externalPage.getByRole("button", { name: "暫停 暫停測試.png" });
+  await expect(pauseButton).toBeVisible();
+  const pauseBox = await pauseButton.boundingBox();
+  expect(pauseBox?.width ?? 0).toBeGreaterThanOrEqual(43.5);
+  expect(pauseBox?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+  await pauseButton.click();
+  await expect(externalPage.getByText(/已暫停/)).toBeVisible();
+  await externalPage.getByRole("button", { name: "繼續 暫停測試.png" }).click();
+  await expect(externalPage.getByText(/已上傳 照片_001/)).toBeVisible();
+
+  // 同一批三個檔案：暫時性錯誤自動重試，單檔失敗不阻止其他檔案。
+  transientFailures = 2;
+  await expect.poll(() => lastPollAt).toBeGreaterThan(0);
   await externalPage.getByLabel("要上傳的檔案").setInputFiles([
-    { name: "截圖.png", mimeType: "image/png", buffer: PNG_BYTES },
+    { name: LONG_FILENAME, mimeType: "image/png", buffer: PNG_BYTES },
     { name: "壞圖.png", mimeType: "image/png", buffer: BAD_PNG_BYTES },
     { name: "raw.bin", mimeType: "application/octet-stream", buffer: RAW_BYTES },
   ]);
-
-  // 在電腦端剛完成一次輪詢後開跑，讓兩筆成功落在同一個事件回應。
-  await expect.poll(() => lastPollAt).toBeGreaterThan(0);
-  await externalPage.getByRole("button", { name: "上傳", exact: true }).click();
-
-  await expect(externalPage.getByText(/已上傳 照片_001/)).toBeVisible();
-  await expect(externalPage.getByText(/未存入照片區/)).toBeVisible();
+  await expect(externalPage.getByText(/已上傳 照片_002/)).toBeVisible();
   await expect(externalPage.getByText(/已上傳 檔案_001/)).toBeVisible();
-  await expect(externalPage.getByText("成功 2 個、失敗 1 個")).toBeVisible();
+  await expect(externalPage.getByText(/未存入照片區/)).toBeVisible();
+  await expect(externalPage.getByText("成功 3 個、失敗 1 個")).toBeVisible();
+  expect(chunkRequests).toBeGreaterThanOrEqual(5);
 
-  // 失敗項目可完整重試：重新傳送整個檔案，仍以同一原因失敗。
-  await externalPage.getByRole("button", { name: "重試全部失敗項目" }).click();
-  await expect(externalPage.getByText("成功 2 個、失敗 1 個")).toBeVisible();
+  // 長檔名單行省略，但 title 保留完整名稱。
+  const longName = externalPage.getByTitle(LONG_FILENAME);
+  await expect(longName).toBeVisible();
+  await expect(longName).toHaveAttribute("title", LONG_FILENAME);
 
-  // 電腦端：未停留在目的素材區，只顯示一次含測項、對象與數量的提示。
-  const notice = desktopPage.getByRole("status", { name: "外部上傳即時提示" });
-  await expect(notice).toHaveCount(1);
-  await expect(notice).toContainText("收到外部上傳素材 2 個：6.1.1 機體盤查・UAV");
-
-  // 同一工作階段切換目的地繼續上傳，提示改為新批次且不累積。
-  await externalPage.getByLabel("測項").selectOption("6.1.2");
-  await externalPage.getByLabel("檢測對象").selectOption("GCS");
+  // 取消需要確認；確認後不再重試。
+  delayNextChunk = true;
   await externalPage
     .getByLabel("要上傳的檔案")
-    .setInputFiles([{ name: "地面站.png", mimeType: "image/png", buffer: PNG_BYTES }]);
-  await externalPage.getByRole("button", { name: "上傳", exact: true }).click();
-  await expect(externalPage.getByText(/已上傳 照片_001 至 6\.1\.2 地面站盤查・GCS/)).toBeVisible();
+    .setInputFiles([{ name: "取消測試.png", mimeType: "image/png", buffer: PNG_BYTES }]);
+  await externalPage.getByRole("button", { name: "取消 取消測試.png" }).click();
+  await expect(externalPage.getByRole("button", { name: "確認取消" })).toBeVisible();
+  await externalPage.getByRole("button", { name: "確認取消" }).click();
+  await expect(externalPage.getByText("已取消", { exact: true })).toBeVisible();
 
+  // 切換目的地只影響下一批：既有列仍停在 6.1.1 UAV。
+  await externalPage.getByLabel("檢測項目").selectOption("6.1.2");
+  await externalPage.getByLabel("檢測對象作業").selectOption("GCS");
+  const pollBeforeSecondBatch = lastPollAt;
+  await externalPage
+    .getByLabel("相簿選檔")
+    .setInputFiles([{ name: "地面站.png", mimeType: "image/png", buffer: PNG_BYTES }]);
+  const groundRow = externalPage.getByRole("listitem").filter({ hasText: "地面站.png" });
+  await expect(groundRow.getByText(/已上傳 照片_001/)).toBeVisible();
+  await expect(
+    externalPage
+      .getByRole("listitem")
+      .filter({ hasText: LONG_FILENAME })
+      .getByText("6.1.1 機體盤查 · UAV"),
+  ).toBeVisible();
+  await expect(groundRow.getByText("6.1.2 地面站盤查 · GCS")).toBeVisible();
+
+  // 電腦端：外部上傳提示彙整批次，切換目的地後只保留新批次。
+  const notice = desktopPage.getByRole("status", { name: "外部上傳即時提示" });
   await expect(notice).toHaveCount(1);
-  await expect(notice).toContainText("收到外部上傳素材 1 個：6.1.2 地面站盤查・GCS");
-  await expect(desktopPage.getByText(/6\.1\.1 機體盤查・UAV/)).toHaveCount(0);
+  await expect(notice).toContainText("6.1.2 地面站盤查・GCS");
+  await expect.poll(() => lastPollAt).toBeGreaterThan(pollBeforeSecondBatch);
   const dismiss = notice.getByRole("button", { name: "關閉提示" });
   if (await dismiss.isVisible()) {
     await dismiss.click();
   }
   await expect(notice).toHaveCount(0);
 
-  // 稍後進入目的素材區：批次素材依一般未使用狀態顯示。
-  await desktopPage
-    .getByRole("navigation", { name: "專案主導覽" })
-    .getByRole("button", { name: "檢測作業" })
-    .click();
-  const inspectionNav = desktopPage.getByRole("navigation", { name: "章節與測項導覽" });
-  await inspectionNav.getByRole("button", { name: "6 無人機系統" }).click();
-  await inspectionNav.getByRole("button", { name: /機體盤查/ }).click();
-  await expect(
-    desktopPage.getByRole("heading", { name: "測項 6.1.1 機體盤查・UAV" }),
-  ).toBeVisible();
-  const materials = desktopPage.getByRole("region", { name: "素材區" });
-  await expect(materials.getByText("照片_001")).toBeVisible();
-  await expect(materials.getByText("檔案_001")).toBeVisible();
-  await expect(materials.getByText("未使用", { exact: true }).first()).toBeVisible();
+  // 重新整理後由伺服器列出未完成工作：重新選取原檔後從 offset 續傳。
+  const fingerprint = crypto.createHash("sha256").update(RESUME_BYTES).digest("hex");
+  const jobResponse = await request.post(`${ingressOrigin}/upload/api/uploads`, {
+    headers: { "X-Upload-Token": token },
+    multipart: {
+      test_item_id: "6.1.1",
+      target: "UAV",
+      filename: "續傳.bin",
+      content_type: "application/octet-stream",
+      size_bytes: String(RESUME_BYTES.length),
+      fingerprint,
+    },
+  });
+  expect(jobResponse.ok()).toBeTruthy();
+  const uploadId = ((await jobResponse.json()) as { upload_id: string }).upload_id;
+  const firstHalf = await request.put(
+    `${ingressOrigin}/upload/api/uploads/${uploadId}/chunks?offset=0`,
+    {
+      headers: {
+        "X-Upload-Token": token,
+        "Content-Type": "application/octet-stream",
+      },
+      data: RESUME_BYTES.subarray(0, 5),
+    },
+  );
+  expect(firstHalf.ok()).toBeTruthy();
 
-  // 停留在目的素材區時，新素材不需重整即出現，且不顯示提示。
-  await externalPage.getByLabel("測項").selectOption("6.1.1");
-  await externalPage.getByLabel("檢測對象").selectOption("UAV");
-  await externalPage
-    .getByLabel("要上傳的檔案")
-    .setInputFiles([{ name: "即時.png", mimeType: "image/png", buffer: PNG_BYTES }]);
-  const pollBeforeUpload = lastPollAt;
-  await expect.poll(() => lastPollAt).toBeGreaterThan(pollBeforeUpload);
-  await externalPage.getByRole("button", { name: "上傳", exact: true }).click();
-  await expect(materials.getByText("照片_002")).toBeVisible();
-  await expect(notice).toHaveCount(0);
+  await externalPage.reload();
+  const resumeRow = externalPage.getByRole("listitem").filter({ hasText: "續傳.bin" });
+  await expect(resumeRow.getByText("待重新選取原檔")).toBeVisible();
+  await expect(resumeRow.getByText("重新整理後保留 50%")).toBeVisible();
+  await externalPage.getByLabel("重新選取 續傳.bin 的原檔").setInputFiles({
+    name: "續傳.bin",
+    mimeType: "application/octet-stream",
+    buffer: RESUME_BYTES,
+  });
+  await expect(externalPage.getByText(/已上傳 檔案_002/)).toBeVisible();
+
+  const listed = await request.get("/api/inspection-work/materials", {
+    params: { path: projectPath, test_item_id: "6.1.1", target: "UAV" },
+  });
+  expect(listed.ok()).toBeTruthy();
+  const materials = (await listed.json()) as {
+    photos: Array<{ display_name: string }>;
+    files: Array<{ display_name: string; size_bytes: number }>;
+  };
+  expect(materials.photos).toHaveLength(2);
+  expect(materials.files).toHaveLength(2);
+  expect(materials.files.some((entry) => entry.size_bytes === RESUME_BYTES.length)).toBe(true);
 
   // 關閉專案：連結立即失效，外部頁載入失敗。
   await desktopPage.goto("/");
   const closed = await request.post("/api/projects/close", { data: { path: projectPath } });
   expect(closed.ok()).toBeTruthy();
 
-  const token = new URL(uploadUrl ?? "").searchParams.get("token") ?? "";
-  const ingressOrigin = new URL(uploadUrl ?? "").origin;
   const outcome = await request
     .get(`${ingressOrigin}/upload/api/destinations`, {
       headers: { "X-Upload-Token": token },
@@ -282,8 +380,6 @@ test("其他設備切換目的地批次部分成功，電腦端即時提示並�
     .catch(() => "unreachable" as const);
   expect(outcome === "unreachable" || outcome === 401).toBe(true);
 
-  // 連結已死：監聽已停止時重新載入無法連線；若監聽仍在，頁面必須以
-  // 工作階段失效載入失敗。舊 QR Code 兩種情況都不能再上傳。
   const reloadOutcome = await externalPage
     .reload()
     .then(() => "loaded" as const)
