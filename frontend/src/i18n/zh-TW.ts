@@ -1040,7 +1040,7 @@ export const zhTW = {
         singleScenarioMismatch: "唯一情境到達的結果與作業判定不一致",
         imageContentInvalid:
           "檔案內容不是支援的圖片格式（JPEG、PNG、WebP、HEIC、HEIF），未存入照片區",
-        materialTooLarge: "素材檔案超過 40MB，請選擇較小的檔案",
+        materialTooLarge: "檔案超過單檔大小上限（照片 40 MB、一般檔案 2 GB），請選擇較小的檔案",
         materialDimensionsTooLarge: "素材圖片長邊超過 12000 像素，請先縮小圖片再上傳",
         materialDestinationInvalid: "上傳目的地無效，請重新選擇測項與檢測對象",
         materialDescriptionInvalid: "素材描述最多 100 個字元",
@@ -1505,6 +1505,8 @@ export const zhTW = {
         retryUpload: "重新上傳",
         presenceMissing: "檔案遺失",
         presenceMissingConfirmed: "已確認遺失",
+        derivedProcessing: "處理中",
+        derivedFailed: "預覽產生失敗",
         confirmMissing: "確認遺失",
         confirmMissingFailed: "確認遺失失敗",
         filterLabel: "照片篩選",

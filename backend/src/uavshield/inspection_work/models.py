@@ -653,6 +653,9 @@ class InspectionScenarioConnectionDeleteRequest(BaseModel):
     connection_id: str
 
 
+MaterialDerivedStatus = Literal["processing", "ready", "failed"]
+
+
 class InspectionMaterialRecord(BaseModel):
     """One material of the current test item and inspection target."""
 
@@ -669,6 +672,10 @@ class InspectionMaterialRecord(BaseModel):
     # Changes only when the stored file changes, so versioned content URLs stay
     # stable across reloads and unrelated edits. A missing file has no version.
     content_version: str | None = None
+    # Photos only: whether the browser-facing copies are still being generated
+    # ("processing"), usable ("ready"), or could not be built ("failed"). The
+    # original file is committed and readable in every case.
+    derived_status: MaterialDerivedStatus | None = None
 
 
 class InspectionMaterialListResponse(BaseModel):

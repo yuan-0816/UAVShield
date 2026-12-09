@@ -15,6 +15,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from derivative_wait import wait_for_derived_files
 from test_inspection_work_materials import JPEG_BYTES, prepare_project, upload
 
 PHOTOS_RELATIVE = Path("inspection-materials") / "6.1.1" / "UAV" / "photos"
@@ -106,7 +107,7 @@ def test_derived_thumbnail_is_not_picked_up_by_a_material_scan(tmp_path: Path) -
     assert created.status_code == 201, created.text
 
     derived = project / PHOTOS_RELATIVE / ".derived"
-    assert derived.is_dir()
+    wait_for_derived_files(derived)
     (derived / "外部寫入.png").write_bytes(encoded_image((40, 30), "PNG"))
 
     scanned = scan(client, project)
@@ -148,7 +149,9 @@ def test_missing_thumbnail_is_regenerated_and_corrupt_original_falls_back(
     created = upload(client, project, "照片.jpg", original, "image/jpeg")
     material_id = created.json()["material_id"]
 
-    shutil.rmtree(project / PHOTOS_RELATIVE / ".derived")
+    derived = project / PHOTOS_RELATIVE / ".derived"
+    wait_for_derived_files(derived)
+    shutil.rmtree(derived)
 
     regenerated = content(client, project, material_id, "thumb")
     assert regenerated.status_code == 200, regenerated.text

@@ -262,12 +262,13 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             "errors.inspectionWork.imageContentInvalid",
             field_path="file",
         )
-    except MaterialTooLargeError:
+    except MaterialTooLargeError as error:
         return error_response(
             413,
             "material_too_large",
             "errors.inspectionWork.materialTooLarge",
             field_path="file",
+            params={"kind": error.kind, "limit_bytes": str(error.limit_bytes)},
         )
     except MaterialDimensionsTooLargeError:
         return error_response(

@@ -23,7 +23,6 @@ FILES_DIR_NAME = "files"
 TRASH_DIR_NAME = "trash"
 CHUNK_SIZE = 1024 * 1024
 HEAD_BYTES = 64
-MAX_MATERIAL_BYTES = 40 * 1024 * 1024
 
 _SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _SUFFIX_PATTERN = re.compile(r"^\.[A-Za-z0-9]{1,10}$")
@@ -31,6 +30,15 @@ _SUFFIX_PATTERN = re.compile(r"^\.[A-Za-z0-9]{1,10}$")
 
 class MaterialWriteError(Exception):
     """The material file could not be staged, promoted, or removed."""
+
+
+class MaterialTooLargeError(Exception):
+    """One file exceeds the byte limit of the bucket it belongs to."""
+
+    def __init__(self, limit_bytes: int, kind: str) -> None:
+        super().__init__("material exceeds its single-file byte limit")
+        self.limit_bytes = limit_bytes
+        self.kind = kind
 
 
 class MaterialDestinationInvalidError(Exception):

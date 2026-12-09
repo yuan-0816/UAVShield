@@ -16,6 +16,7 @@ import threading
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 
 import pillow_heif
 from PIL import Image, ImageOps
@@ -49,6 +50,50 @@ _PREFETCH_POOL = ThreadPoolExecutor(
 )
 _PREFETCH_PENDING: set[tuple[str, str]] = set()
 _PREFETCH_LOCK = threading.Lock()
+
+# Derivative state reported next to a material. "processing" means the
+# original is committed but its browser-friendly copies are still missing;
+# "failed" means generation raised and must not be retried on every list open.
+PROCESSING = "processing"
+READY = "ready"
+FAILED = "failed"
+
+_DERIVATIVE_FAILURES: set[str] = set()
+_DERIVATIVE_FAILURES_LOCK = threading.Lock()
+
+
+def _derivative_key(original: Path) -> str:
+    return os.path.normcase(str(original))
+
+
+def _record_generation_failure(original: Path) -> None:
+    with _DERIVATIVE_FAILURES_LOCK:
+        _DERIVATIVE_FAILURES.add(_derivative_key(original))
+
+
+def _clear_generation_failure(original: Path) -> None:
+    with _DERIVATIVE_FAILURES_LOCK:
+        _DERIVATIVE_FAILURES.discard(_derivative_key(original))
+
+
+def generation_failed(original: Path) -> bool:
+    """Whether the last generation attempt for this original raised."""
+    with _DERIVATIVE_FAILURES_LOCK:
+        return _derivative_key(original) in _DERIVATIVE_FAILURES
+
+
+def derivatives_ready(original: Path) -> bool:
+    """Whether every browser-facing derivative of this photo already exists."""
+    if not _is_fresh(thumbnail_path(original), original):
+        return False
+    return not (is_heif(original) and not _is_fresh(display_path(original), original))
+
+
+def derivative_state(original: Path) -> Literal["processing", "ready", "failed"]:
+    """Processing, ready, or failed for one committed photo."""
+    if generation_failed(original):
+        return FAILED
+    return READY if derivatives_ready(original) else PROCESSING
 
 
 def content_version(path: Path) -> str | None:
@@ -217,17 +262,23 @@ def try_generate_thumbnail(original: Path) -> Path | None:
     already falls back to the original when the derived file is absent.
     """
     try:
-        return generate_thumbnail(original)
+        thumbnail = generate_thumbnail(original)
     except Exception:
+        _record_generation_failure(original)
         return None
+    _clear_generation_failure(original)
+    return thumbnail
 
 
 def try_generate_display_copy(original: Path) -> Path | None:
     """Generate a display copy without ever failing the caller."""
     try:
-        return generate_display_copy(original)
+        display = generate_display_copy(original)
     except Exception:
+        _record_generation_failure(original)
         return None
+    _clear_generation_failure(original)
+    return display
 
 
 def _derived_guard(kind: str, original: Path) -> threading.Lock:
@@ -264,41 +315,43 @@ def ensure_thumbnail(original: Path) -> Path | None:
         return try_generate_thumbnail(original)
 
 
-def prefetch_thumbnails(originals: Iterable[Path]) -> int:
-    """Generate missing thumbnails in the background with bounded concurrency.
+def prefetch_derivatives(originals: Iterable[Path]) -> int:
+    """Generate missing derivatives in the background with bounded concurrency.
 
-    Opening a project that predates thumbnails asks for every canvas preview at
-    once. Doing that work only when the content request arrives serializes the
-    first paint behind one decode at a time, so the material list starts the
-    work ahead of the browser and lets several decodes run in parallel. Each
-    file still goes through its own guard, so a content request that needs the
-    same thumbnail waits for the run already in flight instead of repeating it.
+    Opening a project that predates the thumbnail pipeline asks for every
+    canvas preview at once, so the material list starts the work ahead of the
+    browser instead of doing it while the commit or the list request waits.
+    A HEIC photo also gets its display copy here. Each file still goes through
+    its own guard, so a content request that needs the same thumbnail waits for
+    the run already in flight instead of repeating it. A failed run is not
+    retried on every list open; an explicit content request may retry it.
 
-    Returns how many files were newly scheduled. A fresh thumbnail is skipped.
+    Returns how many files were newly scheduled.
     """
     scheduled = 0
     for original in originals:
         if not original.is_file():
             continue
-        if _is_fresh(thumbnail_path(original), original):
+        if derivatives_ready(original) or generation_failed(original):
             continue
-        key = ("thumb", os.path.normcase(str(original)))
+        key = ("derived", os.path.normcase(str(original)))
         with _PREFETCH_LOCK:
             if key in _PREFETCH_PENDING:
                 continue
             _PREFETCH_PENDING.add(key)
-        _PREFETCH_POOL.submit(_prefetch_thumbnail, original, key)
+        _PREFETCH_POOL.submit(_prefetch_derivative, original, key)
         scheduled += 1
     return scheduled
 
 
-def _prefetch_thumbnail(original: Path, key: tuple[str, str]) -> None:
-    """One background thumbnail run; it never raises into the caller."""
+def _prefetch_derivative(original: Path, key: tuple[str, str]) -> None:
+    """One background run; it never raises into the caller."""
     try:
         ensure_thumbnail(original)
+        ensure_display_copy(original)
     except Exception:
-        # ensure_thumbnail already swallows expected failures; this is only a
-        # last line of defence so a pool worker is never lost to a surprise.
+        # ensure_* already swallow expected failures; this is only a last line
+        # of defence so a pool worker is never lost to a surprise.
         pass
     finally:
         with _PREFETCH_LOCK:

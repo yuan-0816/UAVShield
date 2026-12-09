@@ -17,6 +17,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from derivative_wait import wait_for_derived_files
 from test_inspection_work_material_thumbnail import encoded_image
 from test_inspection_work_materials import prepare_project, upload
 
@@ -153,6 +154,7 @@ def test_lazily_generated_thumbnails_stay_out_of_the_material_scan(tmp_path: Pat
     created = upload(client, project, "既有照片.jpg", encoded_image((1600, 900)), "image/jpeg")
     assert created.status_code == 201, created.text
     material_id = created.json()["material_id"]
+    wait_for_derived_files(derived_dir(project))
     shutil.rmtree(derived_dir(project))
 
     assert content(client, project, material_id, "thumb").status_code == 200
@@ -174,6 +176,7 @@ def test_existing_photo_gets_a_thumbnail_on_first_request(tmp_path: Path) -> Non
     material_id = created.json()["material_id"]
 
     # An existing project has originals but no rebuildable derivatives.
+    wait_for_derived_files(derived_dir(project))
     shutil.rmtree(derived_dir(project))
 
     response = content(client, project, material_id, "thumb")
@@ -193,6 +196,7 @@ def test_failed_lazy_generation_falls_back_and_can_be_retried(
     created = upload(client, project, "照片.jpg", original, "image/jpeg")
     assert created.status_code == 201, created.text
     material_id = created.json()["material_id"]
+    wait_for_derived_files(derived_dir(project))
     shutil.rmtree(derived_dir(project))
 
     def fail(_: Path) -> None:
@@ -218,6 +222,7 @@ def test_concurrent_thumbnail_requests_generate_only_once(tmp_path: Path, monkey
     created = upload(client, project, "併發照片.jpg", encoded_image((1600, 900)), "image/jpeg")
     assert created.status_code == 201, created.text
     material_id = created.json()["material_id"]
+    wait_for_derived_files(derived_dir(project))
     shutil.rmtree(derived_dir(project))
 
     real_generate = image_pipeline.generate_thumbnail

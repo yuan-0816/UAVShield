@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from derivative_wait import wait_for_derived_files
 from test_inspection_work_materials import prepare_project, upload
 
 PHOTOS_RELATIVE = Path("inspection-materials") / "6.1.1" / "UAV" / "photos"
@@ -152,6 +153,7 @@ def test_missing_display_copy_is_regenerated_on_the_next_request(tmp_path: Path)
     assert created.status_code == 201, created.text
     material_id = created.json()["material_id"]
 
+    wait_for_derived_files(project / PHOTOS_RELATIVE / ".derived", "*.display.jpg")
     shutil.rmtree(project / PHOTOS_RELATIVE / ".derived")
 
     regenerated = content(client, project, material_id)
@@ -177,9 +179,10 @@ def test_upload_rejects_a_file_over_40_megabytes_without_a_partial_file(
     assert stored_originals(project) == []
     assert pending_files(project) == []
 
-    from uavshield.inspection_work.material_storage import storage as storage_module
+    from uavshield.inspection_work.material_storage import classification as classification_module
 
-    assert storage_module.MAX_MATERIAL_BYTES == 40 * 1024 * 1024
+    assert classification_module.MAX_PHOTO_BYTES == 40 * 1024 * 1024
+    assert classification_module.MAX_FILE_BYTES == 2 * 1024 * 1024 * 1024
 
 
 def test_dimension_limit_is_checked_from_the_image_header_only(tmp_path: Path) -> None:
