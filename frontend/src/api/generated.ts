@@ -9209,6 +9209,7 @@ export interface operations {
                 path: string;
                 test_item_id: string;
                 target: "UAV" | "GCS" | "UAV_GCS";
+                include_inactive?: boolean;
             };
             header?: never;
             path?: never;

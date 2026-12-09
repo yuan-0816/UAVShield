@@ -508,4 +508,40 @@ describe("外部上傳頁", () => {
     expect(await screen.findByText("已上傳 檔案_001")).toBeInTheDocument();
     expect(chunkOffsets).toEqual(["2"]);
   });
+
+  it("模式切換前的工作保留固定目的地並清楚標示已停用", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") {
+        return jsonResponse({
+          project_name: "飛控系統資安驗證 A-17",
+          destinations: [{ test_item_id: "6.1.2", name: "地面站盤查", targets: ["UAV_GCS"] }],
+        });
+      }
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({
+          jobs: [
+            job({
+              upload_id: "upload-7",
+              test_item_id: "6.1.2",
+              target: "UAV",
+              original_filename: "切換前.bin",
+              size_bytes: 10,
+              confirmed_offset: 5,
+              status: "uploading",
+            }),
+          ],
+        });
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+
+    renderPage("/upload?token=abcd");
+
+    expect(await screen.findByText("待重新選取原檔")).toBeInTheDocument();
+    expect(screen.getByLabelText("6.1.2 地面站盤查 · UAV（已停用）")).toBeInTheDocument();
+    // The new batch only offers the destination the current mode enables.
+    await userEvent.setup().selectOptions(await screen.findByLabelText("檢測項目"), "6.1.2");
+    expect(screen.getByText("6.1.2 地面站盤查 · UAV＋GCS")).toBeInTheDocument();
+  });
 });

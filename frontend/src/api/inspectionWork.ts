@@ -394,8 +394,12 @@ export function fetchInspectionMaterials(
   path: string,
   testItemId: string,
   target: InspectionWorkTarget,
+  includeInactive = false,
 ): Promise<InspectionMaterialListResponse> {
   const params = new URLSearchParams({ path, test_item_id: testItemId, target });
+  if (includeInactive) {
+    params.set("include_inactive", "true");
+  }
   return apiRequest<InspectionMaterialListResponse>(
     `/api/inspection-work/materials?${params.toString()}`,
   );

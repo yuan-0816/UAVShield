@@ -94,7 +94,11 @@ function trashBody(items: Record<string, unknown>[]) {
   };
 }
 
-function renderMaterials(copyTargets: InspectionWorkTarget[] = [], locked = false) {
+function renderMaterials(
+  copyTargets: InspectionWorkTarget[] = [],
+  locked = false,
+  inactiveTargets: InspectionWorkTarget[] = [],
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -103,6 +107,7 @@ function renderMaterials(copyTargets: InspectionWorkTarget[] = [], locked = fals
         testItemId="6.1.1"
         target="UAV"
         copyTargets={copyTargets}
+        inactiveTargets={inactiveTargets}
         locked={locked}
       />
     </QueryClientProvider>,
@@ -1801,5 +1806,59 @@ describe("檢測對象素材區", () => {
     await user.click(screen.getByRole("button", { name: /^檔案室/ }));
     expect(await screen.findByText("拖入檔案")).toBeInTheDocument();
     expect(screen.queryByText("拖入照片")).toBeNull();
+  });
+
+  it("以停用標示列出停用作業素材，並可明確複製到目前作業", async () => {
+    const user = userEvent.setup();
+    const copyBodies: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/inspection-work/materials/copy")) {
+        copyBodies.push(String(init?.body ?? ""));
+        return jsonResponse(photoRecord({ material_id: "f".repeat(32), display_name: "照片_002" }));
+      }
+      if (url.includes("/api/inspection-work/materials/trash")) {
+        return jsonResponse(trashBody([]));
+      }
+      if (url.includes("/api/inspection-work/materials/scan")) {
+        return jsonResponse(listBody([], []));
+      }
+      if (url.includes("/api/inspection-work/materials?")) {
+        const params = new URL(url, "http://localhost").searchParams;
+        if (params.get("include_inactive") === "true") {
+          return jsonResponse({
+            ...listBody(
+              [
+                photoRecord({
+                  material_id: "c".repeat(32),
+                  display_name: "共同照片_001",
+                  original_filename: "共同.png",
+                }),
+              ],
+              [],
+            ),
+            target: "UAV_GCS",
+          });
+        }
+        return jsonResponse(listBody([], []));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    renderMaterials([], false, ["UAV_GCS"]);
+
+    const disabled = await screen.findByRole("region", { name: "已停用作業的素材" });
+    expect(within(disabled).getByText("UAV＋GCS（已停用）")).toBeInTheDocument();
+    expect(within(disabled).getByText("共同照片_001")).toBeInTheDocument();
+    // The disabled work is not presented as the current work.
+    expect(screen.queryByText("目前作業")).toBeNull();
+
+    await user.click(
+      within(disabled).getByRole("button", { name: "複製 共同照片_001 到目前作業" }),
+    );
+
+    await waitFor(() => expect(copyBodies).toHaveLength(1));
+    expect(copyBodies[0]).toContain('"source_target":"UAV_GCS"');
+    expect(copyBodies[0]).toContain('"destination_target":"UAV"');
+    expect(copyBodies[0]).toContain(`"material_id":"${"c".repeat(32)}"`);
   });
 });
