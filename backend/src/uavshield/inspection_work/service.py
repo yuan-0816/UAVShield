@@ -2986,15 +2986,26 @@ class InspectionWorkService:
         return self._apply_structure_change(request, change)
 
     def list_materials(
-        self, raw_path: str, test_item_id: str, target: WorkTarget
+        self,
+        raw_path: str,
+        test_item_id: str,
+        target: WorkTarget,
+        include_inactive: bool = False,
     ) -> InspectionMaterialListResponse:
+        """List one destination's materials.
+
+        `include_inactive` keeps a disabled work readable so the inspector can
+        recognise where a pre-switch upload landed and copy its materials to
+        the current work. The default stays the active-work contract.
+        """
         resolved = self._resolve(raw_path)
         with project_lock(resolved):
             document, standard = self._load(resolved)
             document, prepared = self._ensure_works(document, standard)
             if prepared:
                 self._persist(resolved, document)
-            self._locate(document, standard, test_item_id, target)
+            locate = self._locate_stored_work if include_inactive else self._locate
+            locate(document, standard, test_item_id, target)
             materials = self._target_materials(document, test_item_id, target)
             storage = MaterialStorage(resolved)
             response = InspectionMaterialListResponse(
@@ -3224,7 +3235,7 @@ class InspectionWorkService:
                     self._persist(resolved, document)
             except InspectionWorkWriteError as error:
                 raise MaterialWriteError from error
-            _, work = self._locate(document, standard, test_item_id, target)
+            _, work = self._locate_stored_work(document, standard, test_item_id, target)
             require_editable(work)
             if commit_gate is not None:
                 commit_gate()
@@ -3554,7 +3565,7 @@ class InspectionWorkService:
             document, prepared = self._ensure_works(document, standard)
             if prepared:
                 self._persist(resolved, document)
-            _, source_work = self._locate(
+            _, source_work = self._locate_stored_work(
                 document, standard, request.test_item_id, request.source_target
             )
             require_editable(source_work)
@@ -3990,6 +4001,30 @@ class InspectionWorkService:
         mode = entry.mode if entry is not None else None
         if target not in active_targets(item, mode):
             raise InspectionWorkInactiveError
+        work = entry.works.get(target) if entry is not None else None
+        if work is None:
+            raise InspectionWorkNotFoundError
+        return chapter_id, work
+
+    def _locate_stored_work(
+        self,
+        document: ProjectDocument,
+        standard: StandardDocument,
+        test_item_id: str,
+        target: WorkTarget,
+    ) -> tuple[str, InspectionWorkData]:
+        """Resolve a stored work whether or not its mode is enabled now.
+
+        A job that was queued before a mode switch still completes into its
+        original destination, and an explicit material copy may read a work
+        the current mode disabled. Reading or editing that work through the
+        regular work endpoints stays refused; only the stored record and its
+        materials are addressable here.
+        """
+        chapter_id, item = self._require_item(document, standard, test_item_id)
+        if target not in legal_work_targets(item):
+            raise InspectionWorkNotFoundError
+        entry = document.inspection_work.test_items.get(test_item_id)
         work = entry.works.get(target) if entry is not None else None
         if work is None:
             raise InspectionWorkNotFoundError

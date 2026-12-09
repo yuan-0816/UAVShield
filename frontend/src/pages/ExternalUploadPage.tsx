@@ -210,7 +210,15 @@ export function ExternalUploadPage() {
   }
 
   function destinationText(item: QueueItem): string {
-    return `${testItemLabel(item)} · ${targetLabel(item.target)}`;
+    return `${testItemLabel(item)} · ${targetLabel(item.target)}${destinationInactive(item) ? t("externalUpload.inactiveDestination") : ""}`;
+  }
+
+  /** A job restored after a mode switch keeps its fixed destination; when the
+   * current mode no longer enables it, the row says so instead of presenting
+   * the old work as if it were still offered for new batches. */
+  function destinationInactive(item: QueueItem): boolean {
+    const destination = destinations.find((entry) => entry.test_item_id === item.testItemId);
+    return destination === undefined || !destination.targets.some((value) => value === item.target);
   }
 
   function handleTestItemChange(value: string): void {

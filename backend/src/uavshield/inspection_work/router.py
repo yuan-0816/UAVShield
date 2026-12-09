@@ -574,9 +574,12 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         response_model=InspectionMaterialListResponse,
     )
     def list_materials(
-        path: str, test_item_id: str, target: WorkTarget
+        path: str,
+        test_item_id: str,
+        target: WorkTarget,
+        include_inactive: bool = False,
     ) -> InspectionMaterialListResponse | JSONResponse:
-        return _run(lambda: service.list_materials(path, test_item_id, target))
+        return _run(lambda: service.list_materials(path, test_item_id, target, include_inactive))
 
     @router.post(
         "/inspection-work/materials/scan",
