@@ -241,6 +241,31 @@ class UploadJobRegistry:
             job.status = FAILED
             job.updated_at = datetime.now()
 
+    def pause(self, job: UploadJob) -> UploadJob:
+        """Stop accepting new progress without discarding confirmed chunks."""
+        with job.lock:
+            self._require_live(job)
+            if job.status not in (PENDING, UPLOADING):
+                raise UploadJobStateError
+            job.status = PAUSED
+            job.updated_at = datetime.now()
+            return job
+
+    def resume(self, job: UploadJob) -> UploadJob:
+        """Return a paused job to the state its confirmed progress implies."""
+        with job.lock:
+            self._require_live(job)
+            if job.status != PAUSED:
+                raise UploadJobStateError
+            if job.confirmed_offset == job.size_bytes:
+                job.status = READY
+            elif job.confirmed_offset == 0:
+                job.status = PENDING
+            else:
+                job.status = UPLOADING
+            job.updated_at = datetime.now()
+            return job
+
     def cancel(self, job: UploadJob, reason: str | None = None) -> None:
         with job.lock:
             if job.status == COMPLETED:

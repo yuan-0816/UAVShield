@@ -90,6 +90,7 @@ import { ProjectInspectionWorkCopy } from "./ProjectInspectionWorkCopy";
 import { legalSources } from "./inspectionCopySources";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
+import { MaterialUploadsProvider } from "./MaterialUploadsProvider";
 import {
   InspectionWorkCanvas,
   type CanvasDeleteSelection,
@@ -494,7 +495,7 @@ export function ProjectInspectionWorkTab({
             target: targetLabel,
           });
 
-  return (
+  const workbench = (
     <WorkbenchHostsContext.Provider value={hosts}>
       <div className="inspection-workbench" data-layout={layoutMode}>
         {workOpen && selectedItem !== null && selection !== null && (
@@ -690,6 +691,12 @@ export function ProjectInspectionWorkTab({
         )}
       </div>
     </WorkbenchHostsContext.Provider>
+  );
+
+  return (
+    <MaterialUploadsProvider projectPath={projectPath} key={projectPath}>
+      {workbench}
+    </MaterialUploadsProvider>
   );
 }
 

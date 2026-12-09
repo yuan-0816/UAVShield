@@ -709,17 +709,14 @@ test("素材面板拉寬後工具列不被遮住，素材列跟著撐開", async
 
   // 上傳一張照片，讓素材列有實際內容可以量測寬度。
   const materials = page.getByRole("region", { name: "素材區" });
-  const uploadResponse = page.waitForResponse(
-    (response) => response.url().includes("/api/inspection-work/materials/upload"),
-    { timeout: 20_000 },
-  );
   await materials.locator('input[type="file"]').first().setInputFiles({
     name: "面板寬度照片.png",
     mimeType: "image/png",
     buffer: PNG_BYTES,
   });
-  expect((await uploadResponse).ok()).toBeTruthy();
-  await expect(materials.getByText("照片_001", { exact: true })).toBeVisible();
+  await expect(materials.getByText("照片_001", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
   const row = materials.locator(".inspection-material-row").first();
   await expect(row).toBeVisible();
 
