@@ -14,6 +14,7 @@ import contextlib
 import os
 import threading
 import uuid
+from collections.abc import Generator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -44,6 +45,10 @@ UNFINISHED_STATUSES = {PENDING, UPLOADING, READY, VERIFYING, PAUSED, FAILED}
 FINISHED_STATUSES = {COMPLETED, CANCELLED, FAILED}
 LISTED_STATUSES = UNFINISHED_STATUSES | {COMPLETED, CANCELLED}
 RESUMABLE_STATUSES = {PENDING, UPLOADING, PAUSED, FAILED}
+# These jobs still need the destination work to stay open: waiting,
+# transferring, paused (standby or offline), waiting for a reselected file,
+# fully transferred but not committed, and the final commit itself.
+BLOCKING_STATUSES = {PENDING, UPLOADING, READY, VERIFYING, PAUSED}
 
 LOCAL_SOURCE = "local"
 
@@ -81,6 +86,10 @@ class UploadJobStateError(Exception):
     """The job cannot perform this transition in its current state."""
 
 
+class UploadDestinationPausedError(Exception):
+    """The inspector paused new external uploads for this destination."""
+
+
 @dataclass
 class UploadJob:
     upload_id: str
@@ -113,6 +122,10 @@ class UploadJobRegistry:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._jobs: dict[str, UploadJob] = {}
+        # One gate serializes job creation with the completion check, so a
+        # destination cannot gain work between the check and the save.
+        self._gate = threading.Lock()
+        self._paused_destinations: set[tuple[str, str, WorkTarget]] = set()
 
     def create(
         self,
@@ -135,31 +148,100 @@ class UploadJobRegistry:
         limit = size_limit(kind)
         if size_bytes > limit:
             raise MaterialTooLargeError(limit, kind)
-        storage = MaterialStorage(Path(project_path))
-        storage.ensure_upload_job_dir()
-        upload_id = uuid.uuid4().hex
-        staged_path = storage.upload_job_path(upload_id)
-        try:
-            staged_path.touch()
-        except OSError as error:
-            raise MaterialWriteError from error
-        job = UploadJob(
-            upload_id=upload_id,
-            project_path=project_path,
-            project_id=project_id,
-            test_item_id=test_item_id,
-            target=target,
-            original_filename=Path(filename.replace("\\", "/")).name,
-            content_type=content_type,
-            size_bytes=size_bytes,
-            fingerprint=fingerprint,
-            chunk_size=CHUNK_SIZE_BYTES,
-            staged_path=staged_path,
-            source=source,
-        )
-        with self._lock:
-            self._jobs[upload_id] = job
+        # The pause check and the insert share the completion gate: a job is
+        # either visible to a completion check or refused before it exists.
+        with self._gate:
+            if (
+                source != LOCAL_SOURCE
+                and self._destination_key(project_path, test_item_id, target)
+                in self._paused_destinations
+            ):
+                raise UploadDestinationPausedError
+            storage = MaterialStorage(Path(project_path))
+            storage.ensure_upload_job_dir()
+            upload_id = uuid.uuid4().hex
+            staged_path = storage.upload_job_path(upload_id)
+            try:
+                staged_path.touch()
+            except OSError as error:
+                raise MaterialWriteError from error
+            job = UploadJob(
+                upload_id=upload_id,
+                project_path=project_path,
+                project_id=project_id,
+                test_item_id=test_item_id,
+                target=target,
+                original_filename=Path(filename.replace("\\", "/")).name,
+                content_type=content_type,
+                size_bytes=size_bytes,
+                fingerprint=fingerprint,
+                chunk_size=CHUNK_SIZE_BYTES,
+                staged_path=staged_path,
+                source=source,
+            )
+            with self._lock:
+                self._jobs[upload_id] = job
         return job
+
+    @staticmethod
+    def _destination_key(
+        project_path: str, test_item_id: str, target: WorkTarget
+    ) -> tuple[str, str, WorkTarget]:
+        return (project_path, test_item_id, target)
+
+    def blocking_jobs(
+        self, project_path: str, test_item_id: str, target: WorkTarget
+    ) -> list[UploadJob]:
+        """Unfinished jobs fixed to exactly this destination.
+
+        The caller reads this inside `completion_guard` when the answer must
+        stay true until the completion save lands.
+        """
+        with self._lock:
+            jobs = [
+                job
+                for job in self._jobs.values()
+                if job.project_path == project_path
+                and job.test_item_id == test_item_id
+                and job.target == target
+                and job.status in BLOCKING_STATUSES
+            ]
+        live: list[UploadJob] = []
+        for job in jobs:
+            try:
+                self._require_live(job)
+            except UploadJobExpiredError:
+                continue
+            if job.status in BLOCKING_STATUSES:
+                live.append(job)
+        return sorted(live, key=lambda job: job.created_at)
+
+    @contextlib.contextmanager
+    def completion_guard(
+        self, project_path: str, test_item_id: str, target: WorkTarget
+    ) -> Generator[list[UploadJob]]:
+        """Hold the gate from the blocking check until the caller saves."""
+        with self._gate:
+            yield self.blocking_jobs(project_path, test_item_id, target)
+
+    def set_receiving_paused(
+        self, project_path: str, test_item_id: str, target: WorkTarget, paused: bool
+    ) -> bool:
+        key = self._destination_key(project_path, test_item_id, target)
+        with self._gate:
+            if paused:
+                self._paused_destinations.add(key)
+            else:
+                self._paused_destinations.discard(key)
+        return paused
+
+    def paused_destinations(self, project_path: str) -> list[tuple[str, WorkTarget]]:
+        with self._gate:
+            return sorted(
+                (test_item_id, target)
+                for path, test_item_id, target in self._paused_destinations
+                if path == project_path
+            )
 
     def get(self, project_path: str, upload_id: str) -> UploadJob:
         with self._lock:
@@ -359,13 +441,17 @@ class UploadJobRegistry:
         return len(finished)
 
     def cancel_project(self, project_path: str) -> None:
-        """Forget every job of a project that is no longer open."""
-        with self._lock:
-            jobs = [
-                self._jobs.pop(upload_id)
-                for upload_id, job in list(self._jobs.items())
-                if job.project_path == project_path
-            ]
+        """Forget every job and pause flag of a project that is no longer open."""
+        with self._gate:
+            self._paused_destinations = {
+                key for key in self._paused_destinations if key[0] != project_path
+            }
+            with self._lock:
+                jobs = [
+                    self._jobs.pop(upload_id)
+                    for upload_id, job in list(self._jobs.items())
+                    if job.project_path == project_path
+                ]
         for job in jobs:
             self._discard(job)
 

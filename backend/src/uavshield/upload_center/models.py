@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from uavshield.inspection_work.models import WorkTarget
 
@@ -34,8 +34,24 @@ class ProjectUploadJobResponse(BaseModel):
     expires_at: datetime
 
 
+class ProjectUploadDestination(BaseModel):
+    """One work whose inspector paused new external uploads."""
+
+    test_item_id: str
+    target: WorkTarget
+
+
 class ProjectUploadJobsResponse(BaseModel):
     jobs: list[ProjectUploadJobResponse]
+    paused_destinations: list[ProjectUploadDestination] = Field(
+        default_factory=list[ProjectUploadDestination]
+    )
+
+
+class ProjectUploadReceivingResponse(BaseModel):
+    test_item_id: str
+    target: WorkTarget
+    paused: bool
 
 
 class ProjectUploadCancelRequest(BaseModel):

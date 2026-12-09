@@ -84,6 +84,7 @@ export type InspectionMaterialCopyRequest = components["schemas"]["InspectionMat
 export type MaterialUploadJob = components["schemas"]["UploadJobResponse"];
 export type MaterialUploadJobsResponse = components["schemas"]["UploadJobsResponse"];
 export type CompletionProblem = components["schemas"]["CompletionProblem"];
+export type BlockingUpload = components["schemas"]["BlockingUpload"];
 export type InspectionStatusCommandRequest =
   components["schemas"]["InspectionStatusCommandRequest"];
 
@@ -124,6 +125,17 @@ export class CompletionBlockedError extends Error {
   }
 }
 
+/** Completion found unfinished uploads fixed to this work (ticket 08). */
+export class UploadsPendingError extends Error {
+  readonly jobs: BlockingUpload[];
+
+  constructor(jobs: BlockingUpload[]) {
+    super("inspection_work_uploads_pending");
+    this.name = "UploadsPendingError";
+    this.jobs = jobs;
+  }
+}
+
 /** Explicit completion command (ticket 22); the backend re-validates saved data. */
 export async function completeInspectionWork(
   request: InspectionStatusCommandRequest,
@@ -133,10 +145,16 @@ export async function completeInspectionWork(
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
-  const payload = (await response.json()) as ApiError & { problems?: CompletionProblem[] };
+  const payload = (await response.json()) as ApiError & {
+    problems?: CompletionProblem[];
+    jobs?: BlockingUpload[];
+  };
   if (!response.ok) {
     if (payload.code === "inspection_work_incomplete") {
       throw new CompletionBlockedError(payload.problems ?? []);
+    }
+    if (payload.code === "inspection_work_uploads_pending") {
+      throw new UploadsPendingError(payload.jobs ?? []);
     }
     throw new ApiRequestError(payload);
   }

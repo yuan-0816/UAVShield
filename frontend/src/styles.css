@@ -3077,6 +3077,58 @@ button.inspection-material-row__thumb:focus-visible {
   overscroll-behavior: contain;
 }
 
+/* 票 08：完成檢測前的未完成上傳警告，內容固定在工具列浮層內。 */
+.inspection-upload-warning {
+  width: 340px;
+  max-width: min(340px, calc(100vw - 48px));
+  white-space: normal;
+}
+
+.inspection-upload-warning p {
+  margin: 0 0 8px;
+}
+
+.inspection-upload-warning__list {
+  max-height: 180px;
+  margin: 0 0 8px;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.inspection-upload-warning__list li {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 2px 0;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.inspection-upload-warning__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspection-upload-warning__status {
+  flex: 0 0 auto;
+  color: #57606a;
+  font-size: 12px;
+}
+
+.inspection-upload-warning__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.inspection-upload-warning__hint {
+  margin: 8px 0 0;
+  color: #57606a;
+  font-size: 12px;
+}
+
 /* 圖片編輯器與可點擊縮圖（ticket 18） */
 .inspection-figure__preview {
   display: block;

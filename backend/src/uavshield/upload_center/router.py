@@ -9,12 +9,14 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from uavshield.errors import ApiError
+from uavshield.inspection_work.models import WorkTarget
 from uavshield.projects.error_translation import PROJECT_ERROR_TYPES, project_error_response
 from uavshield.upload_center.models import (
     ProjectUploadCancelRequest,
     ProjectUploadClearResponse,
     ProjectUploadJobResponse,
     ProjectUploadJobsResponse,
+    ProjectUploadReceivingResponse,
 )
 from uavshield.upload_center.service import ProjectUploadCenterService
 from uavshield.upload_ingress.error_translation import (
@@ -51,13 +53,31 @@ def build_project_upload_center_router(service: ProjectUploadCenterService) -> A
     def list_upload_jobs(path: str) -> ProjectUploadJobsResponse | JSONResponse:
         return _run(lambda: service.list_jobs(path))
 
-    # A literal path must precede the ``{upload_id}`` routes below.
+    # Literal paths must precede the ``{upload_id}`` routes below.
     @router.post(
         f"{PROJECT_UPLOAD_JOBS_PATH}/clear-finished",
         response_model=ProjectUploadClearResponse,
     )
     def clear_finished(path: str) -> ProjectUploadClearResponse | JSONResponse:
         return _run(lambda: ProjectUploadClearResponse(cleared=service.clear_finished(path)))
+
+    @router.post(
+        f"{PROJECT_UPLOAD_JOBS_PATH}/receiving/pause",
+        response_model=ProjectUploadReceivingResponse,
+    )
+    def pause_receiving(
+        path: str, test_item_id: str, target: WorkTarget
+    ) -> ProjectUploadReceivingResponse | JSONResponse:
+        return _run(lambda: service.set_receiving(path, test_item_id, target, True))
+
+    @router.post(
+        f"{PROJECT_UPLOAD_JOBS_PATH}/receiving/resume",
+        response_model=ProjectUploadReceivingResponse,
+    )
+    def resume_receiving(
+        path: str, test_item_id: str, target: WorkTarget
+    ) -> ProjectUploadReceivingResponse | JSONResponse:
+        return _run(lambda: service.set_receiving(path, test_item_id, target, False))
 
     @router.post(
         f"{PROJECT_UPLOAD_JOBS_PATH}/{{upload_id}}/pause",

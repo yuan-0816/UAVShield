@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../i18n";
 import type { ProjectUploadJob } from "../api/uploadCenter";
 import { ProjectUploadCenter } from "./ProjectUploadCenter";
+import { requestOpenUploadCenter } from "./uploadCenterBus";
 
 const LONG_FILENAME =
   "2026-12-09_UAV_飛控系統機身序號與韌體版本確認照片_原始檔_不可壓縮_完整名稱.jpg";
@@ -17,6 +18,7 @@ const centerApi = vi.hoisted(() => ({
   resumeProjectUpload: vi.fn(),
   cancelProjectUpload: vi.fn(),
   clearFinishedProjectUploads: vi.fn(),
+  projectUploadJobsQueryKey: (path: string) => ["project-upload-jobs", path] as const,
 }));
 
 vi.mock("../api/uploadCenter", () => centerApi);
@@ -46,7 +48,7 @@ function job(overrides: Partial<ProjectUploadJob> = {}): ProjectUploadJob {
 }
 
 function respond(jobs: ProjectUploadJob[]): void {
-  centerApi.fetchProjectUploadJobs.mockResolvedValue({ jobs });
+  centerApi.fetchProjectUploadJobs.mockResolvedValue({ jobs, paused_destinations: [] });
 }
 
 function renderCenter() {
@@ -77,6 +79,17 @@ afterEach(() => {
 });
 
 describe("全域上傳中心", () => {
+  it("工具列的要求會直接開啟同一個上傳中心", async () => {
+    respond([job({ original_filename: "外部.bin", source: "device-one" })]);
+    renderCenter();
+    await waitFor(() => expect(centerApi.fetchProjectUploadJobs).toHaveBeenCalled());
+
+    requestOpenUploadCenter();
+
+    const center = await screen.findByRole("region", { name: "全域上傳中心" });
+    expect(within(center).getByText("外部.bin")).toBeInTheDocument();
+  });
+
   it("彙整本機與各外部裝置，標示來源、停用目的地與可查看的長檔名", async () => {
     respond([
       job({

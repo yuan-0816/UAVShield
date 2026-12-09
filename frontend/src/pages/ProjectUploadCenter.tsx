@@ -7,7 +7,7 @@ import {
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Badge, Button, Checkbox, Modal, Popover, Progress } from "antd";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -15,8 +15,10 @@ import {
   clearFinishedProjectUploads,
   fetchProjectUploadJobs,
   pauseProjectUpload,
+  projectUploadJobsQueryKey,
   resumeProjectUpload,
 } from "../api/uploadCenter";
+import { subscribeOpenUploadCenter } from "./uploadCenterBus";
 import { translateApiError } from "../api/messages";
 import { useMaterialUploadJobs, useMaterialUploads } from "./MaterialUploadsContext";
 import {
@@ -60,12 +62,16 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
   const [failure, setFailure] = useState<string | null>(null);
 
   const jobsQuery = useQuery({
-    queryKey: ["project-upload-jobs", projectPath],
+    queryKey: projectUploadJobsQueryKey(projectPath),
     queryFn: () => fetchProjectUploadJobs(projectPath),
     retry: false,
     refetchInterval: open ? POLL_MS_OPEN : POLL_MS_CLOSED,
     refetchIntervalInBackground: true,
   });
+
+  // The completion toolbar asks for the same centre instead of duplicating
+  // its list or its actions.
+  useEffect(() => subscribeOpenUploadCenter(() => setOpen(true)), []);
 
   const backendJobs = useMemo(() => jobsQuery.data?.jobs ?? [], [jobsQuery.data]);
   const rows = useMemo(
@@ -78,7 +84,7 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
   const finishedCount = rows.filter((row) => isFinishedPhase(row.phase)).length;
 
   function refresh(): void {
-    void queryClient.invalidateQueries({ queryKey: ["project-upload-jobs", projectPath] });
+    void queryClient.invalidateQueries({ queryKey: projectUploadJobsQueryKey(projectPath) });
   }
 
   async function command(row: UploadCenterRow, action: Action): Promise<void> {

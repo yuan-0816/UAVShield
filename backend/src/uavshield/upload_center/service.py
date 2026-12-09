@@ -14,8 +14,10 @@ from uavshield.inspection_work.models import WorkTarget
 from uavshield.inspection_work.service import InspectionWorkService
 from uavshield.projects.service import ProjectPathInvalidError, resolve_project_path
 from uavshield.upload_center.models import (
+    ProjectUploadDestination,
     ProjectUploadJobResponse,
     ProjectUploadJobsResponse,
+    ProjectUploadReceivingResponse,
 )
 from uavshield.upload_ingress.jobs import UploadJob, UploadJobRegistry
 
@@ -34,7 +36,31 @@ class ProjectUploadCenterService:
             jobs=[
                 self._row(job, project_path, destinations)
                 for job in self._jobs.list_for_project(project_path)
-            ]
+            ],
+            paused_destinations=[
+                ProjectUploadDestination(test_item_id=test_item_id, target=target)
+                for test_item_id, target in self._jobs.paused_destinations(project_path)
+            ],
+        )
+
+    def set_receiving(
+        self,
+        raw_path: str,
+        test_item_id: str,
+        target: WorkTarget,
+        paused: bool,
+    ) -> ProjectUploadReceivingResponse:
+        """Pause or resume new external jobs fixed to one active work."""
+        project_path = self._project_path(raw_path)
+        if paused:
+            # A paused destination must still be a work the inspector can
+            # open; resuming stays possible after a mode switch disabled it.
+            self._inspection.require_active_work(project_path, test_item_id, target)
+        self._jobs.set_receiving_paused(project_path, test_item_id, target, paused)
+        return ProjectUploadReceivingResponse(
+            test_item_id=test_item_id,
+            target=target,
+            paused=paused,
         )
 
     def pause(self, raw_path: str, upload_id: str) -> ProjectUploadJobResponse:
