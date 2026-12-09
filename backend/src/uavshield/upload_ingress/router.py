@@ -148,6 +148,7 @@ def build_upload_ingress_router(service: UploadIngressService) -> APIRouter:
         content_type: Annotated[str, Form()] = "",
         size_bytes: Annotated[int, Form()] = 0,
         fingerprint: Annotated[str, Form()] = "",
+        device_id: Annotated[str, Form()] = "",
         token: Annotated[str | None, Header(alias=TOKEN_HEADER_NAME)] = None,
     ) -> UploadJobResponse | JSONResponse:
         try:
@@ -160,6 +161,7 @@ def build_upload_ingress_router(service: UploadIngressService) -> APIRouter:
                     content_type,
                     size_bytes,
                     fingerprint,
+                    device_id=device_id,
                 )
             )
         except InvalidUploadSessionError:

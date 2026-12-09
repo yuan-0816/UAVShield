@@ -366,6 +366,46 @@ describe("外部上傳頁", () => {
     expect(chunkCalls).toBe(1);
   });
 
+  it("檢測人員取消的原因顯示為明確文字，且建立工作時帶暫時裝置編號", async () => {
+    const createBodies: FormData[] = [];
+    let chunkCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({ jobs: [] });
+      }
+      if (url === "/upload/api/uploads" && init?.method === "POST") {
+        createBodies.push(init.body as FormData);
+        return jsonResponse(job());
+      }
+      if (url.startsWith("/upload/api/uploads/upload-1/chunks")) {
+        chunkCalls += 1;
+        return errorResponse(409, {
+          code: "upload_job_state",
+          message_key: "errors.uploadIngress.jobState",
+          field_path: null,
+          params: {},
+          issues: [],
+        });
+      }
+      if (url === "/upload/api/uploads/upload-1") {
+        return jsonResponse(job({ status: "cancelled", cancel_reason: "inspector_cancelled" }));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+
+    renderPage("/upload?token=abcd");
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
+    await user.upload(screen.getByLabelText("要上傳的檔案"), SHORT_PNG);
+
+    expect(await screen.findByText("由檢測人員取消")).toBeInTheDocument();
+    expect(chunkCalls).toBe(1);
+    expect(createBodies).toHaveLength(1);
+    expect(String(createBodies[0]?.get("device_id"))).toMatch(/^device-/);
+  });
+
   it("暫時性區塊錯誤自動重試，且單檔失敗不阻止其他檔案", async () => {
     const attempts = new Map<string, number>();
     let created = 0;

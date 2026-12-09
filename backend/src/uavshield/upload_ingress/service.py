@@ -7,6 +7,7 @@ material storage.
 
 from __future__ import annotations
 
+import re
 from typing import BinaryIO
 
 from uavshield.inspection_work.models import InspectionMaterialRecord, WorkTarget
@@ -16,7 +17,7 @@ from uavshield.inspection_work.service import (
     InspectionWorkService,
 )
 from uavshield.upload_ingress.events import MaterialUploadedEvent, UploadEventInbox
-from uavshield.upload_ingress.jobs import UploadJob, UploadJobRegistry
+from uavshield.upload_ingress.jobs import LOCAL_SOURCE, UploadJob, UploadJobRegistry
 from uavshield.upload_ingress.models import (
     UploadDestination,
     UploadDestinationsResponse,
@@ -27,6 +28,20 @@ from uavshield.upload_ingress.sessions import UploadSession, UploadSessionRegist
 
 class InvalidUploadSessionError(Exception):
     """The presented token does not match the active upload session."""
+
+
+# Device ids are chosen by the external page and only label a source in the
+# upload centre; they are never accounts or identities, so a malformed value
+# simply falls back to the upload session.
+DEVICE_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def upload_source(session: UploadSession, device_id: str | None) -> str:
+    """Source label of one device inside the active upload session."""
+    candidate = (device_id or "").strip()
+    if candidate == LOCAL_SOURCE or DEVICE_ID_PATTERN.fullmatch(candidate) is None:
+        return session.session_id
+    return candidate
 
 
 class UploadIngressService:
@@ -129,6 +144,7 @@ class UploadIngressService:
         content_type: str,
         size_bytes: int,
         fingerprint: str,
+        device_id: str | None = None,
     ) -> UploadJobResponse:
         """Create one resumable job with its destination fixed for its lifetime."""
         session = self.require_session(token)
@@ -142,7 +158,7 @@ class UploadIngressService:
             content_type,
             size_bytes,
             fingerprint,
-            source=session.session_id,
+            source=upload_source(session, device_id),
         )
         return self._job_response(job)
 
@@ -190,7 +206,7 @@ class UploadIngressService:
         except Exception:
             self._jobs.restore_ready(job)
             raise
-        self._jobs.mark_completed(job)
+        self._jobs.mark_completed(job, record.material_id, record.kind)
         self._events.publish(
             MaterialUploadedEvent(
                 project_path=session.project_path,

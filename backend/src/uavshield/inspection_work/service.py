@@ -3047,6 +3047,32 @@ class InspectionWorkService:
         self._prefetch_derivatives(resolved, materials.photos)
         return response
 
+    def material_derived_status(
+        self, raw_path: str, test_item_id: str, target: WorkTarget, material_id: str
+    ) -> str | None:
+        """Derivative state of one committed photo, for the upload centre.
+
+        A completed row only needs a label, so this reads the project without
+        the write lock and answers None whenever the record, the file, or the
+        destination cannot be resolved; the centre still shows the job.
+        """
+        try:
+            resolved = self._resolve(raw_path)
+            document, standard = self._load_for_content(resolved)
+            self._locate_stored_work(document, standard, test_item_id, target)
+            record = self._target_materials(document, test_item_id, target).photos.get(material_id)
+            if record is None:
+                return None
+            return stored_derived_status(MaterialStorage(resolved), record, "photo")
+        except (
+            ProjectPathInvalidError,
+            ProjectStandardMissingError,
+            ProjectStandardCorruptError,
+            InspectionWorkNotFoundError,
+            OSError,
+        ):
+            return None
+
     def scan_materials(
         self, raw_path: str, test_item_id: str, target: WorkTarget
     ) -> InspectionMaterialListResponse:

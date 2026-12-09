@@ -84,7 +84,7 @@ class MaterialUploadService:
         except Exception:
             self._jobs.restore_ready(job)
             raise
-        self._jobs.mark_completed(job)
+        self._jobs.mark_completed(job, record.material_id, record.kind)
         return record
 
     def cancel_job(self, raw_path: str, upload_id: str) -> UploadJobResponse:
