@@ -2,6 +2,12 @@
 使用繁體中文與使用者溝通
 禁止在前端、程式碼、使用者的回覆當中使用表情符號
 
+## 代理分工
+
+- OpenCode 負責產品程式碼與測試實作。需要建立或清理開發 worktree 時，必須使用 `scripts/worktree.ps1`；操作細節見 `docs/engineering/testing.md`。
+- Codex 僅負責分析、檢查、規劃，以及使用者明確要求的文件修改；不執行產品程式碼或測試實作，也不建立或清理開發 worktree。
+- 其他代理若未被使用者明確指定為實作代理，依 Codex 的工作範圍處理。
+
 ## 工程知識
 
 工程慣例的索引與 retro 結果分類方式位於 `docs/engineering/README.md`。
@@ -12,8 +18,6 @@
 - 修改檢測作業頁、右側面板、檢測作業問題、素材列或面板寬度時，讀取 `docs/engineering/inspection-workspace.md`。
 - 修改後端驗證、E2E、OOXML 測試夾具，或執行本機測試驗收時，讀取 `docs/engineering/testing.md`。
 - 完成 retro 並整理結果時，讀取 `docs/engineering/README.md` 的「Retro 結果整理」。
-
-建立或清理開發 worktree 時，使用 `scripts/worktree.ps1`；操作細節見 `docs/engineering/testing.md`。
 
 只讀取目前工作涉及的文件。工作跨越多個範圍時，再組合讀取對應文件。
 
