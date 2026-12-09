@@ -314,18 +314,3 @@ export function locateTargets(structure: WorkStructure, problem: ProblemLike): L
   }
   return { nodes: [...elementIds], edges: [] };
 }
-
-/** Completion gate reused by ticket 22: flow problems block completion and
-  expand the problem list; the backend re-validates saved data on its own.
-  The parameter stays structural so the completion command can feed the
-  flow-typed subset of its own problem list through the same gate. */
-export function guardCompletionByFlowProblems(
-  problems: ReadonlyArray<ProblemLike>,
-  expandProblemList: () => void,
-): boolean {
-  if (problems.length > 0) {
-    expandProblemList();
-    return true;
-  }
-  return false;
-}

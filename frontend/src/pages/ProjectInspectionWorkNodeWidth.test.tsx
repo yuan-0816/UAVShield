@@ -104,9 +104,10 @@ function canvasElement(
       commandsBlocked={false}
       focusScenarioId={null}
       flowProblems={[]}
-      flowProblemsExpanded={false}
-      onToggleFlowProblems={noop}
-      onLocateFlowProblem={noop}
+      workProblems={[]}
+      workProblemsExpanded={false}
+      onToggleWorkProblems={noop}
+      onLocateWorkProblem={noop}
       locateRequest={null}
       commonFields={[]}
       commonFieldValues={{}}

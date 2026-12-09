@@ -120,12 +120,13 @@ type MockOptions = {
 function mockSidePanelApi(options: MockOptions = {}) {
   const servers: Record<string, Record<string, unknown>> = {
     UAV: workBody("UAV"),
-    // The GCS work carries its own tool state and judgment so the switch can
-    // prove the whole right column follows the selected target.
+    // The GCS work carries its own tool state, judgment and field value so the
+    // switch can prove the whole right column follows the selected target.
     GCS: workBody("GCS", {
       tools_state: "na",
       not_applicable: true,
       condition_values: { "0": true },
+      common_field_values: { "field-shared": "GCS 值" },
     }),
   };
   let resolveWork: (() => void) | null = null;
@@ -153,7 +154,22 @@ function mockSidePanelApi(options: MockOptions = {}) {
       });
     }
     if (url.includes("/api/inspection-work/fields")) {
-      return jsonResponse({ common_fields: [] });
+      const target = requestTarget(url, init);
+      return jsonResponse({
+        project_id: "project-1",
+        test_item_id: "6.1.1",
+        target,
+        revision: 0,
+        common_fields: [
+          {
+            field_id: "field-shared",
+            name: "共用欄位",
+            value: "",
+            references: [],
+          },
+        ],
+        scenario_fields: [],
+      });
     }
     if (method === "PUT") {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
@@ -252,14 +268,21 @@ describe("右側素材與作業面板", () => {
     await openWork(user);
 
     const aside = await screen.findByRole("complementary", { name: "素材與作業面板" });
+    const tabs = within(within(aside).getByRole("tablist", { name: "面板頁籤" })).getAllByRole(
+      "tab",
+    );
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["素材", "其他", "欄位"]);
     const materialsTab = within(aside).getByRole("tab", { name: "素材" });
     const otherTab = within(aside).getByRole("tab", { name: "其他" });
+    const fieldsTab = within(aside).getByRole("tab", { name: "欄位" });
     expect(materialsTab).toHaveAttribute("aria-selected", "true");
     expect(otherTab).toHaveAttribute("aria-selected", "false");
+    expect(fieldsTab).toHaveAttribute("aria-selected", "false");
 
     expect(await within(aside).findByRole("region", { name: "素材區" })).toBeInTheDocument();
     // 其他頁籤的內容在素材頁籤開啟時不在無障礙樹上，兩頁不會同時擠在面板裡。
     expect(within(aside).queryByRole("tabpanel", { name: "其他" })).toBeNull();
+    expect(within(aside).queryByRole("tabpanel", { name: "欄位" })).toBeNull();
     expect(within(aside).queryByRole("region", { name: "本作業使用工具" })).toBeNull();
 
     // 畫布主欄不再容納工具、判定、備註與期間區塊，素材區也不在畫布下方。
@@ -283,14 +306,14 @@ describe("右側素材與作業面板", () => {
     expect(within(judgment).getByRole("checkbox", { name: "條件一" })).toBeInTheDocument();
     expect(follows(judgment, tools)).toBe(true);
 
-    // 流程問題已移到工具列浮層：右欄不再有這個區塊，兩顆頁籤都看不到它。
-    expect(within(aside).queryByRole("region", { name: "流程問題" })).toBeNull();
-    expect(within(aside).queryByRole("heading", { name: "流程問題" })).toBeNull();
-    const countButton = screen.getByRole("button", { name: "流程問題 0" });
+    // 作業問題已移到工具列浮層：右欄不再有這個區塊，兩顆頁籤都看不到它。
+    expect(within(aside).queryByRole("region", { name: "檢測作業問題" })).toBeNull();
+    expect(within(aside).queryByRole("heading", { name: "檢測作業問題" })).toBeNull();
+    const countButton = screen.getByRole("button", { name: "作業問題 0" });
     await user.click(countButton);
-    const flow = await screen.findByRole("dialog", { name: "流程問題" });
+    const flow = await screen.findByRole("dialog", { name: "檢測作業問題" });
     expect(aside.contains(flow)).toBe(false);
-    expect(within(flow).getByText("目前沒有流程問題")).toBeInTheDocument();
+    expect(within(flow).getByText("目前沒有檢測作業問題")).toBeInTheDocument();
   });
 
   it("一般版不出現面板寬度把手，寬版才出現並可拖曳記憶寬度", async () => {
@@ -354,6 +377,12 @@ describe("右側素材與作業面板", () => {
     expect(layout.style.getPropertyValue("--material-panel-width").trim()).toBe("340px");
     expect(window.localStorage.getItem("uavshield.material-panel-width")).toBe("340");
 
+    // 三顆頁籤共用同一個面板寬度：切換頁籤不會套用其他寬度或重置。
+    for (const name of ["其他", "欄位", "素材"]) {
+      await user.click(within(aside).getByRole("tab", { name }));
+      expect(layout.style.getPropertyValue("--material-panel-width").trim()).toBe("340px");
+    }
+
     fireEvent.pointerDown(handle, { clientX: 1200 });
     fireEvent.pointerMove(window, { clientX: 2000 });
     fireEvent.pointerUp(window, { clientX: 2000 });
@@ -406,6 +435,31 @@ describe("右側素材與作業面板", () => {
     const gcsJudgment = await within(aside).findByRole("region", { name: "本作業判定" });
     expect(within(gcsJudgment).getByRole("checkbox", { name: "本作業不適用" })).toBeChecked();
     expect(within(gcsJudgment).getByRole("checkbox", { name: "條件一" })).toBeChecked();
+  });
+
+  it("切換檢測對象後保留欄位頁籤並換成新作業的欄位資料", async () => {
+    mockSidePanelApi();
+    const user = userEvent.setup();
+    renderTab();
+    await openWork(user);
+
+    const aside = await screen.findByRole("complementary", { name: "素材與作業面板" });
+    const fieldsTab = within(aside).getByRole("tab", { name: "欄位" });
+    await user.click(fieldsTab);
+    expect(within(aside).getByRole("tabpanel", { name: "欄位" })).toBeInTheDocument();
+    const shared = await within(aside).findByLabelText("欄位值：共用欄位");
+    // UAV has no stored value; the GCS work stores its own.
+    expect(shared).toHaveValue("");
+
+    const gcsRadio = screen.getByRole("radio", { name: "GCS" });
+    await user.click(gcsRadio.closest("label") ?? gcsRadio);
+
+    await screen.findByRole("heading", { name: "測項 6.1.1 機體盤查・GCS" });
+    expect(within(aside).getByRole("tab", { name: "欄位" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await within(aside).findByLabelText("欄位值：共用欄位")).toHaveValue("GCS 值");
   });
 
   it("選定測項後右欄在作業載入期間顯示載入狀態，載入完成換成面板", async () => {

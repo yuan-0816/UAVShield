@@ -41,6 +41,7 @@ import { useTranslation } from "react-i18next";
 import type {
   InspectionCanvasNode,
   InspectionFieldDefinition,
+  InspectionFieldsResponse,
   InspectionFigureGroup,
   InspectionResultType,
 } from "../api/inspectionWork";
@@ -109,6 +110,7 @@ import {
 import { NodeFigures } from "./InspectionNodeFigures";
 import { StepTextEditor, type StepTextFieldContext } from "./StepTextEditor";
 import { locateTargets, type FlowProblem, type ProblemLike } from "./inspectionFlowProblems";
+import type { InspectionWorkProblem } from "./inspectionWorkProblems";
 import { InspectionCanvasToolbar, type ToolbarScenarioOption } from "./InspectionCanvasToolbar";
 import type { AutoLayoutScope } from "./inspectionCanvasAutoLayout";
 
@@ -394,7 +396,7 @@ function sameEdgeRender(previous: Edge, next: Edge): boolean {
 }
 
 /** One locate click on a problem list item; `token` retriggers equal problems. */
-export type FlowProblemLocateRequest = {
+export type WorkProblemLocateRequest = {
   problem: ProblemLike;
   token: number;
 };
@@ -1354,11 +1356,15 @@ export type InspectionWorkCanvasProps = {
   focusScenarioId: string | null;
   /** Live flow problems of the current structure (ticket 08). */
   flowProblems: FlowProblem[];
-  flowProblemsExpanded: boolean;
-  onToggleFlowProblems: () => void;
-  /** Locate one flow problem from the toolbar popover (ticket 05). */
-  onLocateFlowProblem: (problem: FlowProblem) => void;
-  locateRequest: FlowProblemLocateRequest | null;
+  /** Every live flow problem plus the last completion gaps (ticket 02). */
+  workProblems: InspectionWorkProblem[];
+  /** Field definitions decide whether a field problem still has a target. */
+  fields?: InspectionFieldsResponse;
+  workProblemsExpanded: boolean;
+  onToggleWorkProblems: () => void;
+  /** Locate one problem; false means nothing could be found and opened. */
+  onLocateWorkProblem: (problem: InspectionWorkProblem) => boolean;
+  locateRequest: WorkProblemLocateRequest | null;
   /** Test-item common field definitions in creation order. */
   commonFields: InspectionFieldDefinition[];
   /** Local (possibly unsaved) common field values of this work. */
@@ -1442,9 +1448,11 @@ function CanvasFlow({
   commandsBlocked,
   focusScenarioId,
   flowProblems,
-  flowProblemsExpanded,
-  onToggleFlowProblems,
-  onLocateFlowProblem,
+  workProblems,
+  fields,
+  workProblemsExpanded,
+  onToggleWorkProblems,
+  onLocateWorkProblem,
   locateRequest,
   commonFields,
   commonFieldValues,
@@ -3021,11 +3029,12 @@ function CanvasFlow({
         }}
         onAddScenario={onAddScenario}
         onOpenRemoved={() => setRemovedOpen(true)}
-        flowProblems={flowProblems}
+        workProblems={workProblems}
         structure={structure}
-        flowProblemsExpanded={flowProblemsExpanded}
-        onToggleFlowProblems={onToggleFlowProblems}
-        onLocateFlowProblem={onLocateFlowProblem}
+        fields={fields}
+        workProblemsExpanded={workProblemsExpanded}
+        onToggleWorkProblems={onToggleWorkProblems}
+        onLocateWorkProblem={onLocateWorkProblem}
         onCompleteInspection={onCompleteInspection}
         completionBlocked={completionBlocked}
         locked={locked}

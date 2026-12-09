@@ -11,7 +11,15 @@ import {
   Tag,
   type MenuProps,
 } from "antd";
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -55,6 +63,7 @@ import {
   CompletionBlockedError,
   type CompletionProblem,
   type InspectionCanvasNode,
+  type InspectionFieldsResponse,
   type InspectionFigureGroup,
   type InspectionFigureUsage,
   type InspectionMode,
@@ -81,12 +90,11 @@ import { ProjectInspectionWorkCopy } from "./ProjectInspectionWorkCopy";
 import { legalSources } from "./inspectionCopySources";
 import { ProjectInspectionWorkFields } from "./ProjectInspectionWorkFields";
 import { ProjectInspectionWorkMaterials } from "./ProjectInspectionWorkMaterials";
-import { InspectionCompletionProblemList } from "./InspectionCompletionProblemList";
 import {
   InspectionWorkCanvas,
   type CanvasDeleteSelection,
   type CanvasNodeMove,
-  type FlowProblemLocateRequest,
+  type WorkProblemLocateRequest,
 } from "./InspectionWorkCanvas";
 import {
   applyLayoutPositions,
@@ -116,16 +124,16 @@ import {
   type CanvasSize,
   type WorkStructure,
 } from "./inspectionCanvasLayout";
+import { collectFlowProblems } from "./inspectionFlowProblems";
 import {
-  collectFlowProblems,
-  guardCompletionByFlowProblems,
-  type FlowProblem,
-} from "./inspectionFlowProblems";
-import {
-  completionListProblems,
-  completionProblemsIn,
-  isFlowCompletionProblem,
-} from "./inspectionCompletion";
+  composeInspectionWorkProblems,
+  fieldNavigationScope,
+  hasCanvasTarget,
+  workProblemTarget,
+  type FieldNavigationScope,
+  type InspectionWorkProblem,
+  type WorkProblemTarget,
+} from "./inspectionWorkProblems";
 import type { NormalizedConnection } from "./inspectionConnections";
 import type { FieldValueScope } from "./inspectionFieldTokens";
 import { draftInputProps, useNodeTextDraft } from "./inspectionTextDraft";
@@ -150,8 +158,8 @@ function stripLeadingTestId(testItemId: string, name: string): string {
 
 type Selection = { testItemId: string; target: InspectionWorkTarget };
 
-/** 右欄頁籤：素材或工具／判定／備註／期間。 */
-type SideTab = "materials" | "other";
+/** 右欄頁籤：素材、工具／判定／備註／期間，以及欄位管理。 */
+type SideTab = "materials" | "other" | "fields";
 
 type PeriodMode = "inherit" | "custom";
 
@@ -179,6 +187,21 @@ const MODE_OPTIONS: { value: InspectionMode; label: string }[] = [
   { value: "separate", label: "inspectionWork.mode.separate" },
   { value: "joint", label: "inspectionWork.mode.joint" },
 ];
+
+/** 右欄頁籤在視覺與鍵盤順序上都固定為素材、其他、欄位。 */
+const SIDE_TABS: { id: SideTab; labelKey: string }[] = [
+  { id: "materials", labelKey: "inspectionWork.sidePanelTabMaterials" },
+  { id: "other", labelKey: "inspectionWork.sidePanelTabOther" },
+  { id: "fields", labelKey: "inspectionWork.sidePanelTabFields" },
+];
+
+function sideTabId(tab: SideTab): string {
+  return `inspection-side-tab-${tab}`;
+}
+
+function sideTabPanelId(tab: SideTab): string {
+  return `inspection-side-panel-${tab}`;
+}
 
 function ModeSwitcher({
   projectPath,
@@ -362,8 +385,8 @@ export function ProjectInspectionWorkTab({
   const [expandedChapters, setExpandedChapters] = useState<ReadonlySet<string>>(new Set());
   const [blocked, setBlocked] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<Selection | null>(null);
-  // 右欄的兩顆頁籤：素材吃滿面板高度，工具／判定／備註／期間收在其他。
-  // 狀態放在工作台層，切換檢測對象時不會被重置回素材。
+  // 右欄的三顆頁籤：素材吃滿面板高度，工具／判定／備註／期間收在其他，
+  // 欄位管理直接放在第三顆頁籤。狀態放在工作台層，切換檢測對象時不會被重置。
   const [sideTab, setSideTab] = useState<SideTab>("materials");
   // 右欄容器由工作台層渲染，作業編輯器把面板內容 portal 進去，
   // 讓流程問題、工具、判定、備註、期間與素材固定在畫布右側。
@@ -1027,6 +1050,124 @@ function NoteInput({
   );
 }
 
+/** One pending problem navigation; `token` retriggers an equal request. */
+type WorkProblemNavigationRequest = {
+  target: WorkProblemTarget;
+  token: number;
+};
+
+/** The field value input carrying this exact definition scope (ticket 03).
+
+  The same field id may exist as a common and a scenario definition, so the
+  scope marker decides which row is the fix target. The lookup never reads the
+  visible label.
+*/
+function findFieldValueInput(
+  fieldId: string,
+  scope: Exclude<FieldNavigationScope, null>,
+): HTMLElement | null {
+  const inputs = document.querySelectorAll<HTMLElement>("input[data-field-id]");
+  for (const input of inputs) {
+    if (input.dataset.fieldId !== fieldId) {
+      continue;
+    }
+    if (scope.kind === "common") {
+      if (input.dataset.fieldScope === "common") {
+        return input;
+      }
+      continue;
+    }
+    if (input.dataset.fieldScope === "scenario" && input.dataset.scenarioId === scope.scenarioId) {
+      return input;
+    }
+  }
+  return null;
+}
+
+/** The editable control inside the stable section marker (ticket 03).
+
+  Tools focus their state radio, judgment the first enabled criterion (or the
+  not-applicable choice when there is none), and period either the visible
+  start date of an invalid custom period or the custom-period checkbox.
+*/
+function sectionFocusControl(
+  section: HTMLElement,
+  target: Extract<WorkProblemTarget, { kind: "section" }>,
+): HTMLElement | null {
+  if (target.section === "tools") {
+    const group = section.querySelector<HTMLElement>('[data-section-control="tools"]');
+    return group?.querySelector<HTMLElement>('input[type="radio"]:not([disabled])') ?? null;
+  }
+  if (target.section === "judgment") {
+    const group = section.querySelector<HTMLElement>('[data-section-control="judgment"]');
+    const criterion = group?.querySelector<HTMLElement>('input[type="checkbox"]:not([disabled])');
+    if (criterion !== null && criterion !== undefined) {
+      return criterion;
+    }
+    return section.querySelector<HTMLElement>(
+      '[data-section-control="judgment-na"] input, input[data-section-control="judgment-na"]',
+    );
+  }
+  if (target.problemType === "period_invalid") {
+    const start = section.querySelector<HTMLElement>('[data-field-path="period.start"] input');
+    if (start !== null) {
+      return start;
+    }
+  }
+  return section.querySelector<HTMLElement>(
+    '[data-section-control="period-custom"] input, input[data-section-control="period-custom"]',
+  );
+}
+
+/** The control a problem target would focus right now, or null when stale.
+
+  The fields tab panel stays mounted while hidden, so a field target can be
+  checked before switching; a field definition that disappeared, a scenario
+  that was removed or a section without a focusable control all resolve to
+  null instead of a navigation that lands nowhere.
+*/
+function problemTargetControl(
+  target: WorkProblemTarget,
+  fields: InspectionFieldsResponse | undefined,
+): HTMLElement | null {
+  if (target.kind === "field") {
+    const scope = fieldNavigationScope(fields, target.fieldId, target.scenarioId);
+    if (scope === null) {
+      return null;
+    }
+    return findFieldValueInput(target.fieldId, scope);
+  }
+  if (target.kind !== "section") {
+    return null;
+  }
+  const section = document.querySelector<HTMLElement>(`[data-section="${target.section}"]`);
+  if (section === null) {
+    return null;
+  }
+  return sectionFocusControl(section, target);
+}
+
+/** Scroll and focus an already-validated target once its tab is active. */
+function revealProblemTarget(
+  target: WorkProblemTarget,
+  tab: SideTab,
+  fields: InspectionFieldsResponse | undefined,
+): boolean {
+  if (target.kind === "field" && tab !== "fields") {
+    return false;
+  }
+  if (target.kind === "section" && tab !== "other") {
+    return false;
+  }
+  const control = problemTargetControl(target, fields);
+  if (control === null) {
+    return false;
+  }
+  control.scrollIntoView?.({ block: "center" });
+  control.focus();
+  return true;
+}
+
 function WorkEditor({
   projectPath,
   work,
@@ -1077,12 +1218,15 @@ function WorkEditor({
   }));
   const [commandError, setCommandError] = useState<string | null>(null);
   const [focusScenarioId, setFocusScenarioId] = useState<string | null>(null);
-  const [flowProblemsExpanded, setFlowProblemsExpanded] = useState(false);
-  const [locateRequest, setLocateRequest] = useState<FlowProblemLocateRequest | null>(null);
+  const [workProblemsExpanded, setWorkProblemsExpanded] = useState(false);
+  const [locateRequest, setLocateRequest] = useState<WorkProblemLocateRequest | null>(null);
+  const problemNavigationRef = useRef<WorkProblemNavigationRequest | null>(null);
+  const [problemNavigationTick, setProblemNavigationTick] = useState(0);
   /** Every gap the last completion attempt reported (ticket 22). */
   const [completionProblems, setCompletionProblems] = useState<CompletionProblem[]>([]);
   const [completionBusy, setCompletionBusy] = useState(false);
   const locateTokenRef = useRef(0);
+  const problemNavigationTokenRef = useRef(0);
   const [deleteImpact, setDeleteImpact] = useState<ScenarioDeleteImpact | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
@@ -1130,28 +1274,40 @@ function WorkEditor({
     queryFn: () => fetchInspectionMaterials(projectPath, work.test_item_id, work.target),
     retry: false,
   });
-  const [fieldPanelOpen, setFieldPanelOpen] = useState(false);
-  const panelTriggerRef = useRef<HTMLElement | null>(null);
-
-  // Reference status must reflect the latest saved text when the panel opens.
+  // 每次切換進「欄位」頁籤都重新取得欄位與引用狀態，保留舊入口開啟時的
+  // 資料新鮮度保證；切換作業時 WorkEditor 會以新的 work_id 重掛，這個效果
+  // 也會再執行一次並只取得目前作業的欄位。
   useEffect(() => {
-    if (!fieldPanelOpen) {
+    if (sideTab !== "fields") {
       return;
     }
     void queryClient.invalidateQueries({
       queryKey: ["inspection-fields", projectPath, work.test_item_id, work.target],
     });
-  }, [fieldPanelOpen, projectPath, work.test_item_id, work.target, queryClient]);
+  }, [sideTab, projectPath, work.test_item_id, work.target, queryClient]);
+
+  // 問題導向（票 03）在頁籤狀態提交、目標面板可見且欄位資料就緒後才捲動與
+  // 聚焦；在 hidden tabpanel 內聚焦會靜默失敗。請求暫存在 ref，成功聚焦
+  // 後就清掉，之後的欄位重新取得或手動切換頁籤不會再把焦點搶回舊問題；
+  // tick 只負責在按下問題時觸發這個效果。正式的導向 E2E 證明 Ant Design
+  // Popover 關閉不會把焦點從修正位置搶回觸發按鈕，因此不需要計時器或關閉
+  // 回呼再補一次聚焦。
+  useEffect(() => {
+    const request = problemNavigationRef.current;
+    if (request === null) {
+      return;
+    }
+    if (revealProblemTarget(request.target, sideTab, fieldsQuery.data)) {
+      problemNavigationRef.current = null;
+    }
+  }, [problemNavigationTick, sideTab, fieldsQuery.data]);
 
   const workStructure = normalizeWorkStructure(work);
-  // Live flow problems drive the canvas marks and the toolbar count; the
-  // completion command validates saved data itself and returns its own
-  // full problem list (ticket 22).
+  // Live flow problems drive the canvas marks and are recomputed from the
+  // current structure (ticket 08). The toolbar list composes them with the
+  // gaps of the last completion attempt under one identity (ticket 02).
   const flowProblems = collectFlowProblems(structure);
-  const completionCanvasProblems = completionListProblems(completionProblems);
-  const completionToolsProblems = completionProblemsIn(completionProblems, "tools");
-  const completionJudgmentProblems = completionProblemsIn(completionProblems, "judgment");
-  const completionPeriodProblems = completionProblemsIn(completionProblems, "period");
+  const workProblems = composeInspectionWorkProblems(flowProblems, completionProblems);
 
   const autosave = useAutosave<WorkSnapshot, InspectionWorkResponse>({
     revision: work.revision,
@@ -1178,7 +1334,9 @@ function WorkEditor({
       revisionRef.current = updated.revision;
       // 圖片編輯器開啟期間凍結畫布：存檔成功只留下最新成功快照，不套用
       // 後端正規化後的結構，也不讓工作區查詢失效；關閉時套用一次。
+      // 凍結路徑不會經過 notifySaved，所以在這裡清掉上一次完成檢測的缺漏。
       if (imageEditorOpenRef.current) {
+        retireCompletionGaps();
         queuedSavedWorkRef.current = {
           revision: updated.revision,
           work: updated,
@@ -1249,9 +1407,11 @@ function WorkEditor({
       setJudgment(merge.body.judgment);
     }
     // Keep commands and the cached server baseline on the fresh revision
-    // even if the resend that follows fails again.
+    // even if the resend that follows fails again. The refetch is a successful
+    // server read, so the last completion gaps are stale here too.
     revisionRef.current = fresh.revision;
     onSaved(fresh);
+    retireCompletionGaps();
     return { revision: fresh.revision, body: merge.body };
   }
 
@@ -1471,10 +1631,11 @@ function WorkEditor({
     } catch (caught) {
       if (caught instanceof CompletionBlockedError) {
         setCompletionProblems(caught.problems);
-        // Flow gaps live in the flow list; expand it like the old gate did.
-        guardCompletionByFlowProblems(caught.problems.filter(isFlowCompletionProblem), () =>
-          setFlowProblemsExpanded(true),
-        );
+        // Every blocked completion explains itself in the unified list; the
+        // live flow items are already part of it.
+        if (caught.problems.length > 0) {
+          setWorkProblemsExpanded(true);
+        }
       } else {
         setCommandError(translateApiError(t, caught));
       }
@@ -1561,6 +1722,7 @@ function WorkEditor({
         name,
       });
       queryClient.setQueryData(fieldsQueryKey, updated);
+      retireCompletionGaps();
       const created = updated.common_fields?.[updated.common_fields.length - 1];
       return created?.field_id ?? "";
     }
@@ -1605,6 +1767,7 @@ function WorkEditor({
         name,
       });
       queryClient.setQueryData(fieldsQueryKey, updated);
+      retireCompletionGaps();
       return;
     }
     const updated = await updateInspectionScenarioField({
@@ -1630,6 +1793,7 @@ function WorkEditor({
         confirm: true,
       });
       queryClient.setQueryData(fieldsQueryKey, updated);
+      retireCompletionGaps();
       if (fieldId in commonFieldValuesRef.current) {
         const next = { ...commonFieldValuesRef.current };
         delete next[fieldId];
@@ -1677,19 +1841,37 @@ function WorkEditor({
     }
   }
 
-  /** Pan, zoom and select the canvas elements of one clicked problem. */
-  function locateFlowProblem(flowProblem: FlowProblem): void {
-    locateTokenRef.current += 1;
-    setLocateRequest({ problem: flowProblem, token: locateTokenRef.current });
-  }
+  /** Pan, zoom and select the canvas elements of one clicked problem.
 
-  /** Same locate behaviour for the gaps the completion command returned. */
-  function locateCompletionProblem(problem: CompletionProblem): void {
-    if (problem.element_kind === "work") {
-      return;
+    Canvas, figure and scenario problems keep the existing canvas locate path.
+    Fields switch to the fields tab and tools/judgment/period to their section
+    in the other tab; the focus effect runs after that tab state commits. The
+    return value tells the toolbar whether a real target was found, so a stale
+    field or a missing control neither closes the popover nor switches tabs.
+  */
+  function locateWorkProblem(entry: InspectionWorkProblem): boolean {
+    const target = workProblemTarget(entry.problem);
+    if (target.kind === "canvas") {
+      if (!hasCanvasTarget(structureRef.current, entry.problem)) {
+        return false;
+      }
+      // A pending side-panel focus must not land after a canvas locate.
+      problemNavigationRef.current = null;
+      locateTokenRef.current += 1;
+      setLocateRequest({ problem: entry.problem, token: locateTokenRef.current });
+      return true;
     }
-    locateTokenRef.current += 1;
-    setLocateRequest({ problem, token: locateTokenRef.current });
+    if (target.kind === "none") {
+      return false;
+    }
+    if (problemTargetControl(target, fieldsQuery.data) === null) {
+      return false;
+    }
+    problemNavigationTokenRef.current += 1;
+    problemNavigationRef.current = { target, token: problemNavigationTokenRef.current };
+    setProblemNavigationTick((tick) => tick + 1);
+    onSideTabChange(target.kind === "field" ? "fields" : "other");
+    return true;
   }
 
   function lifecycleCommand(
@@ -1746,7 +1928,16 @@ function WorkEditor({
     the stale gaps of the last blocked completion attempt (ticket 22). */
   function notifySaved(updated: InspectionWorkResponse): void {
     onSaved(updated);
-    setCompletionProblems([]);
+    retireCompletionGaps();
+  }
+
+  /** Clear every completion gap in one batch after a successful save/change.
+
+    Live flow problems are not state: they recompute from the current
+    structure, so they stay. Completion API failures never call this.
+  */
+  function retireCompletionGaps(): void {
+    setCompletionProblems((current) => (current.length === 0 ? current : []));
   }
 
   function openScenarioDelete(scenarioId: string): void {
@@ -2206,7 +2397,7 @@ function WorkEditor({
       });
       revisionRef.current = updated.revision;
       autosave.sync(updated.revision);
-      onSaved(updated);
+      notifySaved(updated);
       const serverStructure = normalizeWorkStructure(updated);
       if (sameStructure(structureRef.current, before)) {
         recordCanvasCommand(before, serverStructure);
@@ -2859,14 +3050,40 @@ function WorkEditor({
     scheduleSnapshot(note, structure, toolsState, toolIds, draftPeriod, nextJudgment);
   }
 
-  // 儲存狀態與管理欄位入口固定在頁首控制列，畫布上方不再另占一列（票 35）。
-  /** 頁首「更多」：低頻的管理欄位與複製流程都收在這裡（spec 工作區與導覽第 8 條）。 */
-  const headerMenuItems: MenuProps["items"] = [
-    { key: "fields", label: t("inspectionWork.fields.manage") },
-    ...(copyControl === undefined
+  /** APG tabs：左右鍵循環、Home/End 跳到第一／最後一顆，選取與焦點一起移動。 */
+  function handleSideTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number): void {
+    let nextIndex = index;
+    switch (event.key) {
+      case "ArrowLeft":
+        nextIndex = (index - 1 + SIDE_TABS.length) % SIDE_TABS.length;
+        break;
+      case "ArrowRight":
+        nextIndex = (index + 1) % SIDE_TABS.length;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = SIDE_TABS.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const next = SIDE_TABS[nextIndex];
+    if (next === undefined) {
+      return;
+    }
+    onSideTabChange(next.id);
+    document.getElementById(sideTabId(next.id))?.focus();
+  }
+
+  // 儲存狀態與複製流程入口固定在頁首控制列；欄位管理已移到右欄第三顆頁籤。
+  /** 頁首「更多」：只剩低頻的複製流程；沒有複製來源時整個選單不出現。 */
+  const headerMenuItems: MenuProps["items"] =
+    copyControl === undefined
       ? []
-      : [{ key: "copy", label: t("inspectionWork.copy.open"), disabled: copyControl.disabled }]),
-  ];
+      : [{ key: "copy", label: t("inspectionWork.copy.open"), disabled: copyControl.disabled }];
 
   const headerControls = (
     <>
@@ -2876,27 +3093,21 @@ function WorkEditor({
       >
         {t(`inspectionWork.saveState.${displayState}`)}
       </Tag>
-      <Dropdown
-        trigger={["click"]}
-        menu={{
-          items: headerMenuItems,
-          onClick: ({ key }) => {
-            if (key === "fields") setFieldPanelOpen(true);
-            if (key === "copy") copyControl?.open();
-          },
-        }}
-      >
-        <Button
-          aria-label={t("inspectionWork.headerMoreLabel")}
-          onMouseDown={() => {
-            // 在焦點移進按鈕之前先記住原本的焦點：關閉面板後要還回去。
-            panelTriggerRef.current =
-              document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      {headerMenuItems.length > 0 && (
+        <Dropdown
+          trigger={["click"]}
+          menu={{
+            items: headerMenuItems,
+            onClick: ({ key }) => {
+              if (key === "copy") copyControl?.open();
+            },
           }}
         >
-          {t("inspectionWork.headerMore")}
-        </Button>
-      </Dropdown>
+          <Button aria-label={t("inspectionWork.headerMoreLabel")}>
+            {t("inspectionWork.headerMore")}
+          </Button>
+        </Dropdown>
+      )}
     </>
   );
 
@@ -2950,24 +3161,6 @@ function WorkEditor({
           }
         />
       )}
-      <ProjectInspectionWorkFields
-        open={fieldPanelOpen}
-        onClose={() => {
-          setFieldPanelOpen(false);
-          panelTriggerRef.current?.focus();
-        }}
-        fields={fieldsQuery.data}
-        loading={fieldsQuery.isPending}
-        loadFailed={fieldsQuery.isError}
-        blocked={commandsBlocked}
-        commonFieldValues={commonFieldValues}
-        scenarioFieldValues={scenarioFieldValues}
-        onValueInput={fieldValueInput}
-        onValueCommit={commitFieldValues}
-        onCreate={(scope, name) => createField(scope, name).then(() => undefined)}
-        onRename={renameFieldDefinition}
-        onDelete={deleteFieldDefinition}
-      />
       <InspectionWorkCanvas
         structure={structure}
         testItemId={work.test_item_id}
@@ -2975,9 +3168,11 @@ function WorkEditor({
         commandsBlocked={commandsBlocked}
         focusScenarioId={focusScenarioId}
         flowProblems={flowProblems}
-        flowProblemsExpanded={flowProblemsExpanded}
-        onToggleFlowProblems={() => setFlowProblemsExpanded((open) => !open)}
-        onLocateFlowProblem={locateFlowProblem}
+        workProblems={workProblems}
+        fields={fieldsQuery.data}
+        workProblemsExpanded={workProblemsExpanded}
+        onToggleWorkProblems={() => setWorkProblemsExpanded((open) => !open)}
+        onLocateWorkProblem={locateWorkProblem}
         locateRequest={locateRequest}
         commonFields={fieldsQuery.data?.common_fields ?? []}
         commonFieldValues={commonFieldValues}
@@ -3108,32 +3303,41 @@ function WorkEditor({
               role="tablist"
               aria-label={t("inspectionWork.sidePanelTabs")}
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sideTab === "materials"}
-                onClick={() => onSideTabChange("materials")}
-              >
-                {t("inspectionWork.sidePanelTabMaterials")}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sideTab === "other"}
-                onClick={() => onSideTabChange("other")}
-              >
-                {t("inspectionWork.sidePanelTabOther")}
-              </button>
+              {SIDE_TABS.map((tab, index) => (
+                <button
+                  key={tab.id}
+                  id={sideTabId(tab.id)}
+                  type="button"
+                  role="tab"
+                  aria-selected={sideTab === tab.id}
+                  aria-controls={sideTabPanelId(tab.id)}
+                  tabIndex={sideTab === tab.id ? 0 : -1}
+                  onClick={() => onSideTabChange(tab.id)}
+                  onKeyDown={(event) => handleSideTabKeyDown(event, index)}
+                >
+                  {t(tab.labelKey)}
+                </button>
+              ))}
             </div>
             <div
               className="material-panel-tabpanel"
               role="tabpanel"
-              aria-label={t("inspectionWork.sidePanelTabOther")}
+              id={sideTabPanelId("other")}
+              aria-labelledby={sideTabId("other")}
               hidden={sideTab !== "other"}
             >
-              <section aria-label={t("inspectionWork.tools.areaLabel")}>
+              <section
+                id="inspection-work-tools"
+                data-section="tools"
+                aria-label={t("inspectionWork.tools.areaLabel")}
+              >
                 <h4>{t("inspectionWork.tools.title")}</h4>
-                <div role="group" aria-label={t("inspectionWork.tools.stateLabel")}>
+                <div
+                  id="inspection-work-tools-control"
+                  data-section-control="tools"
+                  role="group"
+                  aria-label={t("inspectionWork.tools.stateLabel")}
+                >
                   <Radio.Group
                     name="work-tools-state"
                     value={toolsState}
@@ -3173,28 +3377,28 @@ function WorkEditor({
                 )}
                 {toolsState === "na" && <p>{t("inspectionWork.tools.naHint")}</p>}
                 {toolsState === "unconfirmed" && <p>{t("inspectionWork.tools.unconfirmedHint")}</p>}
-                {completionToolsProblems.length > 0 && (
-                  <ul>
-                    {completionToolsProblems.map((problem, index) => (
-                      <li key={`${problem.problem_type}-${index}`}>
-                        {t(problem.message_key, problem.params ?? {})}
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </section>
-              <section aria-label={t("inspectionWork.judgment.areaLabel")}>
+              <section
+                id="inspection-work-judgment"
+                data-section="judgment"
+                aria-label={t("inspectionWork.judgment.areaLabel")}
+              >
                 <h4>{t("inspectionWork.judgment.title")}</h4>
                 <div>
                   <Checkbox
                     checked={judgment.notApplicable}
                     disabled={locked}
+                    data-section-control="judgment-na"
                     onChange={(event) => handleNotApplicableToggle(event.target.checked)}
                   >
                     {t("inspectionWork.judgment.notApplicable")}
                   </Checkbox>
                 </div>
-                <div role="group" aria-label={t("inspectionWork.judgment.conditionsLabel")}>
+                <div
+                  data-section-control="judgment"
+                  role="group"
+                  aria-label={t("inspectionWork.judgment.conditionsLabel")}
+                >
                   {criteria.length === 0 ? (
                     <p>{t("inspectionWork.judgment.noCriteria")}</p>
                   ) : (
@@ -3221,15 +3425,6 @@ function WorkEditor({
                     ))}
                   </ul>
                 )}
-                {completionJudgmentProblems.length > 0 && (
-                  <ul>
-                    {completionJudgmentProblems.map((problem, index) => (
-                      <li key={`${problem.problem_type}-${index}`}>
-                        {t(problem.message_key, problem.params ?? {})}
-                      </li>
-                    ))}
-                  </ul>
-                )}
                 <p>
                   {t("inspectionWork.judgment.resultLabel")}：
                   {t(`inspectionWork.canvas.result.${workingResult}`)}
@@ -3253,10 +3448,11 @@ function WorkEditor({
                   />
                 </label>
               </div>
-              <div data-field-path="period">
+              <div id="inspection-work-period" data-section="period" data-field-path="period">
                 <h4>{t("inspectionPeriod.workTitle")}</h4>
                 <Checkbox
                   checked={mode === "custom"}
+                  data-section-control="period-custom"
                   onChange={(event) =>
                     applyPeriod({
                       mode: event.target.checked ? "custom" : "inherit",
@@ -3297,21 +3493,13 @@ function WorkEditor({
                   </div>
                 )}
                 {locked && <p>{t("inspectionPeriod.locked")}</p>}
-                {completionPeriodProblems.length > 0 && (
-                  <ul>
-                    {completionPeriodProblems.map((problem, index) => (
-                      <li key={`${problem.problem_type}-${index}`}>
-                        {t(problem.message_key, problem.params ?? {})}
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </div>
             </div>
             <div
               className="material-panel-tabpanel material-panel-tabpanel--fill"
               role="tabpanel"
-              aria-label={t("inspectionWork.sidePanelTabMaterials")}
+              id={sideTabPanelId("materials")}
+              aria-labelledby={sideTabId("materials")}
               hidden={sideTab !== "materials"}
             >
               <ProjectInspectionWorkMaterials
@@ -3322,15 +3510,30 @@ function WorkEditor({
                 locked={locked}
               />
             </div>
+            <div
+              className="material-panel-tabpanel"
+              role="tabpanel"
+              id={sideTabPanelId("fields")}
+              aria-labelledby={sideTabId("fields")}
+              hidden={sideTab !== "fields"}
+            >
+              <ProjectInspectionWorkFields
+                fields={fieldsQuery.data}
+                loading={fieldsQuery.isPending}
+                loadFailed={fieldsQuery.isError}
+                blocked={commandsBlocked}
+                commonFieldValues={commonFieldValues}
+                scenarioFieldValues={scenarioFieldValues}
+                onValueInput={fieldValueInput}
+                onValueCommit={commitFieldValues}
+                onCreate={(scope, name) => createField(scope, name).then(() => undefined)}
+                onRename={renameFieldDefinition}
+                onDelete={deleteFieldDefinition}
+              />
+            </div>
           </>,
           sideHost,
         )}
-      <InspectionCompletionProblemList
-        structure={structure}
-        problems={completionCanvasProblems}
-        count={completionProblems.length}
-        onLocate={locateCompletionProblem}
-      />
     </div>
   );
 }
