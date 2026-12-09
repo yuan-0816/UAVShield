@@ -4,6 +4,10 @@ A session is created when a project is opened and revoked when it is
 closed, replaced, or when the process exits. Everything lives in process
 memory only: no session id or token is ever written to the project folder,
 so a QR link can never become a permanent credential.
+
+While the process keeps the same project open, the session and its token
+stay fixed. Reopening the same project through the workspace therefore does
+not invalidate a link that was already shared.
 """
 
 from __future__ import annotations
@@ -14,6 +18,9 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+
+from uavshield.upload_ingress.listener import IngressEndpoint
+from uavshield.upload_ingress.sleep import SleepInhibitor, default_sleep_inhibitor
 
 SESSION_ID_BYTES = 16
 TOKEN_BYTES = 32
@@ -29,8 +36,13 @@ class IngressListener(Protocol):
         """Stop listening; safe to call while already stopped."""
 
     @property
-    def base_url(self) -> str | None:
-        """Absolute base URL while listening, otherwise None."""
+    def endpoints(self) -> list[IngressEndpoint]:
+        """Every configured address with its current availability."""
+        ...
+
+    def url_for(self, address: str) -> str | None:
+        """Base URL of one listening address, or None when unavailable."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,41 +51,68 @@ class UploadSession:
     token: str
     project_path: str
     project_id: str
+    project_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class SessionAddress:
+    address: str
+    available: bool
+    url: str | None
 
 
 class UploadSessionRegistry:
     """Holds the single active upload session of the opened project."""
 
-    def __init__(self) -> None:
+    def __init__(self, sleep_inhibitor: SleepInhibitor | None = None) -> None:
         self._lock = threading.Lock()
         self._session: UploadSession | None = None
         self._listener: IngressListener | None = None
+        self._sleep = sleep_inhibitor if sleep_inhibitor is not None else default_sleep_inhibitor()
 
     def attach_listener(self, listener: IngressListener) -> None:
         with self._lock:
             self._listener = listener
 
-    def open(self, project_path: Path, project_id: str) -> UploadSession:
-        """Publish a session for an opened project.
+    def open(self, project_path: Path, project_id: str, project_name: str) -> UploadSession:
+        """Publish the session of an opened project.
 
-        Every successful open mints a brand new high-entropy session id and
-        token, so any previously displayed QR link dies the moment the
-        project is opened again, same project included. The listener keeps
-        running across rotations; revocation still happens on close,
-        project switch and process exit.
+        The same project keeps its existing session and token; opening a
+        different project mints a fresh high-entropy token and revokes the
+        previous one. The listener and the system wake request stay active
+        for the whole time a session exists.
         """
         key = str(project_path)
+        created = False
         with self._lock:
-            session = UploadSession(
-                session_id=secrets.token_hex(SESSION_ID_BYTES),
-                token=secrets.token_hex(TOKEN_BYTES),
-                project_path=key,
-                project_id=project_id,
-            )
-            self._session = session
-            if self._listener is not None:
-                self._listener.start()
-            return session
+            current = self._session
+            if current is not None and current.project_path == key:
+                if current.project_name != project_name:
+                    current = UploadSession(
+                        session_id=current.session_id,
+                        token=current.token,
+                        project_path=current.project_path,
+                        project_id=current.project_id,
+                        project_name=project_name,
+                    )
+                    self._session = current
+                listener = self._listener
+            else:
+                current = UploadSession(
+                    session_id=secrets.token_hex(SESSION_ID_BYTES),
+                    token=secrets.token_hex(TOKEN_BYTES),
+                    project_path=key,
+                    project_id=project_id,
+                    project_name=project_name,
+                )
+                self._session = current
+                listener = self._listener
+                created = True
+        if created:
+            if listener is not None:
+                listener.start()
+            self._sleep.acquire()
+        return current
 
     def revoke(self, project_path: Path) -> bool:
         """Drop the session of one project; returns whether one existed."""
@@ -83,9 +122,11 @@ class UploadSessionRegistry:
             if current is None or current.project_path != key:
                 return False
             self._session = None
-            if self._listener is not None:
-                self._listener.stop()
-            return True
+            listener = self._listener
+        if listener is not None:
+            listener.stop()
+        self._sleep.release()
+        return True
 
     def session_for(self, project_path: Path) -> UploadSession | None:
         key = str(project_path)
@@ -115,16 +156,33 @@ class UploadSessionRegistry:
         with self._lock:
             return self._session is session
 
-    def url_for(self, project_path: Path) -> str | None:
-        """QR/copy link for the active session, or None when not listening."""
+    def addresses_for(self, project_path: Path) -> list[SessionAddress]:
+        """Every address of the active session with its QR/copy link."""
         session = self.session_for(project_path)
         if session is None:
-            return None
+            return []
         with self._lock:
             listener = self._listener
         if listener is None:
-            return None
-        base_url = listener.base_url
-        if not base_url:
-            return None
-        return f"{base_url}/upload?token={session.token}"
+            return []
+        addresses: list[SessionAddress] = []
+        for endpoint in listener.endpoints:
+            base_url = listener.url_for(endpoint.address) if endpoint.available else None
+            addresses.append(
+                SessionAddress(
+                    address=endpoint.address,
+                    available=endpoint.available,
+                    url=(
+                        f"{base_url}/upload?token={session.token}" if base_url is not None else None
+                    ),
+                )
+            )
+        return addresses
+
+    def url_for(self, project_path: Path, address: str | None = None) -> str | None:
+        """QR/copy link for one address, or the first available one."""
+        addresses = self.addresses_for(project_path)
+        if address is not None:
+            match = next((entry for entry in addresses if entry.address == address), None)
+            return match.url if match is not None else None
+        return next((entry.url for entry in addresses if entry.url is not None), None)

@@ -803,6 +803,10 @@ export const zhTW = {
         copy: "複製連結",
         copied: "已複製連結",
         copyFailed: "無法複製連結，請手動選取連結複製",
+        address: "上傳位址",
+        addressUnavailable: "{{address}}（無法使用）",
+        addressMissing: "先前選擇的上傳位址已無法使用，請重新選擇。",
+        noAddress: "目前沒有可用的上傳位址，請確認網路連線。",
       },
     },
     projectOpen: {

@@ -49,9 +49,11 @@ from uavshield.upload_ingress import (
     build_upload_ingress_app,
 )
 from uavshield.upload_ingress.events import UploadEventInbox
-from uavshield.upload_ingress.listener import ThreadedIngressListener, detect_lan_ip
+from uavshield.upload_ingress.listener import ThreadedIngressListener, ingress_hosts
+from uavshield.upload_ingress.sleep import SleepInhibitor
 
 GRACEFUL_SHUTDOWN_SECONDS = 5
+DEFAULT_DEV_SERVER_URL = "http://127.0.0.1:5173"
 
 
 def create_app(
@@ -60,6 +62,8 @@ def create_app(
     picker_dialog_runner: Callable[[], dict[str, str | None]] | None = None,
     docx_dialog_runner: Callable[[], dict[str, str | None]] | None = None,
     ingress_listener_factory: Callable[[FastAPI], IngressListener] | None = None,
+    sleep_inhibitor: SleepInhibitor | None = None,
+    dev_server_url: str | None = None,
 ) -> FastAPI:
     picker_service = PickerService(
         dialog_runner=picker_dialog_runner, docx_dialog_runner=docx_dialog_runner
@@ -77,7 +81,7 @@ def create_app(
     app.include_router(health_router, prefix="/api")
 
     resolved_data_dir = Path(data_dir) if data_dir is not None else data_dir_from_environment()
-    upload_sessions = UploadSessionRegistry()
+    upload_sessions = UploadSessionRegistry(sleep_inhibitor)
     upload_events = UploadEventInbox()
     standards_repository = StandardsRepository(resolved_data_dir)
     inspection_tools_service = InspectionToolsService(
@@ -141,10 +145,19 @@ def create_app(
     resolved_static_dir = (
         Path(static_dir) if static_dir is not None else static_dir_from_environment()
     )
+    resolved_dev_server_url = (
+        None
+        if resolved_static_dir is not None
+        else dev_server_url or os.environ.get("UAVSHIELD_DEV_SERVER_URL") or DEFAULT_DEV_SERVER_URL
+    )
     register_frontend(app, resolved_static_dir)
 
     ingress_app = build_upload_ingress_app(
-        upload_sessions, inspection_work_service, upload_events, resolved_static_dir
+        upload_sessions,
+        inspection_work_service,
+        upload_events,
+        resolved_static_dir,
+        resolved_dev_server_url,
     )
     if ingress_listener_factory is not None:
         upload_sessions.attach_listener(ingress_listener_factory(ingress_app))
@@ -161,7 +174,7 @@ def create_app_with_ingress() -> FastAPI:
     port = ingress_port_from_environment()
 
     def listener_factory(app: FastAPI) -> IngressListener:
-        return ThreadedIngressListener(detect_lan_ip(), port, app)
+        return ThreadedIngressListener(ingress_hosts(), port, app)
 
     return create_app(ingress_listener_factory=listener_factory)
 

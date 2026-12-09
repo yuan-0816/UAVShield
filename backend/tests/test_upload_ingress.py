@@ -34,8 +34,19 @@ class RecordingListener:
         self.running = False
 
     @property
-    def base_url(self) -> str | None:
-        return "http://192.168.50.9:8001" if self.running else None
+    def endpoints(self) -> list[Any]:
+        from uavshield.upload_ingress.listener import IngressEndpoint
+
+        return [
+            IngressEndpoint("127.0.0.1", self.running),
+            IngressEndpoint("192.168.50.9", self.running),
+            IngressEndpoint("10.0.0.7", False),
+        ]
+
+    def url_for(self, address: str) -> str | None:
+        if not self.running or address == "10.0.0.7":
+            return None
+        return f"http://{address}:8001"
 
 
 @dataclass
@@ -47,14 +58,39 @@ class Harness:
     project: Path
     listener: RecordingListener
     inbox: Any
+    sleep: RecordingSleepInhibitor
 
 
-def make_harness(tmp_path: Path, static_dir: Path | None = None) -> Harness:
+class RecordingSleepInhibitor:
+    """Records the system wake request without touching the OS."""
+
+    def __init__(self) -> None:
+        self.acquire_calls = 0
+        self.release_calls = 0
+        self.active = False
+
+    def acquire(self) -> None:
+        self.acquire_calls += 1
+        self.active = True
+
+    def release(self) -> None:
+        self.release_calls += 1
+        self.active = False
+
+
+def make_harness(
+    tmp_path: Path,
+    static_dir: Path | None = None,
+    dev_server_url: str | None = None,
+) -> Harness:
     listener = RecordingListener()
+    sleep = RecordingSleepInhibitor()
     app = create_app(
         data_dir=tmp_path / "shared-data",
         static_dir=static_dir,
         ingress_listener_factory=lambda _app: listener,
+        sleep_inhibitor=sleep,
+        dev_server_url=dev_server_url,
     )
     client = TestClient(app)
     parent = tmp_path / "projects-parent"
@@ -70,6 +106,7 @@ def make_harness(tmp_path: Path, static_dir: Path | None = None) -> Harness:
         project=Path(created["path"]),
         listener=listener,
         inbox=app.state.upload_events,
+        sleep=sleep,
     )
 
 
@@ -91,9 +128,17 @@ def session_token(url: str) -> str:
     return parse_qs(urlparse(url).query)["token"][0]
 
 
+def session_addresses(harness: Harness, path: Path | None = None) -> list[dict[str, Any]]:
+    return upload_session(harness, path).json()["addresses"]
+
+
 def active_token(harness: Harness) -> str:
     open_project(harness)
-    return session_token(upload_session(harness).json()["url"])
+    addresses = session_addresses(harness)
+    url = next(
+        entry["url"] for entry in addresses if entry["address"] == "192.168.50.9" and entry["url"]
+    )
+    return session_token(url)
 
 
 def token_header(token: str) -> dict[str, str]:
@@ -126,9 +171,19 @@ def test_open_project_mints_upload_session_and_close_revokes_it(tmp_path: Path) 
 
     session = upload_session(harness)
     assert session.status_code == 200, session.text
-    url = session.json()["url"]
-    token = session_token(url)
-    assert url.startswith("http://192.168.50.9:8001/upload?token=")
+    body = session.json()
+    assert body["project_name"] == "測試專案"
+    by_address = {entry["address"]: entry for entry in body["addresses"]}
+    assert set(by_address) == {"127.0.0.1", "192.168.50.9", "10.0.0.7"}
+    assert by_address["127.0.0.1"]["available"] is True
+    assert by_address["127.0.0.1"]["url"].startswith("http://127.0.0.1:8001/upload?token=")
+    assert by_address["192.168.50.9"]["url"].startswith("http://192.168.50.9:8001/upload?token=")
+    assert by_address["10.0.0.7"] == {
+        "address": "10.0.0.7",
+        "url": None,
+        "available": False,
+    }
+    token = session_token(by_address["192.168.50.9"]["url"])
     assert len(token) == 64
     assert harness.listener.start_calls == 1
 
@@ -139,38 +194,56 @@ def test_open_project_mints_upload_session_and_close_revokes_it(tmp_path: Path) 
 
     assert upload_session(harness).status_code == 404
 
-    # Reopening the same project issues a brand new link.
-    open_project(harness)
-    reopened = upload_session(harness)
-    assert reopened.status_code == 200
-    assert session_token(reopened.json()["url"]) != token
 
-
-def test_repeated_open_rotates_the_active_session_token(tmp_path: Path) -> None:
-    """Spec: every successful open mints a new token, same project included."""
+def test_repeated_open_of_the_same_project_keeps_the_session_token(tmp_path: Path) -> None:
+    """Spec: the token stays fixed while the process keeps one project open."""
     harness = make_harness(tmp_path)
 
     open_project(harness)
-    first = session_token(upload_session(harness).json()["url"])
+    first = session_token(
+        next(
+            entry["url"]
+            for entry in session_addresses(harness)
+            if entry["address"] == "192.168.50.9"
+        )
+    )
     open_project(harness)
-    second = session_token(upload_session(harness).json()["url"])
+    second = session_token(
+        next(
+            entry["url"]
+            for entry in session_addresses(harness)
+            if entry["address"] == "192.168.50.9"
+        )
+    )
     open_project(harness)
-    third = session_token(upload_session(harness).json()["url"])
 
-    assert second != first
-    assert third != second
-    assert len({first, second, third}) == 3
-    # The old link dies immediately: only the newest token still resolves.
-    assert harness.app.state.upload_sessions.resolve(first) is None
-    assert harness.app.state.upload_sessions.resolve(second) is None
-    assert harness.app.state.upload_sessions.resolve(third) is not None
+    assert second == first
+    assert harness.app.state.upload_sessions.resolve(first) is not None
+    assert harness.listener.start_calls == 1
+
+
+def test_changing_the_displayed_address_does_not_change_the_token(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    open_project(harness)
+
+    addresses = session_addresses(harness)
+    loopback = next(entry for entry in addresses if entry["address"] == "127.0.0.1")
+    lan = next(entry for entry in addresses if entry["address"] == "192.168.50.9")
+
+    assert session_token(loopback["url"]) == session_token(lan["url"])
 
 
 def test_opening_another_project_revokes_the_previous_session(tmp_path: Path) -> None:
     harness = make_harness(tmp_path)
 
     first_open = open_project(harness)
-    stale_token = session_token(upload_session(harness).json()["url"])
+    stale_token = session_token(
+        next(
+            entry["url"]
+            for entry in session_addresses(harness)
+            if entry["address"] == "192.168.50.9"
+        )
+    )
 
     created = harness.client.post(
         "/api/projects",
@@ -187,7 +260,11 @@ def test_opening_another_project_revokes_the_previous_session(tmp_path: Path) ->
     open_project(harness, other)
     assert upload_session(harness).status_code == 404
     assert upload_session(harness, other).status_code == 200
-    assert stale_token != session_token(upload_session(harness, other).json()["url"])
+    other_addresses = session_addresses(harness, other)
+    other_token = session_token(
+        next(entry["url"] for entry in other_addresses if entry["address"] == "192.168.50.9")
+    )
+    assert stale_token != other_token
 
 
 def test_upload_session_validates_the_requested_project_path(tmp_path: Path) -> None:
@@ -681,11 +758,77 @@ def test_serve_derives_the_ingress_port_one_above_a_custom_main_port(
             os.environ["UAVSHIELD_INGRESS_PORT"] = original
 
 
-def test_lan_ip_detection_returns_an_ipv4_literal() -> None:
-    from uavshield.upload_ingress.listener import detect_lan_ip
+def test_private_ipv4_enumeration_filters_non_usable_addresses() -> None:
+    from uavshield.upload_ingress.listener import enumerate_private_ipv4
 
-    address = detect_lan_ip()
-    socket.inet_aton(address)
+    addresses = enumerate_private_ipv4(
+        [
+            "127.0.0.1",
+            "192.168.50.9",
+            "10.0.0.7",
+            "172.16.4.2",
+            "8.8.8.8",
+            "169.254.12.34",
+            "203.0.113.9",
+            "100.64.0.3",
+            "192.168.50.9",
+        ]
+    )
+
+    assert addresses == ["10.0.0.7", "172.16.4.2", "192.168.50.9"]
+
+
+def test_session_holds_a_system_wake_request_until_close(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+
+    open_project(harness)
+    assert harness.sleep.active is True
+    assert harness.sleep.acquire_calls == 1
+
+    # Reopening the same project neither rotates the token nor asks twice.
+    open_project(harness)
+    assert harness.sleep.acquire_calls == 1
+
+    harness.client.post("/api/projects/close", json={"path": str(harness.project)})
+    assert harness.sleep.active is False
+    assert harness.sleep.release_calls == 1
+
+
+def test_threaded_listener_keeps_working_addresses_when_one_bind_fails(tmp_path: Path) -> None:
+    from uavshield.upload_ingress.listener import ThreadedIngressListener
+
+    port = free_port()
+    listener = ThreadedIngressListener(
+        ["127.0.0.1", "203.0.113.9"], port, create_app(data_dir=tmp_path / "data")
+    )
+    listener.start()
+    try:
+        endpoints = {entry.address: entry.available for entry in listener.endpoints}
+        assert endpoints["127.0.0.1"] is True
+        assert endpoints["203.0.113.9"] is False
+        assert listener.url_for("127.0.0.1") == f"http://127.0.0.1:{port}"
+        assert listener.url_for("203.0.113.9") is None
+    finally:
+        listener.stop()
+
+
+def test_development_ingress_serves_the_upload_page_without_built_assets(
+    tmp_path: Path,
+) -> None:
+    harness = make_harness(tmp_path, dev_server_url="http://127.0.0.1:5173")
+
+    page = harness.ingress.get("/upload")
+    assert page.status_code == 200, page.text
+    assert "http://127.0.0.1:5173/src/main.tsx" in page.text
+    assert "/assets" not in page.text
+
+
+def test_production_ingress_without_built_assets_still_reports_not_built(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path, static_dir=tmp_path / "empty-dist")
+
+    page = harness.ingress.get("/upload")
+    assert page.status_code == 503, page.text
+    assert page.json()["code"] == "frontend_not_built"
 
 
 def test_threaded_listener_serves_real_http_and_stops_after_close(tmp_path: Path) -> None:
@@ -711,8 +854,11 @@ def test_threaded_listener_serves_real_http_and_stops_after_close(tmp_path: Path
     project = Path(created["path"])
     opened = client.post("/api/projects/open", json={"path": str(project)})
     assert opened.status_code == 200, opened.text
+    addresses = client.get("/api/projects/upload-session", params={"path": str(project)}).json()[
+        "addresses"
+    ]
     token = session_token(
-        client.get("/api/projects/upload-session", params={"path": str(project)}).json()["url"]
+        next(entry["url"] for entry in addresses if entry["address"] == "127.0.0.1")
     )
 
     with httpx2.Client(base_url=f"http://127.0.0.1:{port}", timeout=5.0) as http:

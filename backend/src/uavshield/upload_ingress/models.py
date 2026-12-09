@@ -35,8 +35,18 @@ class ProjectUploadEventsResponse(BaseModel):
     events: list[ProjectUploadEvent]
 
 
+class ProjectUploadSessionAddress(BaseModel):
+    """One address the external page can be reached at."""
+
+    address: str
+    url: str | None
+    available: bool
+
+
 class ProjectUploadSessionResponse(BaseModel):
-    url: str
+    project_id: str
+    project_name: str
+    addresses: list[ProjectUploadSessionAddress]
 
 
 class ProjectCloseRequest(BaseModel):

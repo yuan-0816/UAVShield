@@ -70,6 +70,7 @@ from uavshield.upload_ingress import (
     ProjectCloseResponse,
     ProjectUploadEvent,
     ProjectUploadEventsResponse,
+    ProjectUploadSessionAddress,
     ProjectUploadSessionResponse,
     UploadEventInbox,
     UploadSessionRegistry,
@@ -183,7 +184,7 @@ def build_projects_router(
             return error_response(404, "standard_not_found", "errors.standards.notFound")
         except ProjectStandardCorruptError:
             return error_response(500, "standard_corrupt", "errors.standards.corrupt")
-        upload_sessions.open(Path(response.path), response.project_id)
+        upload_sessions.open(Path(response.path), response.project_id, response.name)
         return response
 
     @router.get("/projects/upload-session", response_model=ProjectUploadSessionResponse)
@@ -197,14 +198,26 @@ def build_projects_router(
                 "upload_session_not_found",
                 "errors.projects.uploadSessionNotFound",
             )
-        url = upload_sessions.url_for(resolved)
-        if url is None:
+        session = upload_sessions.session_for(resolved)
+        addresses = upload_sessions.addresses_for(resolved)
+        if session is None or not any(entry.url is not None for entry in addresses):
             return error_response(
                 503,
                 "upload_ingress_unavailable",
                 "errors.projects.uploadSessionUnavailable",
             )
-        return ProjectUploadSessionResponse(url=url)
+        return ProjectUploadSessionResponse(
+            project_id=session.project_id,
+            project_name=session.project_name,
+            addresses=[
+                ProjectUploadSessionAddress(
+                    address=entry.address,
+                    url=entry.url,
+                    available=entry.available,
+                )
+                for entry in addresses
+            ],
+        )
 
     @router.get("/projects/upload-events", response_model=ProjectUploadEventsResponse)
     def project_upload_events(

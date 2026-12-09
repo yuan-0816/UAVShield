@@ -36,6 +36,7 @@ def build_upload_ingress_app(
     inspection: InspectionWorkService,
     events: UploadEventInbox,
     static_dir: Path | None = None,
+    dev_server_url: str | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="UAVShield Upload Ingress",
@@ -56,7 +57,7 @@ def build_upload_ingress_app(
     def unknown_upload_api(rest: str) -> JSONResponse:
         return not_found_response()
 
-    register_upload_page(app, static_dir)
+    register_upload_page(app, static_dir, dev_server_url)
 
     @app.exception_handler(StarletteHTTPException)
     def handle_http_exception(_: object, exc: StarletteHTTPException) -> JSONResponse:
@@ -69,11 +70,13 @@ def build_upload_ingress_app(
     return app
 
 
-def register_upload_page(app: FastAPI, static_dir: Path | None) -> None:
+def register_upload_page(app: FastAPI, static_dir: Path | None, dev_server_url: str | None) -> None:
     """Serve the upload page shell, and nothing else, on the ingress origin.
 
     Only the upload page routes receive index.html: the main workspace SPA
-    is never handed out over the LAN, and every other path stays a 404.
+    is never handed out over the LAN, and every other path stays a 404. In
+    development without a built dist the page shell loads the upload route
+    from the Vite dev server instead of failing with frontend_not_built.
     """
     root = static_dir.resolve() if static_dir is not None else None
     assets = root / "assets" if root is not None else None
@@ -84,6 +87,25 @@ def register_upload_page(app: FastAPI, static_dir: Path | None) -> None:
     def serve_upload_page(requested_path: str) -> Response:
         if requested_path.strip("/") not in UPLOAD_PAGE_PATHS:
             return not_found_response()
-        if root is None or not (root / "index.html").is_file():
-            return frontend_not_built_response()
-        return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})
+        if root is not None and (root / "index.html").is_file():
+            return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})
+        if root is None and dev_server_url is not None:
+            return Response(
+                content=dev_upload_page(dev_server_url),
+                media_type="text/html",
+                headers={"Cache-Control": "no-cache"},
+            )
+        return frontend_not_built_response()
+
+
+def dev_upload_page(dev_server_url: str) -> str:
+    """Minimal shell that mounts the React upload route from Vite."""
+    base = dev_server_url.rstrip("/")
+    return (
+        '<!doctype html><html lang="zh-Hant-TW"><head><meta charset="UTF-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+        '<title>外部設備上傳</title></head><body><div id="root"></div>'
+        f'<script type="module" src="{base}/@vite/client"></script>'
+        f'<script type="module" src="{base}/src/main.tsx"></script>'
+        "</body></html>"
+    )

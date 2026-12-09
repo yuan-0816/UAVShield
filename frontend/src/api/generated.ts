@@ -3625,10 +3625,26 @@ export interface components {
             /** Events */
             events: components["schemas"]["ProjectUploadEvent"][];
         };
+        /**
+         * ProjectUploadSessionAddress
+         * @description One address the external page can be reached at.
+         */
+        ProjectUploadSessionAddress: {
+            /** Address */
+            address: string;
+            /** Url */
+            url: string | null;
+            /** Available */
+            available: boolean;
+        };
         /** ProjectUploadSessionResponse */
         ProjectUploadSessionResponse: {
-            /** Url */
-            url: string;
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Addresses */
+            addresses: components["schemas"]["ProjectUploadSessionAddress"][];
         };
         /**
          * ScenarioDeleteImpact
