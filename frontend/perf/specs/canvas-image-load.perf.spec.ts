@@ -38,6 +38,7 @@ import {
   gotoWorkspace,
   seedActiveStandard,
   seedCatalog,
+  uploadMaterialViaJobs,
 } from "../../e2e/seed-helpers";
 import {
   ctrlPan,
@@ -183,19 +184,11 @@ async function uploadFile(
   mimeType: string,
   buffer: Buffer,
 ): Promise<string> {
-  const response = await request.post("/api/inspection-work/materials/upload", {
-    multipart: {
-      path: projectPath,
-      test_item_id: TEST_ITEM.test_item_id,
-      target: "UAV",
-      file: { name, mimeType, buffer },
-    },
+  const record = await uploadMaterialViaJobs(request, projectPath, TEST_ITEM.test_item_id, "UAV", {
+    name,
+    mimeType,
+    buffer,
   });
-  expect(
-    response.ok(),
-    `upload ${name} failed: ${response.status()} ${await response.text()}`,
-  ).toBeTruthy();
-  const record = (await response.json()) as { material_id: string };
   return record.material_id;
 }
 

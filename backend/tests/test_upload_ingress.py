@@ -57,7 +57,6 @@ class Harness:
     ingress_app: FastAPI
     project: Path
     listener: RecordingListener
-    inbox: Any
     sleep: RecordingSleepInhibitor
 
 
@@ -105,7 +104,6 @@ def make_harness(
         ingress_app=app.state.upload_ingress_app,
         project=Path(created["path"]),
         listener=listener,
-        inbox=app.state.upload_events,
         sleep=sleep,
     )
 
@@ -348,20 +346,42 @@ def material_list(harness: Harness, test_item_id: str = "6.1.1", target: str = "
     )
 
 
-def test_valid_token_streams_one_file_and_main_project_reads_it_back(
+def create_external_job(
+    harness: Harness,
+    token: str | None,
+    *,
+    test_item_id: str = "6.1.1",
+    target: str = "UAV",
+    filename: str = "截圖.png",
+    content_type: str = "image/png",
+    size_bytes: int = len(PNG_BYTES),
+) -> Any:
+    headers = token_header(token) if token is not None else {}
+    return harness.ingress.post(
+        "/upload/api/uploads",
+        headers=headers,
+        data={
+            "test_item_id": test_item_id,
+            "target": target,
+            "filename": filename,
+            "content_type": content_type,
+            "size_bytes": str(size_bytes),
+            "fingerprint": "e2e-fingerprint",
+        },
+    )
+
+
+def test_valid_token_transfers_one_job_and_main_project_reads_it_back(
     tmp_path: Path,
 ) -> None:
+    from upload_payloads import upload_ingress_file
+
     harness = make_harness(tmp_path)
     token = active_token(harness)
 
-    response = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "6.1.1", "target": "UAV"},
-        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
-    )
+    response = upload_ingress_file(harness, token, "截圖.png", PNG_BYTES, "image/png")
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 200, response.text
     record = response.json()
     assert record["kind"] == "photo"
     assert record["display_name"] == "照片_001"
@@ -373,8 +393,8 @@ def test_valid_token_streams_one_file_and_main_project_reads_it_back(
         harness.project / "inspection-materials" / "6.1.1" / "UAV" / "photos" / f"{material_id}.png"
     )
     assert stored.read_bytes() == PNG_BYTES
-    pending = harness.project / "inspection-materials" / "6.1.1" / "UAV" / ".pending"
-    assert not pending.exists() or list(pending.iterdir()) == []
+    jobs = harness.project / "inspection-materials" / ".upload-jobs"
+    assert not jobs.exists() or list(jobs.iterdir()) == []
 
     # Read back through the main loopback API of the formal project.
     listed = material_list(harness)
@@ -382,149 +402,38 @@ def test_valid_token_streams_one_file_and_main_project_reads_it_back(
     assert [photo["material_id"] for photo in listed.json()["photos"]] == [material_id]
 
 
-def test_upload_publishes_a_material_event_to_the_in_process_inbox(
-    tmp_path: Path,
-) -> None:
-    harness = make_harness(tmp_path)
-    token = active_token(harness)
-    received: list[Any] = []
-    harness.inbox.subscribe(received.append)
-
-    response = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "8.1.1", "target": "GCS"},
-        files={"file": ("raw.bin", b"raw-bytes", "application/octet-stream")},
-    )
-
-    assert response.status_code == 201, response.text
-    assert len(received) == 1
-    event = received[0]
-    assert event.project_path == str(harness.project)
-    assert event.test_item_id == "8.1.1"
-    assert event.target == "GCS"
-    assert event.material_id == response.json()["material_id"]
-    assert event.kind == "file"
-
-
-def upload_events(harness: Harness, path: Path | None = None, after: int | None = None) -> Any:
-    params: dict[str, Any] = {"path": str(path or harness.project)}
-    if after is not None:
-        params["after"] = after
-    return harness.client.get("/api/projects/upload-events", params=params)
-
-
-def test_main_api_streams_upload_events_with_a_cursor(tmp_path: Path) -> None:
-    harness = make_harness(tmp_path)
-    token = active_token(harness)
-
-    # The first call only takes a baseline cursor: no past event replays.
-    baseline = upload_events(harness)
-    assert baseline.status_code == 200, baseline.text
-    assert baseline.json() == {"cursor": 0, "events": []}
-
-    photo = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "6.1.1", "target": "UAV"},
-        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
-    )
-    assert photo.status_code == 201, photo.text
-    raw = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "8.1.1", "target": "GCS"},
-        files={"file": ("raw.bin", b"raw-bytes", "application/octet-stream")},
-    )
-    assert raw.status_code == 201, raw.text
-
-    polled = upload_events(harness, after=0)
-    assert polled.status_code == 200, polled.text
-    body = polled.json()
-    assert body["cursor"] == 2
-    assert body["events"] == [
-        {
-            "seq": 1,
-            "test_item_id": "6.1.1",
-            "test_item_name": "機體盤查",
-            "target": "UAV",
-            "material_id": photo.json()["material_id"],
-            "kind": "photo",
-        },
-        {
-            "seq": 2,
-            "test_item_id": "8.1.1",
-            "test_item_name": "通行防護",
-            "target": "GCS",
-            "material_id": raw.json()["material_id"],
-            "kind": "file",
-        },
-    ]
-
-    # Already consumed events are never repeated, so a batch is announced once.
-    consumed = upload_events(harness, after=body["cursor"])
-    assert consumed.status_code == 200, consumed.text
-    assert consumed.json() == {"cursor": 2, "events": []}
-
-
-def test_upload_events_are_scoped_to_the_requested_project(tmp_path: Path) -> None:
-    harness = make_harness(tmp_path)
-    token = active_token(harness)
-    first = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "6.1.1", "target": "UAV"},
-        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
-    )
-    assert first.status_code == 201, first.text
-
-    created = harness.client.post(
-        "/api/projects",
-        json={
-            "name": "另一專案",
-            "parent_path": str(harness.project.parent),
-            "standard_version_id": open_project(harness)["standard_version_id"],
-            "chapter_ids": ["6"],
-        },
-    )
-    assert created.status_code == 201, created.text
-    other = Path(created.json()["path"])
-
-    scoped = upload_events(harness, path=other, after=0)
-    assert scoped.status_code == 200, scoped.text
-    assert scoped.json() == {"cursor": 1, "events": []}
-
-    invalid = upload_events(harness, path=tmp_path / "不存在")
-    assert invalid.status_code == 422, invalid.text
-
-
-def test_close_during_an_in_flight_upload_prevents_registration(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    from typing import BinaryIO
-
-    from uavshield.inspection_work.material_storage.storage import MaterialStorage, StagedMaterial
+def test_close_during_an_in_flight_upload_prevents_registration(tmp_path: Path) -> None:
+    from upload_payloads import fingerprint
 
     harness = make_harness(tmp_path)
     token = active_token(harness)
     project = harness.project
-    original_write_stream = MaterialStorage.write_stream
 
-    def write_stream_then_close(
-        self: MaterialStorage, staged: StagedMaterial, stream: BinaryIO
-    ) -> tuple[int, bytes]:
-        # The project is closed while this file is still being transferred.
-        size_and_head = original_write_stream(self, staged, stream)
-        harness.client.post("/api/projects/close", json={"path": str(project)})
-        return size_and_head
-
-    monkeypatch.setattr(MaterialStorage, "write_stream", write_stream_then_close)
-
-    response = harness.ingress.post(
-        "/upload/api/materials",
+    created = harness.ingress.post(
+        "/upload/api/uploads",
         headers=token_header(token),
-        data={"test_item_id": "6.1.1", "target": "UAV"},
-        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+        data={
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "filename": "截圖.png",
+            "content_type": "image/png",
+            "size_bytes": str(len(PNG_BYTES)),
+            "fingerprint": fingerprint(PNG_BYTES),
+        },
+    )
+    assert created.status_code == 201, created.text
+    upload_id = created.json()["upload_id"]
+    partial = harness.ingress.put(
+        f"/upload/api/uploads/{upload_id}/chunks",
+        headers={**token_header(token), "Content-Type": "application/octet-stream"},
+        params={"offset": 0},
+        content=PNG_BYTES[:10],
+    )
+    assert partial.status_code == 200, partial.text
+
+    harness.client.post("/api/projects/close", json={"path": str(project)})
+    response = harness.ingress.post(
+        f"/upload/api/uploads/{upload_id}/complete", headers=token_header(token)
     )
 
     assert response.status_code == 401, response.text
@@ -532,33 +441,27 @@ def test_close_during_an_in_flight_upload_prevents_registration(
     assert material_list(harness).json()["photos"] == []
 
     target_dir = project / "inspection-materials" / "6.1.1" / "UAV"
-    pending = target_dir / ".pending"
-    assert not pending.exists() or list(pending.iterdir()) == []
     photos = target_dir / "photos"
     assert not photos.exists() or list(photos.iterdir()) == []
     files = target_dir / "files"
     assert not files.exists() or list(files.iterdir()) == []
+    jobs = project / "inspection-materials" / ".upload-jobs"
+    assert not jobs.exists() or list(jobs.iterdir()) == []
 
 
 def test_upload_rejects_missing_wrong_and_revoked_tokens(tmp_path: Path) -> None:
     harness = make_harness(tmp_path)
     token = active_token(harness)
-    payload: dict[str, Any] = {
-        "data": {"test_item_id": "6.1.1", "target": "UAV"},
-        "files": {"file": ("截圖.png", PNG_BYTES, "image/png")},
-    }
 
-    without_token = harness.ingress.post("/upload/api/materials", **payload)
+    without_token = create_external_job(harness, None)
     assert without_token.status_code == 401, without_token.text
     assert without_token.json()["code"] == "upload_session_invalid"
 
-    wrong_token = harness.ingress.post(
-        "/upload/api/materials", headers=token_header("0" * 64), **payload
-    )
+    wrong_token = create_external_job(harness, "0" * 64)
     assert wrong_token.status_code == 401, wrong_token.text
 
     harness.client.post("/api/projects/close", json={"path": str(harness.project)})
-    revoked = harness.ingress.post("/upload/api/materials", headers=token_header(token), **payload)
+    revoked = create_external_job(harness, token)
     assert revoked.status_code == 401, revoked.text
     assert material_list(harness).json()["photos"] == []
 
@@ -567,32 +470,17 @@ def test_upload_rejects_destinations_outside_the_active_scope(tmp_path: Path) ->
     harness = make_harness(tmp_path)
     token = active_token(harness)
 
-    unknown_item = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "9.9.9", "target": "UAV"},
-        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
-    )
+    unknown_item = create_external_job(harness, token, test_item_id="9.9.9")
     assert unknown_item.status_code == 404, unknown_item.text
 
     harness.client.post(
         "/api/inspection-work/mode",
         json={"path": str(harness.project), "test_item_id": "6.1.2", "mode": "joint"},
     )
-    disabled_target = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "6.1.2", "target": "UAV"},
-        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
-    )
+    disabled_target = create_external_job(harness, token, test_item_id="6.1.2", target="UAV")
     assert disabled_target.status_code == 409, disabled_target.text
 
-    out_of_scope = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "8.2.1", "target": "UAV"},
-        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
-    )
+    out_of_scope = create_external_job(harness, token, test_item_id="8.2.1")
     assert out_of_scope.status_code == 404, out_of_scope.text
 
 
@@ -602,58 +490,40 @@ def test_upload_ignores_path_injection_in_identifiers_and_filenames(
     harness = make_harness(tmp_path)
     token = active_token(harness)
 
-    injected_item = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "../../..", "target": "UAV"},
-        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
-    )
+    from upload_payloads import upload_ingress_file
+
+    injected_item = create_external_job(harness, token, test_item_id="../../..")
     assert injected_item.status_code in (404, 422), injected_item.text
 
-    injected_target = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "6.1.1", "target": "../GCS"},
-        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
-    )
+    injected_target = create_external_job(harness, token, target="../GCS")
     assert injected_target.status_code == 422, injected_target.text
 
-    traversal_name = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "6.1.1", "target": "UAV"},
-        files={"file": ("../../../evil.png", PNG_BYTES, "image/png")},
+    traversal_name = upload_ingress_file(
+        harness, token, "../../../evil.png", PNG_BYTES, "image/png"
     )
-    assert traversal_name.status_code == 201, traversal_name.text
+    assert traversal_name.status_code == 200, traversal_name.text
     record = traversal_name.json()
     assert record["original_filename"] == "evil.png"
     assert not (harness.project.parent / "evil.png").exists()
     assert not (harness.project / "evil.png").exists()
 
-    junk_token = harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header("../../etc/passwd"),
-        data={"test_item_id": "6.1.1", "target": "UAV"},
-        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
-    )
+    junk_token = create_external_job(harness, "../../etc/passwd")
     assert junk_token.status_code == 401, junk_token.text
 
 
 def test_ingress_offers_no_listing_or_download_of_existing_data(
     tmp_path: Path,
 ) -> None:
+    from upload_payloads import upload_ingress_file
+
     harness = make_harness(tmp_path)
     token = active_token(harness)
-    harness.ingress.post(
-        "/upload/api/materials",
-        headers=token_header(token),
-        data={"test_item_id": "6.1.1", "target": "UAV"},
-        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    assert (
+        upload_ingress_file(harness, token, "截圖.png", PNG_BYTES, "image/png").status_code == 200
     )
 
     allowed_routes = {
         "/upload/api/destinations",
-        "/upload/api/materials",
         "/upload/api/uploads",
         "/upload/api/uploads/{upload_id}",
         "/upload/api/uploads/{upload_id}/chunks",
@@ -938,27 +808,59 @@ def test_openapi_documents_ingress_and_main_contracts_in_the_generated_schema(
     # The generated document (source of the frontend API types) covers both.
     document = build_openapi_document()
     assert "/upload/api/destinations" in document["paths"]
-    assert "/upload/api/materials" in document["paths"]
+    assert "/upload/api/uploads" in document["paths"]
+    assert "/upload/api/materials" not in document["paths"]
     assert "/api/projects/upload-session" in document["paths"]
-    assert "/api/projects/upload-events" in document["paths"]
+    assert "/api/projects/upload-events" not in document["paths"]
     assert "/api/projects/close" in document["paths"]
-
-    events_get = document["paths"]["/api/projects/upload-events"]["get"]
-    events_schema = events_get["responses"]["200"]["content"]["application/json"]["schema"]
-    assert events_schema["$ref"].endswith("ProjectUploadEventsResponse")
-    parameters = {param["name"] for param in events_get.get("parameters", [])}
-    assert {"path", "after"} <= parameters
 
     destinations_get = document["paths"]["/upload/api/destinations"]["get"]
     schema = destinations_get["responses"]["200"]["content"]["application/json"]["schema"]
     assert schema["$ref"].endswith("UploadDestinationsResponse")
     assert "401" in destinations_get["responses"]
 
-    upload_post = document["paths"]["/upload/api/materials"]["post"]
+    upload_post = document["paths"]["/upload/api/uploads"]["post"]
     assert "201" in upload_post["responses"]
-    request_ref = upload_post["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"]
+    request_body = next(iter(upload_post["requestBody"]["content"].values()))
+    request_ref = request_body["schema"]["$ref"]
     body_schema = document["components"]["schemas"][request_ref.rsplit("/", 1)[-1]]
-    assert set(body_schema["properties"]) == {"test_item_id", "target", "file"}
+    assert {"test_item_id", "target", "filename", "size_bytes"} <= set(body_schema["properties"])
+
+
+def test_legacy_whole_file_and_event_contracts_are_removed(tmp_path: Path) -> None:
+    """Ticket 09 retires the old whole-file upload and event feed contracts."""
+    from uavshield.openapi import build_openapi_document
+
+    harness = make_harness(tmp_path)
+    token = active_token(harness)
+    document = build_openapi_document()
+
+    assert "/upload/api/materials" not in document["paths"]
+    assert "/api/inspection-work/materials/upload" not in document["paths"]
+    assert "/api/projects/upload-events" not in document["paths"]
+    assert "/upload/api/materials" not in route_paths(harness.ingress_app)
+    assert "/api/inspection-work/materials/upload" not in route_paths(harness.app)
+    assert "/api/projects/upload-events" not in route_paths(harness.app)
+
+    legacy_ingress = harness.ingress.post(
+        "/upload/api/materials",
+        headers=token_header(token),
+        data={"test_item_id": "6.1.1", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+    assert legacy_ingress.status_code == 404, legacy_ingress.text
+
+    legacy_local = harness.client.post(
+        "/api/inspection-work/materials/upload",
+        data={"path": str(harness.project), "test_item_id": "6.1.1", "target": "UAV"},
+        files={"file": ("截圖.png", PNG_BYTES, "image/png")},
+    )
+    assert legacy_local.status_code == 404, legacy_local.text
+
+    legacy_events = harness.client.get(
+        "/api/projects/upload-events", params={"path": str(harness.project)}
+    )
+    assert legacy_events.status_code == 404, legacy_events.text
 
 
 def test_session_token_is_never_written_to_disk(tmp_path: Path) -> None:

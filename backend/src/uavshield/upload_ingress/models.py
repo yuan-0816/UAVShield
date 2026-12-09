@@ -52,22 +52,6 @@ class UploadDestinationsResponse(BaseModel):
     destinations: list[UploadDestination]
 
 
-class ProjectUploadEvent(BaseModel):
-    """One external upload as the loopback API replays it to the browser."""
-
-    seq: int
-    test_item_id: str
-    test_item_name: str
-    target: WorkTarget
-    material_id: str
-    kind: str
-
-
-class ProjectUploadEventsResponse(BaseModel):
-    cursor: int
-    events: list[ProjectUploadEvent]
-
-
 class ProjectUploadSessionAddress(BaseModel):
     """One address the external page can be reached at."""
 

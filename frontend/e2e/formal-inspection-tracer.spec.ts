@@ -549,7 +549,9 @@ test("正式垂直 tracer：單一對象測項完成、總覽進度、重載持�
   await expect(figureDrop).toHaveCount(1);
   await fitCanvas(page);
   const pasteUploadResponse = page.waitForResponse(
-    (response) => response.url().includes("/api/inspection-work/materials/upload"),
+    (response) =>
+      response.url().includes("/api/inspection-work/material-uploads/") &&
+      response.url().includes("/complete"),
     { timeout: 20_000 },
   );
   await figureDrop.evaluate((element, bytes: number[]) => {
@@ -2790,7 +2792,9 @@ test("圖組標題列圖說緊接圖號、控制列圖示化並在窄寬度換�
   await expect(figureDrop).toHaveCount(1);
   await fitCanvas(page);
   const pasteUploadResponse = page.waitForResponse(
-    (response) => response.url().includes("/api/inspection-work/materials/upload"),
+    (response) =>
+      response.url().includes("/api/inspection-work/material-uploads/") &&
+      response.url().includes("/complete"),
     { timeout: 20_000 },
   );
   await figureDrop.evaluate((element, bytes: number[]) => {

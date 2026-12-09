@@ -29,6 +29,7 @@ import {
   gotoWorkspace,
   seedActiveStandard,
   seedCatalog,
+  uploadMaterialViaJobs,
 } from "../../e2e/seed-helpers";
 import { openHeavyWork } from "../canvas-harness";
 
@@ -94,19 +95,12 @@ async function uploadFile(
   name: string,
   buffer: Buffer,
 ): Promise<string> {
-  const response = await request.post("/api/inspection-work/materials/upload", {
-    multipart: {
-      path: projectPath,
-      test_item_id: TEST_ITEM.test_item_id,
-      target: "UAV",
-      file: { name, mimeType: "image/jpeg", buffer },
-    },
+  const record = await uploadMaterialViaJobs(request, projectPath, TEST_ITEM.test_item_id, "UAV", {
+    name,
+    mimeType: "image/jpeg",
+    buffer,
   });
-  expect(
-    response.ok(),
-    `upload ${name} failed: ${response.status()} ${await response.text()}`,
-  ).toBeTruthy();
-  return ((await response.json()) as { material_id: string }).material_id;
+  return record.material_id;
 }
 
 /** One figure group holding every usage, so all thumbnails live on one node. */

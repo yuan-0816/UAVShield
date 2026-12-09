@@ -52,7 +52,6 @@ from uavshield.upload_ingress import (
     UploadSessionRegistry,
     build_upload_ingress_app,
 )
-from uavshield.upload_ingress.events import UploadEventInbox
 from uavshield.upload_ingress.jobs import UploadJobRegistry
 from uavshield.upload_ingress.listener import ThreadedIngressListener, ingress_hosts
 from uavshield.upload_ingress.sleep import SleepInhibitor
@@ -89,7 +88,6 @@ def create_app(
     upload_jobs = UploadJobRegistry()
     app.state.upload_jobs = upload_jobs
     upload_sessions = UploadSessionRegistry(sleep_inhibitor, on_revoke=upload_jobs.cancel_project)
-    upload_events = UploadEventInbox()
     standards_repository = StandardsRepository(resolved_data_dir)
     inspection_tools_service = InspectionToolsService(
         InspectionToolsRepository(resolved_data_dir), standards_repository
@@ -123,7 +121,6 @@ def create_app(
         build_projects_router(
             ProjectService(standards_repository, catalog_repository, inspection_tools_service),
             upload_sessions,
-            upload_events,
         ),
         prefix="/api",
     )
@@ -174,7 +171,6 @@ def create_app(
     ingress_app = build_upload_ingress_app(
         upload_sessions,
         inspection_work_service,
-        upload_events,
         upload_jobs,
         resolved_static_dir,
         resolved_dev_server_url,
@@ -184,7 +180,6 @@ def create_app(
     app.state.upload_ingress_app = ingress_app
     app.state.upload_ingress_router = ingress_app.state.upload_ingress_router
     app.state.upload_sessions = upload_sessions
-    app.state.upload_events = upload_events
     app.state.upload_jobs = upload_jobs
     return app
 

@@ -157,11 +157,18 @@ function mutateAddressedNode(
   );
 }
 
-function mockInspectionApi(options: { photos?: ServerMaterial[] } = {}) {
+function mockInspectionApi(
+  options: {
+    photos?: ServerMaterial[];
+    uploadCompletions?: Array<{ status: number; body: unknown }>;
+  } = {},
+) {
   const server = initialServerWork();
   const photos = options.photos ?? [photo("photo-1", 1)];
   const putBodies: Record<string, unknown>[] = [];
   const requests: RecordedRequest[] = [];
+  const uploadCompletions = [...(options.uploadCompletions ?? [])];
+  let uploadCounter = 0;
   let figureCounter = 0;
   let usageCounter = 0;
 
@@ -182,9 +189,9 @@ function mockInspectionApi(options: { photos?: ServerMaterial[] } = {}) {
     const url = String(input);
     const method = init?.method ?? "GET";
     const body =
-      init?.body === undefined || init.body === ""
-        ? {}
-        : (JSON.parse(String(init.body)) as Record<string, unknown>);
+      typeof init?.body === "string" && init.body !== ""
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : {};
     if (url.includes("/api/inspection-work/workspace")) {
       return jsonResponse(workspaceBody);
     }
@@ -203,6 +210,50 @@ function mockInspectionApi(options: { photos?: ServerMaterial[] } = {}) {
     }
     if (method !== "GET") {
       requests.push({ path: url, body, method });
+    }
+    if (method === "POST" && url.includes("/api/inspection-work/material-uploads?")) {
+      uploadCounter += 1;
+      return jsonResponse({
+        upload_id: `upload-${uploadCounter}`,
+        test_item_id: "6.1.1",
+        target: "UAV",
+        original_filename: "clipboard.png",
+        size_bytes: 3,
+        chunk_size: 1024 * 1024,
+        confirmed_offset: 0,
+        status: "pending",
+        expires_at: "2026-12-10T00:00:00+08:00",
+        cancel_reason: null,
+      });
+    }
+    if (
+      method === "PUT" &&
+      url.includes("/api/inspection-work/material-uploads/") &&
+      url.includes("/chunks")
+    ) {
+      return jsonResponse({
+        upload_id: `upload-${uploadCounter}`,
+        test_item_id: "6.1.1",
+        target: "UAV",
+        original_filename: "clipboard.png",
+        size_bytes: 3,
+        chunk_size: 1024 * 1024,
+        confirmed_offset: 3,
+        status: "ready",
+        expires_at: "2026-12-10T00:00:00+08:00",
+        cancel_reason: null,
+      });
+    }
+    if (
+      method === "POST" &&
+      url.includes("/api/inspection-work/material-uploads/") &&
+      url.includes("/complete")
+    ) {
+      const completion = uploadCompletions.shift();
+      if (completion !== undefined && completion.status >= 400) {
+        return errorResponse(completion.status, completion.body);
+      }
+      return jsonResponse((completion?.body ?? photo("photo-9", 9)) as Record<string, unknown>);
     }
     if (method === "PUT" && url.includes("/api/inspection-work/work")) {
       if (Number(body["expected_revision"]) !== server.revision) {
@@ -311,56 +362,6 @@ function mockInspectionApi(options: { photos?: ServerMaterial[] } = {}) {
   return { server, photos, putBodies, requests };
 }
 
-type ProgressEventLike = { lengthComputable: boolean; loaded: number; total: number };
-
-class FakeUploadRequest {
-  static latest: FakeUploadRequest | null = null;
-  static all: FakeUploadRequest[] = [];
-
-  status = 0;
-  response: unknown = null;
-  responseType = "";
-  method = "";
-  url = "";
-  body: unknown = null;
-  upload = {
-    listeners: [] as Array<(event: ProgressEventLike) => void>,
-    addEventListener: (type: string, listener: (event: ProgressEventLike) => void) => {
-      if (type === "progress") this.upload.listeners.push(listener);
-    },
-  };
-  listeners = {} as Record<string, Array<() => void>>;
-
-  open(method: string, url: string): void {
-    this.method = method;
-    this.url = url;
-  }
-
-  send(body: unknown): void {
-    this.body = body;
-    FakeUploadRequest.latest = this;
-    FakeUploadRequest.all.push(this);
-  }
-
-  abort(): void {
-    for (const listener of this.listeners["abort"] ?? []) {
-      listener();
-    }
-  }
-
-  addEventListener(type: string, listener: () => void): void {
-    (this.listeners[type] ??= []).push(listener);
-  }
-
-  respond(status: number, response: unknown): void {
-    this.status = status;
-    this.response = response;
-    for (const listener of this.listeners["load"] ?? []) {
-      listener();
-    }
-  }
-}
-
 function renderTab() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -409,8 +410,6 @@ function dataTransferStub(materialId: string) {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  FakeUploadRequest.all = [];
-  FakeUploadRequest.latest = null;
 });
 
 describe("報告圖組", () => {
@@ -705,9 +704,22 @@ describe("報告圖組", () => {
     expect(within(remainingPhoto).queryByText("已使用")).toBeNull();
   });
 
-  it("貼上截圖先以 PNG 保存素材再建立使用關聯，失敗時不留下引用", async () => {
-    vi.stubGlobal("XMLHttpRequest", FakeUploadRequest);
-    const api = mockInspectionApi();
+  it("貼上截圖以可恢復上傳工作保存素材再建立使用關聯，失敗時不留下引用", async () => {
+    const api = mockInspectionApi({
+      uploadCompletions: [
+        { status: 200, body: photo("photo-9", 9) },
+        {
+          status: 422,
+          body: {
+            code: "material_image_content_invalid",
+            message_key: "errors.inspectionWork.imageContentInvalid",
+            field_path: "file",
+            params: {},
+            issues: [],
+          },
+        },
+      ],
+    });
     const user = userEvent.setup();
     renderTab();
     await openWork(user);
@@ -719,33 +731,41 @@ describe("報告圖組", () => {
     const file = new File([new Uint8Array([1, 2, 3])], "clipboard.png", { type: "image/png" });
     fireEvent.paste(dropZone, { clipboardData: { files: [file] } });
 
-    const upload = await waitFor(() => {
-      expect(FakeUploadRequest.all).toHaveLength(1);
-      return FakeUploadRequest.all[0] as FakeUploadRequest;
-    });
-    expect(upload.url).toContain("/api/inspection-work/materials/upload");
-    expect(upload.body).toBeInstanceOf(FormData);
-    // The usage link is only created after the PNG store succeeded.
-    expect(api.requests.some((entry) => entry.path.includes("/figure-usage"))).toBe(false);
-    upload.respond(201, { ...photo("photo-9", 9), used: false });
     await waitFor(() =>
       expect(api.requests.some((entry) => entry.path.includes("/figure-usage"))).toBe(true),
     );
+    const create = api.requests.find(
+      (entry) => entry.method === "POST" && entry.path.includes("/material-uploads?"),
+    );
+    expect(create).toBeDefined();
+    expect(create?.path).not.toContain("/materials/upload");
+    expect(create?.body).toMatchObject({
+      test_item_id: "6.1.1",
+      target: "UAV",
+      filename: "clipboard.png",
+      size_bytes: 3,
+    });
+    expect(
+      api.requests.some(
+        (entry) =>
+          entry.method === "PUT" &&
+          entry.path.includes("/material-uploads/") &&
+          entry.path.includes("/chunks"),
+      ),
+    ).toBe(true);
+    expect(
+      api.requests.some(
+        (entry) =>
+          entry.method === "POST" &&
+          entry.path.includes("/material-uploads/") &&
+          entry.path.includes("/complete"),
+      ),
+    ).toBe(true);
+    expect(api.requests.some((entry) => entry.path.includes("/materials/upload"))).toBe(false);
 
-    // A failed store leaves neither a photo nor a usage behind.
+    // A failed commit leaves no usage link behind.
     fireEvent.paste(within(nodeOf("step-1")).getByLabelText("拖入照片或貼上截圖"), {
       clipboardData: { files: [file] },
-    });
-    const failing = await waitFor(() => {
-      expect(FakeUploadRequest.all).toHaveLength(2);
-      return FakeUploadRequest.all[1] as FakeUploadRequest;
-    });
-    failing.respond(422, {
-      code: "material_image_content_invalid",
-      message_key: "errors.inspectionWork.imageContentInvalid",
-      field_path: "file",
-      params: {},
-      issues: [],
     });
     expect(
       await screen.findByText(
@@ -754,6 +774,9 @@ describe("報告圖組", () => {
     ).toBeInTheDocument();
     const usageRequests = api.requests.filter((entry) => entry.path.includes("/figure-usage"));
     expect(usageRequests).toHaveLength(1);
+    expect(api.requests.filter((entry) => entry.path.includes("/material-uploads?"))).toHaveLength(
+      2,
+    );
   });
 
   it("仍被文字引用的圖組禁止刪除並列出引用位置", async () => {

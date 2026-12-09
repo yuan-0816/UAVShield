@@ -489,30 +489,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/projects/upload-events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Project Upload Events
-         * @description Cursor-based feed of external uploads seen by this process.
-         *
-         *     The main loopback API is the only channel through which the
-         *     browser learns about ingress uploads; without `after` the caller
-         *     only receives the current cursor as a baseline.
-         */
-        get: operations["project_upload_events_api_projects_upload_events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/projects/close": {
         parameters: {
             query?: never;
@@ -1237,23 +1213,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/inspection-work/materials/upload": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Upload Material */
-        post: operations["upload_material_api_inspection_work_materials_upload_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/inspection-work/materials/description": {
         parameters: {
             query?: never;
@@ -1544,23 +1503,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/upload/api/materials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Upload Material */
-        post: operations["upload_material_upload_api_materials_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/upload/api/uploads": {
         parameters: {
             query?: never;
@@ -1739,32 +1681,6 @@ export interface components {
              * @default
              */
             device_id: string;
-        };
-        /** Body_upload_material_api_inspection_work_materials_upload_post */
-        Body_upload_material_api_inspection_work_materials_upload_post: {
-            /** Path */
-            path: string;
-            /** Test Item Id */
-            test_item_id: string;
-            /**
-             * Target
-             * @enum {string}
-             */
-            target: "UAV" | "GCS" | "UAV_GCS";
-            /** File */
-            file: string;
-        };
-        /** Body_upload_material_upload_api_materials_post */
-        Body_upload_material_upload_api_materials_post: {
-            /** Test Item Id */
-            test_item_id: string;
-            /**
-             * Target
-             * @enum {string}
-             */
-            target: "UAV" | "GCS" | "UAV_GCS";
-            /** File */
-            file: string;
         };
         /**
          * CanvasPosition
@@ -4056,34 +3972,6 @@ export interface components {
              * @enum {string}
              */
             target: "UAV" | "GCS" | "UAV_GCS";
-        };
-        /**
-         * ProjectUploadEvent
-         * @description One external upload as the loopback API replays it to the browser.
-         */
-        ProjectUploadEvent: {
-            /** Seq */
-            seq: number;
-            /** Test Item Id */
-            test_item_id: string;
-            /** Test Item Name */
-            test_item_name: string;
-            /**
-             * Target
-             * @enum {string}
-             */
-            target: "UAV" | "GCS" | "UAV_GCS";
-            /** Material Id */
-            material_id: string;
-            /** Kind */
-            kind: string;
-        };
-        /** ProjectUploadEventsResponse */
-        ProjectUploadEventsResponse: {
-            /** Cursor */
-            cursor: number;
-            /** Events */
-            events: components["schemas"]["ProjectUploadEvent"][];
         };
         /**
          * ProjectUploadJobResponse
@@ -6713,65 +6601,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectUploadSessionResponse"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Unprocessable Content */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    project_upload_events_api_projects_upload_events_get: {
-        parameters: {
-            query: {
-                path: string;
-                after?: number | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectUploadEventsResponse"];
                 };
             };
             /** @description Not Found */
@@ -9933,66 +9762,6 @@ export interface operations {
             };
         };
     };
-    upload_material_api_inspection_work_materials_upload_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_upload_material_api_inspection_work_materials_upload_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InspectionMaterialRecord"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Unprocessable Content */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
     update_material_description_api_inspection_work_materials_description_patch: {
         parameters: {
             query?: never;
@@ -11169,77 +10938,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UploadDestinationsResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Unprocessable Content */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    upload_material_upload_api_materials_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "X-Upload-Token"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_upload_material_upload_api_materials_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InspectionMaterialRecord"];
                 };
             };
             /** @description Unauthorized */

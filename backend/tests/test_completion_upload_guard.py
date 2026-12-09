@@ -292,5 +292,8 @@ def test_completion_and_job_creation_are_serialized_by_the_guard(tmp_path: Path)
     creator.join(10)
     assert not finisher.is_alive() and not creator.is_alive()
     assert outcome["complete"].status_code == 200, outcome["complete"].text
-    assert outcome["create"].status_code == 201, outcome["create"].text
+    # The waiting job creation resumes after the atomic boundary and now sees
+    # a completed work, so no new work can be inserted behind the completion.
+    assert outcome["create"].status_code == 409, outcome["create"].text
+    assert outcome["create"].json()["code"] == "inspection_work_completed"
     assert stored_work(harness.project)["status"] == "completed"

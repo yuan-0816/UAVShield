@@ -370,12 +370,10 @@ PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"ticket10-fake-png-body"
 
 
 def upload_photo(client: TestClient, target: Path) -> dict[str, Any]:
-    response = client.post(
-        "/api/inspection-work/materials/upload",
-        data={"path": str(target), "test_item_id": "6.1.1", "target": "UAV"},
-        files={"file": ("證據.png", PNG_BYTES, "image/png")},
-    )
-    assert response.status_code == 201, response.text
+    from upload_payloads import upload_local_file
+
+    response = upload_local_file(client, target, "證據.png", PNG_BYTES, "image/png")
+    assert response.status_code == 200, response.text
     return response.json()
 
 

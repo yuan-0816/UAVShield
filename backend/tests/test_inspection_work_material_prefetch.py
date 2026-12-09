@@ -42,7 +42,7 @@ def uploaded_photo_ids(client: TestClient, project: Path, count: int) -> list[st
             encoded_image((1200 + index * 40, 800)),
             "image/jpeg",
         )
-        assert created.status_code == 201, created.text
+        assert created.status_code == 200, created.text
         ids.append(created.json()["material_id"])
     return ids
 

@@ -181,12 +181,6 @@ test("其他設備以手機逐批上傳，固定目的地、圖示操作、重�
   // 電腦端：工作區顯示外部上傳入口，取得同一條 QR 連結。
   const desktop = await browser.newContext();
   const desktopPage = await desktop.newPage();
-  let lastPollAt = 0;
-  desktopPage.on("request", (pageRequest) => {
-    if (pageRequest.url().includes("/api/projects/upload-events")) {
-      lastPollAt = Date.now();
-    }
-  });
   await desktopPage.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
   await expect(desktopPage.getByRole("heading", { name: "專案總覽" })).toBeVisible();
   await openExternalUpload(desktopPage);
@@ -261,7 +255,6 @@ test("其他設備以手機逐批上傳，固定目的地、圖示操作、重�
 
   // 同一批三個檔案：暫時性錯誤自動重試，單檔失敗不阻止其他檔案。
   transientFailures = 2;
-  await expect.poll(() => lastPollAt).toBeGreaterThan(0);
   await externalPage.getByLabel("要上傳的檔案").setInputFiles([
     { name: LONG_FILENAME, mimeType: "image/png", buffer: PNG_BYTES },
     { name: "壞圖.png", mimeType: "image/png", buffer: BAD_PNG_BYTES },
@@ -291,7 +284,6 @@ test("其他設備以手機逐批上傳，固定目的地、圖示操作、重�
   // 切換目的地只影響下一批：既有列仍停在 6.1.1 UAV。
   await externalPage.getByLabel("檢測項目").selectOption("6.1.2");
   await externalPage.getByLabel("檢測對象作業").selectOption("GCS");
-  const pollBeforeSecondBatch = lastPollAt;
   await externalPage
     .getByLabel("相簿選檔")
     .setInputFiles([{ name: "地面站.png", mimeType: "image/png", buffer: PNG_BYTES }]);
@@ -305,16 +297,17 @@ test("其他設備以手機逐批上傳，固定目的地、圖示操作、重�
   ).toBeVisible();
   await expect(groundRow.getByText("6.1.2 地面站盤查 · GCS")).toBeVisible();
 
-  // 電腦端：外部上傳提示彙整批次，切換目的地後只保留新批次。
-  const notice = desktopPage.getByRole("status", { name: "外部上傳即時提示" });
-  await expect(notice).toHaveCount(1);
-  await expect(notice).toContainText("6.1.2 地面站盤查・GCS");
-  await expect.poll(() => lastPollAt).toBeGreaterThan(pollBeforeSecondBatch);
-  const dismiss = notice.getByRole("button", { name: "關閉提示" });
-  if (await dismiss.isVisible()) {
-    await dismiss.click();
-  }
-  await expect(notice).toHaveCount(0);
+  // 電腦端：全域上傳中心以專案層輪詢彙整外部批次；切換目的地後新批次
+  // 仍屬 6.1.2 GCS，早先批次保留原本的 6.1.1 UAV 目的地。
+  await desktopPage.getByRole("button", { name: "上傳中心", exact: true }).click();
+  const center = desktopPage.getByRole("region", { name: "全域上傳中心" });
+  await expect(center).toBeVisible();
+  await expect(center.getByText("地面站.png")).toBeVisible({ timeout: 30_000 });
+  await expect(center.getByText("6.1.2 地面站盤查 · GCS")).toBeVisible();
+  await expect(center.getByText(LONG_FILENAME)).toBeVisible();
+  await expect(center.getByText("6.1.1 機體盤查 · UAV").first()).toBeVisible();
+  await desktopPage.getByRole("button", { name: "上傳中心", exact: true }).click();
+  await expect(center).toBeHidden();
 
   // 重新整理後由伺服器列出未完成工作：重新選取原檔後從 offset 續傳。
   const fingerprint = crypto.createHash("sha256").update(RESUME_BYTES).digest("hex");
