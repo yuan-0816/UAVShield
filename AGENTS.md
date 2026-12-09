@@ -9,8 +9,11 @@
 
 - 規劃實作、調整架構、選擇依賴或移除舊程式路徑時，讀取 `docs/engineering/product-development.md`。
 - 修改 UI、i18n、Ant Design 元件或前端測試時，讀取 `docs/engineering/frontend.md`。
+- 修改檢測作業頁、右側面板、檢測作業問題、素材列或面板寬度時，讀取 `docs/engineering/inspection-workspace.md`。
 - 修改後端驗證、E2E、OOXML 測試夾具，或執行本機測試驗收時，讀取 `docs/engineering/testing.md`。
 - 完成 retro 並整理結果時，讀取 `docs/engineering/README.md` 的「Retro 結果整理」。
+
+建立或清理開發 worktree 時，使用 `scripts/worktree.ps1`；操作細節見 `docs/engineering/testing.md`。
 
 只讀取目前工作涉及的文件。工作跨越多個範圍時，再組合讀取對應文件。
 
