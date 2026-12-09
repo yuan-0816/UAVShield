@@ -47,7 +47,27 @@ type QueueItem = {
 const UPLOAD_CONCURRENCY = 2;
 const RETRY_LIMIT = 5;
 const ICON_BUTTON_STYLE = { width: 44, height: 44 };
-const QUEUE_POLL_MS = 5000;
+const QUEUE_POLL_MS = 2000;
+const DEVICE_ID_STORAGE_KEY = "uavshield.uploadDeviceId";
+const DEVICE_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+
+/**
+ * Temporary id of this device inside the upload session.
+ *
+ * It lives in sessionStorage only, so the computer side can number devices
+ * without an account, a name, or an identity that survives the session.
+ */
+function temporaryDeviceId(): string {
+  try {
+    const stored = window.sessionStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (stored !== null && DEVICE_ID_PATTERN.test(stored)) return stored;
+    const generated = `device-${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
+    window.sessionStorage.setItem(DEVICE_ID_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return "";
+  }
+}
 
 function isTransient(error: unknown): boolean {
   if (!(error instanceof ApiRequestError)) {
@@ -108,6 +128,7 @@ export function ExternalUploadPage() {
   const pausedRef = useRef<Set<string>>(new Set());
   const cancelledRef = useRef<Set<string>>(new Set());
   const counterRef = useRef(0);
+  const [deviceId] = useState(temporaryDeviceId);
 
   const destinationsQuery = useQuery({
     queryKey: ["upload-destinations", token],
@@ -362,6 +383,7 @@ export function ExternalUploadPage() {
               target: item.target,
               file: item.file,
               fingerprint,
+              deviceId,
             })
           : await reselectUploadJob({
               token,
@@ -536,9 +558,11 @@ export function ExternalUploadPage() {
       case "failed":
         return t("externalUpload.uploadFailed");
       case "cancelled":
-        return item.cancelReason === null
-          ? t("externalUpload.cancelled")
-          : t("externalUpload.cancelledWithReason", { reason: item.cancelReason });
+        return item.cancelReason === "inspector_cancelled"
+          ? t("externalUpload.cancelledByInspector")
+          : item.cancelReason === null
+            ? t("externalUpload.cancelled")
+            : t("externalUpload.cancelledWithReason", { reason: item.cancelReason });
     }
   }
 

@@ -45,6 +45,8 @@ from uavshield.settings import (
 )
 from uavshield.standards.repository import StandardsRepository
 from uavshield.standards.router import build_standards_router
+from uavshield.upload_center.router import build_project_upload_center_router
+from uavshield.upload_center.service import ProjectUploadCenterService
 from uavshield.upload_ingress import (
     IngressListener,
     UploadSessionRegistry,
@@ -131,6 +133,12 @@ def create_app(
     )
     app.include_router(
         build_material_uploads_router(MaterialUploadService(inspection_work_service, upload_jobs)),
+        prefix="/api",
+    )
+    app.include_router(
+        build_project_upload_center_router(
+            ProjectUploadCenterService(inspection_work_service, upload_jobs)
+        ),
         prefix="/api",
     )
 

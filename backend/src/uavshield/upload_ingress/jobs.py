@@ -41,6 +41,7 @@ PAUSED = "paused"
 EXPIRED = "expired"
 
 UNFINISHED_STATUSES = {PENDING, UPLOADING, READY, VERIFYING, PAUSED, FAILED}
+FINISHED_STATUSES = {COMPLETED, CANCELLED, FAILED}
 LISTED_STATUSES = UNFINISHED_STATUSES | {COMPLETED, CANCELLED}
 RESUMABLE_STATUSES = {PENDING, UPLOADING, PAUSED, FAILED}
 
@@ -97,6 +98,8 @@ class UploadJob:
     confirmed_offset: int = 0
     status: str = PENDING
     cancel_reason: str | None = None
+    material_id: str | None = None
+    material_kind: str | None = None
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
     expires_at: datetime = field(default_factory=lambda: datetime.now() + JOB_TTL)
@@ -281,9 +284,16 @@ class UploadJobRegistry:
             job.status = VERIFYING
             self._touch(job)
 
-    def mark_completed(self, job: UploadJob) -> None:
+    def mark_completed(
+        self,
+        job: UploadJob,
+        material_id: str | None = None,
+        material_kind: str | None = None,
+    ) -> None:
         with job.lock:
             job.status = COMPLETED
+            job.material_id = material_id
+            job.material_kind = material_kind
             self._touch(job)
         self._remove_staged(job)
 
@@ -331,6 +341,22 @@ class UploadJobRegistry:
             job.cancel_reason = reason
             self._touch(job)
         self._remove_staged(job)
+
+    def clear_finished(self, project_path: str) -> int:
+        """Forget completed, cancelled and failed records of one project.
+
+        Unfinished work is never touched: the inspector only clears the
+        history rows that no longer need to appear in the upload centre.
+        """
+        with self._lock:
+            finished = [
+                self._jobs.pop(upload_id)
+                for upload_id, job in list(self._jobs.items())
+                if job.project_path == project_path and job.status in FINISHED_STATUSES
+            ]
+        for job in finished:
+            self._remove_staged(job)
+        return len(finished)
 
     def cancel_project(self, project_path: str) -> None:
         """Forget every job of a project that is no longer open."""

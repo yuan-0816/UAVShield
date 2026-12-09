@@ -3806,3 +3806,178 @@ body:has(.app-shell--project) {
     grid-template-columns: 1fr;
   }
 }
+
+/* ------------------------------------------------------------------ 全域上傳中心（票 07） ------------------------------------------------------------------ */
+.app-header-upload-center {
+  display: flex;
+  align-items: center;
+  margin-inline-end: 8px;
+}
+
+.upload-center {
+  display: grid;
+  gap: 8px;
+  width: min(600px, calc(100vw - 48px));
+  max-height: min(70vh, 560px);
+  overflow: auto;
+}
+
+.upload-center__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.upload-center__header h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.upload-center__list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.upload-center-row {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.upload-center-row__top {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.upload-center-row__heading {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 1px;
+  min-width: 0;
+}
+
+/* 長檔名單行省略，完整名稱留在 title 與 aria-label，不擠壓目的地或圖示。 */
+.upload-center-row__name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--navy);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-center-row__meta {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: #667b82;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.upload-center-row__destination {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.upload-center-row__inactive {
+  color: #9a5b06;
+  font-weight: 600;
+}
+
+.upload-center-row__actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  margin: -4px -4px 0 0;
+}
+
+.upload-center-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #667b82;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.upload-center-icon-button:hover {
+  background: #eef3f3;
+  color: #17333d;
+}
+
+.upload-center-icon-button--danger:hover {
+  background: #fff0ee;
+  color: #b42318;
+}
+
+.upload-center-row__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #667b82;
+  font-size: 11px;
+}
+
+.upload-center-row__status .ant-progress {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.upload-center-row__status-text {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.upload-center-row__reason {
+  margin: 0;
+  color: #b42318;
+  font-size: 11px;
+}
+
+.upload-center-row--success .upload-center-row__status-text {
+  color: #26734d;
+}
+
+.upload-center-row--paused .upload-center-row__status-text {
+  color: #9a5b06;
+}
+
+.upload-center-row--failed .upload-center-row__status-text,
+.upload-center-row--needs_reselect .upload-center-row__status-text {
+  color: #b42318;
+}
+
+.upload-center-row--cancelled .upload-center-row__status-text {
+  color: #667b82;
+}
+
+@media (max-width: 1320px) {
+  .app-header-upload-center .upload-center-label {
+    display: none;
+  }
+
+  .app-header-upload-center .ant-btn {
+    padding-inline: 8px;
+  }
+}

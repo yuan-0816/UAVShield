@@ -31,6 +31,8 @@ import { ProjectInspectionPeriod } from "./ProjectInspectionPeriod";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 import { InspectionImageEditor, type ImageEditorSaveState } from "./InspectionImageEditor";
 import type { EditState } from "./imageEditState";
+import { MaterialUploadsProvider } from "./MaterialUploadsProvider";
+import { ProjectUploadCenter } from "./ProjectUploadCenter";
 import { useWorkspacePanels, WorkspacePanelsContext } from "./workspacePanels";
 import { ProjectToolsTab } from "./ProjectToolsTab";
 import { ProjectWorkspaceOverview } from "./ProjectWorkspaceOverview";
@@ -302,7 +304,9 @@ function WorkspaceEditor({ project }: { project: ProjectOpenResponse }) {
   }
 
   return (
-    <ProjectForm project={project} catalog={catalogQuery.data} standard={standardQuery.data} />
+    <MaterialUploadsProvider projectPath={project.path} key={project.path}>
+      <ProjectForm project={project} catalog={catalogQuery.data} standard={standardQuery.data} />
+    </MaterialUploadsProvider>
   );
 }
 
@@ -1033,6 +1037,7 @@ function ProjectForm({
             ...(successMessage !== null ? [successMessage] : []),
           ]}
           slots={headerSlots}
+          uploadCenter={<ProjectUploadCenter projectPath={project.path} />}
         />
 
         <UploadRealtime

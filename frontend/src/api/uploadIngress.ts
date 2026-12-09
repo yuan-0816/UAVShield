@@ -25,6 +25,7 @@ export function createUploadJob(options: {
   target: string;
   file: File;
   fingerprint: string;
+  deviceId?: string;
 }): Promise<UploadJobResponse> {
   const form = new FormData();
   form.append("test_item_id", options.testItemId);
@@ -33,6 +34,9 @@ export function createUploadJob(options: {
   form.append("content_type", options.file.type);
   form.append("size_bytes", String(options.file.size));
   form.append("fingerprint", options.fingerprint);
+  // A per-page temporary id: the computer side can name this device without
+  // creating an account, a name, or anything permanent.
+  if (options.deviceId !== undefined) form.append("device_id", options.deviceId);
   return apiRequest<UploadJobResponse>("/upload/api/uploads", {
     method: "POST",
     headers: uploadTokenHeaders(options.token),
