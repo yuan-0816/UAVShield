@@ -807,6 +807,8 @@ export const zhTW = {
         addressUnavailable: "{{address}}（無法使用）",
         addressMissing: "先前選擇的上傳位址已無法使用，請重新選擇。",
         noAddress: "目前沒有可用的上傳位址，請確認網路連線。",
+        refreshAddress: "重新偵測網路",
+        refreshFailed: "無法重新偵測上傳位址",
       },
     },
     projectOpen: {
@@ -1541,6 +1543,7 @@ export const zhTW = {
         copyFailed: "複製素材失敗",
         copyNoTargets: "此測項沒有其他可使用的檢測對象",
         inactiveTitle: "已停用作業的素材",
+        inactiveToggle: "已停用作業的素材（{{count}} 個作業）",
         inactiveHint:
           "這些素材屬於目前已停用的作業；系統不會自動搬移或合併，需要時請明確複製到目前作業。",
         inactiveSuffix: "（已停用）",
@@ -1757,6 +1760,10 @@ export const zhTW = {
       chooseFileFirst: "請先選擇檢測項目與檢測對象作業，再加入檔案。",
       offline: "目前離線，恢復連線後會自動續傳。",
       queueLabel: "上傳佇列",
+      queueActive: "進行中",
+      queueProblem: "需要處理",
+      queueCompleted: "已完成",
+      destinationChanged: "檢測方式已更新，下一批請重新確認目的地；已加入佇列的工作不受影響。",
       queueWaiting: "等待中",
       progress: "上傳中 {{value}}%",
       verifying: "驗證中",

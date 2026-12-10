@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from uavshield.upload_ingress.listener import IngressEndpoint
+from uavshield.upload_ingress.listener import IngressEndpoint, ingress_hosts
 from uavshield.upload_ingress.sleep import SleepInhibitor, default_sleep_inhibitor
 
 SESSION_ID_BYTES = 16
@@ -35,6 +35,9 @@ class IngressListener(Protocol):
 
     def stop(self) -> None:
         """Stop listening; safe to call while already stopped."""
+
+    def reconfigure(self, hosts: list[str]) -> None:
+        """Rebind the listener to the currently usable addresses."""
 
     @property
     def endpoints(self) -> list[IngressEndpoint]:
@@ -168,6 +171,17 @@ class UploadSessionRegistry:
         """
         with self._lock:
             return self._session is session
+
+    def refresh_addresses(self, project_path: Path) -> list[SessionAddress]:
+        """Re-detect interfaces and rebind without rotating the token."""
+        if self.session_for(project_path) is None:
+            return []
+        with self._lock:
+            listener = self._listener
+        if listener is None:
+            return []
+        listener.reconfigure(ingress_hosts())
+        return self.addresses_for(project_path)
 
     def addresses_for(self, project_path: Path) -> list[SessionAddress]:
         """Every address of the active session with its QR/copy link."""

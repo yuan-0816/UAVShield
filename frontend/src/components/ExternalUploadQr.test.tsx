@@ -137,6 +137,44 @@ describe("外部上傳 QR 區塊", () => {
     expect(await screen.findByTitle("10.0.0.7（無法使用）")).toBeInTheDocument();
   });
 
+  it("重新偵測網路後改用新的位址，token 不變", async () => {
+    const refreshed = {
+      ...SESSION,
+      addresses: [
+        { address: "127.0.0.1", url: LOOPBACK_URL, available: true },
+        {
+          address: "192.168.60.20",
+          url: "http://192.168.60.20:8001/upload?token=deadbeef",
+          available: true,
+        },
+      ],
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/projects/upload-session/refresh")) {
+        expect(init?.method).toBe("POST");
+        return jsonResponse(refreshed);
+      }
+      if (url.startsWith("/api/projects/upload-session")) {
+        return jsonResponse(SESSION);
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+
+    renderQr();
+    await user.click(screen.getByRole("button", { name: "外部上傳" }));
+    await screen.findByText(LOOPBACK_URL);
+
+    await user.click(screen.getByRole("button", { name: "重新偵測網路" }));
+    await user.click(screen.getByRole("combobox", { name: "上傳位址" }));
+    await user.click(await screen.findByTitle("192.168.60.20"));
+
+    expect(
+      await screen.findByText("http://192.168.60.20:8001/upload?token=deadbeef"),
+    ).toBeInTheDocument();
+  });
+
   it("工作階段不存在時顯示後端錯誤訊息", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       errorResponse(404, {

@@ -1894,7 +1894,10 @@ describe("檢測對象素材區", () => {
     });
     renderMaterials([], false, ["UAV_GCS"]);
 
-    const disabled = await screen.findByRole("region", { name: "已停用作業的素材" });
+    const toggle = await screen.findByText("已停用作業的素材（1 個作業）");
+    await user.click(toggle);
+    const disabled = toggle.closest("details") as HTMLElement;
+    expect(disabled).not.toBeNull();
     expect(within(disabled).getByText("UAV＋GCS（已停用）")).toBeInTheDocument();
     expect(within(disabled).getByText("共同照片_001")).toBeInTheDocument();
     // The disabled work is not presented as the current work.

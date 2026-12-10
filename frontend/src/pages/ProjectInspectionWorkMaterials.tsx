@@ -1369,10 +1369,12 @@ export function ProjectInspectionWorkMaterials({
             </div>
           )}
           {inactiveTargets.length > 0 && (
-            <section
-              className="inspection-materials__inactive"
-              aria-label={t("inspectionWork.materials.inactiveTitle")}
-            >
+            <details className="inspection-materials__inactive">
+              <summary>
+                {t("inspectionWork.materials.inactiveToggle", {
+                  count: inactiveTargets.length,
+                })}
+              </summary>
               <p>{t("inspectionWork.materials.inactiveHint")}</p>
               {inactiveTargets.map((inactiveTarget) => (
                 <InactiveMaterialSource
@@ -1385,7 +1387,7 @@ export function ProjectInspectionWorkMaterials({
                   onCopied={handleCopied}
                 />
               ))}
-            </section>
+            </details>
           )}
         </div>
         {dragActive && (

@@ -6,8 +6,8 @@ import {
   PauseOutlined,
 } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Badge, Button, Checkbox, Modal, Popover, Progress } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { Alert, Badge, Button, Checkbox, Modal, Popover } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -35,7 +35,7 @@ import {
 
 type Action = "pause" | "resume" | "cancel";
 
-const POLL_MS_OPEN = 1500;
+const POLL_MS_OPEN = 2000;
 const POLL_MS_CLOSED = 5000;
 
 function sourceLabel(source: string, numbers: Map<string, number>): string {
@@ -61,6 +61,7 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [cancelFailure, setCancelFailure] = useState<string | null>(null);
+  const seenCompleted = useRef<Set<string>>(new Set());
 
   const jobsQuery = useQuery({
     queryKey: projectUploadJobsQueryKey(projectPath),
@@ -75,6 +76,23 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
   useEffect(() => subscribeOpenUploadCenter(() => setOpen(true)), []);
 
   const backendJobs = useMemo(() => jobsQuery.data?.jobs ?? [], [jobsQuery.data]);
+
+  // A finished upload must appear in the material panel without switching
+  // test items. The centre polls the same project registry, so the first
+  // sighting of a committed material refreshes both destinations.
+  useEffect(() => {
+    for (const job of backendJobs) {
+      if (job.status !== "completed" || !job.material_id) continue;
+      if (seenCompleted.current.has(job.material_id)) continue;
+      seenCompleted.current.add(job.material_id);
+      void queryClient.invalidateQueries({
+        queryKey: ["inspection-materials", projectPath, job.test_item_id, job.target],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["inspection-materials-inactive", projectPath, job.test_item_id, job.target],
+      });
+    }
+  }, [backendJobs, projectPath, queryClient]);
   const rows = useMemo(
     () => composeUploadCenterRows(backendJobs, localJobs),
     [backendJobs, localJobs],
@@ -273,12 +291,16 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
                   </span>
                 </div>
                 <div className="upload-center-row__status">
-                  <Progress
-                    percent={row.percent}
-                    size="small"
-                    showInfo={false}
+                  <div
+                    className="upload-center-row__progress"
+                    role="progressbar"
                     aria-label={t("uploadCenter.progress", { value: row.percent })}
-                  />
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={row.percent}
+                  >
+                    <span style={{ width: `${row.percent}%` }} />
+                  </div>
                   <span className="upload-center-row__status-text">{statusText(row)}</span>
                 </div>
                 {row.phase === "cancelled" && row.cancelReason !== null && (

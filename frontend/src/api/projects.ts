@@ -87,6 +87,15 @@ export function fetchUploadSession(path: string): Promise<ProjectUploadSessionRe
   );
 }
 
+/** Rebinds the ingress to the current interfaces; the token stays the same. */
+export function refreshUploadSession(path: string): Promise<ProjectUploadSessionResponse> {
+  const params = new URLSearchParams({ path });
+  return apiRequest<ProjectUploadSessionResponse>(
+    `/api/projects/upload-session/refresh?${params.toString()}`,
+    { method: "POST" },
+  );
+}
+
 export function closeProject(path: string): Promise<ProjectCloseResponse> {
   return apiRequest<ProjectCloseResponse>("/api/projects/close", {
     method: "POST",

@@ -157,6 +157,18 @@ class ThreadedIngressListener:
         for thread in threads.values():
             thread.join(timeout=STOP_TIMEOUT_SECONDS)
 
+    def reconfigure(self, hosts: Iterable[str]) -> None:
+        """Rebind the listening addresses while the session and token stay.
+
+        A changed Wi-Fi network leaves the old address bound but unusable.
+        Stopping and starting the servers is the only reliable way to pick up
+        the new interfaces; confirmed upload progress is unaffected.
+        """
+        self.stop()
+        with self._lock:
+            self._hosts = list(dict.fromkeys(hosts))
+        self.start()
+
     @staticmethod
     def _run_server(server: uvicorn.Server) -> None:
         """A failed bind exits the server; other addresses keep running."""

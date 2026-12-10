@@ -139,3 +139,13 @@
 - `test_threaded_listener_keeps_working_addresses_when_one_bind_fails` 曾因 Windows 隨機埠被系統排除（WinError 10013）失敗；重跑完整套件時通過，與本次修改無關。
 - 未重跑 iPhone Safari 實機驗收。
 
+## 2026-12-10 驗收後回饋修正
+
+- 重新偵測網路：`POST /api/projects/upload-session/refresh` 重新列舉介面並重綁 listener，token 不變；QR 對話框新增「重新偵測網路」。測試：`test_refresh_rebinds_addresses_without_rotating_the_token`、`ExternalUploadQr.test.tsx`。
+- 已停用素材改為預設收合的 `<details>`，避免一起檢測時一次列出大量舊作業照片。
+- 外部上傳頁每 3 秒重讀目的地；檢測方式變更時顯示提示並更新下一批可選作業，已入列工作不受影響。
+- 上傳中心首次看到 `completed` 且有 `material_id` 的工作時，主動失效素材查詢，完成後不必切換測項即可看到新素材。
+- 上傳中心列表加上最大高度、`content-visibility`，進度條改為輕量 div，降低大量列時的滾動負擔。
+- 外部上傳佇列分為「進行中／需要處理／已完成」三組，列表限制高度並可內部滾動。
+- 測試：`ExternalUploadQr.test.tsx` 7 passed、`ExternalUploadPage.test.tsx` 12 passed、`ProjectInspectionWorkMaterials.test.tsx` 與 `ProjectUploadCenter.test.tsx` 54 passed；後端 refresh 與上傳相關測試 17 passed；typecheck、ruff、pyright 通過。
+

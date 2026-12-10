@@ -197,7 +197,9 @@ describe("外部上傳頁", () => {
     expect(createBodies[1]?.get("test_item_id")).toBe("6.1.2");
     expect(createBodies[1]?.get("target")).toBe("GCS");
 
-    const rows = screen.getAllByRole("listitem");
+    const rows = screen
+      .getAllByRole("listitem")
+      .filter((element) => element.classList.contains("external-upload-task"));
     expect(within(rows[0] as HTMLElement).getByText("6.1.1 機體盤查 · UAV")).toBeInTheDocument();
     expect(within(rows[1] as HTMLElement).getByText("6.1.2 地面站盤查 · GCS")).toBeInTheDocument();
   });
@@ -582,6 +584,39 @@ describe("外部上傳頁", () => {
     expect(screen.getByLabelText("6.1.2 地面站盤查 · UAV（已停用）")).toBeInTheDocument();
     // The new batch only offers the destination the current mode enables.
     await userEvent.setup().selectOptions(await screen.findByLabelText("檢測項目"), "6.1.2");
+    expect(screen.getByText("6.1.2 地面站盤查 · UAV＋GCS")).toBeInTheDocument();
+  });
+
+  it("檢測方式變更時提醒並更新下一批目的地", async () => {
+    let calls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") {
+        calls += 1;
+        if (calls === 1) return jsonResponse(DESTINATIONS);
+        return jsonResponse({
+          project_name: "測試專案",
+          destinations: [
+            { test_item_id: "6.1.1", name: "機體盤查", targets: ["UAV"] },
+            { test_item_id: "6.1.2", name: "地面站盤查", targets: ["UAV_GCS"] },
+          ],
+        });
+      }
+      if (url === "/upload/api/uploads") return jsonResponse({ jobs: [] });
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+
+    renderPage("/upload?token=abcd");
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.2");
+
+    expect(
+      await screen.findByText(
+        "檢測方式已更新，下一批請重新確認目的地；已加入佇列的工作不受影響。",
+        {},
+        { timeout: 6000 },
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText("6.1.2 地面站盤查 · UAV＋GCS")).toBeInTheDocument();
   });
 });

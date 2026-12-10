@@ -187,20 +187,18 @@ def build_projects_router(
             upload_jobs.discard_orphaned_staging(response.path)
         return response
 
-    @router.get("/projects/upload-session", response_model=ProjectUploadSessionResponse)
-    def upload_session(path: str) -> ProjectUploadSessionResponse | JSONResponse:
-        resolved, issues = resolve_project_path(path)
-        if issues or resolved is None:
-            return _path_invalid_response(issues)
-        if upload_sessions.session_for(resolved) is None:
+    def _upload_session_response(
+        resolved: Path,
+    ) -> ProjectUploadSessionResponse | JSONResponse:
+        session = upload_sessions.session_for(resolved)
+        if session is None:
             return error_response(
                 404,
                 "upload_session_not_found",
                 "errors.projects.uploadSessionNotFound",
             )
-        session = upload_sessions.session_for(resolved)
         addresses = upload_sessions.addresses_for(resolved)
-        if session is None or not any(entry.url is not None for entry in addresses):
+        if not any(entry.url is not None for entry in addresses):
             return error_response(
                 503,
                 "upload_ingress_unavailable",
@@ -218,6 +216,22 @@ def build_projects_router(
                 for entry in addresses
             ],
         )
+
+    @router.get("/projects/upload-session", response_model=ProjectUploadSessionResponse)
+    def upload_session(path: str) -> ProjectUploadSessionResponse | JSONResponse:
+        resolved, issues = resolve_project_path(path)
+        if issues or resolved is None:
+            return _path_invalid_response(issues)
+        return _upload_session_response(resolved)
+
+    @router.post("/projects/upload-session/refresh", response_model=ProjectUploadSessionResponse)
+    def refresh_upload_session(path: str) -> ProjectUploadSessionResponse | JSONResponse:
+        """Rebind the ingress to the current interfaces without a new token."""
+        resolved, issues = resolve_project_path(path)
+        if issues or resolved is None:
+            return _path_invalid_response(issues)
+        upload_sessions.refresh_addresses(resolved)
+        return _upload_session_response(resolved)
 
     @router.post("/projects/close", response_model=ProjectCloseResponse)
     def close_project(request: ProjectCloseRequest) -> ProjectCloseResponse | JSONResponse:

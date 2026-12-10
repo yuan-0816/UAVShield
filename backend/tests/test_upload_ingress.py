@@ -23,6 +23,7 @@ class RecordingListener:
     def __init__(self) -> None:
         self.start_calls = 0
         self.stop_calls = 0
+        self.reconfigure_calls: list[list[str]] = []
         self.running = False
 
     def start(self) -> None:
@@ -32,6 +33,10 @@ class RecordingListener:
     def stop(self) -> None:
         self.stop_calls += 1
         self.running = False
+
+    def reconfigure(self, hosts: list[str]) -> None:
+        self.reconfigure_calls.append(list(hosts))
+        self.running = True
 
     @property
     def endpoints(self) -> list[Any]:
@@ -229,6 +234,40 @@ def test_changing_the_displayed_address_does_not_change_the_token(tmp_path: Path
     lan = next(entry for entry in addresses if entry["address"] == "192.168.50.9")
 
     assert session_token(loopback["url"]) == session_token(lan["url"])
+
+
+def test_refresh_rebinds_addresses_without_rotating_the_token(tmp_path: Path) -> None:
+    harness = make_harness(tmp_path)
+    open_project(harness)
+    before = session_token(
+        next(
+            entry["url"]
+            for entry in session_addresses(harness)
+            if entry["address"] == "192.168.50.9"
+        )
+    )
+
+    refreshed = harness.client.post(
+        "/api/projects/upload-session/refresh", params={"path": str(harness.project)}
+    )
+
+    assert refreshed.status_code == 200, refreshed.text
+    assert harness.listener.reconfigure_calls, "refresh must re-detect interfaces"
+    after = session_token(
+        next(
+            entry["url"]
+            for entry in refreshed.json()["addresses"]
+            if entry["address"] == "192.168.50.9"
+        )
+    )
+    assert after == before
+    assert harness.app.state.upload_sessions.resolve(after) is not None
+
+    harness.client.post("/api/projects/close", json={"path": str(harness.project)})
+    missing = harness.client.post(
+        "/api/projects/upload-session/refresh", params={"path": str(harness.project)}
+    )
+    assert missing.status_code == 404, missing.text
 
 
 def test_opening_another_project_revokes_the_previous_session(tmp_path: Path) -> None:

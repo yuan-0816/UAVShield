@@ -1,10 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Modal, QRCode, Select, Spin } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { translateApiError } from "../api/messages";
-import { fetchUploadSession } from "../api/projects";
+import { fetchUploadSession, refreshUploadSession } from "../api/projects";
 
 type ExternalUploadQrProps = {
   projectPath: string;
@@ -39,8 +39,11 @@ function storeAddress(address: string): void {
  */
 export function ExternalUploadQr({ projectPath, open, onOpenChange }: ExternalUploadQrProps) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [copied, setCopied] = useState(false);
   const [chosenAddress, setChosenAddress] = useState<string | null>(readStoredAddress);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<unknown>(null);
 
   const sessionQuery = useQuery({
     queryKey: ["upload-session", projectPath],
@@ -61,6 +64,19 @@ export function ExternalUploadQr({ projectPath, open, onOpenChange }: ExternalUp
     setChosenAddress(address);
     storeAddress(address);
     setCopied(false);
+  }
+
+  async function handleRefresh(): Promise<void> {
+    setRefreshing(true);
+    setRefreshError(null);
+    try {
+      const refreshed = await refreshUploadSession(projectPath);
+      queryClient.setQueryData(["upload-session", projectPath], refreshed);
+    } catch (error) {
+      setRefreshError(error);
+    } finally {
+      setRefreshing(false);
+    }
   }
 
   async function handleCopy(): Promise<void> {
@@ -116,6 +132,17 @@ export function ExternalUploadQr({ projectPath, open, onOpenChange }: ExternalUp
                 }))}
               />
             </label>
+            <Button loading={refreshing} onClick={() => void handleRefresh()}>
+              {t("projectWorkspace.qrUpload.refreshAddress")}
+            </Button>
+            {refreshError !== null && (
+              <Alert
+                type="error"
+                message={t("projectWorkspace.qrUpload.refreshFailed")}
+                description={translateApiError(t, refreshError)}
+                showIcon
+              />
+            )}
             {rememberedMissing && (
               <Alert
                 type="warning"
