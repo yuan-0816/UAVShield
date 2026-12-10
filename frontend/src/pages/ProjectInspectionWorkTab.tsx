@@ -745,7 +745,6 @@ function WorkPane({
   const [copyOpen, setCopyOpen] = useState(false);
 
   const activeTargets = item.works.filter((work) => work.is_active);
-  const inactiveTargets = item.works.filter((work) => !work.is_active).map((work) => work.target);
   // 有沒有合法複製來源直接問 legalSources：分離的 UAV／GCS 彼此不是來源，
   // 只有共同作業才是（反之亦然），自己推會讓選單出現點了沒反應的入口。
   const copyAvailable = legalSources(item, target).length > 0;
@@ -833,7 +832,6 @@ function WorkPane({
           copyTargets={activeTargets
             .map((work) => work.target)
             .filter((workTarget) => workTarget !== target)}
-          inactiveTargets={inactiveTargets}
           onSaved={(updated) => {
             queryClient.setQueryData(queryKey, updated);
             void queryClient.invalidateQueries({
@@ -1191,7 +1189,6 @@ function WorkEditor({
   toolsLoadFailed,
   copyControl,
   copyTargets,
-  inactiveTargets,
   onSaved,
   onBlockedChange,
   sideTab,
@@ -1204,7 +1201,6 @@ function WorkEditor({
   /** 低頻的複製流程入口：按鈕收在頁首「更多」選單，由作業層保存開關。 */
   copyControl?: { open: () => void; disabled: boolean };
   copyTargets: InspectionWorkTarget[];
-  inactiveTargets: InspectionWorkTarget[];
   onSaved: (work: InspectionWorkResponse) => void;
   onBlockedChange: (blocked: boolean) => void;
   sideTab: SideTab;
@@ -3692,7 +3688,6 @@ function WorkEditor({
                 testItemId={work.test_item_id}
                 target={work.target}
                 copyTargets={copyTargets}
-                inactiveTargets={inactiveTargets}
                 locked={locked}
               />
             </div>

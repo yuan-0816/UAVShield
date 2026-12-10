@@ -2231,23 +2231,6 @@ body {
   min-height: 0;
 }
 
-.inspection-materials__inactive {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 8px;
-}
-
-.inspection-materials__inactive > summary {
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--ant-color-text-secondary);
-}
-
-.inspection-materials__inactive > summary:hover {
-  color: var(--ant-color-text);
-}
-
 .inspection-materials__drop-hint {
   position: absolute;
   inset: 0;

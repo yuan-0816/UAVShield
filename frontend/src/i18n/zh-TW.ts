@@ -1542,16 +1542,6 @@ export const zhTW = {
         copyCancel: "取消",
         copyFailed: "複製素材失敗",
         copyNoTargets: "此測項沒有其他可使用的檢測對象",
-        inactiveTitle: "已停用作業的素材",
-        inactiveOpen: "停用素材（{{count}}）",
-        inactiveHint:
-          "這些素材屬於目前已停用的作業；系統不會自動搬移或合併，需要時請明確複製到目前作業。",
-        inactiveSuffix: "（已停用）",
-        inactiveEmpty: "沒有已提交素材",
-        inactiveListLabel: "{{target}} 的已停用素材",
-        inactiveCopy: "複製到目前作業",
-        inactiveCopyAction: "複製 {{name}} 到目前作業",
-        inactiveCopyFailed: "複製停用素材失敗",
       },
       flow: {
         commonStepContext: "共用步驟",

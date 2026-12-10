@@ -50,8 +50,6 @@ type MaterialsProps = {
   projectPath: string;
   testItemId: string;
   target: InspectionWorkTarget;
-  /** Works of the same test item that the current mode disabled, if any. */
-  inactiveTargets?: InspectionWorkTarget[];
   /** A completed work is read-only: every material write stays client-gated. */
   locked?: boolean;
 };
@@ -757,120 +755,11 @@ function TrashRow({
   );
 }
 
-function InactiveMaterialSource({
-  projectPath,
-  testItemId,
-  currentTarget,
-  sourceTarget,
-  locked,
-  onCopied,
-}: {
-  projectPath: string;
-  testItemId: string;
-  currentTarget: InspectionWorkTarget;
-  sourceTarget: InspectionWorkTarget;
-  locked: boolean;
-  onCopied: () => void;
-}) {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const [copying, setCopying] = useState<string | null>(null);
-  const [failure, setFailure] = useState<unknown>(null);
-  const query = useQuery({
-    queryKey: ["inspection-materials-inactive", projectPath, testItemId, sourceTarget],
-    queryFn: () => fetchInspectionMaterials(projectPath, testItemId, sourceTarget, true),
-    retry: false,
-    // A job that was already in flight when the mode switched still finishes
-    // into this disabled work; keep the list current without a manual reload.
-    refetchInterval: 5000,
-  });
-  const records = query.data === undefined ? [] : [...query.data.photos, ...query.data.files];
-
-  async function copy(record: InspectionMaterialRecord): Promise<void> {
-    if (locked || copying !== null) return;
-    setCopying(record.material_id);
-    setFailure(null);
-    try {
-      await copyInspectionMaterial({
-        path: projectPath,
-        test_item_id: testItemId,
-        source_target: sourceTarget,
-        destination_target: currentTarget,
-        material_id: record.material_id,
-      });
-      await queryClient.invalidateQueries({
-        queryKey: ["inspection-materials", projectPath, testItemId, currentTarget],
-      });
-      onCopied();
-    } catch (error) {
-      setFailure(error);
-    } finally {
-      setCopying(null);
-    }
-  }
-
-  return (
-    <div className="inspection-materials__inactive-source">
-      <h4>
-        {`${t(`inspectionWork.targets.${sourceTarget}`)}${t(
-          "inspectionWork.materials.inactiveSuffix",
-        )}`}
-      </h4>
-      {query.isError && (
-        <Alert
-          type="error"
-          message={t("inspectionWork.materials.loadFailed")}
-          description={translateApiError(t, query.error)}
-          showIcon
-        />
-      )}
-      {query.isSuccess && records.length === 0 && (
-        <p>{t("inspectionWork.materials.inactiveEmpty")}</p>
-      )}
-      {records.length > 0 && (
-        <ul
-          className="inspection-material-list"
-          aria-label={t("inspectionWork.materials.inactiveListLabel", {
-            target: t(`inspectionWork.targets.${sourceTarget}`),
-          })}
-        >
-          {records.map((record) => (
-            <li key={record.material_id}>
-              <span title={record.display_name}>{record.display_name}</span>
-              <span title={record.original_filename}>{record.original_filename}</span>
-              <Button
-                size="small"
-                disabled={locked}
-                loading={copying === record.material_id}
-                aria-label={t("inspectionWork.materials.inactiveCopyAction", {
-                  name: record.display_name,
-                })}
-                onClick={() => void copy(record)}
-              >
-                {t("inspectionWork.materials.inactiveCopy")}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {failure !== null && (
-        <Alert
-          type="error"
-          message={t("inspectionWork.materials.inactiveCopyFailed")}
-          description={translateApiError(t, failure)}
-          showIcon
-        />
-      )}
-    </div>
-  );
-}
-
 export function ProjectInspectionWorkMaterials({
   projectPath,
   testItemId,
   target,
   copyTargets = [],
-  inactiveTargets = [],
   locked = false,
 }: MaterialsProps & { copyTargets?: InspectionWorkTarget[] }) {
   const { t } = useTranslation();
@@ -884,7 +773,6 @@ export function ProjectInspectionWorkMaterials({
   const [category, setCategory] = useState<Category>("photos");
   const [viewedMaterialId, setViewedMaterialId] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
-  const [inactiveOpen, setInactiveOpen] = useState(false);
   const uploads = useMaterialUploads(projectPath);
   const allJobs = useMaterialUploadJobs(uploads);
   const queue = allJobs.filter((job) => job.testItemId === testItemId && job.target === target);
@@ -1191,19 +1079,6 @@ export function ProjectInspectionWorkMaterials({
                 onClick={() => void refresh()}
               />
             )}
-            {inactiveTargets.length > 0 && (
-              <Button
-                type="text"
-                aria-label={t("inspectionWork.materials.inactiveOpen", {
-                  count: inactiveTargets.length,
-                })}
-                onClick={() => setInactiveOpen(true)}
-              >
-                {t("inspectionWork.materials.inactiveOpen", {
-                  count: inactiveTargets.length,
-                })}
-              </Button>
-            )}
           </div>
           {scanError !== null && (
             <Alert
@@ -1381,28 +1256,6 @@ export function ProjectInspectionWorkMaterials({
                 </div>
               )}
             </div>
-          )}
-          {inactiveOpen && inactiveTargets.length > 0 && (
-            <Modal
-              open={inactiveOpen}
-              title={t("inspectionWork.materials.inactiveTitle")}
-              footer={null}
-              width={640}
-              onCancel={() => setInactiveOpen(false)}
-            >
-              <p>{t("inspectionWork.materials.inactiveHint")}</p>
-              {inactiveTargets.map((inactiveTarget) => (
-                <InactiveMaterialSource
-                  key={inactiveTarget}
-                  projectPath={projectPath}
-                  testItemId={testItemId}
-                  currentTarget={target}
-                  sourceTarget={inactiveTarget}
-                  locked={locked}
-                  onCopied={handleCopied}
-                />
-              ))}
-            </Modal>
           )}
         </div>
         {dragActive && (
