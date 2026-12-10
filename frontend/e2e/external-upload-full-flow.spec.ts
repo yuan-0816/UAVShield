@@ -505,6 +505,7 @@ test("Android Chrome 僅以裝置模擬驗證外部上傳頁的手機版面與�
   );
   expect(horizontalOverflow).toBeLessThanOrEqual(1);
   await expect(androidPage.getByLabel("要上傳的檔案")).toHaveAttribute("multiple", "");
+  await expect(androidPage.getByPlaceholder("長按此處貼上截圖（桌面可按 Ctrl+V）")).toBeVisible();
   await androidPage.getByLabel("檢測項目").selectOption("6.1.1");
 
   let chunks = 0;

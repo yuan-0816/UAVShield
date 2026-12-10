@@ -610,6 +610,8 @@ describe("外部上傳頁", () => {
     renderPage("/upload?token=abcd");
     await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
 
+    expect(screen.getByPlaceholderText("長按此處貼上截圖（桌面可按 Ctrl+V）")).toBeInTheDocument();
+
     const pasted = new File(["png"], "貼上截圖.png", { type: "image/png" });
     const event = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(event, "clipboardData", {

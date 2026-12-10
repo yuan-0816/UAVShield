@@ -1742,6 +1742,8 @@ export const zhTW = {
       inactiveDestination: "（已停用）",
       addFiles: "加入檔案",
       addFilesHint: "手機可選拍照、相簿或檔案；也可直接貼上截圖。",
+      pasteLabel: "貼上截圖",
+      pasteHint: "長按此處貼上截圖（桌面可按 Ctrl+V）",
       camera: "拍照",
       cameraInput: "拍照選檔",
       gallery: "從相簿選擇",

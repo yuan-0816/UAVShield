@@ -50,6 +50,19 @@ const RETRY_LIMIT = 5;
 
 type QueueCategory = "active" | "problem" | "completed";
 
+function clipboardImages(clip: DataTransfer | null): File[] {
+  if (clip === null) return [];
+  const files = Array.from(clip.files ?? []);
+  if (files.length === 0) {
+    for (const item of Array.from(clip.items ?? [])) {
+      if (item.kind !== "file") continue;
+      const file = item.getAsFile();
+      if (file !== null) files.push(file);
+    }
+  }
+  return files.filter((file) => file.type.startsWith("image/"));
+}
+
 function queueCategory(item: QueueItem): QueueCategory {
   if (item.phase === "success") return "completed";
   if (item.phase === "failed" || item.phase === "cancelled") return "problem";
@@ -359,17 +372,8 @@ export function ExternalUploadPage() {
 
   useEffect(() => {
     function onPaste(event: ClipboardEvent): void {
-      const clip = event.clipboardData;
-      if (clip === null) return;
-      const files = Array.from(clip.files ?? []);
-      if (files.length === 0) {
-        for (const item of Array.from(clip.items ?? [])) {
-          if (item.kind !== "file") continue;
-          const file = item.getAsFile();
-          if (file !== null) files.push(file);
-        }
-      }
-      const pasted = files.filter((file) => file.type.startsWith("image/"));
+      if (event.defaultPrevented) return;
+      const pasted = clipboardImages(event.clipboardData);
       if (pasted.length === 0) return;
       event.preventDefault();
       enqueueFilesRef.current(pasted);
@@ -825,6 +829,19 @@ export function ExternalUploadPage() {
           {t("externalUpload.addFiles")}
         </button>
         <p className="external-upload-hint">{t("externalUpload.addFilesHint")}</p>
+        <textarea
+          className="external-upload-paste-target"
+          rows={2}
+          aria-label={t("externalUpload.pasteLabel")}
+          placeholder={t("externalUpload.pasteHint")}
+          onPaste={(event) => {
+            const pasted = clipboardImages(event.clipboardData);
+            if (pasted.length === 0) return;
+            event.preventDefault();
+            enqueueFilesRef.current(pasted);
+            event.currentTarget.value = "";
+          }}
+        />
       </div>
       {validationMessage !== null && <Alert type="error" message={validationMessage} showIcon />}
 

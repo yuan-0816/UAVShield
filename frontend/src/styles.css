@@ -3609,8 +3609,25 @@ body:has(.app-shell--project) {
 
 .external-upload-sources {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 8px;
+}
+
+.external-upload-paste-target {
+  width: 100%;
+  min-height: 54px;
+  padding: 8px 10px;
+  border: 1px dashed #c9d6da;
+  border-radius: 8px;
+  background: #fbfdfe;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.external-upload-paste-target:focus {
+  border-color: var(--ant-color-primary);
+  outline: none;
 }
 
 .external-upload-source-button {
