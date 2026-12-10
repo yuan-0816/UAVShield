@@ -1741,6 +1741,7 @@ export const zhTW = {
       batchHint: "每批加入時固定目的地；切換選項只影響下一批。",
       inactiveDestination: "（已停用）",
       addFiles: "加入檔案",
+      addFilesHint: "手機可選拍照、相簿或檔案；也可直接貼上截圖。",
       camera: "拍照",
       cameraInput: "拍照選檔",
       gallery: "從相簿選擇",

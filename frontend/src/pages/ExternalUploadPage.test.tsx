@@ -138,13 +138,12 @@ describe("外部上傳頁", () => {
     expect(screen.queryByLabelText("檢測對象作業")).not.toBeInTheDocument();
     expect(screen.getByText("6.1.1 機體盤查 · UAV")).toBeInTheDocument();
 
-    expect(screen.getByLabelText("拍照選檔")).toHaveAttribute("accept", "image/*");
-    expect(screen.getByLabelText("拍照選檔")).toHaveAttribute("capture", "environment");
-    expect(screen.getByLabelText("相簿選檔")).toHaveAttribute("accept", "image/*");
-    expect(screen.getByLabelText("相簿選檔")).toHaveAttribute("multiple");
-    expect(screen.getByLabelText("要上傳的檔案")).toHaveAttribute("multiple");
+    const fileInput = screen.getByLabelText("要上傳的檔案");
+    expect(fileInput).toHaveAttribute("multiple");
+    expect(fileInput).not.toHaveAttribute("capture");
+    expect(fileInput).not.toHaveAttribute("accept");
 
-    await user.upload(screen.getByLabelText("要上傳的檔案"), PNG);
+    await user.upload(fileInput, PNG);
 
     const name = await screen.findByTitle(LONG_NAME);
     expect(name).toHaveTextContent(LONG_NAME);
@@ -187,7 +186,7 @@ describe("外部上傳頁", () => {
     expect(await screen.findByText("已上傳 照片_001")).toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText("檢測項目"), "6.1.2");
-    expect(screen.getByRole("button", { name: "選擇檔案" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "加入檔案" })).toBeDisabled();
     await user.selectOptions(screen.getByLabelText("檢測對象作業"), "GCS");
     await user.upload(screen.getByLabelText("要上傳的檔案"), new File(["jpeg"], "地面站.jpg"));
 
@@ -586,6 +585,41 @@ describe("外部上傳頁", () => {
     // The new batch only offers the destination the current mode enables.
     await userEvent.setup().selectOptions(await screen.findByLabelText("檢測項目"), "6.1.2");
     expect(screen.getByText("6.1.2 地面站盤查 · UAV＋GCS")).toBeInTheDocument();
+  });
+
+  it("可直接貼上截圖並加入目前批次", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({ jobs: [] });
+      }
+      if (url === "/upload/api/uploads" && init?.method === "POST") {
+        return jsonResponse(job());
+      }
+      if (url.includes("/chunks")) {
+        return jsonResponse(job({ confirmed_offset: 3, status: "ready" }));
+      }
+      if (url.endsWith("/complete")) {
+        return jsonResponse(record("照片_001"));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+
+    renderPage("/upload?token=abcd");
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
+
+    const pasted = new File(["png"], "貼上截圖.png", { type: "image/png" });
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: { files: [pasted], items: [] },
+    });
+    await act(async () => {
+      document.dispatchEvent(event);
+    });
+
+    expect(await screen.findByText("已上傳 照片_001")).toBeInTheDocument();
   });
 
   it("完成後只出現在已完成頁簽，進行中不再顯示", async () => {

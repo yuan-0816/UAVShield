@@ -16,6 +16,8 @@
 - [x] 完成或失敗的工作會離開進行中頁簽；手動點空白頁簽不會被自動跳回。
 - [x] 開發模式 ingress 頁殼注入 Vite React refresh preamble，不再因缺少 preamble 空白。
 - [x] Windows asyncio `ConnectionResetError` 只過濾日誌，不影響請求。
+- [x] 外部加入檔案合併為單一「加入檔案」控制項；手機由系統選擇器提供拍照／相簿／檔案，桌面直接開路徑選擇。
+- [x] 外部頁支援直接貼上剪貼簿中的截圖並加入目前批次。
 - [x] spec、票 06、票 09 與實際行為一致；撤回停用素材 UI 與明確複製的舊要求。
 - [x] 重跑 Standards／Spec 雙軸檢查，修正所有確認的問題。
 - [x] 依工程測試規範保存 red-before-green、精準測試與回歸證據。
@@ -26,6 +28,8 @@
 - 2026-12-10：`54ffa63`、`e0ee48c` 依使用者回饋把停用素材入口從收合改為完全移除。
 - 2026-12-10：`06a93a4` 外部佇列改為狀態頁簽；`0113a80` 修正完成工作仍留在進行中頁簽與自動跳頁問題。
 - 2026-12-10：`878e142` 補 Vite React refresh preamble；`028678b` 過濾 Windows asyncio 連線重設日誌。
+- 2026-12-10：外部加入檔案合併為單一控制項，手機由系統選擇器提供拍照／相簿／檔案，桌面直接開路徑選擇；新增剪貼簿截圖貼上，貼上後直接套用目前批次目的地。
+- 測試：`ExternalUploadPage.test.tsx` 16 passed；`$env:PLAYWRIGHT_PORT=8170; npx playwright test e2e/external-batch-upload.spec.ts e2e/external-upload-full-flow.spec.ts` 3 passed。
 - 測試：`ExternalUploadPage.test.tsx` 14 passed、`ExternalUploadQr.test.tsx` 7 passed、`ProjectInspectionWorkMaterials.test.tsx` 與 `ProjectInspectionWorkTab.test.tsx` 61 passed；後端 `test_upload_ingress.py` 與 `test_asyncio_quiet.py` 32 passed；typecheck、ruff、pyright 通過。
 
 ### 2026-12-10 雙軸複查與修正

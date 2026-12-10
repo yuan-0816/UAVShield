@@ -132,9 +132,8 @@ export function ExternalUploadPage() {
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(() => navigator.onLine !== false);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
-  const galleryInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const enqueueFilesRef = useRef<(files: File[]) => void>(() => {});
   const startedRef = useRef<Set<string>>(new Set());
   const pausedRef = useRef<Set<string>>(new Set());
   const cancelledRef = useRef<Set<string>>(new Set());
@@ -322,9 +321,7 @@ export function ExternalUploadPage() {
     setValidationMessage(null);
   }
 
-  function handleFilesChange(event: ChangeEvent<HTMLInputElement>): void {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = "";
+  function enqueueFiles(files: File[]): void {
     if (files.length === 0) {
       return;
     }
@@ -348,8 +345,38 @@ export function ExternalUploadPage() {
       displayName: "",
     }));
     setQueue((current) => [...current, ...items]);
+    setQueueTab("active");
     setValidationMessage(null);
   }
+
+  function handleFilesChange(event: ChangeEvent<HTMLInputElement>): void {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    enqueueFiles(files);
+  }
+
+  enqueueFilesRef.current = enqueueFiles;
+
+  useEffect(() => {
+    function onPaste(event: ClipboardEvent): void {
+      const clip = event.clipboardData;
+      if (clip === null) return;
+      const files = Array.from(clip.files ?? []);
+      if (files.length === 0) {
+        for (const item of Array.from(clip.items ?? [])) {
+          if (item.kind !== "file") continue;
+          const file = item.getAsFile();
+          if (file !== null) files.push(file);
+        }
+      }
+      const pasted = files.filter((file) => file.type.startsWith("image/"));
+      if (pasted.length === 0) return;
+      event.preventDefault();
+      enqueueFilesRef.current(pasted);
+    }
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, []);
 
   function isCancelled(key: string): boolean {
     return cancelledRef.current.has(key);
@@ -782,24 +809,6 @@ export function ExternalUploadPage() {
 
       <div className="external-upload-sources" aria-label={t("externalUpload.addFiles")}>
         <input
-          ref={cameraInputRef}
-          className="external-upload-file-input"
-          type="file"
-          accept="image/*"
-          capture="environment"
-          aria-label={t("externalUpload.cameraInput")}
-          onChange={handleFilesChange}
-        />
-        <input
-          ref={galleryInputRef}
-          className="external-upload-file-input"
-          type="file"
-          accept="image/*"
-          multiple
-          aria-label={t("externalUpload.galleryInput")}
-          onChange={handleFilesChange}
-        />
-        <input
           ref={fileInputRef}
           className="external-upload-file-input"
           type="file"
@@ -811,26 +820,11 @@ export function ExternalUploadPage() {
           type="button"
           className="external-upload-source-button"
           disabled={!destinationReady}
-          onClick={() => cameraInputRef.current?.click()}
-        >
-          {t("externalUpload.camera")}
-        </button>
-        <button
-          type="button"
-          className="external-upload-source-button"
-          disabled={!destinationReady}
-          onClick={() => galleryInputRef.current?.click()}
-        >
-          {t("externalUpload.gallery")}
-        </button>
-        <button
-          type="button"
-          className="external-upload-source-button"
-          disabled={!destinationReady}
           onClick={() => fileInputRef.current?.click()}
         >
-          {t("externalUpload.chooseFile")}
+          {t("externalUpload.addFiles")}
         </button>
+        <p className="external-upload-hint">{t("externalUpload.addFilesHint")}</p>
       </div>
       {validationMessage !== null && <Alert type="error" message={validationMessage} showIcon />}
 

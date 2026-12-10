@@ -406,6 +406,7 @@ test("桌面一般與無痕工作階段完成外部與本機上傳、續傳、�
     .setInputFiles([
       { name: "暫停後加入.bin", mimeType: "application/octet-stream", buffer: BIG_FILE },
     ]);
+  await externalPage.getByRole("tab", { name: /需要處理/ }).click();
   await expect(
     externalPage.getByText("檢測人員已暫停此作業接收新的外部上傳，請稍後再試"),
   ).toBeVisible({ timeout: 30_000 });
@@ -503,8 +504,6 @@ test("Android Chrome 僅以裝置模擬驗證外部上傳頁的手機版面與�
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(horizontalOverflow).toBeLessThanOrEqual(1);
-  await expect(androidPage.getByLabel("拍照選檔")).toHaveAttribute("capture", "environment");
-  await expect(androidPage.getByLabel("相簿選檔")).toHaveAttribute("multiple", "");
   await expect(androidPage.getByLabel("要上傳的檔案")).toHaveAttribute("multiple", "");
   await androidPage.getByLabel("檢測項目").selectOption("6.1.1");
 
@@ -519,7 +518,7 @@ test("Android Chrome 僅以裝置模擬驗證外部上傳頁的手機版面與�
     await route.continue();
   });
   await androidPage
-    .getByLabel("相簿選檔")
+    .getByLabel("要上傳的檔案")
     .setInputFiles([{ name: "手機相簿.png", mimeType: "image/png", buffer: BIG_FILE }]);
   const pauseButton = androidPage.getByRole("button", { name: "暫停 手機相簿.png" });
   await expect(pauseButton).toBeVisible();

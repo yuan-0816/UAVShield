@@ -236,12 +236,12 @@ test("其他設備以手機逐批上傳，固定目的地、圖示操作、重�
   await expect(externalPage.getByLabel("檢測對象作業")).toHaveCount(0);
   await expect(externalPage.getByText("6.1.1 機體盤查 · UAV")).toBeVisible();
 
-  // 手機相機：以延遲區塊讓列停在傳輸中，檢查圖示可存取名稱與 44px 命中區。
-  await expect(externalPage.getByLabel("拍照選檔")).toHaveAttribute("capture", "environment");
-  await expect(externalPage.getByLabel("相簿選檔")).toHaveAttribute("multiple", "");
+  // 手機單一「加入檔案」輸入：同一個控制項由系統提供拍照、相簿或檔案。
+  await expect(externalPage.getByLabel("要上傳的檔案")).toHaveAttribute("multiple", "");
+  await expect(externalPage.getByLabel("要上傳的檔案")).not.toHaveAttribute("capture", "");
   delayNextChunk = true;
   await externalPage
-    .getByLabel("拍照選檔")
+    .getByLabel("要上傳的檔案")
     .setInputFiles([{ name: "暫停測試.png", mimeType: "image/png", buffer: PNG_BYTES }]);
   const pauseButton = externalPage.getByRole("button", { name: "暫停 暫停測試.png" });
   await expect(pauseButton).toBeVisible();
@@ -260,11 +260,14 @@ test("其他設備以手機逐批上傳，固定目的地、圖示操作、重�
     { name: "壞圖.png", mimeType: "image/png", buffer: BAD_PNG_BYTES },
     { name: "raw.bin", mimeType: "application/octet-stream", buffer: RAW_BYTES },
   ]);
-  await expect(externalPage.getByText(/已上傳 照片_002/)).toBeVisible();
-  await expect(externalPage.getByText(/已上傳 檔案_001/)).toBeVisible();
-  await expect(externalPage.getByText(/未存入照片區/)).toBeVisible();
   await expect(externalPage.getByText("成功 3 個、失敗 1 個")).toBeVisible();
   expect(chunkRequests).toBeGreaterThanOrEqual(5);
+
+  await externalPage.getByRole("tab", { name: /需要處理/ }).click();
+  await expect(externalPage.getByText(/未存入照片區/)).toBeVisible();
+  await externalPage.getByRole("tab", { name: /已完成/ }).click();
+  await expect(externalPage.getByText(/已上傳 照片_002/)).toBeVisible();
+  await expect(externalPage.getByText(/已上傳 檔案_001/)).toBeVisible();
 
   // 長檔名單行省略，但 title 保留完整名稱。
   const longName = externalPage.getByTitle(LONG_FILENAME);
@@ -285,8 +288,9 @@ test("其他設備以手機逐批上傳，固定目的地、圖示操作、重�
   await externalPage.getByLabel("檢測項目").selectOption("6.1.2");
   await externalPage.getByLabel("檢測對象作業").selectOption("GCS");
   await externalPage
-    .getByLabel("相簿選檔")
+    .getByLabel("要上傳的檔案")
     .setInputFiles([{ name: "地面站.png", mimeType: "image/png", buffer: PNG_BYTES }]);
+  await externalPage.getByRole("tab", { name: /已完成/ }).click();
   const groundRow = externalPage.getByRole("listitem").filter({ hasText: "地面站.png" });
   await expect(groundRow.getByText(/已上傳 照片_001/)).toBeVisible();
   await expect(
@@ -345,6 +349,7 @@ test("其他設備以手機逐批上傳，固定目的地、圖示操作、重�
     mimeType: "application/octet-stream",
     buffer: RESUME_BYTES,
   });
+  await externalPage.getByRole("tab", { name: /已完成/ }).click();
   await expect(externalPage.getByText(/已上傳 檔案_002/)).toBeVisible();
 
   const listed = await request.get("/api/inspection-work/materials", {
