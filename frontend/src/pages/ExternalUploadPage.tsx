@@ -227,6 +227,15 @@ export function ExternalUploadPage() {
         if (item.uploadId === null) return item;
         const job = jobs.find((entry) => entry.upload_id === item.uploadId);
         if (job === undefined) return item;
+        if (job.status === "completed" && item.phase !== "success") {
+          changed = true;
+          return {
+            ...item,
+            phase: "success" as const,
+            percent: 100,
+            file: null,
+          };
+        }
         if (job.status === "cancelled" && item.phase !== "cancelled") {
           changed = true;
           return {
@@ -236,6 +245,18 @@ export function ExternalUploadPage() {
             file: null,
             cancelReason: job.cancel_reason ?? null,
           };
+        }
+        if (job.status === "failed" && item.phase !== "failed") {
+          changed = true;
+          return { ...item, phase: "failed" as const, percent: percentOf(job) };
+        }
+        if (job.status === "paused" && (item.phase === "uploading" || item.phase === "waiting")) {
+          changed = true;
+          return { ...item, phase: "paused" as const, percent: percentOf(job) };
+        }
+        if (job.status === "verifying" && item.phase !== "verifying") {
+          changed = true;
+          return { ...item, phase: "verifying" as const, percent: 100 };
         }
         return item;
       });
@@ -631,9 +652,14 @@ export function ExternalUploadPage() {
   const activeCount = queueGroups.active.length;
   const problemCount = queueGroups.problem.length;
   const completedCount = queueGroups.completed.length;
+  const previousActiveCount = useRef(activeCount);
 
   useEffect(() => {
-    if (queueTab !== "active" || activeCount > 0) return;
+    const wasActive = previousActiveCount.current > 0;
+    previousActiveCount.current = activeCount;
+    // Only move away automatically when work just left the active tab. A
+    // manual click on an empty tab stays there and shows the empty state.
+    if (!wasActive || activeCount > 0 || queueTab !== "active") return;
     if (problemCount > 0) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setQueueTab("problem");

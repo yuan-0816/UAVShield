@@ -588,6 +588,39 @@ describe("外部上傳頁", () => {
     expect(screen.getByText("6.1.2 地面站盤查 · UAV＋GCS")).toBeInTheDocument();
   });
 
+  it("完成後只出現在已完成頁簽，進行中不再顯示", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") return jsonResponse(DESTINATIONS);
+      if (url === "/upload/api/uploads" && init?.method === undefined) {
+        return jsonResponse({ jobs: [] });
+      }
+      if (url === "/upload/api/uploads" && init?.method === "POST") {
+        return jsonResponse(job());
+      }
+      if (url.includes("/chunks")) {
+        return jsonResponse(job({ confirmed_offset: 3, status: "ready" }));
+      }
+      if (url.endsWith("/complete")) {
+        return jsonResponse(record("照片_001"));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+
+    renderPage("/upload?token=abcd");
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
+    await user.upload(screen.getByLabelText("要上傳的檔案"), SHORT_PNG);
+    expect(await screen.findByText("已上傳 照片_001")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /進行中/ }));
+    expect(screen.queryByText("已上傳 照片_001")).toBeNull();
+    expect(screen.getByText("這個分類目前沒有檔案")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /已完成/ }));
+    expect(await screen.findByText("已上傳 照片_001")).toBeInTheDocument();
+  });
+
   it("檢測方式變更時提醒並更新下一批目的地", async () => {
     let calls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
