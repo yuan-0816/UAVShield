@@ -700,6 +700,8 @@ def test_development_ingress_serves_the_upload_page_without_built_assets(
     page = harness.ingress.get("/upload")
     assert page.status_code == 200, page.text
     assert "http://127.0.0.1:5173/src/main.tsx" in page.text
+    assert "http://127.0.0.1:5173/@react-refresh" in page.text
+    assert "__vite_plugin_react_preamble_installed__" in page.text
     assert "/assets" not in page.text
 
 

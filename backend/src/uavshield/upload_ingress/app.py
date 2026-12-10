@@ -103,12 +103,24 @@ def dev_upload_page(dev_server_url: str) -> str:
 
     The shell is only a mount point: the page's own translated heading comes
     from the frontend, so the backend keeps no second copy of UI wording.
+    Vite's React plugin also requires its refresh preamble before the app
+    module; without it the page stays blank with "can't detect preamble".
     """
     base = dev_server_url.rstrip("/")
+    preamble = (
+        '<script type="module">'
+        f'import RefreshRuntime from "{base}/@react-refresh";'
+        "RefreshRuntime.injectIntoGlobalHook(window);"
+        "window.$RefreshReg$ = () => {};"
+        "window.$RefreshSig$ = () => (type) => type;"
+        "window.__vite_plugin_react_preamble_installed__ = true;"
+        "</script>"
+    )
     return (
         '<!doctype html><html lang="zh-Hant-TW"><head><meta charset="UTF-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
         "<title>UAVShield Upload</title></head><body><div id='root'></div>"
+        f"{preamble}"
         f'<script type="module" src="{base}/@vite/client"></script>'
         f'<script type="module" src="{base}/src/main.tsx"></script>'
         "</body></html>"
