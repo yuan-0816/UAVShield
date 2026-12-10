@@ -31,8 +31,10 @@
 ## Vitest 驗收
 
 - 本機完整執行 Vitest 會因負載產生逾時浮動；目前以逐檔執行受影響測試作為驗收依據。CI 使用 `pnpm --filter uavshield-frontend test:ci`（`vitest run --no-file-parallelism`）逐檔序列執行，避開同一種負載浮動。
+- 全量 `test:ci` 失敗時，先分辨 `Test timed out` 與 assertion failure；逾時先視為負載可能，不是直接判定功能壞。單獨重跑失敗檔：`pnpm --filter uavshield-frontend exec vitest run src/pages/X.test.tsx`。單檔通過且無相關程式改動，記錄為「全量負載逾時，單檔重跑通過」；單檔仍失敗才當作真缺陷處理。
+- 後端同理：先單獨重跑失敗檔 `uv run --project backend pytest backend/tests/test_x.py -q`，不要直接重跑整個後端套件。
+- 不要把逾時記成通過；驗收結果應列出實際執行的測試範圍與結果。
 - 詳細重現、證據與重新開啟條件記錄於 `.scratch/test-infra-flake/issues/01-vitest-full-suite-timeout.md`，不在本文件重複維護。
-- 驗證結果應列出實際執行的測試範圍與結果，只將確實完成的範圍記為通過。
 
 ## 完成條件
 

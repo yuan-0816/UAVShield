@@ -17,10 +17,10 @@
 - [x] 規格、領域用語、ADR、使用說明與實際行為一致，不再保留和新 token 生命週期或上傳目的地規則衝突的文字。
 - [x] 執行完整後端、前端元件及 E2E 回歸套件，記錄命令、結果與任何未執行項目的原因。
 - [x] 建立 iPhone Safari 實機驗收步驟，涵蓋相機、相簿多選、一般檔案、待機／喚醒、切換 App、重新整理、Wi-Fi 中斷及續傳。
-- [ ] 使用者以實際 iPhone Safari 完成上述實機驗收；此項只能由實際操作裝置的人勾選，代理不得以自動化測試代勾。
+- [ ] ~~使用者以實際 iPhone Safari 完成上述實機驗收~~（2026-12-10 使用者決定本次不執行；此項保持未勾，不視為已驗收，也不阻擋本次交付；代理不得代勾。）
 - [x] 依工程測試規範保存本票 red-before-green、精準測試與完整回歸測試證據。
 
-**Remaining manual item:** 第 12 項（實際 iPhone Safari 實機驗收）只能由持有實體裝置的操作者依 `.scratch/external-upload/iphone-safari-acceptance.md` 勾選。代理已建立清單且所有實機項目保持未勾選，不得以 Playwright 或 Android 模擬代勾。
+**Manual item decision (2026-12-10):** 使用者決定本次不執行 iPhone Safari 實機驗收；清單與步驟保留，所有實機項目保持未勾，不得記為已驗收，也不列為本次交付阻塞。
 
 ## Comments
 
@@ -137,7 +137,7 @@
 
 - 一次完整後端測試出現 `test_content_caching.py::test_replacing_the_original_changes_the_version_and_revalidates_the_thumbnail` 的縮圖位元比較失敗；單獨重跑該測試通過，且本次未修改圖片管線，判定為既有的順序／環境浮動。其後完整後端測試全數通過。
 - `test_threaded_listener_keeps_working_addresses_when_one_bind_fails` 曾因 Windows 隨機埠被系統排除（WinError 10013）失敗；重跑完整套件時通過，與本次修改無關。
-- 未重跑 iPhone Safari 實機驗收。
+- 未執行 iPhone Safari 實機驗收；2026-12-10 使用者決定本次不執行，清單保留且不記為已驗收。
 
 ## 2026-12-10 驗收後回饋修正
 
