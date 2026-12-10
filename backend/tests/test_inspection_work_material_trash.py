@@ -153,7 +153,7 @@ def test_trash_is_never_shared_between_targets_or_test_items(tmp_path: Path) -> 
     other_item = upload(
         client, project, "c.png", PNG_BYTES, "image/png", test_item_id="6.1.1", target="UAV"
     )
-    assert other_item.status_code == 201, other_item.text
+    assert other_item.status_code == 200, other_item.text
 
     assert (
         delete_material(

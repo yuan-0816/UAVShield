@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from derivative_wait import wait_for_derived_files
 from test_inspection_work_materials import prepare_project, upload
 
 PHOTOS_RELATIVE = Path("inspection-materials") / "6.1.1" / "UAV" / "photos"
@@ -89,7 +90,7 @@ def test_heic_upload_serves_a_jpeg_display_copy_by_default(tmp_path: Path) -> No
 
     created = upload(client, project, "手機照片.heic", original, "image/heic")
 
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
     assert created.json()["content_type"] == "image/heic"
 
@@ -122,7 +123,7 @@ def test_heic_display_copy_caps_the_long_edge_at_6000px(tmp_path: Path) -> None:
 
     created = upload(client, project, "全景.heic", original, "image/heic")
 
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     display = content(client, project, created.json()["material_id"])
     assert display.status_code == 200, display.text
     with Image.open(io.BytesIO(display.content)) as image:
@@ -136,7 +137,7 @@ def test_heic_thumbnail_is_served_for_the_canvas(tmp_path: Path) -> None:
 
     created = upload(client, project, "手機照片.heic", original, "image/heic")
 
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     thumbnail = content(client, project, created.json()["material_id"], "thumb")
     assert thumbnail.status_code == 200, thumbnail.text
     assert thumbnail.headers["content-type"].startswith("image/webp")
@@ -149,9 +150,10 @@ def test_missing_display_copy_is_regenerated_on_the_next_request(tmp_path: Path)
     client, project = prepare_project(tmp_path)
     original = encoded_heic()
     created = upload(client, project, "手機照片.heic", original, "image/heic")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
 
+    wait_for_derived_files(project / PHOTOS_RELATIVE / ".derived", "*.display.jpg")
     shutil.rmtree(project / PHOTOS_RELATIVE / ".derived")
 
     regenerated = content(client, project, material_id)
@@ -170,16 +172,17 @@ def test_upload_rejects_a_file_over_40_megabytes_without_a_partial_file(
 
     response = upload(client, project, "過大的照片.jpg", oversized, "image/jpeg")
 
-    assert response.status_code == 413, response.text
+    assert response.status_code == 422, response.text
     body = response.json()
     assert body["code"] == "material_too_large"
     assert body["message_key"] == "errors.inspectionWork.materialTooLarge"
     assert stored_originals(project) == []
     assert pending_files(project) == []
 
-    from uavshield.inspection_work.material_storage import storage as storage_module
+    from uavshield.inspection_work.material_storage import classification as classification_module
 
-    assert storage_module.MAX_MATERIAL_BYTES == 40 * 1024 * 1024
+    assert classification_module.MAX_PHOTO_BYTES == 40 * 1024 * 1024
+    assert classification_module.MAX_FILE_BYTES == 2 * 1024 * 1024 * 1024
 
 
 def test_dimension_limit_is_checked_from_the_image_header_only(tmp_path: Path) -> None:
@@ -215,7 +218,7 @@ def test_display_generation_failure_falls_back_to_the_original(
 
     created = upload(client, project, "手機照片.heic", original, "image/heic")
 
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
     fallback = content(client, project, material_id)
     assert fallback.status_code == 200, fallback.text

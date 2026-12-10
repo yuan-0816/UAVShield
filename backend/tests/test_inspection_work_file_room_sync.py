@@ -1,12 +1,9 @@
 """Batch upload resilience and file room synchronisation (ticket 15)."""
 
 from pathlib import Path
-from typing import Any, BinaryIO, cast
-
-import pytest
+from typing import Any
 
 from test_inspection_work_materials import (
-    JPEG_BYTES,
     PNG_BYTES,
     material_list,
     prepare_project,
@@ -76,12 +73,11 @@ def test_scan_keeps_registered_materials_and_ignores_pending_and_other_folders(
 ) -> None:
     client, project = prepare_project(tmp_path)
     created = upload(client, project, "已上傳.png", PNG_BYTES, "image/png")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
 
-    target_root = project / "inspection-materials" / "6.1.1" / "UAV"
-    pending = target_root / ".pending"
-    pending.mkdir(parents=True, exist_ok=True)
-    (pending / "abcd1234.part").write_bytes(b"unfinished staging bytes")
+    jobs = project / "inspection-materials" / ".upload-jobs"
+    jobs.mkdir(parents=True, exist_ok=True)
+    (jobs / "abcd1234.part").write_bytes(b"unfinished staging bytes")
     other_target = project / "inspection-materials" / "6.1.2" / "GCS" / "files"
     other_target.mkdir(parents=True, exist_ok=True)
     (other_target / "別的對象.pcap").write_bytes(b"other target data")
@@ -95,7 +91,7 @@ def test_scan_keeps_registered_materials_and_ignores_pending_and_other_folders(
 
     files_dir = project / "inspection-materials" / "6.1.1" / "UAV" / "files"
     assert not files_dir.exists()
-    assert (pending / "abcd1234.part").exists()
+    assert (jobs / "abcd1234.part").exists()
 
     stored = stored_materials(project)
     assert set(stored["6.1.1"]["UAV"]["files"]) == set()
@@ -107,7 +103,7 @@ def test_scan_marks_lost_registered_file_missing_and_confirm_hides_it(
 ) -> None:
     client, project = prepare_project(tmp_path)
     created = upload(client, project, "封包.pcap", b"raw capture bytes", "application/octet-stream")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
     stored_path = (
         project / "inspection-materials" / "6.1.1" / "UAV" / "files" / f"{material_id}.pcap"
@@ -191,8 +187,8 @@ def test_partial_batch_failure_keeps_uploaded_materials_and_retry_completes(
         client, project, "封包.pcap", b"\xd4\xc3\xb2\xa1 mixed batch", "application/octet-stream"
     )
     broken = upload(client, project, "壞照片.jpg", b"not an image", "image/jpeg")
-    assert first.status_code == 201, first.text
-    assert raw.status_code == 201, raw.text
+    assert first.status_code == 200, first.text
+    assert raw.status_code == 200, raw.text
     assert broken.status_code == 422, broken.text
 
     listed = material_list(client, project)
@@ -207,7 +203,7 @@ def test_partial_batch_failure_keeps_uploaded_materials_and_retry_completes(
     assert not pending.exists() or list(pending.iterdir()) == []
 
     retried = upload(client, project, "壞照片.jpg", PNG_BYTES, "image/png")
-    assert retried.status_code == 201, retried.text
+    assert retried.status_code == 200, retried.text
     assert retried.json()["serial"] == 2
 
     relisted = material_list(client, project)
@@ -217,100 +213,69 @@ def test_partial_batch_failure_keeps_uploaded_materials_and_retry_completes(
     assert not pending.exists() or list(pending.iterdir()) == []
 
 
-class InterruptedStream:
-    """A client connection that dies after handing over the first bytes."""
-
-    def __init__(self, head: bytes) -> None:
-        self._head = head
-
-    def read(self, size: int = -1) -> bytes:
-        if self._head:
-            chunk, self._head = self._head, b""
-            return chunk[:size] if size > 0 else chunk
-        raise OSError("connection reset")
+BASE = "/api/inspection-work/material-uploads"
 
 
-def test_interrupted_transfer_leaves_no_staging_or_registered_material(
+def start_job(client: Any, project: Path, filename: str, content: bytes, content_type: str) -> Any:
+    from upload_payloads import fingerprint
+
+    return client.post(
+        BASE,
+        params={"path": str(project)},
+        json={
+            "test_item_id": "6.1.1",
+            "target": "UAV",
+            "filename": filename,
+            "content_type": content_type,
+            "size_bytes": len(content),
+            "fingerprint": fingerprint(content),
+        },
+    )
+
+
+def test_interrupted_transfer_keeps_resumable_chunks_and_registers_nothing(
     tmp_path: Path,
 ) -> None:
-    from uavshield.inspection_work.material_storage import MaterialWriteError
-    from uavshield.inspection_work.service import InspectionWorkService
-    from uavshield.standards.repository import StandardsRepository
-
     client, project = prepare_project(tmp_path)
-    service = InspectionWorkService(StandardsRepository(tmp_path / "shared-data"))
+    created = start_job(client, project, "中斷的照片.png", PNG_BYTES, "image/png")
+    assert created.status_code == 201, created.text
+    upload_id = created.json()["upload_id"]
+    first = PNG_BYTES[:10]
+    partial = client.put(
+        f"{BASE}/{upload_id}/chunks",
+        params={"path": str(project), "offset": 0},
+        headers={"Content-Type": "application/octet-stream"},
+        content=first,
+    )
+    assert partial.status_code == 200, partial.text
 
-    with pytest.raises(MaterialWriteError):
-        service.upload_material(
-            str(project),
-            "6.1.1",
-            "UAV",
-            "中斷的照片.png",
-            "image/png",
-            cast(BinaryIO, InterruptedStream(PNG_BYTES[:10])),
-        )
+    incomplete = client.post(f"{BASE}/{upload_id}/complete", params={"path": str(project)})
+    assert incomplete.status_code == 409, incomplete.text
+    assert incomplete.json()["code"] == "upload_not_ready"
 
     materials_root = project / "inspection-materials" / "6.1.1" / "UAV"
-    pending = materials_root / ".pending"
-    assert not pending.exists() or list(pending.iterdir()) == []
     assert not (materials_root / "photos").exists()
     assert not (materials_root / "files").exists()
     assert stored_materials(project) == {}
 
-    listed = material_list(client, project)
-    assert listed.status_code == 200, listed.text
-    assert listed.json()["photos"] == []
+    staged = project / "inspection-materials" / ".upload-jobs" / f"{upload_id}.part"
+    assert staged.read_bytes() == first
 
-    retried = upload(client, project, "中斷的照片.png", PNG_BYTES, "image/png")
-    assert retried.status_code == 201, retried.text
+    rest = client.put(
+        f"{BASE}/{upload_id}/chunks",
+        params={"path": str(project), "offset": len(first)},
+        headers={"Content-Type": "application/octet-stream"},
+        content=PNG_BYTES[len(first) :],
+    )
+    assert rest.status_code == 200, rest.text
+    retried = client.post(f"{BASE}/{upload_id}/complete", params={"path": str(project)})
+    assert retried.status_code == 200, retried.text
     assert retried.json()["serial"] == 1
-    assert not pending.exists() or list(pending.iterdir()) == []
-
-
-class ChunkedStream:
-    """Reads only ever receive a bounded size: the source is never drained at once."""
-
-    def __init__(self, chunk: bytes, count: int) -> None:
-        self._chunk = chunk
-        self._remaining = count
-
-    def read(self, size: int = -1) -> bytes:
-        assert size > 0, "upload must not read the whole stream in one call"
-        if self._remaining == 0:
-            return b""
-        self._remaining -= 1
-        return self._chunk[:size]
-
-
-def test_large_streaming_upload_completes_without_size_cap(tmp_path: Path) -> None:
-    from uavshield.inspection_work.service import InspectionWorkService
-    from uavshield.standards.repository import StandardsRepository
-
-    client, project = prepare_project(tmp_path)
-    service = InspectionWorkService(StandardsRepository(tmp_path / "shared-data"))
-    chunk = JPEG_BYTES + b"\x00" * (1024 * 1024 - len(JPEG_BYTES))
-    chunks = 32
-    stream = ChunkedStream(chunk, chunks)
-
-    record = service.upload_material(
-        str(project),
-        "6.1.1",
-        "UAV",
-        "全景.jpg",
-        "image/jpeg",
-        cast(BinaryIO, stream),
-    )
-
-    assert record.kind == "photo"
-    assert record.size_bytes == len(chunk) * chunks
-    stored = (
-        project / "inspection-materials" / "6.1.1" / "UAV" / "photos" / f"{record.material_id}.jpg"
-    )
-    assert stored.stat().st_size == len(chunk) * chunks
+    assert not staged.exists()
 
     listed = material_list(client, project)
     assert listed.status_code == 200, listed.text
-    assert listed.json()["photos"][0]["size_bytes"] == len(chunk) * chunks
+    assert [entry["original_filename"] for entry in listed.json()["photos"]] == ["中斷的照片.png"]
 
 
 def test_scan_and_confirm_missing_endpoints_are_in_openapi_schema() -> None:

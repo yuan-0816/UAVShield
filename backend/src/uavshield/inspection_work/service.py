@@ -11,10 +11,11 @@ import contextlib
 import os
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 from uavshield import image_pipeline
 from uavshield.image_content import ServedImage, resolve_image_variant
@@ -35,15 +36,16 @@ from uavshield.inspection_work.judgment import (
     validate_condition_values,
 )
 from uavshield.inspection_work.material_storage import (
-    MAX_MATERIAL_BYTES,
     MaterialPathInvalidError,
     MaterialStorage,
+    MaterialTooLargeError,
     MaterialWriteError,
     classify_upload,
     media_extension,
     restore_entry_name,
     safe_suffix,
     scan_target_folder,
+    size_limit,
     trash_entry_name,
 )
 from uavshield.inspection_work.models import (
@@ -52,6 +54,7 @@ from uavshield.inspection_work.models import (
     MAX_NOTE_LENGTH,
     NODE_WIDTH_MAX,
     NODE_WIDTH_MIN,
+    BlockingUpload,
     CompletionProblem,
     InspectionAnswerRequest,
     InspectionCanvasCommandRequest,
@@ -112,6 +115,7 @@ from uavshield.inspection_work.models import (
     InspectionWorkSaveRequest,
     InspectionWorkspaceResponse,
     InspectionWorkSummary,
+    MaterialDerivedStatus,
     MaterialKind,
     MaterialPresence,
     MaterialRecordData,
@@ -180,6 +184,43 @@ class InspectionWorkIncompleteError(Exception):
     def __init__(self, problems: list[CompletionProblem]) -> None:
         super().__init__("inspection work is incomplete")
         self.problems = problems
+
+
+class BlockingUploadLike(Protocol):
+    """The upload fields completion needs; the registry owns the real job."""
+
+    upload_id: str
+    original_filename: str
+    status: str
+    source: str
+
+
+CompletionGuard = Callable[
+    [str, str, WorkTarget],
+    AbstractContextManager[Sequence[BlockingUploadLike]],
+]
+
+
+def _no_blocking_uploads(
+    project_path: str, test_item_id: str, target: WorkTarget
+) -> AbstractContextManager[Sequence[BlockingUploadLike]]:
+    return contextlib.nullcontext(())
+
+
+class InspectionWorkUploadsPendingError(Exception):
+    """Completion found unfinished uploads fixed to this destination."""
+
+    def __init__(self, jobs: Sequence[BlockingUploadLike]) -> None:
+        super().__init__("inspection work has unfinished uploads")
+        self.jobs = [
+            BlockingUpload(
+                upload_id=job.upload_id,
+                original_filename=job.original_filename,
+                status=job.status,
+                source=job.source,
+            )
+            for job in jobs
+        ]
 
 
 class InspectionWorkNotCompletedError(Exception):
@@ -255,10 +296,6 @@ class MaterialDimensionsTooLargeError(Exception):
     """The uploaded photo is longer than the accepted long edge."""
 
 
-class MaterialTooLargeError(Exception):
-    """The uploaded material exceeds the accepted single-file byte limit."""
-
-
 class MaterialDescriptionInvalidError(Exception):
     """The edited material description does not satisfy the naming rules."""
 
@@ -319,7 +356,10 @@ def stored_content_version(storage: MaterialStorage, record: MaterialRecordData)
 
 
 def record_response(
-    record: MaterialRecordData, kind: MaterialKind, content_version: str | None
+    record: MaterialRecordData,
+    kind: MaterialKind,
+    content_version: str | None,
+    derived_status: MaterialDerivedStatus | None = None,
 ) -> InspectionMaterialRecord:
     return InspectionMaterialRecord(
         material_id=record.material_id,
@@ -333,7 +373,23 @@ def record_response(
         presence=record.presence,
         used=bool(record.usage_ids),
         content_version=content_version,
+        derived_status=derived_status if kind == "photo" else None,
     )
+
+
+def stored_derived_status(
+    storage: MaterialStorage, record: MaterialRecordData, kind: MaterialKind
+) -> MaterialDerivedStatus | None:
+    """Derivative state of one stored photo, or None for files or a lost file."""
+    if kind != "photo":
+        return None
+    try:
+        path = storage.resolve(record.relative_path)
+    except MaterialPathInvalidError:
+        return None
+    if not path.is_file():
+        return None
+    return image_pipeline.derivative_state(path)
 
 
 def sorted_records(
@@ -343,7 +399,13 @@ def sorted_records(
 ) -> list[InspectionMaterialRecord]:
     ordered = sorted(bucket.values(), key=lambda record: record.serial)
     return [
-        record_response(record, kind, stored_content_version(storage, record)) for record in ordered
+        record_response(
+            record,
+            kind,
+            stored_content_version(storage, record),
+            stored_derived_status(storage, record, kind),
+        )
+        for record in ordered
     ]
 
 
@@ -1810,8 +1872,15 @@ MaterialIndexKey = tuple[str, str, str]
 
 
 class InspectionWorkService:
-    def __init__(self, standards: StandardsRepository) -> None:
+    def __init__(
+        self,
+        standards: StandardsRepository,
+        completion_guard: CompletionGuard | None = None,
+    ) -> None:
         self._standards = standards
+        # The upload registry owns unfinished jobs, so it injects the check
+        # here instead of this module importing the upload subsystem.
+        self._completion_guard: CompletionGuard = completion_guard or _no_blocking_uploads
         # Content requests repeat for every canvas preview. Resolving a
         # material id through project.json and the standard on each request is
         # pure overhead once the path is known, so the material list publishes
@@ -1831,6 +1900,22 @@ class InspectionWorkService:
             if prepared:
                 self._persist(resolved, document)
             return self._workspace_response(document, standard)
+
+    def require_active_work(self, raw_path: str, test_item_id: str, target: WorkTarget) -> None:
+        """Refuse a new upload destination that is not an active work now.
+
+        The check shares the read path of the workspace: legal works are
+        prepared first, so the destination keeps the same not-found and
+        inactive semantics as every other inspection-work endpoint.
+        """
+        resolved = self._resolve(raw_path)
+        with project_lock(resolved):
+            document, standard = self._load(resolved)
+            document, prepared = self._ensure_works(document, standard)
+            if prepared:
+                self._persist(resolved, document)
+            _, work = self._locate(document, standard, test_item_id, target)
+            require_editable(work)
 
     def read_work(
         self, raw_path: str, test_item_id: str, target: WorkTarget
@@ -1886,35 +1971,45 @@ class InspectionWorkService:
                 raise InspectionWorkRevisionConflictError(request.expected_revision, work.revision)
             if work.status == "completed":
                 raise InspectionWorkCompletedError
-            _, item = self._require_item(document, standard, request.test_item_id)
-            entry = document.inspection_work.test_items[request.test_item_id]
-            problems = collect_completion_problems(
-                item,
-                work,
-                entry.common_fields,
-                effective_period(work.period, document.inspection_period),
-                figure_completion_issues(work),
-            )
-            if problems:
-                raise InspectionWorkIncompleteError(problems)
-            updated = work.model_copy(
-                update={
-                    "status": "completed",
-                    "formal_result": compute_working_result(
-                        item.criteria,
-                        item.criteria_logic,
-                        work.condition_values,
-                        work.not_applicable,
-                    ),
-                    "completed_at": datetime.now(TAIPEI).isoformat(),
-                    "revision": work.revision + 1,
-                }
-            )
-            document = self._replace_work(document, request.test_item_id, request.target, updated)
-            self._persist(resolved, document)
-            return self._work_response(
-                document, chapter_id, request.test_item_id, updated, standard
-            )
+            # The guard holds its gate from this check until the save below:
+            # an upload created at the same moment either appears here or is
+            # created after the completion has landed.
+            with self._completion_guard(
+                str(resolved), request.test_item_id, request.target
+            ) as blocking:
+                if blocking:
+                    raise InspectionWorkUploadsPendingError(blocking)
+                _, item = self._require_item(document, standard, request.test_item_id)
+                entry = document.inspection_work.test_items[request.test_item_id]
+                problems = collect_completion_problems(
+                    item,
+                    work,
+                    entry.common_fields,
+                    effective_period(work.period, document.inspection_period),
+                    figure_completion_issues(work),
+                )
+                if problems:
+                    raise InspectionWorkIncompleteError(problems)
+                updated = work.model_copy(
+                    update={
+                        "status": "completed",
+                        "formal_result": compute_working_result(
+                            item.criteria,
+                            item.criteria_logic,
+                            work.condition_values,
+                            work.not_applicable,
+                        ),
+                        "completed_at": datetime.now(TAIPEI).isoformat(),
+                        "revision": work.revision + 1,
+                    }
+                )
+                document = self._replace_work(
+                    document, request.test_item_id, request.target, updated
+                )
+                self._persist(resolved, document)
+                return self._work_response(
+                    document, chapter_id, request.test_item_id, updated, standard
+                )
 
     def reopen_work(self, request: InspectionStatusCommandRequest) -> InspectionWorkResponse:
         """Clear the completion lock and return the work to in progress (ticket 22).
@@ -2971,15 +3066,26 @@ class InspectionWorkService:
         return self._apply_structure_change(request, change)
 
     def list_materials(
-        self, raw_path: str, test_item_id: str, target: WorkTarget
+        self,
+        raw_path: str,
+        test_item_id: str,
+        target: WorkTarget,
+        include_inactive: bool = False,
     ) -> InspectionMaterialListResponse:
+        """List one destination's materials.
+
+        `include_inactive` keeps a disabled work readable so the inspector can
+        recognise where a pre-switch upload landed and copy its materials to
+        the current work. The default stays the active-work contract.
+        """
         resolved = self._resolve(raw_path)
         with project_lock(resolved):
             document, standard = self._load(resolved)
             document, prepared = self._ensure_works(document, standard)
             if prepared:
                 self._persist(resolved, document)
-            self._locate(document, standard, test_item_id, target)
+            locate = self._locate_stored_work if include_inactive else self._locate
+            locate(document, standard, test_item_id, target)
             materials = self._target_materials(document, test_item_id, target)
             storage = MaterialStorage(resolved)
             response = InspectionMaterialListResponse(
@@ -2995,8 +3101,34 @@ class InspectionWorkService:
         # The list is what the canvas fetches just before it asks for every
         # preview, so start the missing thumbnails now, outside the lock and
         # without delaying the response.
-        self._prefetch_thumbnails(resolved, materials.photos)
+        self._prefetch_derivatives(resolved, materials.photos)
         return response
+
+    def material_derived_status(
+        self, raw_path: str, test_item_id: str, target: WorkTarget, material_id: str
+    ) -> str | None:
+        """Derivative state of one committed photo, for the upload centre.
+
+        A completed row only needs a label, so this reads the project without
+        the write lock and answers None whenever the record, the file, or the
+        destination cannot be resolved; the centre still shows the job.
+        """
+        try:
+            resolved = self._resolve(raw_path)
+            document, standard = self._load_for_content(resolved)
+            self._locate_stored_work(document, standard, test_item_id, target)
+            record = self._target_materials(document, test_item_id, target).photos.get(material_id)
+            if record is None:
+                return None
+            return stored_derived_status(MaterialStorage(resolved), record, "photo")
+        except (
+            ProjectPathInvalidError,
+            ProjectStandardMissingError,
+            ProjectStandardCorruptError,
+            InspectionWorkNotFoundError,
+            OSError,
+        ):
+            return None
 
     def scan_materials(
         self, raw_path: str, test_item_id: str, target: WorkTarget
@@ -3075,12 +3207,12 @@ class InspectionWorkService:
                 files=sorted_records(files, "file", storage),
             )
         self._publish_material_index(resolved, test_item_id, target, photos, files)
-        self._prefetch_thumbnails(resolved, photos)
+        self._prefetch_derivatives(resolved, photos)
         return response
 
     @staticmethod
-    def _prefetch_thumbnails(resolved: Path, photos: dict[str, MaterialRecordData]) -> None:
-        """Warm the derived thumbnails of a target's photos in the background."""
+    def _prefetch_derivatives(resolved: Path, photos: dict[str, MaterialRecordData]) -> None:
+        """Warm the derived copies of a target's photos in the background."""
         storage = MaterialStorage(resolved)
         originals: list[Path] = []
         for record in photos.values():
@@ -3089,7 +3221,7 @@ class InspectionWorkService:
             except MaterialPathInvalidError:
                 continue
         if originals:
-            image_pipeline.prefetch_thumbnails(originals)
+            image_pipeline.prefetch_derivatives(originals)
 
     @staticmethod
     def _material_file_exists(storage: MaterialStorage, record: MaterialRecordData) -> bool:
@@ -3099,24 +3231,23 @@ class InspectionWorkService:
             return False
         return path.is_file()
 
-    def upload_material(
+    def commit_staged_upload(
         self,
         raw_path: str,
         test_item_id: str,
         target: WorkTarget,
         filename: str,
         content_type: str,
-        stream: BinaryIO,
+        staged_path: Path,
+        size_bytes: int,
+        head: bytes,
         commit_gate: Callable[[], None] | None = None,
     ) -> InspectionMaterialRecord:
-        """Stream one upload into the target folder and register it atomically.
+        """Register an already transferred upload job file as one material.
 
-        The unfinished temp file never receives a material id: the id is only
-        assigned after content classification, and a failed metadata commit
-        removes the promoted file again. An optional `commit_gate` runs after
-        the transfer and before any registration: the caller may refuse the
-        commit (for example because the upload session was revoked while the
-        file was in flight), which discards the temp file without side effects.
+        The bytes are moved, not copied: the resumable job wrote them under
+        its own lock, so the project lock is only held for classification,
+        the final rename and the metadata commit.
         """
         resolved = self._resolve(raw_path)
         with project_lock(resolved):
@@ -3127,60 +3258,65 @@ class InspectionWorkService:
                     self._persist(resolved, document)
             except InspectionWorkWriteError as error:
                 raise MaterialWriteError from error
-            _, work = self._locate(document, standard, test_item_id, target)
+            _, work = self._locate_stored_work(document, standard, test_item_id, target)
             require_editable(work)
-
+            if commit_gate is not None:
+                commit_gate()
+            kind, media = classify_upload(head, filename, content_type)
+            if size_bytes > size_limit(kind):
+                raise MaterialTooLargeError(size_limit(kind), kind)
+            if kind == "photo" and image_pipeline.exceeds_long_edge(staged_path):
+                raise MaterialDimensionsTooLargeError
+            material_id = uuid.uuid4().hex
+            original_filename = Path(filename.replace("\\", "/")).name
+            stored_name = f"{material_id}{stored_suffix(kind, media, original_filename)}"
             storage = MaterialStorage(resolved)
-            staged = storage.stage(test_item_id, target)
+            relative_path = storage.relative_path(test_item_id, target, kind, stored_name)
+
+            materials = self._target_materials(document, test_item_id, target)
+            photos = dict(materials.photos)
+            files = dict(materials.files)
+            bucket = photos if kind == "photo" else files
+            serial = next_material_serial(bucket)
+            record = MaterialRecordData(
+                material_id=material_id,
+                serial=serial,
+                display_name=format_material_display_name(kind, serial, ""),
+                original_filename=original_filename,
+                stored_filename=stored_name,
+                relative_path=relative_path,
+                size_bytes=size_bytes,
+                content_type=media,
+            )
+            bucket[material_id] = record
+
             try:
-                size, head = storage.write_stream(staged, stream)
-                if commit_gate is not None:
-                    commit_gate()
-                if size > MAX_MATERIAL_BYTES:
-                    raise MaterialTooLargeError
-                kind, media = classify_upload(head, filename, content_type)
-                if kind == "photo" and image_pipeline.exceeds_long_edge(staged.path):
-                    raise MaterialDimensionsTooLargeError
-                material_id = uuid.uuid4().hex
-                original_filename = Path(filename.replace("\\", "/")).name
-                stored_name = f"{material_id}{stored_suffix(kind, media, original_filename)}"
-                relative_path = storage.relative_path(test_item_id, target, kind, stored_name)
-
-                materials = self._target_materials(document, test_item_id, target)
-                photos = dict(materials.photos)
-                files = dict(materials.files)
-                bucket = photos if kind == "photo" else files
-                serial = next_material_serial(bucket)
-                record = MaterialRecordData(
-                    material_id=material_id,
-                    serial=serial,
-                    display_name=format_material_display_name(kind, serial, ""),
-                    original_filename=original_filename,
-                    stored_filename=stored_name,
-                    relative_path=relative_path,
-                    size_bytes=size,
-                    content_type=media,
+                promoted = storage.promote_staged_path(
+                    staged_path, test_item_id, target, kind, stored_name
                 )
-                bucket[material_id] = record
-
-                promoted = storage.promote(staged, kind, stored_name)
-                updated = self._replace_target_materials(
-                    document,
-                    test_item_id,
-                    target,
-                    materials.model_copy(update={"photos": photos, "files": files}),
-                )
-                try:
-                    self._persist(resolved, updated)
-                except InspectionWorkWriteError as error:
-                    storage.remove(relative_path)
-                    raise MaterialWriteError from error
-                if kind == "photo":
-                    image_pipeline.ensure_thumbnail(promoted)
-                    image_pipeline.ensure_display_copy(promoted)
-                return record_response(record, kind, image_pipeline.content_version(promoted))
-            finally:
-                storage.discard(staged)
+            except MaterialWriteError:
+                raise
+            updated = self._replace_target_materials(
+                document,
+                test_item_id,
+                target,
+                materials.model_copy(update={"photos": photos, "files": files}),
+            )
+            try:
+                self._persist(resolved, updated)
+            except InspectionWorkWriteError as error:
+                storage.remove(relative_path)
+                raise MaterialWriteError from error
+            if kind == "photo":
+                # Only after the original and its metadata are durable does the
+                # background pipeline start making browser-facing copies.
+                image_pipeline.prefetch_derivatives([promoted])
+            return record_response(
+                record,
+                kind,
+                image_pipeline.content_version(promoted),
+                image_pipeline.derivative_state(promoted) if kind == "photo" else None,
+            )
 
     def update_material_description(
         self, request: InspectionMaterialDescriptionRequest
@@ -3224,10 +3360,12 @@ class InspectionWorkService:
                 materials.model_copy(update={"photos": photos, "files": files}),
             )
             self._persist(resolved, updated_document)
+            storage = MaterialStorage(resolved)
             return record_response(
                 updated_record,
                 kind,
-                stored_content_version(MaterialStorage(resolved), updated_record),
+                stored_content_version(storage, updated_record),
+                stored_derived_status(storage, updated_record, kind),
             )
 
     def confirm_material_missing(
@@ -3266,10 +3404,12 @@ class InspectionWorkService:
                     materials.model_copy(update={"photos": photos, "files": files}),
                 )
                 self._persist(resolved, updated_document)
+            storage = MaterialStorage(resolved)
             return record_response(
                 record,
                 kind,
-                stored_content_version(MaterialStorage(resolved), record),
+                stored_content_version(storage, record),
+                stored_derived_status(storage, record, kind),
             )
 
     def delete_material(self, request: InspectionMaterialDeleteRequest) -> MaterialTrashRecord:
@@ -3433,14 +3573,15 @@ class InspectionWorkService:
                     with contextlib.suppress(OSError):
                         os.replace(destination_dir / restored_name, source)
                 raise MaterialWriteError from error
+            restored = destination_dir / restored_name
             if source is not None and entry.kind == "photo":
-                restored = destination_dir / restored_name
                 image_pipeline.ensure_thumbnail(restored)
                 image_pipeline.ensure_display_copy(restored)
             return record_response(
                 record,
                 entry.kind,
-                image_pipeline.content_version(destination_dir / restored_name),
+                image_pipeline.content_version(restored),
+                image_pipeline.derivative_state(restored) if entry.kind == "photo" else None,
             )
 
     def copy_material(self, request: InspectionMaterialCopyRequest) -> InspectionMaterialRecord:
@@ -3458,7 +3599,7 @@ class InspectionWorkService:
             document, prepared = self._ensure_works(document, standard)
             if prepared:
                 self._persist(resolved, document)
-            _, source_work = self._locate(
+            _, source_work = self._locate_stored_work(
                 document, standard, request.test_item_id, request.source_target
             )
             require_editable(source_work)
@@ -3531,7 +3672,12 @@ class InspectionWorkService:
                 copied = storage.resolve(relative_path)
                 image_pipeline.ensure_thumbnail(copied)
                 image_pipeline.ensure_display_copy(copied)
-            return record_response(record, kind, stored_content_version(storage, record))
+            return record_response(
+                record,
+                kind,
+                stored_content_version(storage, record),
+                stored_derived_status(storage, record, kind),
+            )
 
     def purge_material(self, request: InspectionMaterialPurgeRequest) -> MaterialTrashRecord:
         """Permanently delete one trashed material as a single operation.
@@ -3894,6 +4040,30 @@ class InspectionWorkService:
         mode = entry.mode if entry is not None else None
         if target not in active_targets(item, mode):
             raise InspectionWorkInactiveError
+        work = entry.works.get(target) if entry is not None else None
+        if work is None:
+            raise InspectionWorkNotFoundError
+        return chapter_id, work
+
+    def _locate_stored_work(
+        self,
+        document: ProjectDocument,
+        standard: StandardDocument,
+        test_item_id: str,
+        target: WorkTarget,
+    ) -> tuple[str, InspectionWorkData]:
+        """Resolve a stored work whether or not its mode is enabled now.
+
+        A job that was queued before a mode switch still completes into its
+        original destination, and an explicit material copy may read a work
+        the current mode disabled. Reading or editing that work through the
+        regular work endpoints stays refused; only the stored record and its
+        materials are addressable here.
+        """
+        chapter_id, item = self._require_item(document, standard, test_item_id)
+        if target not in legal_work_targets(item):
+            raise InspectionWorkNotFoundError
+        entry = document.inspection_work.test_items.get(test_item_id)
         work = entry.works.get(target) if entry is not None else None
         if work is None:
             raise InspectionWorkNotFoundError

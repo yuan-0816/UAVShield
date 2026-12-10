@@ -1,9 +1,9 @@
 """Inspection work endpoints: HTTP input/output and error translation only."""
 
 from collections.abc import Callable
-from typing import Annotated, Any, Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
-from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from uavshield.errors import ApiError, ApiIssue, error_response
@@ -54,6 +54,7 @@ from uavshield.inspection_work.models import (
     InspectionStructureCopyImpact,
     InspectionStructureCopyRequest,
     InspectionTestItemNav,
+    InspectionUploadsBlocked,
     InspectionWorkResponse,
     InspectionWorkSaveRequest,
     InspectionWorkspaceResponse,
@@ -80,6 +81,7 @@ from uavshield.inspection_work.service import (
     InspectionWorkPeriodLockedError,
     InspectionWorkRevisionConflictError,
     InspectionWorkService,
+    InspectionWorkUploadsPendingError,
     InspectionWorkWriteError,
     MaterialCopySameTargetError,
     MaterialCopySourceInvalidError,
@@ -204,6 +206,19 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
                 problems=error.problems,
             ).model_dump(),
         )
+    except InspectionWorkUploadsPendingError as error:
+        return JSONResponse(
+            status_code=409,
+            content=InspectionUploadsBlocked(
+                code="inspection_work_uploads_pending",
+                message_key="errors.inspectionWork.uploadsPending",
+                params={
+                    "count": str(len(error.jobs)),
+                    "upload_ids": ",".join(job.upload_id for job in error.jobs),
+                },
+                jobs=error.jobs,
+            ).model_dump(),
+        )
     except InspectionWorkNotCompletedError:
         return error_response(
             409, "inspection_work_not_completed", "errors.inspectionWork.notCompleted"
@@ -262,12 +277,13 @@ def _run[T](operation: Callable[[], T]) -> T | JSONResponse:
             "errors.inspectionWork.imageContentInvalid",
             field_path="file",
         )
-    except MaterialTooLargeError:
+    except MaterialTooLargeError as error:
         return error_response(
             413,
             "material_too_large",
             "errors.inspectionWork.materialTooLarge",
             field_path="file",
+            params={"kind": error.kind, "limit_bytes": str(error.limit_bytes)},
         )
     except MaterialDimensionsTooLargeError:
         return error_response(
@@ -369,7 +385,10 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
     @router.post(
         "/inspection-work/complete",
         response_model=InspectionWorkResponse,
-        responses={422: {"model": InspectionCompletionBlocked}},
+        responses={
+            409: {"model": InspectionUploadsBlocked},
+            422: {"model": InspectionCompletionBlocked},
+        },
     )
     def complete_work(
         request: InspectionStatusCommandRequest,
@@ -574,9 +593,12 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         response_model=InspectionMaterialListResponse,
     )
     def list_materials(
-        path: str, test_item_id: str, target: WorkTarget
+        path: str,
+        test_item_id: str,
+        target: WorkTarget,
+        include_inactive: bool = False,
     ) -> InspectionMaterialListResponse | JSONResponse:
-        return _run(lambda: service.list_materials(path, test_item_id, target))
+        return _run(lambda: service.list_materials(path, test_item_id, target, include_inactive))
 
     @router.post(
         "/inspection-work/materials/scan",
@@ -642,28 +664,6 @@ def build_inspection_work_router(service: InspectionWorkService) -> APIRouter:
         request: InspectionMaterialCopyRequest,
     ) -> InspectionMaterialRecord | JSONResponse:
         return _run(lambda: service.copy_material(request))
-
-    @router.post(
-        "/inspection-work/materials/upload",
-        response_model=InspectionMaterialRecord,
-        status_code=201,
-    )
-    def upload_material(
-        path: Annotated[str, Form()],
-        test_item_id: Annotated[str, Form()],
-        target: Annotated[WorkTarget, Form()],
-        file: Annotated[UploadFile, File()],
-    ) -> InspectionMaterialRecord | JSONResponse:
-        return _run(
-            lambda: service.upload_material(
-                path,
-                test_item_id,
-                target,
-                file.filename or "",
-                file.content_type or "",
-                file.file,
-            )
-        )
 
     @router.patch(
         "/inspection-work/materials/description",

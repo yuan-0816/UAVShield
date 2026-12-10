@@ -79,8 +79,6 @@ export function photoContentUrl(
 
 export type ProjectUploadSessionResponse = components["schemas"]["ProjectUploadSessionResponse"];
 export type ProjectCloseResponse = components["schemas"]["ProjectCloseResponse"];
-export type ProjectUploadEvent = components["schemas"]["ProjectUploadEvent"];
-export type ProjectUploadEventsResponse = components["schemas"]["ProjectUploadEventsResponse"];
 
 export function fetchUploadSession(path: string): Promise<ProjectUploadSessionResponse> {
   const params = new URLSearchParams({ path });
@@ -89,21 +87,13 @@ export function fetchUploadSession(path: string): Promise<ProjectUploadSessionRe
   );
 }
 
-/**
- * Cursor feed of external uploads; without `after` the backend only
- * returns the current cursor as a baseline.
- */
-export function fetchProjectUploadEvents(
-  path: string,
-  after?: number,
-): Promise<ProjectUploadEventsResponse> {
-  const params = new URLSearchParams({ path });
-  if (after !== undefined) {
-    params.set("after", String(after));
-  }
-  return apiRequest<ProjectUploadEventsResponse>(
-    `/api/projects/upload-events?${params.toString()}`,
-  );
+/** Rebinds the ingress to the current interfaces; the token stays the same. */
+export function refreshUploadSession(path: string): Promise<ProjectUploadSessionResponse> {
+  return apiRequest<ProjectUploadSessionResponse>("/api/projects/upload-session/refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
 }
 
 export function closeProject(path: string): Promise<ProjectCloseResponse> {

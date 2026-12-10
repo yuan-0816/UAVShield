@@ -1,10 +1,9 @@
 from uavshield.upload_ingress.app import build_upload_ingress_app
-from uavshield.upload_ingress.events import MaterialUploadedEvent, UploadEventInbox
+from uavshield.upload_ingress.jobs import UploadJobRegistry
 from uavshield.upload_ingress.models import (
     ProjectCloseRequest,
     ProjectCloseResponse,
-    ProjectUploadEvent,
-    ProjectUploadEventsResponse,
+    ProjectUploadSessionAddress,
     ProjectUploadSessionResponse,
     UploadDestination,
     UploadDestinationsResponse,
@@ -17,15 +16,13 @@ from uavshield.upload_ingress.sessions import (
 
 __all__ = [
     "IngressListener",
-    "MaterialUploadedEvent",
     "ProjectCloseRequest",
     "ProjectCloseResponse",
-    "ProjectUploadEvent",
-    "ProjectUploadEventsResponse",
+    "ProjectUploadSessionAddress",
     "ProjectUploadSessionResponse",
     "UploadDestination",
     "UploadDestinationsResponse",
-    "UploadEventInbox",
+    "UploadJobRegistry",
     "UploadSession",
     "UploadSessionRegistry",
     "build_upload_ingress_app",

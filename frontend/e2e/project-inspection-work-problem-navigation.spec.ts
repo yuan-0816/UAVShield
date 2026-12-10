@@ -3,7 +3,13 @@ import path from "node:path";
 
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
-import { createProject, gotoWorkspace, seedActiveStandard, seedCatalog } from "./seed-helpers";
+import {
+  createProject,
+  gotoWorkspace,
+  seedActiveStandard,
+  seedCatalog,
+  uploadMaterialViaJobs,
+} from "./seed-helpers";
 
 /**
  * 票 03 驗收：檢測作業問題導向修正位置。
@@ -296,16 +302,12 @@ test("畫布節點、連線與圖組問題沿用既有定位", async ({ page, re
   const projectPath = await seedProject(request, "canvas");
   await openInspectionWork(page, projectPath);
 
-  const upload = await request.post("/api/inspection-work/materials/upload", {
-    multipart: {
-      path: projectPath,
-      test_item_id: "6.1.1",
-      target: "UAV",
-      file: { name: "圖組照片.png", mimeType: "image/png", buffer: PNG_BYTES },
-    },
+  const upload = await uploadMaterialViaJobs(request, projectPath, "6.1.1", "UAV", {
+    name: "圖組照片.png",
+    mimeType: "image/png",
+    buffer: PNG_BYTES,
   });
-  expect(upload.ok()).toBeTruthy();
-  const materialId = ((await upload.json()) as { material_id: string }).material_id;
+  const materialId = upload.material_id;
 
   const current = await request.get("/api/inspection-work/work", {
     params: { path: projectPath, test_item_id: "6.1.1", target: "UAV" },

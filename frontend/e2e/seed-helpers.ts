@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
@@ -175,4 +176,65 @@ export async function createProject(
 export async function gotoWorkspace(page: Page, projectPath: string): Promise<void> {
   await page.goto(`/projects/workspace?path=${encodeURIComponent(projectPath)}`);
   await expect(page.getByRole("heading", { name: "專案總覽" })).toBeVisible();
+}
+
+/**
+ * Seed one material through the project-scoped resumable job contract.
+ * Tests that only need an existing material must not use the retired
+ * whole-file upload endpoint.
+ */
+export async function uploadMaterialViaJobs(
+  request: APIRequestContext,
+  projectPath: string,
+  testItemId: string,
+  target: string,
+  file: { name: string; mimeType: string; buffer: Buffer },
+): Promise<{ material_id: string }> {
+  const fingerprint = crypto.createHash("sha256").update(file.buffer).digest("hex");
+  const created = await request.post("/api/inspection-work/material-uploads", {
+    params: { path: projectPath },
+    data: {
+      test_item_id: testItemId,
+      target,
+      filename: file.name,
+      content_type: file.mimeType,
+      size_bytes: file.buffer.length,
+      fingerprint,
+    },
+  });
+  if (!created.ok()) {
+    throw new Error(`create upload job failed ${created.status()}: ${await created.text()}`);
+  }
+  const job = (await created.json()) as {
+    upload_id: string;
+    size_bytes: number;
+    chunk_size: number;
+  };
+  let offset = 0;
+  while (offset < job.size_bytes) {
+    const end = Math.min(job.size_bytes, offset + job.chunk_size);
+    const chunk = await request.put(
+      `/api/inspection-work/material-uploads/${job.upload_id}/chunks?${new URLSearchParams({
+        path: projectPath,
+        offset: String(offset),
+      }).toString()}`,
+      {
+        headers: { "Content-Type": "application/octet-stream" },
+        data: file.buffer.subarray(offset, end),
+      },
+    );
+    if (!chunk.ok()) {
+      throw new Error(`write upload chunk failed ${chunk.status()}: ${await chunk.text()}`);
+    }
+    offset = ((await chunk.json()) as { confirmed_offset: number }).confirmed_offset;
+  }
+  const completed = await request.post(
+    `/api/inspection-work/material-uploads/${job.upload_id}/complete?${new URLSearchParams({
+      path: projectPath,
+    }).toString()}`,
+  );
+  if (!completed.ok()) {
+    throw new Error(`complete upload job failed ${completed.status()}: ${await completed.text()}`);
+  }
+  return (await completed.json()) as { material_id: string };
 }

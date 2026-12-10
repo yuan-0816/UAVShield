@@ -82,6 +82,10 @@ if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = function scrollIntoView(): void {};
 }
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Loaded lazily so this cleanup never pre-imports the API modules before a
+  // test file registers its mocks.
+  const { resetFallbackMaterialUploadStores } = await import("../pages/MaterialUploadsContext");
+  resetFallbackMaterialUploadStores();
 });

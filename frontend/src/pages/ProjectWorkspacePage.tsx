@@ -22,7 +22,6 @@ import { discardStagedDeclaration } from "../api/declarations";
 import { fetchStandard } from "../api/standards";
 import { ProjectModeHeader, type ProjectHeaderSlots } from "../components/ProjectModeHeader";
 import type { ProjectSection } from "../components/projectSections";
-import { UploadRealtime } from "../components/UploadRealtime";
 import { WorkspaceShell } from "../components/WorkspaceShell";
 import { useUnsavedChanges } from "../useUnsavedChanges";
 import { formatTaipeiDateTime } from "../format";
@@ -31,6 +30,8 @@ import { ProjectInspectionPeriod } from "./ProjectInspectionPeriod";
 import { ProjectInspectionWorkTab } from "./ProjectInspectionWorkTab";
 import { InspectionImageEditor, type ImageEditorSaveState } from "./InspectionImageEditor";
 import type { EditState } from "./imageEditState";
+import { MaterialUploadsProvider } from "./MaterialUploadsProvider";
+import { ProjectUploadCenter } from "./ProjectUploadCenter";
 import { useWorkspacePanels, WorkspacePanelsContext } from "./workspacePanels";
 import { ProjectToolsTab } from "./ProjectToolsTab";
 import { ProjectWorkspaceOverview } from "./ProjectWorkspaceOverview";
@@ -302,7 +303,9 @@ function WorkspaceEditor({ project }: { project: ProjectOpenResponse }) {
   }
 
   return (
-    <ProjectForm project={project} catalog={catalogQuery.data} standard={standardQuery.data} />
+    <MaterialUploadsProvider projectPath={project.path} key={project.path}>
+      <ProjectForm project={project} catalog={catalogQuery.data} standard={standardQuery.data} />
+    </MaterialUploadsProvider>
   );
 }
 
@@ -439,7 +442,6 @@ function ProjectForm({
   const [section, setSection] = useState<ProjectSection>("overview");
   const [infoTab, setInfoTab] = useState("info");
   const [currentTestItemId, setCurrentTestItemId] = useState<string | null>(null);
-  const [currentTarget, setCurrentTarget] = useState<string | null>(null);
 
   const displayGroups = useMemo(() => {
     const groups: Array<{
@@ -1033,15 +1035,7 @@ function ProjectForm({
             ...(successMessage !== null ? [successMessage] : []),
           ]}
           slots={headerSlots}
-        />
-
-        <UploadRealtime
-          projectPath={project.path}
-          view={
-            section === "inspection" && currentTestItemId !== null && currentTarget !== null
-              ? { testItemId: currentTestItemId, target: currentTarget }
-              : null
-          }
+          uploadCenter={<ProjectUploadCenter projectPath={project.path} />}
         />
 
         {failureMessage !== null && <Alert type="error" message={failureMessage} showIcon />}
@@ -1071,9 +1065,8 @@ function ProjectForm({
             {section === "inspection" && (
               <ProjectInspectionWorkTab
                 projectPath={project.path}
-                onSelectionChange={(testItemId, target) => {
+                onSelectionChange={(testItemId) => {
                   setCurrentTestItemId(testItemId);
-                  setCurrentTarget(target);
                 }}
               />
             )}

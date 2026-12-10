@@ -1,5 +1,5 @@
 import { Button, Dropdown, Popover, Tag } from "antd";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
@@ -27,6 +27,8 @@ type ProjectModeHeaderProps = {
   saveMessages: string[];
   /** App 提供的頁首插槽；沒有 App 時（測試、載入狀態）改為就地渲染。 */
   slots?: ProjectHeaderSlots | null;
+  /** Project-level upload centre entry; the page owns its state. */
+  uploadCenter?: ReactNode;
 };
 
 /**
@@ -46,6 +48,7 @@ export function ProjectModeHeader({
   saveState,
   saveMessages,
   slots,
+  uploadCenter,
 }: ProjectModeHeaderProps) {
   const { t } = useTranslation();
   const contextSlot = slots?.context ?? null;
@@ -171,6 +174,7 @@ export function ProjectModeHeader({
           {message}
         </span>
       ))}
+      <div className="app-header-upload-center">{uploadCenter}</div>
       <div className="app-header-upload">
         <ExternalUploadQr projectPath={projectPath} open={qrOpen} onOpenChange={setQrOpen} />
       </div>

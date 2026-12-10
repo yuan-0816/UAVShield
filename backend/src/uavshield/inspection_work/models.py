@@ -653,6 +653,9 @@ class InspectionScenarioConnectionDeleteRequest(BaseModel):
     connection_id: str
 
 
+MaterialDerivedStatus = Literal["processing", "ready", "failed"]
+
+
 class InspectionMaterialRecord(BaseModel):
     """One material of the current test item and inspection target."""
 
@@ -669,6 +672,10 @@ class InspectionMaterialRecord(BaseModel):
     # Changes only when the stored file changes, so versioned content URLs stay
     # stable across reloads and unrelated edits. A missing file has no version.
     content_version: str | None = None
+    # Photos only: whether the browser-facing copies are still being generated
+    # ("processing"), usable ("ready"), or could not be built ("failed"). The
+    # original file is committed and readable in every case.
+    derived_status: MaterialDerivedStatus | None = None
 
 
 class InspectionMaterialListResponse(BaseModel):
@@ -856,6 +863,21 @@ class InspectionCompletionBlocked(ApiError):
     """422 body of the completion command: the whole gap set at once."""
 
     problems: list[CompletionProblem] = Field(default_factory=list[CompletionProblem])
+
+
+class BlockingUpload(BaseModel):
+    """One unfinished upload fixed to the work a completion command addressed."""
+
+    upload_id: str
+    original_filename: str
+    status: str
+    source: str
+
+
+class InspectionUploadsBlocked(ApiError):
+    """409 body of the completion command: unfinished uploads of this work."""
+
+    jobs: list[BlockingUpload] = Field(default_factory=list[BlockingUpload])
 
 
 class InspectionFieldCreateRequest(BaseModel):

@@ -15,6 +15,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from derivative_wait import wait_for_derived_files
 from test_inspection_work_materials import JPEG_BYTES, prepare_project, upload
 
 PHOTOS_RELATIVE = Path("inspection-materials") / "6.1.1" / "UAV" / "photos"
@@ -68,7 +69,7 @@ def test_upload_generates_a_480px_long_edge_webp_thumbnail(tmp_path: Path) -> No
 
     created = upload(client, project, "手機照片.jpg", original, "image/jpeg")
 
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
 
     original_response = content(client, project, material_id)
@@ -93,7 +94,7 @@ def test_thumbnail_applies_the_exif_orientation(tmp_path: Path) -> None:
 
     created = upload(client, project, "旋轉過的手機照片.jpg", original, "image/jpeg")
 
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     thumbnail = content(client, project, created.json()["material_id"], "thumb")
     assert thumbnail.status_code == 200, thumbnail.text
     with Image.open(io.BytesIO(thumbnail.content)) as image:
@@ -103,10 +104,10 @@ def test_thumbnail_applies_the_exif_orientation(tmp_path: Path) -> None:
 def test_derived_thumbnail_is_not_picked_up_by_a_material_scan(tmp_path: Path) -> None:
     client, project = prepare_project(tmp_path)
     created = upload(client, project, "證據.png", encoded_image((800, 600), "PNG"), "image/png")
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
 
     derived = project / PHOTOS_RELATIVE / ".derived"
-    assert derived.is_dir()
+    wait_for_derived_files(derived)
     (derived / "外部寫入.png").write_bytes(encoded_image((40, 30), "PNG"))
 
     scanned = scan(client, project)
@@ -132,7 +133,7 @@ def test_upload_succeeds_and_thumb_falls_back_when_processing_fails(
 
     created = upload(client, project, "照片.jpg", original, "image/jpeg")
 
-    assert created.status_code == 201, created.text
+    assert created.status_code == 200, created.text
     material_id = created.json()["material_id"]
     thumbnail = content(client, project, material_id, "thumb")
     assert thumbnail.status_code == 200, thumbnail.text
@@ -148,7 +149,9 @@ def test_missing_thumbnail_is_regenerated_and_corrupt_original_falls_back(
     created = upload(client, project, "照片.jpg", original, "image/jpeg")
     material_id = created.json()["material_id"]
 
-    shutil.rmtree(project / PHOTOS_RELATIVE / ".derived")
+    derived = project / PHOTOS_RELATIVE / ".derived"
+    wait_for_derived_files(derived)
+    shutil.rmtree(derived)
 
     regenerated = content(client, project, material_id, "thumb")
     assert regenerated.status_code == 200, regenerated.text
@@ -157,7 +160,7 @@ def test_missing_thumbnail_is_regenerated_and_corrupt_original_falls_back(
         assert image.size == (480, 320)
 
     unreadable = upload(client, project, "壞檔.jpg", JPEG_BYTES, "image/jpeg")
-    assert unreadable.status_code == 201, unreadable.text
+    assert unreadable.status_code == 200, unreadable.text
     fallback = content(client, project, unreadable.json()["material_id"], "thumb")
     assert fallback.status_code == 200, fallback.text
     assert fallback.content == JPEG_BYTES

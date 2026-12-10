@@ -1,6 +1,7 @@
 import { ApiRequestError, apiRequest } from "./client";
 import type { ApiError } from "./client";
 import type { components } from "./generated";
+import { computeFileFingerprint } from "./uploadIngress";
 
 export type InspectionWorkspaceResponse = components["schemas"]["InspectionWorkspaceResponse"];
 export type InspectionChapterNav = components["schemas"]["InspectionChapterNav"];
@@ -81,7 +82,10 @@ export type MaterialTrashRecord = components["schemas"]["MaterialTrashRecord"];
 export type InspectionMaterialTrashListResponse =
   components["schemas"]["InspectionMaterialTrashListResponse"];
 export type InspectionMaterialCopyRequest = components["schemas"]["InspectionMaterialCopyRequest"];
+export type MaterialUploadJob = components["schemas"]["UploadJobResponse"];
+export type MaterialUploadJobsResponse = components["schemas"]["UploadJobsResponse"];
 export type CompletionProblem = components["schemas"]["CompletionProblem"];
+export type BlockingUpload = components["schemas"]["BlockingUpload"];
 export type InspectionStatusCommandRequest =
   components["schemas"]["InspectionStatusCommandRequest"];
 
@@ -122,6 +126,17 @@ export class CompletionBlockedError extends Error {
   }
 }
 
+/** Completion found unfinished uploads fixed to this work (ticket 08). */
+export class UploadsPendingError extends Error {
+  readonly jobs: BlockingUpload[];
+
+  constructor(jobs: BlockingUpload[]) {
+    super("inspection_work_uploads_pending");
+    this.name = "UploadsPendingError";
+    this.jobs = jobs;
+  }
+}
+
 /** Explicit completion command (ticket 22); the backend re-validates saved data. */
 export async function completeInspectionWork(
   request: InspectionStatusCommandRequest,
@@ -131,10 +146,16 @@ export async function completeInspectionWork(
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
-  const payload = (await response.json()) as ApiError & { problems?: CompletionProblem[] };
+  const payload = (await response.json()) as ApiError & {
+    problems?: CompletionProblem[];
+    jobs?: BlockingUpload[];
+  };
   if (!response.ok) {
     if (payload.code === "inspection_work_incomplete") {
       throw new CompletionBlockedError(payload.problems ?? []);
+    }
+    if (payload.code === "inspection_work_uploads_pending") {
+      throw new UploadsPendingError(payload.jobs ?? []);
     }
     throw new ApiRequestError(payload);
   }
@@ -392,8 +413,12 @@ export function fetchInspectionMaterials(
   path: string,
   testItemId: string,
   target: InspectionWorkTarget,
+  includeInactive = false,
 ): Promise<InspectionMaterialListResponse> {
   const params = new URLSearchParams({ path, test_item_id: testItemId, target });
+  if (includeInactive) {
+    params.set("include_inactive", "true");
+  }
   return apiRequest<InspectionMaterialListResponse>(
     `/api/inspection-work/materials?${params.toString()}`,
   );
@@ -486,75 +511,6 @@ export function copyInspectionMaterial(
   });
 }
 
-function uploadError(request: XMLHttpRequest): ApiRequestError {
-  const body = request.response as ApiError | null;
-  if (body !== null && typeof body === "object" && "code" in body) {
-    return new ApiRequestError(body);
-  }
-  return new ApiRequestError({
-    code: "upload_failed",
-    message_key: "errors.unexpected",
-    field_path: null,
-    params: {},
-  });
-}
-
-/** Single file upload with progress: XHR is used because fetch cannot report
- * upload progress for large material. An aborted signal cancels the transfer
- * so the backend can clear its unfinished staging file. */
-export function uploadInspectionMaterial(options: {
-  path: string;
-  testItemId: string;
-  target: InspectionWorkTarget;
-  file: File;
-  onProgress?: (percent: number) => void;
-  signal?: AbortSignal;
-}): Promise<InspectionMaterialRecord> {
-  const { path, testItemId, target, file, onProgress, signal } = options;
-  return new Promise<InspectionMaterialRecord>((resolve, reject) => {
-    const request = new XMLHttpRequest();
-    // 後端以 multipart form 接收目的地欄位與檔案，查詢字串不是契約的一部分。
-    request.open("POST", "/api/inspection-work/materials/upload");
-    request.responseType = "json";
-    request.upload.addEventListener("progress", (event) => {
-      if (onProgress !== undefined && event.lengthComputable && event.total > 0) {
-        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
-      }
-    });
-    const settle = (action: () => void) => {
-      signal?.removeEventListener("abort", onAbort);
-      action();
-    };
-    function onAbort(): void {
-      request.abort();
-    }
-    request.addEventListener("load", () => {
-      settle(() => {
-        if (request.status >= 200 && request.status < 300) {
-          resolve(request.response as InspectionMaterialRecord);
-        } else {
-          reject(uploadError(request));
-        }
-      });
-    });
-    request.addEventListener("error", () => settle(() => reject(uploadError(request))));
-    request.addEventListener("abort", () => settle(() => reject(uploadError(request))));
-    if (signal !== undefined) {
-      if (signal.aborted) {
-        reject(uploadError(request));
-        return;
-      }
-      signal.addEventListener("abort", onAbort);
-    }
-    const form = new FormData();
-    form.append("path", path);
-    form.append("test_item_id", testItemId);
-    form.append("target", target);
-    form.append("file", file, file.name);
-    request.send(form);
-  });
-}
-
 export function updateInspectionMaterialDescription(
   request: InspectionMaterialDescriptionRequest,
 ): Promise<InspectionMaterialRecord> {
@@ -563,6 +519,170 @@ export function updateInspectionMaterialDescription(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
+}
+
+const MATERIAL_UPLOAD_URL = "/api/inspection-work/material-uploads";
+
+/** Create one project-scoped resumable job with its destination fixed now. */
+export function createInspectionMaterialUpload(options: {
+  path: string;
+  testItemId: string;
+  target: InspectionWorkTarget;
+  file: File;
+  fingerprint: string;
+}): Promise<MaterialUploadJob> {
+  const params = new URLSearchParams({ path: options.path });
+  return apiRequest<MaterialUploadJob>(`${MATERIAL_UPLOAD_URL}?${params.toString()}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      test_item_id: options.testItemId,
+      target: options.target,
+      filename: options.file.name,
+      content_type: options.file.type,
+      size_bytes: options.file.size,
+      fingerprint: options.fingerprint,
+    }),
+  });
+}
+
+export function fetchInspectionMaterialUploads(path: string): Promise<MaterialUploadJobsResponse> {
+  const params = new URLSearchParams({ path });
+  return apiRequest<MaterialUploadJobsResponse>(`${MATERIAL_UPLOAD_URL}?${params.toString()}`);
+}
+
+async function uploadJobCommand(
+  path: string,
+  uploadId: string,
+  action: "pause" | "resume" | "cancel",
+): Promise<MaterialUploadJob> {
+  const params = new URLSearchParams({ path });
+  return apiRequest<MaterialUploadJob>(
+    `${MATERIAL_UPLOAD_URL}/${uploadId}/${action}?${params.toString()}`,
+    { method: "POST" },
+  );
+}
+
+export function pauseInspectionMaterialUpload(
+  path: string,
+  uploadId: string,
+): Promise<MaterialUploadJob> {
+  return uploadJobCommand(path, uploadId, "pause");
+}
+
+export function resumeInspectionMaterialUpload(
+  path: string,
+  uploadId: string,
+): Promise<MaterialUploadJob> {
+  return uploadJobCommand(path, uploadId, "resume");
+}
+
+/** Verify a reselected original file against the job's fixed identity. */
+export function reselectInspectionMaterialUpload(options: {
+  path: string;
+  uploadId: string;
+  file: File;
+  fingerprint: string;
+}): Promise<MaterialUploadJob> {
+  const params = new URLSearchParams({ path: options.path });
+  return apiRequest<MaterialUploadJob>(
+    `${MATERIAL_UPLOAD_URL}/${options.uploadId}/reselect?${params.toString()}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        size_bytes: options.file.size,
+        fingerprint: options.fingerprint,
+      }),
+    },
+  );
+}
+
+export function cancelInspectionMaterialUpload(
+  path: string,
+  uploadId: string,
+): Promise<MaterialUploadJob> {
+  return uploadJobCommand(path, uploadId, "cancel");
+}
+
+/** One chunk is raw bytes; the confirmed offset comes back from the server. */
+export async function sendInspectionMaterialUploadChunk(options: {
+  path: string;
+  uploadId: string;
+  offset: number;
+  chunk: Blob;
+  signal?: AbortSignal;
+}): Promise<MaterialUploadJob> {
+  const params = new URLSearchParams({
+    path: options.path,
+    offset: String(options.offset),
+  });
+  const response = await fetch(
+    `${MATERIAL_UPLOAD_URL}/${options.uploadId}/chunks?${params.toString()}`,
+    {
+      method: "PUT",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/octet-stream",
+      },
+      body: options.chunk,
+      signal: options.signal,
+    },
+  );
+  if (!response.ok) {
+    let body: ApiError;
+    try {
+      body = (await response.json()) as ApiError;
+    } catch {
+      body = {
+        code: "upload_failed",
+        message_key: "errors.unexpected",
+        field_path: null,
+        params: {},
+      };
+    }
+    throw new ApiRequestError(body);
+  }
+  return (await response.json()) as MaterialUploadJob;
+}
+
+export function completeInspectionMaterialUpload(
+  path: string,
+  uploadId: string,
+): Promise<InspectionMaterialRecord> {
+  const params = new URLSearchParams({ path });
+  return apiRequest<InspectionMaterialRecord>(
+    `${MATERIAL_UPLOAD_URL}/${uploadId}/complete?${params.toString()}`,
+    { method: "POST" },
+  );
+}
+
+/**
+ * Save one file through the project-scoped resumable job protocol and return
+ * the committed material. Explicit actions without a queue row (such as a
+ * pasted figure) still use the same upload job as the material panel, so the
+ * upload centre observes it and no whole-file request bypasses the contract.
+ */
+export async function uploadInspectionMaterialFile(options: {
+  path: string;
+  testItemId: string;
+  target: InspectionWorkTarget;
+  file: File;
+}): Promise<InspectionMaterialRecord> {
+  const fingerprint = await computeFileFingerprint(options.file);
+  const job = await createInspectionMaterialUpload({ ...options, fingerprint });
+  let confirmed = job.confirmed_offset;
+  while (confirmed < job.size_bytes) {
+    const end = Math.min(job.size_bytes, confirmed + job.chunk_size);
+    const response = await sendInspectionMaterialUploadChunk({
+      path: options.path,
+      uploadId: job.upload_id,
+      offset: confirmed,
+      chunk: options.file.slice(confirmed, end),
+    });
+    confirmed = response.confirmed_offset;
+  }
+  return completeInspectionMaterialUpload(options.path, job.upload_id);
 }
 
 export type InspectionMaterialContentVariant = "original" | "display" | "thumb";

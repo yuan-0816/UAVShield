@@ -1,9 +1,12 @@
 import {
+  CaretRightOutlined,
   CloseOutlined,
   DeleteOutlined,
   FileTextOutlined,
+  PauseOutlined,
   PictureOutlined,
   ReloadOutlined,
+  StopOutlined,
   UndoOutlined,
   UploadOutlined,
 } from "@ant-design/icons";
@@ -32,7 +35,6 @@ import {
   restoreInspectionMaterial,
   scanInspectionMaterials,
   updateInspectionMaterialDescription,
-  uploadInspectionMaterial,
   type InspectionMaterialListResponse,
   type InspectionMaterialRecord,
   type InspectionWorkTarget,
@@ -42,6 +44,7 @@ import { translateApiError, translateApiIssues } from "../api/messages";
 import { InspectionMaterialViewer } from "./InspectionMaterialViewer";
 import { MaterialFacts } from "./MaterialFacts";
 import { FIGURE_MATERIAL_MIME } from "./inspectionFigureNumbers";
+import { useMaterialUploadJobs, useMaterialUploads } from "./MaterialUploadsContext";
 
 type MaterialsProps = {
   projectPath: string;
@@ -51,24 +54,14 @@ type MaterialsProps = {
   locked?: boolean;
 };
 
-type QueuePhase = "waiting" | "uploading" | "success" | "failed";
-
-type QueueItem = {
-  key: string;
-  file: File;
-  phase: QueuePhase;
-  percent: number;
-  error: unknown;
-};
-
 type Kind = "photo" | "file";
+
+/** How often a list with processing derivatives asks the server again. */
+const DERIVED_POLL_MS = 1500;
 
 type Category = "photos" | "files" | "trash";
 
 type MaterialFilter = "all" | "used" | "unused" | "missing";
-
-/** Controlled low concurrency: a large selection never floods the browser. */
-const UPLOAD_CONCURRENCY = 2;
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
@@ -475,6 +468,12 @@ function MaterialRow({
                   )}
                 </Tag>
               )}
+              {kind === "photo" && record.derived_status === "processing" && (
+                <Tag color="blue">{t("inspectionWork.materials.derivedProcessing")}</Tag>
+              )}
+              {kind === "photo" && record.derived_status === "failed" && (
+                <Tag color="warning">{t("inspectionWork.materials.derivedFailed")}</Tag>
+              )}
             </div>
             <MaterialFacts
               variant="row"
@@ -770,14 +769,14 @@ export function ProjectInspectionWorkMaterials({
   const [scanned, setScanned] = useState<string | null>(null);
   const [scanError, setScanError] = useState<unknown>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [queue, setQueue] = useState<QueueItem[]>([]);
   const [materialFilter, setMaterialFilter] = useState<MaterialFilter>("all");
   const [category, setCategory] = useState<Category>("photos");
   const [viewedMaterialId, setViewedMaterialId] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const uploads = useMaterialUploads(projectPath);
+  const allJobs = useMaterialUploadJobs(uploads);
+  const queue = allJobs.filter((job) => job.testItemId === testItemId && job.target === target);
   const abortRef = useRef<AbortController>(new AbortController());
-  const startedRef = useRef<Set<string>>(new Set());
-  const counterRef = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const dragDepthRef = useRef(0);
 
@@ -788,6 +787,22 @@ export function ProjectInspectionWorkMaterials({
     enabled: scanned === destination,
   });
 
+  // A committed photo is usable while its thumbnail or display copy is still
+  // being made. Keep checking until every processing derivative settles so the
+  // row does not stay on 處理中 forever.
+  const derivedProcessing =
+    (materialsQuery.data?.photos ?? []).some((record) => record.derived_status === "processing") ||
+    (materialsQuery.data?.files ?? []).some((record) => record.derived_status === "processing");
+  useEffect(() => {
+    if (!derivedProcessing) return;
+    const timer = window.setInterval(() => {
+      void queryClient.invalidateQueries({
+        queryKey: ["inspection-materials", projectPath, testItemId, target],
+      });
+    }, DERIVED_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [derivedProcessing, projectPath, testItemId, target, queryClient]);
+
   const trashQueryKey = ["inspection-material-trash", projectPath, testItemId, target];
   const trashQuery = useQuery({
     queryKey: trashQueryKey,
@@ -796,11 +811,11 @@ export function ProjectInspectionWorkMaterials({
     enabled: scanned === destination,
   });
 
-  // Adjust queue and scan leftovers as soon as the destination changes.
+  // Adjust the scan state as soon as the destination changes; the shared
+  // upload queue is not reset because it belongs to the project, not the panel.
   const [previousDestination, setPreviousDestination] = useState(destination);
   if (previousDestination !== destination) {
     setPreviousDestination(destination);
-    setQueue([]);
     setScanError(null);
     setRefreshing(false);
     setMaterialFilter("all");
@@ -853,45 +868,6 @@ export function ProjectInspectionWorkMaterials({
     }
   }
 
-  function updateItem(key: string, patch: Partial<QueueItem>): void {
-    setQueue((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)));
-  }
-
-  async function runUpload(item: QueueItem): Promise<void> {
-    const controller = abortRef.current;
-    updateItem(item.key, { phase: "uploading", percent: 0, error: null });
-    try {
-      await uploadInspectionMaterial({
-        path: projectPath,
-        testItemId,
-        target,
-        file: item.file,
-        signal: controller.signal,
-        onProgress: (percent) => updateItem(item.key, { percent }),
-      });
-      // 成功的項目直接從佇列消失，不留在畫面上佔位置。
-      setQueue((current) => current.filter((entry) => entry.key !== item.key));
-      await queryClient.invalidateQueries({ queryKey });
-    } catch (error) {
-      updateItem(item.key, { phase: "failed", error });
-    }
-  }
-
-  /** Start waiting items while fewer than the concurrency limit are running. */
-  useEffect(() => {
-    const running = queue.filter((item) => item.phase === "uploading").length;
-    let slots = UPLOAD_CONCURRENCY - running;
-    if (slots <= 0) return;
-    for (const item of queue) {
-      if (slots <= 0) break;
-      if (item.phase !== "waiting" || startedRef.current.has(item.key)) continue;
-      startedRef.current.add(item.key);
-      slots -= 1;
-      void runUpload(item);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queue]);
-
   function handleFileChange(event: ChangeEvent<HTMLInputElement>): void {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
@@ -900,14 +876,7 @@ export function ProjectInspectionWorkMaterials({
 
   function enqueueFiles(files: File[]): void {
     if (locked || files.length === 0) return;
-    const items = files.map<QueueItem>((file) => ({
-      key: `upload-${counterRef.current++}`,
-      file,
-      phase: "waiting",
-      percent: 0,
-      error: null,
-    }));
-    setQueue((current) => [...current, ...items]);
+    uploads.enqueue({ testItemId, target }, files);
   }
 
   /** Only operating-system file drags are uploads; internal photo drags carry
@@ -948,14 +917,12 @@ export function ProjectInspectionWorkMaterials({
   }
 
   function retryItem(key: string): void {
-    startedRef.current.delete(key);
-    updateItem(key, { phase: "waiting", percent: 0, error: null });
+    uploads.retry(key);
   }
 
-  /** 失敗的項目可以關掉，不必重試也不能一直擋在角落。 */
+  /** 失敗、完成或取消的項目都可以關掉，不必一直留在角落。 */
   function dismissItem(key: string): void {
-    startedRef.current.delete(key);
-    setQueue((current) => current.filter((item) => item.key !== key));
+    uploads.dismiss(key);
   }
 
   function handleUpdated(updated: InspectionMaterialRecord): void {
@@ -1128,7 +1095,9 @@ export function ProjectInspectionWorkMaterials({
             >
               {queue.map((item) => (
                 <li key={item.key}>
-                  <span className="inspection-materials__queue-name">{item.file.name}</span>
+                  <span className="inspection-materials__queue-name" title={item.file.name}>
+                    {item.file.name}
+                  </span>
                   {item.phase === "waiting" && (
                     <span>{t("inspectionWork.materials.queueWaiting")}</span>
                   )}
@@ -1147,12 +1116,62 @@ export function ProjectInspectionWorkMaterials({
                       </span>
                     </span>
                   )}
+                  {item.phase === "verifying" && (
+                    <span>{t("inspectionWork.materials.uploadVerifying")}</span>
+                  )}
+                  {item.phase === "paused" && (
+                    <span>{t("inspectionWork.materials.uploadPaused")}</span>
+                  )}
+                  {item.phase === "completed" && (
+                    <span>{t("inspectionWork.materials.uploadCompleted")}</span>
+                  )}
+                  {item.phase === "cancelled" && (
+                    <span>{t("inspectionWork.materials.uploadCancelled")}</span>
+                  )}
                   {item.phase === "failed" && (
                     <span className="inspection-materials__queue-failed">
                       <span>{translateApiError(t, item.error)}</span>
                       <Button size="small" onClick={() => retryItem(item.key)}>
                         {t("inspectionWork.materials.retryUpload")}
                       </Button>
+                    </span>
+                  )}
+                  <span className="inspection-materials__queue-actions">
+                    {(item.phase === "waiting" || item.phase === "uploading") && (
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<PauseOutlined />}
+                        aria-label={t("inspectionWork.materials.pauseUpload")}
+                        title={t("inspectionWork.materials.pauseUpload")}
+                        onClick={() => uploads.pause(item.key)}
+                      />
+                    )}
+                    {item.phase === "paused" && (
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<CaretRightOutlined />}
+                        aria-label={t("inspectionWork.materials.resumeUpload")}
+                        title={t("inspectionWork.materials.resumeUpload")}
+                        onClick={() => uploads.resume(item.key)}
+                      />
+                    )}
+                    {item.phase !== "verifying" &&
+                      item.phase !== "completed" &&
+                      item.phase !== "cancelled" && (
+                        <Button
+                          size="small"
+                          type="text"
+                          icon={<StopOutlined />}
+                          aria-label={t("inspectionWork.materials.cancelUpload")}
+                          title={t("inspectionWork.materials.cancelUpload")}
+                          onClick={() => uploads.cancel(item.key)}
+                        />
+                      )}
+                    {(item.phase === "failed" ||
+                      item.phase === "completed" ||
+                      item.phase === "cancelled") && (
                       <Button
                         size="small"
                         type="text"
@@ -1161,8 +1180,8 @@ export function ProjectInspectionWorkMaterials({
                         title={t("inspectionWork.materials.dismissUpload")}
                         onClick={() => dismissItem(item.key)}
                       />
-                    </span>
-                  )}
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>

@@ -27,6 +27,7 @@ from uavshield.projects.models import (
     ProjectOpenRequest,
     ProjectOpenResponse,
     ProjectSaveRequest,
+    ProjectUploadSessionRefreshRequest,
 )
 from uavshield.projects.service import (
     DeclarationNestedError,
@@ -68,10 +69,9 @@ from uavshield.projects.validation import ProjectIssue
 from uavshield.upload_ingress import (
     ProjectCloseRequest,
     ProjectCloseResponse,
-    ProjectUploadEvent,
-    ProjectUploadEventsResponse,
+    ProjectUploadSessionAddress,
     ProjectUploadSessionResponse,
-    UploadEventInbox,
+    UploadJobRegistry,
     UploadSessionRegistry,
 )
 
@@ -103,7 +103,7 @@ def _path_invalid_response(issues: list[ProjectIssue]) -> JSONResponse:
 def build_projects_router(
     service: ProjectService,
     upload_sessions: UploadSessionRegistry,
-    upload_events: UploadEventInbox,
+    upload_jobs: UploadJobRegistry | None = None,
 ) -> APIRouter:
     router = APIRouter(tags=["projects"], responses=RESPONSES)
 
@@ -183,57 +183,58 @@ def build_projects_router(
             return error_response(404, "standard_not_found", "errors.standards.notFound")
         except ProjectStandardCorruptError:
             return error_response(500, "standard_corrupt", "errors.standards.corrupt")
-        upload_sessions.open(Path(response.path), response.project_id)
+        upload_sessions.open(Path(response.path), response.project_id, response.name)
+        if upload_jobs is not None:
+            upload_jobs.discard_orphaned_staging(response.path)
         return response
+
+    def _upload_session_response(
+        resolved: Path,
+    ) -> ProjectUploadSessionResponse | JSONResponse:
+        session = upload_sessions.session_for(resolved)
+        if session is None:
+            return error_response(
+                404,
+                "upload_session_not_found",
+                "errors.projects.uploadSessionNotFound",
+            )
+        addresses = upload_sessions.addresses_for(resolved)
+        if not any(entry.url is not None for entry in addresses):
+            return error_response(
+                503,
+                "upload_ingress_unavailable",
+                "errors.projects.uploadSessionUnavailable",
+            )
+        return ProjectUploadSessionResponse(
+            project_id=session.project_id,
+            project_name=session.project_name,
+            addresses=[
+                ProjectUploadSessionAddress(
+                    address=entry.address,
+                    url=entry.url,
+                    available=entry.available,
+                )
+                for entry in addresses
+            ],
+        )
 
     @router.get("/projects/upload-session", response_model=ProjectUploadSessionResponse)
     def upload_session(path: str) -> ProjectUploadSessionResponse | JSONResponse:
         resolved, issues = resolve_project_path(path)
         if issues or resolved is None:
             return _path_invalid_response(issues)
-        if upload_sessions.session_for(resolved) is None:
-            return error_response(
-                404,
-                "upload_session_not_found",
-                "errors.projects.uploadSessionNotFound",
-            )
-        url = upload_sessions.url_for(resolved)
-        if url is None:
-            return error_response(
-                503,
-                "upload_ingress_unavailable",
-                "errors.projects.uploadSessionUnavailable",
-            )
-        return ProjectUploadSessionResponse(url=url)
+        return _upload_session_response(resolved)
 
-    @router.get("/projects/upload-events", response_model=ProjectUploadEventsResponse)
-    def project_upload_events(
-        path: str, after: int | None = None
-    ) -> ProjectUploadEventsResponse | JSONResponse:
-        """Cursor-based feed of external uploads seen by this process.
-
-        The main loopback API is the only channel through which the
-        browser learns about ingress uploads; without `after` the caller
-        only receives the current cursor as a baseline.
-        """
-        resolved, issues = resolve_project_path(path)
+    @router.post("/projects/upload-session/refresh", response_model=ProjectUploadSessionResponse)
+    def refresh_upload_session(
+        request: ProjectUploadSessionRefreshRequest,
+    ) -> ProjectUploadSessionResponse | JSONResponse:
+        """Rebind the ingress to the current interfaces without a new token."""
+        resolved, issues = resolve_project_path(request.path)
         if issues or resolved is None:
             return _path_invalid_response(issues)
-        cursor, entries = upload_events.since(str(resolved), after)
-        return ProjectUploadEventsResponse(
-            cursor=cursor,
-            events=[
-                ProjectUploadEvent(
-                    seq=seq,
-                    test_item_id=event.test_item_id,
-                    test_item_name=event.test_item_name,
-                    target=event.target,
-                    material_id=event.material_id,
-                    kind=event.kind,
-                )
-                for seq, event in entries
-            ],
-        )
+        upload_sessions.refresh_addresses(resolved)
+        return _upload_session_response(resolved)
 
     @router.post("/projects/close", response_model=ProjectCloseResponse)
     def close_project(request: ProjectCloseRequest) -> ProjectCloseResponse | JSONResponse:

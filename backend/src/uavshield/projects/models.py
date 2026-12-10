@@ -72,6 +72,10 @@ class ProjectOpenRequest(BaseModel):
     path: str
 
 
+class ProjectUploadSessionRefreshRequest(BaseModel):
+    path: str
+
+
 class ProjectOpenResponse(BaseModel):
     project_id: str
     name: str

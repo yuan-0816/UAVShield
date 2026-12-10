@@ -18,6 +18,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from derivative_wait import wait_for_derived_files
 from test_inspection_work_material_thumbnail import encoded_image
 from test_inspection_work_materials import prepare_project, upload
 from uavshield.inspection_work.service import InspectionWorkService
@@ -41,12 +42,14 @@ def uploaded_photo_ids(client: TestClient, project: Path, count: int) -> list[st
             encoded_image((1200 + index * 40, 800)),
             "image/jpeg",
         )
-        assert created.status_code == 201, created.text
+        assert created.status_code == 200, created.text
         ids.append(created.json()["material_id"])
     return ids
 
 
-def drop_derived(project: Path) -> None:
+def drop_derived(project: Path, expected: int = 1) -> None:
+    """Remove the derived directory once the background pool has filled it."""
+    wait_for_derived_files(project / PHOTOS_RELATIVE / ".derived", expected=expected)
     shutil.rmtree(project / PHOTOS_RELATIVE / ".derived")
 
 
@@ -59,7 +62,7 @@ def test_content_requests_do_not_serialize_thumbnail_generation(
     client, project = prepare_project(tmp_path)
     service = service_for(tmp_path)
     material_ids = uploaded_photo_ids(client, project, 6)
-    drop_derived(project)
+    drop_derived(project, len(material_ids))
 
     calls: list[Path] = []
     calls_lock = threading.Lock()
@@ -96,7 +99,7 @@ def test_material_list_prefetches_missing_thumbnails_without_a_content_request(
 
     client, project = prepare_project(tmp_path)
     material_ids = uploaded_photo_ids(client, project, 5)
-    drop_derived(project)
+    drop_derived(project, len(material_ids))
 
     generated: list[Path] = []
     generated_lock = threading.Lock()
@@ -147,7 +150,6 @@ def test_concurrent_requests_for_one_photo_generate_one_thumbnail(
     service = service_for(tmp_path)
     material_id = uploaded_photo_ids(client, project, 1)[0]
     drop_derived(project)
-
     calls: list[Path] = []
     calls_lock = threading.Lock()
     original = image_pipeline.generate_thumbnail

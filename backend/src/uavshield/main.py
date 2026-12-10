@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from uavshield import __version__
+from uavshield.asyncio_quiet import quiet_asyncio_lifespan
 from uavshield.declaration_template.approval import TemplateApprovalRepository
 from uavshield.declaration_template.repository import DeclarationTemplateRepository
 from uavshield.declaration_template.router import build_declaration_template_router
@@ -28,6 +29,8 @@ from uavshield.inspection_tools.router import build_inspection_tools_router
 from uavshield.inspection_tools.service import InspectionToolsService
 from uavshield.inspection_work.router import build_inspection_work_router
 from uavshield.inspection_work.service import InspectionWorkService
+from uavshield.material_uploads.router import build_material_uploads_router
+from uavshield.material_uploads.service import MaterialUploadService
 from uavshield.picker.router import build_picker_router
 from uavshield.picker.service import PickerService
 from uavshield.project_information.repository import ProjectInfoRepository
@@ -43,15 +46,19 @@ from uavshield.settings import (
 )
 from uavshield.standards.repository import StandardsRepository
 from uavshield.standards.router import build_standards_router
+from uavshield.upload_center.router import build_project_upload_center_router
+from uavshield.upload_center.service import ProjectUploadCenterService
 from uavshield.upload_ingress import (
     IngressListener,
     UploadSessionRegistry,
     build_upload_ingress_app,
 )
-from uavshield.upload_ingress.events import UploadEventInbox
-from uavshield.upload_ingress.listener import ThreadedIngressListener, detect_lan_ip
+from uavshield.upload_ingress.jobs import UploadJobRegistry
+from uavshield.upload_ingress.listener import ThreadedIngressListener, ingress_hosts
+from uavshield.upload_ingress.sleep import SleepInhibitor
 
 GRACEFUL_SHUTDOWN_SECONDS = 5
+DEFAULT_DEV_SERVER_URL = "http://127.0.0.1:5173"
 
 
 def create_app(
@@ -60,6 +67,8 @@ def create_app(
     picker_dialog_runner: Callable[[], dict[str, str | None]] | None = None,
     docx_dialog_runner: Callable[[], dict[str, str | None]] | None = None,
     ingress_listener_factory: Callable[[FastAPI], IngressListener] | None = None,
+    sleep_inhibitor: SleepInhibitor | None = None,
+    dev_server_url: str | None = None,
 ) -> FastAPI:
     picker_service = PickerService(
         dialog_runner=picker_dialog_runner, docx_dialog_runner=docx_dialog_runner
@@ -71,14 +80,16 @@ def create_app(
         openapi_url="/api/openapi.json",
         docs_url="/api/docs",
         redoc_url=None,
+        lifespan=quiet_asyncio_lifespan,
     )
     app.state.picker_service = picker_service
 
     app.include_router(health_router, prefix="/api")
 
     resolved_data_dir = Path(data_dir) if data_dir is not None else data_dir_from_environment()
-    upload_sessions = UploadSessionRegistry()
-    upload_events = UploadEventInbox()
+    upload_jobs = UploadJobRegistry()
+    app.state.upload_jobs = upload_jobs
+    upload_sessions = UploadSessionRegistry(sleep_inhibitor, on_revoke=upload_jobs.cancel_project)
     standards_repository = StandardsRepository(resolved_data_dir)
     inspection_tools_service = InspectionToolsService(
         InspectionToolsRepository(resolved_data_dir), standards_repository
@@ -112,13 +123,25 @@ def create_app(
         build_projects_router(
             ProjectService(standards_repository, catalog_repository, inspection_tools_service),
             upload_sessions,
-            upload_events,
+            upload_jobs,
         ),
         prefix="/api",
     )
-    inspection_work_service = InspectionWorkService(standards_repository)
+    inspection_work_service = InspectionWorkService(
+        standards_repository, completion_guard=upload_jobs.completion_guard
+    )
     app.include_router(
         build_inspection_work_router(inspection_work_service),
+        prefix="/api",
+    )
+    app.include_router(
+        build_material_uploads_router(MaterialUploadService(inspection_work_service, upload_jobs)),
+        prefix="/api",
+    )
+    app.include_router(
+        build_project_upload_center_router(
+            ProjectUploadCenterService(inspection_work_service, upload_jobs)
+        ),
         prefix="/api",
     )
 
@@ -141,17 +164,26 @@ def create_app(
     resolved_static_dir = (
         Path(static_dir) if static_dir is not None else static_dir_from_environment()
     )
+    resolved_dev_server_url = (
+        None
+        if resolved_static_dir is not None
+        else dev_server_url or os.environ.get("UAVSHIELD_DEV_SERVER_URL") or DEFAULT_DEV_SERVER_URL
+    )
     register_frontend(app, resolved_static_dir)
 
     ingress_app = build_upload_ingress_app(
-        upload_sessions, inspection_work_service, upload_events, resolved_static_dir
+        upload_sessions,
+        inspection_work_service,
+        upload_jobs,
+        resolved_static_dir,
+        resolved_dev_server_url,
     )
     if ingress_listener_factory is not None:
         upload_sessions.attach_listener(ingress_listener_factory(ingress_app))
     app.state.upload_ingress_app = ingress_app
     app.state.upload_ingress_router = ingress_app.state.upload_ingress_router
     app.state.upload_sessions = upload_sessions
-    app.state.upload_events = upload_events
+    app.state.upload_jobs = upload_jobs
     return app
 
 
@@ -161,7 +193,7 @@ def create_app_with_ingress() -> FastAPI:
     port = ingress_port_from_environment()
 
     def listener_factory(app: FastAPI) -> IngressListener:
-        return ThreadedIngressListener(detect_lan_ip(), port, app)
+        return ThreadedIngressListener(ingress_hosts(), port, app)
 
     return create_app(ingress_listener_factory=listener_factory)
 

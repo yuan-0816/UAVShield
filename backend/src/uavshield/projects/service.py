@@ -426,6 +426,14 @@ def resolve_project_path(raw_path: str) -> tuple[Path | None, list[ProjectIssue]
     return resolved, []
 
 
+def require_project_path(raw_path: str) -> str:
+    """The canonical absolute path every project-scoped API is keyed by."""
+    resolved, issues = resolve_project_path(raw_path)
+    if resolved is None or issues:
+        raise ProjectPathInvalidError(issues)
+    return str(resolved)
+
+
 def load_project_document(resolved: Path) -> ProjectDocument:
     """Load project.json and verify the required project folder layout exists."""
     config_path = resolved / "project.json"
