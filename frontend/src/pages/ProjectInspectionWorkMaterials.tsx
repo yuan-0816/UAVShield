@@ -884,6 +884,7 @@ export function ProjectInspectionWorkMaterials({
   const [category, setCategory] = useState<Category>("photos");
   const [viewedMaterialId, setViewedMaterialId] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [inactiveOpen, setInactiveOpen] = useState(false);
   const uploads = useMaterialUploads(projectPath);
   const allJobs = useMaterialUploadJobs(uploads);
   const queue = allJobs.filter((job) => job.testItemId === testItemId && job.target === target);
@@ -1190,6 +1191,19 @@ export function ProjectInspectionWorkMaterials({
                 onClick={() => void refresh()}
               />
             )}
+            {inactiveTargets.length > 0 && (
+              <Button
+                type="text"
+                aria-label={t("inspectionWork.materials.inactiveOpen", {
+                  count: inactiveTargets.length,
+                })}
+                onClick={() => setInactiveOpen(true)}
+              >
+                {t("inspectionWork.materials.inactiveOpen", {
+                  count: inactiveTargets.length,
+                })}
+              </Button>
+            )}
           </div>
           {scanError !== null && (
             <Alert
@@ -1368,13 +1382,14 @@ export function ProjectInspectionWorkMaterials({
               )}
             </div>
           )}
-          {inactiveTargets.length > 0 && (
-            <details className="inspection-materials__inactive">
-              <summary>
-                {t("inspectionWork.materials.inactiveToggle", {
-                  count: inactiveTargets.length,
-                })}
-              </summary>
+          {inactiveOpen && inactiveTargets.length > 0 && (
+            <Modal
+              open={inactiveOpen}
+              title={t("inspectionWork.materials.inactiveTitle")}
+              footer={null}
+              width={640}
+              onCancel={() => setInactiveOpen(false)}
+            >
               <p>{t("inspectionWork.materials.inactiveHint")}</p>
               {inactiveTargets.map((inactiveTarget) => (
                 <InactiveMaterialSource
@@ -1387,7 +1402,7 @@ export function ProjectInspectionWorkMaterials({
                   onCopied={handleCopied}
                 />
               ))}
-            </details>
+            </Modal>
           )}
         </div>
         {dragActive && (

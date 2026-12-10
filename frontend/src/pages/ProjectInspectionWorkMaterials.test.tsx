@@ -1894,18 +1894,14 @@ describe("檢測對象素材區", () => {
     });
     renderMaterials([], false, ["UAV_GCS"]);
 
-    const toggle = await screen.findByText("已停用作業的素材（1 個作業）");
-    await user.click(toggle);
-    const disabled = toggle.closest("details") as HTMLElement;
-    expect(disabled).not.toBeNull();
-    expect(within(disabled).getByText("UAV＋GCS（已停用）")).toBeInTheDocument();
-    expect(within(disabled).getByText("共同照片_001")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "停用素材（1）" }));
+    const dialog = await screen.findByRole("dialog", { name: "已停用作業的素材" });
+    expect(within(dialog).getByText("UAV＋GCS（已停用）")).toBeInTheDocument();
+    expect(within(dialog).getByText("共同照片_001")).toBeInTheDocument();
     // The disabled work is not presented as the current work.
     expect(screen.queryByText("目前作業")).toBeNull();
 
-    await user.click(
-      within(disabled).getByRole("button", { name: "複製 共同照片_001 到目前作業" }),
-    );
+    await user.click(within(dialog).getByRole("button", { name: "複製 共同照片_001 到目前作業" }));
 
     await waitFor(() => expect(copyBodies).toHaveLength(1));
     expect(copyBodies[0]).toContain('"source_target":"UAV_GCS"');
