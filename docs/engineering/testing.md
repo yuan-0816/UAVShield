@@ -5,8 +5,8 @@
 ## 本機環境
 
 - 本機 shell 是 Windows PowerShell。
-- 搜尋檔案與內容時使用 `rg` 或專用讀取工具；命令應符合 Windows PowerShell 環境。
-- `pnpm install` 的 `prepare` 會把 `core.hooksPath` 指向 `.githooks`。提交時若有暫存的前端檔案，pre-commit 會先跑 Prettier 檢查；失敗時執行 `pnpm --filter uavshield-frontend format`，必要時才用 `git commit --no-verify`。CI 仍會執行完整 `pnpm lint`。
+- 搜尋檔案與內容時優先使用專用搜尋工具；shell 內沒有 `rg` 時改用 `Select-String`，不要假設 `rg` 一定可用。
+- `pnpm install` 的 `prepare` 會把 `core.hooksPath` 指向 `.githooks`。提交時若有暫存的前端檔案，pre-commit 會先跑 Prettier 檢查；失敗時執行 `pnpm --filter uavshield-frontend format`。不要把 `--no-verify` 當成一般解法；只有 hook 本身故障時才可跳過，並在提交訊息或票面記錄原因。CI 仍會執行完整 `pnpm lint`。
 
 ## 後端與 E2E
 
@@ -15,7 +15,7 @@
 - E2E 的前端由 `--static-dir dist` 提供，`frontend/src` 比 `dist` 新時會看到舊畫面。`frontend/e2e/ensure-dist.mjs` 會在啟動前比對修改時間並自動重建，跑 `npx playwright test` 同樣會經過這道檢查；遇到與目前程式碼不符的測試結果時，先確認建置是否為最新。
 
 - 平行 worktree 跑 E2E 時，每個 worktree 以 `PLAYWRIGHT_PORT` 指定不同埠（例如 `$env:PLAYWRIGHT_PORT = 8124`），避免共用預設 8123 造成伺服器互撞。webServer 啟動上限為 120 秒，首次執行需建立 uv 虛擬環境，會比後續執行久。
-- 建立與清理 worktree 使用 `scripts/worktree.ps1`：`create <name> [-Base <branch>]` 一律在主 repo 旁的 `<repo>.worktrees/<name>` 建立 worktree、分支 `work/<name>`，即使從其他 worktree 執行也相同；安裝使用 `pnpm install --frozen-lockfile --ignore-scripts` 與 `uv sync`，跳過會修改共用 `.git/config` 的 `prepare`，hooks 由主 repo 設定一次。新增前端或後端依賴時只要更新鎖定檔，不需要改腳本。`remove <name>` 會強制移除 worktree（含 `node_modules`）並留下分支供確認；`list` 顯示目前 worktree。
+- 建立與清理 worktree 使用 `scripts/worktree.ps1`：`create <name> [-Base <branch>]` 一律在主 repo 旁的 `<repo>.worktrees/<name>` 建立 worktree、分支 `work/<name>`，即使從其他 worktree 執行也相同；安裝使用 `pnpm install --frozen-lockfile --ignore-scripts` 與 `uv sync`，跳過會修改共用 `.git/config` 的 `prepare`，hooks 由主 repo 設定一次。這會跳過所有套件的 lifecycle scripts；目前依賴不需要，但若新增需要 `postinstall` 的套件，worktree 要另外補跑該步驟。新增前端或後端依賴時只要更新鎖定檔，不需要改腳本。`remove <name>` 會強制移除 worktree（含 `node_modules`）並留下分支供確認；`list` 顯示目前 worktree。
 
 ## 斷言品質
 
@@ -31,8 +31,9 @@
 ## Vitest 驗收
 
 - 本機完整執行 Vitest 會因負載產生逾時浮動；目前以逐檔執行受影響測試作為驗收依據。CI 使用 `pnpm --filter uavshield-frontend test:ci`（`vitest run --no-file-parallelism`）逐檔序列執行，避開同一種負載浮動。
-- 全量 `test:ci` 失敗時，先分辨 `Test timed out` 與 assertion failure；逾時先視為負載可能，不是直接判定功能壞。單獨重跑失敗檔：`pnpm --filter uavshield-frontend exec vitest run src/pages/X.test.tsx`。單檔通過且無相關程式改動，記錄為「全量負載逾時，單檔重跑通過」；單檔仍失敗才當作真缺陷處理。
-- 後端同理：先單獨重跑失敗檔 `uv run --project backend pytest backend/tests/test_x.py -q`，不要直接重跑整個後端套件。
+- 全量 `test:ci` 失敗時，先分辨 `Test timed out` 與 assertion failure；逾時先視為負載可能，不是直接判定功能壞。單獨重跑失敗檔：`pnpm --filter uavshield-frontend exec vitest run src/pages/X.test.tsx`。
+- 同一檔案連續兩次單檔通過，且沒有相關程式改動，才可記錄為「全量負載逾時，單檔重跑通過」；有改程式時仍要跑受影響回歸或完整套件。單檔仍失敗才當作真缺陷處理。每次都要記錄指令與輸出。
+- 後端同理：先單獨重跑失敗檔 `uv run --project backend pytest backend/tests/test_x.py -q` 定位；修正後仍要跑完整後端 `uv run --project backend pytest backend -q`，確認沒有順序或共享狀態造成的回歸。
 - 不要把逾時記成通過；驗收結果應列出實際執行的測試範圍與結果。
 - 詳細重現、證據與重新開啟條件記錄於 `.scratch/test-infra-flake/issues/01-vitest-full-suite-timeout.md`，不在本文件重複維護。
 
