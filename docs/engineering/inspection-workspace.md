@@ -1,37 +1,15 @@
 # 檢測工作區
 
-修改檢測作業頁、右側面板、檢測作業問題、素材列或面板寬度時，先讀本文件。這裡只列模組責任、關鍵符號與不變量；實際行為以程式碼與測試為準。
+修改檢測作業頁、右側面板、檢測作業問題、素材列、完成檢測 guard 或面板寬度時，先讀本文件。這裡只列入口、關鍵不變量與測試入口；實際行為以程式碼與測試為準。模組內新增或刪除檔案不需要更新本文件，只有模組邊界、source of truth 或行為規則改變時才更新。
 
-## 檔案責任
+## 入口
 
-- `frontend/src/pages/ProjectInspectionWorkTab.tsx`
-  - `ProjectInspectionWorkTab`：工作台外殼，擁有 `selection`、`sideTab`、面板寬度與 `layoutMode`（`standard`／`wide`／`compact`）。
-  - `WorkPane`：載入目前作業、複製流程與切換作業。
-  - `WorkEditor`：單一作業的編輯器，擁有結構、autosave、完成檢測、問題導向、欄位／其他／素材三個 tabpanel 與頁首 portal。
-  - `WorkbenchHostsContext`：把頁首控制列、訊息列與右側面板容器傳給編輯器。
-- `frontend/src/pages/ProjectInspectionWorkFields.tsx`：欄位頁籤內容；`FieldRow` 管理欄位值、引用狀態與改名／刪除；`PanelDialog` 是內層確認 Modal。
-- `frontend/src/pages/ProjectInspectionWorkMaterials.tsx`：素材列、照片列拖曳（`FIGURE_MATERIAL_MIME`）、右鍵與鍵盤選單、縮圖檢視入口。
-- `frontend/src/pages/InspectionMaterialViewer.tsx`、`MaterialFacts.tsx`：照片檢視器與素材摘要。
-- `frontend/src/pages/inspectionFlowProblems.ts`：即時流程問題規則與 `locateTargets`（節點、連線、情境框、欄位引用、圖組）。
-- `frontend/src/pages/inspectionWorkProblems.ts`：`InspectionWorkProblem` 的穩定身分、`composeInspectionWorkProblems`、`workProblemTarget`、`fieldNavigationScope`。
-- `frontend/src/pages/InspectionWorkProblemsContent.tsx`：工具列 Popover 內的問題清單。
-- `frontend/src/pages/InspectionCanvasToolbar.tsx`：`作業問題 N` 按鈕、Badge、Popover、完成檢測命令。
-- `frontend/src/pages/InspectionWorkCanvas.tsx`：React Flow 畫布、問題標記、`locateRequest` 定位效果、節點與連線編輯。
-- `frontend/src/pages/inspectionCanvasLayout.ts`：結構正規化、節點尺寸與自動排列。
-- `frontend/src/pages/materialPanelWidth.ts`：`useMaterialPanelWidth`；拖曳時以 rAF 合併並直接寫 `--material-panel-width`，放開才提交與持久化。
-- `frontend/src/pages/workspacePanels.ts`、`frontend/src/layoutBreakpoints.ts`：面板開合狀態與 `standard`／`wide`／`compact` 斷點。
-- `frontend/src/pages/materialUploads.ts`、`MaterialUploadsContext.ts`、`MaterialUploadsProvider.tsx`
-  - 專案層本機上傳佇列：每筆工作在入列時固定目的地，切換測項或卸載素材列不中止傳輸。
-  - 暫時性區塊錯誤最多重試五次（`MATERIAL_UPLOAD_RETRY_LIMIT`），離線與待機等待不消耗次數。
-  - `MaterialUploadsProvider` 在專案頁只建立一份 store；沒有 Provider 的面板共用同專案的 fallback store，不會產生第二條佇列。
-  - `markCancelled` 只同步本機狀態（批次取消已由後端送出命令），`reselect` 則接管重新選取後的工作並從已確認 offset 續傳。
-- `frontend/src/pages/ProjectUploadCenter.tsx`、`uploadCenter.ts`、`uploadProgress.ts`、`api/uploadCenter.ts`
-  - 頁首全域上傳中心輪詢同一份專案上傳工作，彙整本機與外部來源；`composeUploadCenterRows` 合併後端列表與本機 store，同一 upload id 只出一列。
-  - `uploadPercent` 是本機佇列與中心共用的百分比計算，避免兩處顯示不同。
-  - 「待重新選檔」列提供重新選取原檔的 file input，選取後由本機 store 呼叫 reselect 端點續傳；取消確認的失敗訊息留在同一個 Modal 內。
-- `frontend/src/pages/uploadCenterBus.ts`：工具列要求開啟頁首上傳中心的單向事件，避免工作編輯器直接依賴頁首元件。
-- `frontend/src/pages/InspectionUploadWarningContent.tsx`：完成檢測被未完成上傳阻擋時的警告內容，提供查看中心、暫停接收與批次取消入口；上傳不計入作業問題數。
-- `frontend/src/api/inspectionWork.ts`：工作、欄位、素材、可恢復本機上傳、完成檢測與複製 API；不再提供舊整檔上傳函式。
+- 工作台骨架：`frontend/src/pages/ProjectInspectionWorkTab.tsx`。`ProjectInspectionWorkTab` 擁有 `selection`、`sideTab`、面板寬度與 `layoutMode`；`WorkPane` 載入目前作業；`WorkEditor` 擁有結構、autosave、完成檢測、問題導向、三個 tabpanel 與頁首 portal。
+- 欄位頁籤：`ProjectInspectionWorkFields.tsx`。
+- 畫布與問題：`InspectionWorkCanvas.tsx`、`inspectionFlowProblems.ts`、`inspectionWorkProblems.ts`、`InspectionCanvasToolbar.tsx`。
+- 素材列與本機上傳投影：`ProjectInspectionWorkMaterials.tsx`、`materialUploads.ts`、`MaterialUploadsProvider.tsx`。
+- 全域上傳中心與完成檢測警告：`ProjectUploadCenter.tsx`、`uploadCenter.ts`、`InspectionUploadWarningContent.tsx`。
+- 後端邊界：`backend/src/uavshield/inspection_work/service.py`、`completion.py`；上傳狀態機與中心在 `upload_ingress/`、`upload_center/`。
 
 ## 關鍵不變量
 
@@ -49,7 +27,8 @@
 
 ## 測試入口
 
-- 元件測試：`ProjectInspectionWorkTab.test.tsx`、`ProjectInspectionWorkSidePanel.test.tsx`、`ProjectInspectionWorkFields.test.tsx`、`ProjectInspectionWorkCompletion.test.tsx`、`ProjectInspectionWorkFlowProblems.test.tsx`、`InspectionWorkProblemsContent.test.tsx`、`ProjectInspectionWorkMaterials.test.tsx`。
+- 元件測試：`ProjectInspectionWorkTab.test.tsx`、`ProjectInspectionWorkSidePanel.test.tsx`、`ProjectInspectionWorkFields.test.tsx`、`ProjectInspectionWorkCompletion.test.tsx`、`ProjectInspectionWorkFlowProblems.test.tsx`、`InspectionWorkProblemsContent.test.tsx`、`ProjectInspectionWorkMaterials.test.tsx`、`materialUploads.test.ts`、`ProjectUploadCenter.test.tsx`、`ProjectInspectionWorkLocalUploads.test.tsx`。
 - 正式流程：`frontend/e2e/project-inspection-work-*.spec.ts`、`project-upload-center.spec.ts`、`external-upload-full-flow.spec.ts`、`project-workspace-layout.spec.ts`、`formal-inspection-tracer.spec.ts`。
+- 後端：`backend/tests/test_upload_jobs.py`、`test_local_material_uploads.py`、`test_project_upload_center.py`、`test_completion_upload_guard.py`。
 - 共用種子與量測：`frontend/e2e/seed-helpers.ts`、`frontend/e2e/workspace-helpers.ts`。
 - 執行方式與 `PLAYWRIGHT_PORT`、`ensure-dist` 行為見 `docs/engineering/testing.md`。
