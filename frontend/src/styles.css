@@ -3687,19 +3687,52 @@ body:has(.app-shell--project) {
   overscroll-behavior: contain;
 }
 
-.external-upload-group {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: 6px 2px;
-  background: var(--ant-color-bg-container);
+.external-upload-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--ant-color-fill-tertiary);
+}
+
+.external-upload-tab {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--ant-color-text-secondary);
   font-size: 12px;
   font-weight: 600;
+  cursor: pointer;
 }
 
-.external-upload-group--problem {
-  color: var(--ant-color-error);
+.external-upload-tab.is-active {
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+.external-upload-tab-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ant-color-fill-secondary);
+  color: var(--ant-color-text-secondary);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.external-upload-empty {
+  padding: 16px 8px;
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  text-align: center;
 }
 
 .external-upload-task {

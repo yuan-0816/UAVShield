@@ -1,7 +1,7 @@
 import { CloseOutlined, PauseOutlined, PlayCircleOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Modal, Spin } from "antd";
-import { Fragment, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
@@ -141,6 +141,7 @@ export function ExternalUploadPage() {
   const counterRef = useRef(0);
   const [deviceId] = useState(temporaryDeviceId);
   const [destinationNotice, setDestinationNotice] = useState(false);
+  const [queueTab, setQueueTab] = useState<QueueCategory>("active");
   const lastDestinationSignature = useRef<string | null>(null);
 
   const destinationsQuery = useQuery({
@@ -182,7 +183,6 @@ export function ExternalUploadPage() {
     if (previous !== null && previous !== "" && previous !== destinationSignature) {
       // The inspector changed the enabled mode; queued batches keep their
       // snapshot, but the next batch must be chosen again.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDestinationNotice(true);
     }
   }, [destinationSignature]);
@@ -199,7 +199,6 @@ export function ExternalUploadPage() {
       return;
     }
     if (target !== null && !targets.includes(target)) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setTarget(null);
     }
   }, [selected, target]);
@@ -618,21 +617,30 @@ export function ExternalUploadPage() {
   const pausableCount = queue.filter(
     (item) => item.phase === "waiting" || item.phase === "uploading",
   ).length;
-  const orderedQueue = [
-    ...queue.filter((item) => queueCategory(item) === "active"),
-    ...queue.filter((item) => queueCategory(item) === "problem"),
-    ...queue.filter((item) => queueCategory(item) === "completed"),
-  ];
-  const categoryCounts: Record<QueueCategory, number> = {
-    active: orderedQueue.filter((item) => queueCategory(item) === "active").length,
-    problem: orderedQueue.filter((item) => queueCategory(item) === "problem").length,
-    completed: orderedQueue.filter((item) => queueCategory(item) === "completed").length,
+  const queueGroups: Record<QueueCategory, QueueItem[]> = {
+    active: queue.filter((item) => queueCategory(item) === "active"),
+    problem: queue.filter((item) => queueCategory(item) === "problem"),
+    completed: queue.filter((item) => queueCategory(item) === "completed"),
   };
   const categoryLabel = (category: QueueCategory): string => {
     if (category === "active") return t("externalUpload.queueActive");
     if (category === "problem") return t("externalUpload.queueProblem");
     return t("externalUpload.queueCompleted");
   };
+  const visibleQueue = queueGroups[queueTab];
+  const activeCount = queueGroups.active.length;
+  const problemCount = queueGroups.problem.length;
+  const completedCount = queueGroups.completed.length;
+
+  useEffect(() => {
+    if (queueTab !== "active" || activeCount > 0) return;
+    if (problemCount > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setQueueTab("problem");
+    } else if (completedCount > 0) {
+      setQueueTab("completed");
+    }
+  }, [activeCount, completedCount, problemCount, queueTab]);
 
   const shell = (content: ReactNode) => (
     <section className="workspace external-upload-page">
@@ -804,127 +812,138 @@ export function ExternalUploadPage() {
               {pausableCount > 0 ? t("externalUpload.pauseAll") : t("externalUpload.resumeAll")}
             </button>
           </header>
-          <ul className="external-upload-list">
-            {orderedQueue.map((item, index) => {
-              const category = queueCategory(item);
-              const previous = index === 0 ? null : queueCategory(orderedQueue[index - 1] ?? item);
-              return (
-                <Fragment key={item.key}>
-                  {category !== previous && (
-                    <li className={`external-upload-group external-upload-group--${category}`}>
-                      {categoryLabel(category)}（{categoryCounts[category]}）
-                    </li>
-                  )}
-                  <li className="external-upload-task">
-                    <div className="external-upload-task-top">
-                      <div className="external-upload-task-heading">
-                        <span
-                          className="external-upload-name"
-                          title={item.filename}
-                          aria-label={item.filename}
-                        >
-                          {item.filename}
-                        </span>
-                        <span
-                          className={`external-upload-status external-upload-status--${item.phase}`}
-                        >
-                          {statusText(item)}
-                        </span>
-                      </div>
-                      <div className="external-upload-icon-actions">
-                        {(item.phase === "waiting" ||
-                          item.phase === "uploading" ||
-                          item.phase === "paused") && (
-                          <button
-                            type="button"
-                            className="external-upload-icon-button"
-                            style={ICON_BUTTON_STYLE}
-                            aria-label={
-                              item.phase === "paused"
-                                ? t("externalUpload.resume", { name: item.filename })
-                                : t("externalUpload.pause", { name: item.filename })
-                            }
-                            title={
-                              item.phase === "paused"
-                                ? t("externalUpload.resume", { name: item.filename })
-                                : t("externalUpload.pause", { name: item.filename })
-                            }
-                            onClick={() => togglePause(item)}
-                          >
-                            {item.phase === "paused" ? (
-                              <PlayCircleOutlined aria-hidden="true" />
-                            ) : (
-                              <PauseOutlined aria-hidden="true" />
-                            )}
-                          </button>
-                        )}
-                        {item.phase !== "success" && item.phase !== "cancelled" && (
-                          <button
-                            type="button"
-                            className="external-upload-icon-button external-upload-icon-button--danger"
-                            style={ICON_BUTTON_STYLE}
-                            aria-label={t("externalUpload.cancel", { name: item.filename })}
-                            title={t("externalUpload.cancel", { name: item.filename })}
-                            onClick={() => requestCancel(item)}
-                          >
-                            <CloseOutlined aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
+          <div
+            className="external-upload-tabs"
+            role="tablist"
+            aria-label={t("externalUpload.queueLabel")}
+          >
+            {(["active", "problem", "completed"] as QueueCategory[]).map((category) => (
+              <button
+                key={category}
+                type="button"
+                role="tab"
+                aria-selected={queueTab === category}
+                className={`external-upload-tab${queueTab === category ? " is-active" : ""}`}
+                onClick={() => setQueueTab(category)}
+              >
+                {categoryLabel(category)}
+                <span className="external-upload-tab-count">{queueGroups[category].length}</span>
+              </button>
+            ))}
+          </div>
+          <ul className="external-upload-list" role="tabpanel" aria-label={categoryLabel(queueTab)}>
+            {visibleQueue.length === 0 && (
+              <li className="external-upload-empty">{t("externalUpload.queueEmpty")}</li>
+            )}
+            {visibleQueue.map((item) => (
+              <li key={item.key} className="external-upload-task">
+                <div className="external-upload-task-top">
+                  <div className="external-upload-task-heading">
                     <span
-                      className="external-upload-task-destination"
-                      title={destinationText(item)}
-                      aria-label={destinationText(item)}
+                      className="external-upload-name"
+                      title={item.filename}
+                      aria-label={item.filename}
                     >
-                      {destinationText(item)}
+                      {item.filename}
                     </span>
-                    <div
-                      className="external-upload-progress"
-                      role="progressbar"
-                      aria-label={t("externalUpload.progress", { value: item.percent })}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={item.percent}
+                    <span
+                      className={`external-upload-status external-upload-status--${item.phase}`}
                     >
-                      <span style={{ width: `${item.percent}%` }} />
-                    </div>
-                    {item.phase === "needs_reselect" && (
-                      <div className="external-upload-reselect">
-                        <span>{t("externalUpload.reselectHint", { value: item.percent })}</span>
-                        <label className="external-upload-reselect-action">
-                          {t("externalUpload.reselectAction")}
-                          <input
-                            className="external-upload-file-input"
-                            type="file"
-                            aria-label={t("externalUpload.reselectFile", { name: item.filename })}
-                            onChange={(event) => {
-                              const file = event.target.files?.[0];
-                              event.target.value = "";
-                              if (file !== undefined) {
-                                reselect(item, file);
-                              }
-                            }}
-                          />
-                        </label>
-                      </div>
+                      {statusText(item)}
+                    </span>
+                  </div>
+                  <div className="external-upload-icon-actions">
+                    {(item.phase === "waiting" ||
+                      item.phase === "uploading" ||
+                      item.phase === "paused") && (
+                      <button
+                        type="button"
+                        className="external-upload-icon-button"
+                        style={ICON_BUTTON_STYLE}
+                        aria-label={
+                          item.phase === "paused"
+                            ? t("externalUpload.resume", { name: item.filename })
+                            : t("externalUpload.pause", { name: item.filename })
+                        }
+                        title={
+                          item.phase === "paused"
+                            ? t("externalUpload.resume", { name: item.filename })
+                            : t("externalUpload.pause", { name: item.filename })
+                        }
+                        onClick={() => togglePause(item)}
+                      >
+                        {item.phase === "paused" ? (
+                          <PlayCircleOutlined aria-hidden="true" />
+                        ) : (
+                          <PauseOutlined aria-hidden="true" />
+                        )}
+                      </button>
                     )}
-                    {item.phase === "failed" && (
-                      <div className="external-upload-failure">
-                        <Alert type="error" message={translateApiError(t, item.error)} showIcon />
-                        <button
-                          type="button"
-                          className="external-upload-retry"
-                          onClick={() => retryItem(item)}
-                        >
-                          {t("externalUpload.retry")}
-                        </button>
-                      </div>
+                    {item.phase !== "success" && item.phase !== "cancelled" && (
+                      <button
+                        type="button"
+                        className="external-upload-icon-button external-upload-icon-button--danger"
+                        style={ICON_BUTTON_STYLE}
+                        aria-label={t("externalUpload.cancel", { name: item.filename })}
+                        title={t("externalUpload.cancel", { name: item.filename })}
+                        onClick={() => requestCancel(item)}
+                      >
+                        <CloseOutlined aria-hidden="true" />
+                      </button>
                     )}
-                  </li>
-                </Fragment>
-              );
-            })}
+                  </div>
+                </div>
+                <span
+                  className="external-upload-task-destination"
+                  title={destinationText(item)}
+                  aria-label={destinationText(item)}
+                >
+                  {destinationText(item)}
+                </span>
+                <div
+                  className="external-upload-progress"
+                  role="progressbar"
+                  aria-label={t("externalUpload.progress", { value: item.percent })}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={item.percent}
+                >
+                  <span style={{ width: `${item.percent}%` }} />
+                </div>
+                {item.phase === "needs_reselect" && (
+                  <div className="external-upload-reselect">
+                    <span>{t("externalUpload.reselectHint", { value: item.percent })}</span>
+                    <label className="external-upload-reselect-action">
+                      {t("externalUpload.reselectAction")}
+                      <input
+                        className="external-upload-file-input"
+                        type="file"
+                        aria-label={t("externalUpload.reselectFile", { name: item.filename })}
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          if (file !== undefined) {
+                            reselect(item, file);
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                )}
+                {item.phase === "failed" && (
+                  <div className="external-upload-failure">
+                    <Alert type="error" message={translateApiError(t, item.error)} showIcon />
+                    <button
+                      type="button"
+                      className="external-upload-retry"
+                      onClick={() => retryItem(item)}
+                    >
+                      {t("externalUpload.retry")}
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
           </ul>
           {(successCount > 0 || failedCount > 0) && (
             <p className="external-upload-summary">

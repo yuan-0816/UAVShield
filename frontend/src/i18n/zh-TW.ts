@@ -1753,6 +1753,7 @@ export const zhTW = {
       queueActive: "進行中",
       queueProblem: "需要處理",
       queueCompleted: "已完成",
+      queueEmpty: "這個分類目前沒有檔案",
       destinationChanged: "檢測方式已更新，下一批請重新確認目的地；已加入佇列的工作不受影響。",
       queueWaiting: "等待中",
       progress: "上傳中 {{value}}%",

@@ -486,8 +486,9 @@ describe("外部上傳頁", () => {
     await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
     await user.upload(screen.getByLabelText("要上傳的檔案"), [SHORT_PNG, RAW]);
 
-    expect(await screen.findByText("已上傳 檔案_001")).toBeInTheDocument();
     expect(await screen.findByText("上傳失敗", {}, { timeout: 10_000 })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /已完成/ }));
+    expect(await screen.findByText("已上傳 檔案_001")).toBeInTheDocument();
     expect(attempts.get("upload-1")).toBe(6);
     expect(attempts.get("upload-2")).toBe(1);
     expect(screen.getByText("成功 1 個、失敗 1 個")).toBeInTheDocument();
