@@ -1,7 +1,9 @@
 """FastAPI application factory."""
 
+import asyncio
 import os
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
@@ -11,6 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from uavshield import __version__
+from uavshield.asyncio_quiet import install_connection_reset_filter
 from uavshield.declaration_template.approval import TemplateApprovalRepository
 from uavshield.declaration_template.repository import DeclarationTemplateRepository
 from uavshield.declaration_template.router import build_declaration_template_router
@@ -60,6 +63,12 @@ GRACEFUL_SHUTDOWN_SECONDS = 5
 DEFAULT_DEV_SERVER_URL = "http://127.0.0.1:5173"
 
 
+@asynccontextmanager
+async def app_lifespan(_: FastAPI):
+    install_connection_reset_filter(asyncio.get_running_loop())
+    yield
+
+
 def create_app(
     static_dir: Path | str | None = None,
     data_dir: Path | str | None = None,
@@ -79,6 +88,7 @@ def create_app(
         openapi_url="/api/openapi.json",
         docs_url="/api/docs",
         redoc_url=None,
+        lifespan=app_lifespan,
     )
     app.state.picker_service = picker_service
 
