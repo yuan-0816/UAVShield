@@ -15,7 +15,7 @@
 - E2E 的前端由 `--static-dir dist` 提供，`frontend/src` 比 `dist` 新時會看到舊畫面。`frontend/e2e/ensure-dist.mjs` 會在啟動前比對修改時間並自動重建，跑 `npx playwright test` 同樣會經過這道檢查；遇到與目前程式碼不符的測試結果時，先確認建置是否為最新。
 
 - 平行 worktree 跑 E2E 時，每個 worktree 以 `PLAYWRIGHT_PORT` 指定不同埠（例如 `$env:PLAYWRIGHT_PORT = 8124`），避免共用預設 8123 造成伺服器互撞。webServer 啟動上限為 120 秒，首次執行需建立 uv 虛擬環境，會比後續執行久。
-- 建立與清理 worktree 使用 `scripts/worktree.ps1`：`create <name> [-Base <branch>]` 會建立 `../<repo>.worktrees/<name>`、分支 `work/<name>`，並依鎖定檔執行 `pnpm install --frozen-lockfile` 與 `uv sync`；新增前端或後端依賴時只要更新鎖定檔，不需要改腳本。`remove <name>` 會強制移除 worktree（含 `node_modules`）並留下分支供確認；`list` 顯示目前 worktree。
+- 建立與清理 worktree 使用 `scripts/worktree.ps1`：`create <name> [-Base <branch>]` 一律在主 repo 旁的 `<repo>.worktrees/<name>` 建立 worktree、分支 `work/<name>`，即使從其他 worktree 執行也相同；安裝使用 `pnpm install --frozen-lockfile --ignore-scripts` 與 `uv sync`，跳過會修改共用 `.git/config` 的 `prepare`，hooks 由主 repo 設定一次。新增前端或後端依賴時只要更新鎖定檔，不需要改腳本。`remove <name>` 會強制移除 worktree（含 `node_modules`）並留下分支供確認；`list` 顯示目前 worktree。
 
 ## 斷言品質
 
