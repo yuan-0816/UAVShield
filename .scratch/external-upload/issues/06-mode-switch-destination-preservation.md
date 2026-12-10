@@ -24,7 +24,7 @@
 
 - `InspectionWorkService` 新增 `_locate_stored_work`：只驗證作業合法存在，不要求目前模式仍啟用。`commit_staged_upload` 改用它，因此切換前入列的本機與外部工作都能完成到原目的地；`copy_material` 的來源也改用它，目的地仍用 `_locate`，所以複製只能進入目前啟用的作業。
 - `GET /api/inspection-work/materials` 新增選用 `include_inactive=true`，讓停用作業的已提交素材可被讀取；預設讀取停用作業仍回 `inspection_work_inactive`。
-- 素材面板新增「已停用作業的素材」區塊，逐作業標示「UAV（已停用）」等名稱，並提供明確的「複製到目前作業」動作；複製沿用既有 materials/copy 契約，建立新素材且不刪除來源。區塊每 5 秒重讀，讓切換後才完成的工作也會出現。
+- 素材面板曾新增「已停用作業的素材」區塊與複製動作；2026-12-10 使用者回饋後已完全移除該 UI，後端 `include_inactive` 與 materials/copy 契約保留。
 - 外部上傳頁將已入列但目的地目前停用的工作標示為「（已停用）」；新批次仍只使用 `/upload/api/destinations` 回傳的啟用目標。
 - 未新增任何變更未完成工作目的地的端點；`upload_ingress/jobs.py` 未修改。
 

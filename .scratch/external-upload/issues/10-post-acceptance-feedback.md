@@ -4,7 +4,7 @@
 
 **Blocked by:** 09: 收斂舊上傳契約並完成全流程驗收.
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] 外部上傳 QR 對話框提供「重新偵測網路」，重新列舉介面並重綁 listener，token 不變。
 - [x] 切換 Wi-Fi／IP 變動後，舊位址消失時提示重新選擇，不產生看似可用的連結。
@@ -17,8 +17,8 @@
 - [x] 開發模式 ingress 頁殼注入 Vite React refresh preamble，不再因缺少 preamble 空白。
 - [x] Windows asyncio `ConnectionResetError` 只過濾日誌，不影響請求。
 - [x] spec、票 06、票 09 與實際行為一致；撤回停用素材 UI 與明確複製的舊要求。
-- [ ] 重跑 Standards／Spec 雙軸檢查，修正所有確認的問題。
-- [ ] 依工程測試規範保存 red-before-green、精準測試與回歸證據。
+- [x] 重跑 Standards／Spec 雙軸檢查，修正所有確認的問題。
+- [x] 依工程測試規範保存 red-before-green、精準測試與回歸證據。
 
 ## Comments
 
@@ -27,3 +27,11 @@
 - 2026-12-10：`06a93a4` 外部佇列改為狀態頁簽；`0113a80` 修正完成工作仍留在進行中頁簽與自動跳頁問題。
 - 2026-12-10：`878e142` 補 Vite React refresh preamble；`028678b` 過濾 Windows asyncio 連線重設日誌。
 - 測試：`ExternalUploadPage.test.tsx` 14 passed、`ExternalUploadQr.test.tsx` 7 passed、`ProjectInspectionWorkMaterials.test.tsx` 與 `ProjectInspectionWorkTab.test.tsx` 61 passed；後端 `test_upload_ingress.py` 與 `test_asyncio_quiet.py` 32 passed；typecheck、ruff、pyright 通過。
+
+### 2026-12-10 雙軸複查與修正
+
+- Standards 發現：`docs/engineering/inspection-workspace.md` 仍描述停用素材區塊；`ProjectUploadCenter` 仍失效已移除的 `inspection-materials-inactive`；`main.py` 與 ingress app 的 lifespan 重複；`asyncio_quiet` 過度全域靜音；refresh 端點 query/body 風格不一致。
+- Spec 發現：票 09 仍寫 `<details>` 收合；票 06 實作摘要仍寫停用素材區塊；CI 在非 Windows 會因 asyncio 測試失敗；目的地輪詢一次失敗會整頁錯誤。
+- 修正：更新文件與票 06／09；移除死碼；抽出 `quiet_asyncio_lifespan`；只過濾 Proactor `_call_connection_lost` 的連線重設；refresh 改 JSON body；`reconfigure` 位址未變時只確保 listener 存活；目的地輪詢失敗保留上次資料並顯示警告；新增上傳中心完成失效測試與目的地輪詢失敗測試。
+- Red 證據：refresh 端點改 JSON 前，舊 query 測試以外的 JSON 呼叫會 422；`test_connection_reset_outside_the_proactor_callback_is_not_hidden` 在舊的全域過濾下會失敗；目的地輪詢失敗測試在舊版會看到整頁「無法載入上傳目的地」。
+- Green：`ExternalUploadPage.test.tsx` 15 passed、`ProjectUploadCenter.test.tsx` 與 QR 共 30 passed、`test_asyncio_quiet.py` 3 passed、refresh 測試 passed；typecheck、ruff、pyright 通過。

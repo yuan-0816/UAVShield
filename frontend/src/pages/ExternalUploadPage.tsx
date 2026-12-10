@@ -143,6 +143,7 @@ export function ExternalUploadPage() {
   const [destinationNotice, setDestinationNotice] = useState(false);
   const [queueTab, setQueueTab] = useState<QueueCategory>("active");
   const lastDestinationSignature = useRef<string | null>(null);
+  const destinationSignatureReady = useRef(false);
 
   const destinationsQuery = useQuery({
     queryKey: ["upload-destinations", token],
@@ -178,14 +179,19 @@ export function ExternalUploadPage() {
     .join("|");
 
   useEffect(() => {
+    if (!destinationsQuery.isSuccess) return;
     const previous = lastDestinationSignature.current;
     lastDestinationSignature.current = destinationSignature;
-    if (previous !== null && previous !== "" && previous !== destinationSignature) {
+    if (!destinationSignatureReady.current) {
+      destinationSignatureReady.current = true;
+      return;
+    }
+    if (previous !== destinationSignature) {
       // The inspector changed the enabled mode; queued batches keep their
       // snapshot, but the next batch must be chosen again.
       setDestinationNotice(true);
     }
-  }, [destinationSignature]);
+  }, [destinationSignature, destinationsQuery.isSuccess]);
 
   useEffect(() => {
     if (selected === null) return;
@@ -693,7 +699,7 @@ export function ExternalUploadPage() {
     return shell(<Spin tip={t("externalUpload.loading")} />);
   }
 
-  if (destinationsQuery.isError) {
+  if (destinationsQuery.isError && destinationsQuery.data === undefined) {
     return shell(
       <Alert
         type="error"
@@ -707,6 +713,9 @@ export function ExternalUploadPage() {
   return shell(
     <div className="external-upload-body">
       {!isOnline && <Alert type="warning" message={t("externalUpload.offline")} showIcon />}
+      {destinationsQuery.isError && destinationsQuery.data !== undefined && (
+        <Alert type="warning" message={t("externalUpload.destinationRefreshFailed")} showIcon />
+      )}
       {destinationNotice && (
         <Alert
           type="info"

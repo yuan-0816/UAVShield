@@ -52,8 +52,9 @@ function respond(jobs: ProjectUploadJob[]): void {
   centerApi.fetchProjectUploadJobs.mockResolvedValue({ jobs, paused_destinations: [] });
 }
 
-function renderCenter() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderCenter(
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={queryClient}>
       <ProjectUploadCenter projectPath={PROJECT} />
@@ -362,5 +363,25 @@ describe("全域上傳中心", () => {
     await waitFor(() => expect(within(reopened).getByText("傳輸中 70%")).toBeInTheDocument(), {
       timeout: 5000,
     });
+  });
+
+  it("看到完成工作時主動失效素材查詢", async () => {
+    respond([
+      job({
+        upload_id: "done",
+        status: "completed",
+        confirmed_offset: 100,
+        material_id: "material-1",
+      }),
+    ]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    renderCenter(queryClient);
+
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["inspection-materials", PROJECT, "6.1.1", "UAV"],
+      }),
+    );
   });
 });

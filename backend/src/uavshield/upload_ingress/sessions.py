@@ -172,16 +172,14 @@ class UploadSessionRegistry:
         with self._lock:
             return self._session is session
 
-    def refresh_addresses(self, project_path: Path) -> list[SessionAddress]:
+    def refresh_addresses(self, project_path: Path) -> None:
         """Re-detect interfaces and rebind without rotating the token."""
         if self.session_for(project_path) is None:
-            return []
+            return
         with self._lock:
             listener = self._listener
-        if listener is None:
-            return []
-        listener.reconfigure(ingress_hosts())
-        return self.addresses_for(project_path)
+        if listener is not None:
+            listener.reconfigure(ingress_hosts())
 
     def addresses_for(self, project_path: Path) -> list[SessionAddress]:
         """Every address of the active session with its QR/copy link."""

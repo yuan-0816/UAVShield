@@ -27,6 +27,7 @@ from uavshield.projects.models import (
     ProjectOpenRequest,
     ProjectOpenResponse,
     ProjectSaveRequest,
+    ProjectUploadSessionRefreshRequest,
 )
 from uavshield.projects.service import (
     DeclarationNestedError,
@@ -225,9 +226,11 @@ def build_projects_router(
         return _upload_session_response(resolved)
 
     @router.post("/projects/upload-session/refresh", response_model=ProjectUploadSessionResponse)
-    def refresh_upload_session(path: str) -> ProjectUploadSessionResponse | JSONResponse:
+    def refresh_upload_session(
+        request: ProjectUploadSessionRefreshRequest,
+    ) -> ProjectUploadSessionResponse | JSONResponse:
         """Rebind the ingress to the current interfaces without a new token."""
-        resolved, issues = resolve_project_path(path)
+        resolved, issues = resolve_project_path(request.path)
         if issues or resolved is None:
             return _path_invalid_response(issues)
         upload_sessions.refresh_addresses(resolved)

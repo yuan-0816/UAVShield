@@ -7,8 +7,6 @@ or download APIs.
 
 from __future__ import annotations
 
-import asyncio
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -18,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from uavshield import __version__
-from uavshield.asyncio_quiet import install_connection_reset_filter
+from uavshield.asyncio_quiet import quiet_asyncio_lifespan
 from uavshield.errors import (
     frontend_not_built_response,
     http_exception_response,
@@ -34,12 +32,6 @@ from uavshield.upload_ingress.sessions import UploadSessionRegistry
 UPLOAD_PAGE_PATHS = {"", "upload"}
 
 
-@asynccontextmanager
-async def ingress_lifespan(_: FastAPI):
-    install_connection_reset_filter(asyncio.get_running_loop())
-    yield
-
-
 def build_upload_ingress_app(
     sessions: UploadSessionRegistry,
     inspection: InspectionWorkService,
@@ -53,7 +45,7 @@ def build_upload_ingress_app(
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        lifespan=ingress_lifespan,
+        lifespan=quiet_asyncio_lifespan,
     )
     router = build_upload_ingress_router(UploadIngressService(sessions, inspection, jobs))
     app.include_router(router, prefix=UPLOAD_API_PREFIX)

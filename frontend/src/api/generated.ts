@@ -4088,6 +4088,11 @@ export interface components {
             /** Available */
             available: boolean;
         };
+        /** ProjectUploadSessionRefreshRequest */
+        ProjectUploadSessionRefreshRequest: {
+            /** Path */
+            path: string;
+        };
         /** ProjectUploadSessionResponse */
         ProjectUploadSessionResponse: {
             /** Project Id */
@@ -6680,14 +6685,16 @@ export interface operations {
     };
     refresh_upload_session_api_projects_upload_session_refresh_post: {
         parameters: {
-            query: {
-                path: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectUploadSessionRefreshRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

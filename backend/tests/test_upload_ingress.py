@@ -248,7 +248,7 @@ def test_refresh_rebinds_addresses_without_rotating_the_token(tmp_path: Path) ->
     )
 
     refreshed = harness.client.post(
-        "/api/projects/upload-session/refresh", params={"path": str(harness.project)}
+        "/api/projects/upload-session/refresh", json={"path": str(harness.project)}
     )
 
     assert refreshed.status_code == 200, refreshed.text
@@ -265,7 +265,7 @@ def test_refresh_rebinds_addresses_without_rotating_the_token(tmp_path: Path) ->
 
     harness.client.post("/api/projects/close", json={"path": str(harness.project)})
     missing = harness.client.post(
-        "/api/projects/upload-session/refresh", params={"path": str(harness.project)}
+        "/api/projects/upload-session/refresh", json={"path": str(harness.project)}
     )
     assert missing.status_code == 404, missing.text
 

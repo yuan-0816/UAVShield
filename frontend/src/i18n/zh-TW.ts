@@ -1755,6 +1755,7 @@ export const zhTW = {
       queueCompleted: "已完成",
       queueEmpty: "這個分類目前沒有檔案",
       destinationChanged: "檢測方式已更新，下一批請重新確認目的地；已加入佇列的工作不受影響。",
+      destinationRefreshFailed: "目的地更新失敗，將繼續使用上次資料並自動重試。",
       queueWaiting: "等待中",
       progress: "上傳中 {{value}}%",
       verifying: "驗證中",

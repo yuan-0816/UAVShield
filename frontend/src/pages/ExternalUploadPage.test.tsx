@@ -621,6 +621,39 @@ describe("外部上傳頁", () => {
     expect(await screen.findByText("已上傳 照片_001")).toBeInTheDocument();
   });
 
+  it("目的地更新失敗時保留上次目的地並顯示警告", async () => {
+    let calls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/upload/api/destinations") {
+        calls += 1;
+        if (calls === 1) return jsonResponse(DESTINATIONS);
+        return errorResponse(500, {
+          code: "unexpected",
+          message_key: "errors.unexpected",
+          field_path: null,
+          params: {},
+          issues: [],
+        });
+      }
+      if (url === "/upload/api/uploads") return jsonResponse({ jobs: [] });
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+
+    renderPage("/upload?token=abcd");
+    await user.selectOptions(await screen.findByLabelText("檢測項目"), "6.1.1");
+
+    expect(
+      await screen.findByText(
+        "目的地更新失敗，將繼續使用上次資料並自動重試。",
+        {},
+        { timeout: 6000 },
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("檢測項目")).toBeInTheDocument();
+  });
+
   it("檢測方式變更時提醒並更新下一批目的地", async () => {
     let calls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {

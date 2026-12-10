@@ -88,9 +88,6 @@ export function ProjectUploadCenter({ projectPath }: { projectPath: string }) {
       void queryClient.invalidateQueries({
         queryKey: ["inspection-materials", projectPath, job.test_item_id, job.target],
       });
-      void queryClient.invalidateQueries({
-        queryKey: ["inspection-materials-inactive", projectPath, job.test_item_id, job.target],
-      });
     }
   }, [backendJobs, projectPath, queryClient]);
   const rows = useMemo(

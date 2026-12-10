@@ -162,11 +162,18 @@ class ThreadedIngressListener:
 
         A changed Wi-Fi network leaves the old address bound but unusable.
         Stopping and starting the servers is the only reliable way to pick up
-        the new interfaces; confirmed upload progress is unaffected.
+        the new interfaces; confirmed upload progress is unaffected. When the
+        address list is unchanged, only ensure the existing servers are alive.
         """
+        next_hosts = list(dict.fromkeys(hosts))
+        with self._lock:
+            unchanged = next_hosts == self._hosts
+        if unchanged:
+            self.start()
+            return
         self.stop()
         with self._lock:
-            self._hosts = list(dict.fromkeys(hosts))
+            self._hosts = next_hosts
         self.start()
 
     @staticmethod
